@@ -57,7 +57,7 @@ fn record_color_source_to_mkv() {
     ctx.reset_audio(&AudioSettings::default()).unwrap();
     ctx.reset_video(&video).unwrap();
 
-    let report = ctx.load_modules(&runtime);
+    let report = ctx.load_modules(&runtime, &[]);
     println!("{report}");
     for needed in ["image-source", "obs-ffmpeg", "obs-x264"] {
         assert!(

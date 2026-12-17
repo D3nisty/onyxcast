@@ -52,8 +52,35 @@ fn frontend_dependency(imports: &[String]) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// Loads every `<dir>/<name>/<name>.dll` (data in `<dir>/<name>/data`).
+impl ModuleReport {
+    pub(crate) fn merge(&mut self, other: ModuleReport) {
+        self.loaded.extend(other.loaded);
+        self.skipped.extend(other.skipped);
+        self.failed.extend(other.failed);
+    }
+}
+
+/// Loads every plugin in `dir` (see [`plugin_dll`]).
 pub(crate) fn load_from_dir(dir: &Path) -> ModuleReport {
+    load_from_dir_except(dir, &[])
+}
+
+/// Where a plugin folder keeps its DLL: `<name>/<name>.dll` (the layout of
+/// the bundled runtime) or `<name>/bin/64bit/<name>.dll` (the layout OBS
+/// uses for plugins installed under `%ProgramData%`). Data is always in
+/// `<name>/data`.
+fn plugin_dll(folder: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let file = format!("{name}.dll");
+    [
+        folder.join(&file),
+        folder.join("bin").join("64bit").join(&file),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+}
+
+/// Like [`load_from_dir`], leaving out plugins named like one in `loaded`.
+pub(crate) fn load_from_dir_except(dir: &Path, loaded: &[String]) -> ModuleReport {
     let mut report = ModuleReport::default();
     let mut names: Vec<String> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
@@ -72,10 +99,19 @@ pub(crate) fn load_from_dir(dir: &Path) -> ModuleReport {
     names.sort();
 
     for name in names {
-        let bin = dir.join(&name).join(format!("{name}.dll"));
-        let data = dir.join(&name).join("data");
-        if !bin.is_file() {
+        let Some(bin) = plugin_dll(&dir.join(&name), &name) else {
             continue;
+        };
+        let data = dir.join(&name).join("data");
+        if loaded.iter().any(|l| l.eq_ignore_ascii_case(&name)) {
+            report
+                .skipped
+                .push((name, "a plugin with this name is already loaded".into()));
+            continue;
+        }
+        // In the OBS layout, its own dependencies sit next to it.
+        if let Some(bin_dir) = bin.parent().filter(|p| p.ends_with("bin/64bit")) {
+            crate::context::add_dll_directory(bin_dir);
         }
         match pe_imports(&bin) {
             Ok(imports) => {

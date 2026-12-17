@@ -18,6 +18,7 @@ mod dock;
 mod docking;
 mod layouts;
 mod live;
+mod plugins;
 mod settings_window;
 mod theming;
 
@@ -27,9 +28,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    Command, CommandSender, Core, CoreConfig, DEFAULT_PROFILE, Event, GlobalHotkeys, NativeWindow,
-    Profile, Profiles, RecordingState, Settings, SourceKind,
+    Collections, Command, CommandSender, Core, CoreConfig, DEFAULT_COLLECTION, DEFAULT_PROFILE,
+    Event, GlobalHotkeys, NativeWindow, ObsCollection, Profile, Profiles, RecordingState, Settings,
+    SourceKind, check_collection_name,
 };
+use onyxcast_plugins::HostEvent;
 use onyxcast_themes::{Resolved, Scheme, Tokens};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
@@ -65,6 +68,12 @@ pub(crate) struct Shell {
     settings_window: RefCell<Option<SettingsWindow>>,
     hotkey_rows: Rc<VecModel<HotkeyRow>>,
     hotkeys: RefCell<Option<GlobalHotkeys>>,
+    collections: Collections,
+    /// The scene collection in use, as the core last reported it.
+    collection: RefCell<String>,
+    /// OBS collections found when the settings window last opened.
+    obs_collections: RefCell<Vec<ObsCollection>>,
+    plugins: plugins::Plugins,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -110,6 +119,15 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     config.profile_name = profile_name.clone();
     config.profile = profile.clone();
     config.audio = settings.audio.clone();
+    let collections =
+        Collections::new(Collections::default_dir().unwrap_or_else(|| PathBuf::from("scenes")));
+    let collection = settings
+        .collection
+        .clone()
+        .filter(|name| check_collection_name(name).is_ok())
+        .unwrap_or_else(|| DEFAULT_COLLECTION.to_owned());
+    config.scenes_dir = Some(collections.dir().to_path_buf());
+    config.collection = collection.clone();
     let recordings_dir = config.recordings_dir.clone();
 
     let core = Core::spawn(config, move |event| {
@@ -123,6 +141,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut themes = theming::Themes::load(settings.theme.as_deref());
     let theme = themes.resolve();
+    // Plugin panels need their slots before a layout names them.
+    let (plugins, plugin_problems) = plugins::Plugins::load();
     let dock = Dock::new(settings.layout.as_deref());
 
     let shell = Rc::new(Shell {
@@ -157,6 +177,10 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         settings_window: RefCell::new(None),
         hotkey_rows: Rc::new(VecModel::default()),
         hotkeys: RefCell::new(None),
+        collections,
+        collection: RefCell::new(collection),
+        obs_collections: RefCell::new(Vec::new()),
+        plugins,
     });
     SHELL.set(Some(shell.clone()));
 
@@ -167,6 +191,12 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     shell.each_app(|app| app.set_profile_name(profile_name.as_str().into()));
     if let Some(problem) = profile_problem {
         shell.notice(&problem);
+    }
+    if !plugin_problems.is_empty() {
+        shell.notice(&format!(
+            "Plugins not loaded: {}",
+            plugin_problems.join("; ")
+        ));
     }
     let problems = settings_window::register_hotkeys(&shell);
     if !problems.is_empty() {
@@ -314,6 +344,12 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.set_audio(ModelRc::from(shell.live.audio.clone()));
     app.set_levels(ModelRc::from(shell.live.levels.clone()));
     app.set_stats(ModelRc::from(shell.live.stats.clone()));
+    app.set_plugin_panels(ModelRc::from(shell.plugins.panels.clone()));
+    app.on_plugin_click(|slot, id| defer(move |shell| plugins::click(shell, slot, &id)));
+    app.on_plugin_toggle(|slot, id, on| defer(move |shell| plugins::toggle(shell, slot, &id, on)));
+    app.on_plugin_slider(|slot, id, value| {
+        defer(move |shell| plugins::slide(shell, slot, &id, value));
+    });
 
     let commands = &shell.commands;
     let send = |command: fn(i32) -> Command| {
@@ -466,6 +502,11 @@ fn apply(shell: &Shell, event: Event) {
             shell.scenes.set_vec(rows);
             let current = current.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_current_scene(current));
+            let names: Vec<String> = shell.scenes.iter().map(|s| s.name.to_string()).collect();
+            let current = (shell.scenes.iter())
+                .find(|s| s.id == current)
+                .map(|s| s.name.to_string());
+            plugins::event(shell, HostEvent::Scenes { names, current });
         }
         Event::Sources(sources) => {
             shell.sources.set_vec(
@@ -474,7 +515,11 @@ fn apply(shell: &Shell, event: Event) {
                     .map(|s| SourceRow {
                         id: s.id as i32,
                         name: s.name.into(),
-                        kind: s.kind.label().into(),
+                        kind: if s.missing_plugin {
+                            format!("{} · plugin missing", s.type_name).into()
+                        } else {
+                            s.type_name.into()
+                        },
                         visible: s.visible,
                     })
                     .collect::<Vec<_>>(),
@@ -487,6 +532,7 @@ fn apply(shell: &Shell, event: Event) {
             });
         }
         Event::Recording(state) => {
+            plugins::event(shell, plugins::recording_state(&state));
             let recording = !matches!(state, RecordingState::Idle);
             let stopping = matches!(state, RecordingState::Stopping);
             shell.each_app(|app| {
@@ -512,7 +558,10 @@ fn apply(shell: &Shell, event: Event) {
             }
         }
         Event::Encoder(encoder) => shell.each_app(|app| app.set_encoder(encoder.as_str().into())),
-        Event::Stream(state) => live::stream_changed(shell, state),
+        Event::Stream(state) => {
+            plugins::event(shell, plugins::stream_state(&state));
+            live::stream_changed(shell, state);
+        }
         Event::Mixer(entries) => {
             // Remember mute and faders for the next start.
             let changed = {
@@ -529,10 +578,15 @@ fn apply(shell: &Shell, event: Event) {
             if changed {
                 shell.save_settings();
             }
+            plugins::event(shell, plugins::audio(&entries));
             live::mixer_changed(shell, entries);
         }
         Event::Stats(stats) => live::stats_changed(shell, &stats),
         Event::Notice(text) => shell.notice(&text),
+        Event::Collection(name) => {
+            plugins::event(shell, HostEvent::Collection(name.clone()));
+            settings_window::collection_changed(shell, name);
+        }
     }
 }
 

@@ -1,4 +1,5 @@
-// The settings window: profiles (stream, encoder, recording, video) and
+// The settings window: profiles (stream, encoder, recording, video), scene
+// collections with OBS import, and
 // global hotkeys (docs/concept.md §3.4, §5.5). It is a normal window, so it
 // moves and resizes freely. Everything is inline: no popups, which would
 // hide behind the preview's native window.
@@ -56,6 +57,13 @@ export component SettingsWindow inherits Window {
     in property <string> profile;
     in-out property <string> new-profile-name;
 
+    // --- Scene collections (apply at once) ---------------------------------------
+    in property <[string]> collections;
+    in property <string> collection;
+    in-out property <string> new-collection-name;
+    // OBS Studio's collections on this PC, by name.
+    in property <[string]> obs-collections;
+
     // --- Stream ------------------------------------------------------------------
     in-out property <string> server;
     // A new key; empty keeps the stored one.
@@ -92,6 +100,10 @@ export component SettingsWindow inherits Window {
     callback choose-profile(string);
     callback add-profile(string);
     callback delete-profile();
+    callback choose-collection(string);
+    callback add-collection(string);
+    callback delete-collection();
+    callback import-obs(int);
     callback clear-key();
     callback hotkey-captured(int, string, bool, bool, bool, bool);
     callback hotkey-cleared(int);
@@ -149,6 +161,64 @@ export component SettingsWindow inherits Window {
                         enabled: root.profile != "Default";
                         clicked => {
                             root.delete-profile();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "SCENE COLLECTION";
+                }
+                Hint {
+                    text: "Scenes and sources are saved as you change them. Switching takes effect at once.";
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    alignment: start;
+                    for name in root.collections: Button {
+                        text: name;
+                        checked: name == root.collection;
+                        clicked => {
+                            root.choose-collection(name);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    TextField {
+                        placeholder: "New collection name";
+                        text <=> root.new-collection-name;
+                        accepted(name) => {
+                            root.add-collection(name);
+                        }
+                    }
+                    Button {
+                        text: "Add";
+                        enabled: root.new-collection-name != "";
+                        clicked => {
+                            root.add-collection(root.new-collection-name);
+                        }
+                    }
+                    Button {
+                        text: "Delete " + root.collection;
+                        enabled: root.collections.length > 1;
+                        clicked => {
+                            root.delete-collection();
+                        }
+                    }
+                }
+                if root.obs-collections.length > 0: Hint {
+                    text: "Import a copy of an OBS Studio collection (OBS itself is not changed):";
+                }
+                if root.obs-collections.length > 0: HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    alignment: start;
+                    for name[i] in root.obs-collections: Button {
+                        text: "Import " + name;
+                        clicked => {
+                            root.import-obs(i);
                         }
                     }
                 }

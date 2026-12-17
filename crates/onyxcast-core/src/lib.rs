@@ -18,6 +18,7 @@
 
 #![cfg(windows)]
 
+mod collections;
 mod engine;
 mod mixer;
 mod profile;
@@ -30,6 +31,9 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+pub use collections::{
+    Collections, DEFAULT_COLLECTION, ObsCollection, check_collection_name, obs_collections,
+};
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,
     db_to_meter, fader_to_db, fader_to_multiplier,
@@ -99,6 +103,12 @@ pub enum Command {
     /// Whether the UI shows stats. Stats are also sent while streaming or
     /// recording; otherwise the core sleeps between commands.
     WatchStats(bool),
+    /// Saves the current scene collection and switches to `name`, creating
+    /// it (one scene with a display capture) if it has no file yet.
+    SwitchCollection(String),
+    /// Deletes a scene collection's file. Deleting the current one first
+    /// switches to another (without saving the deleted one).
+    DeleteCollection(String),
 }
 
 /// A scene as the UI lists it.
@@ -113,7 +123,13 @@ pub struct SceneInfo {
 pub struct SourceInfo {
     pub id: ItemId,
     pub name: String,
-    pub kind: SourceKind,
+    /// The kind, for sources of a kind Onyxcast can add.
+    pub kind: Option<SourceKind>,
+    /// The type's name for the user, e.g. "Image"; for a type no loaded
+    /// plugin provides, its id (see `missing_plugin`).
+    pub type_name: String,
+    /// No loaded plugin provides this source's type, so it shows nothing.
+    pub missing_plugin: bool,
     pub visible: bool,
 }
 
@@ -186,6 +202,8 @@ pub enum Event {
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
     Stats(Stats),
+    /// The scene collection now in use.
+    Collection(String),
     /// Something to tell the user: a failure or a finished recording.
     Notice(String),
 }
@@ -202,6 +220,12 @@ pub struct CoreConfig {
     pub profile: Profile,
     /// Saved mute and fader state of the mixer's sources.
     pub audio: BTreeMap<AudioChannel, AudioState>,
+    /// Where scene collections are saved; `None` keeps them in memory only.
+    pub scenes_dir: Option<PathBuf>,
+    /// The scene collection to start with.
+    pub collection: String,
+    /// Folders with engine plugins the user installed (OBS layout).
+    pub user_plugin_dirs: Vec<PathBuf>,
 }
 
 impl Default for CoreConfig {
@@ -217,6 +241,11 @@ impl Default for CoreConfig {
             profile_name: DEFAULT_PROFILE.into(),
             profile: Profile::default(),
             audio: BTreeMap::new(),
+            scenes_dir: None,
+            collection: DEFAULT_COLLECTION.into(),
+            user_plugin_dirs: std::env::var_os("ProgramData")
+                .map(|d| vec![PathBuf::from(d).join("onyxcast").join("plugins")])
+                .unwrap_or_default(),
         }
     }
 }

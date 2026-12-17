@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use onyxcast_core::{
-    Accelerator, AudioChannel, Command, DEFAULT_PROFILE, GlobalHotkeys, HotkeyAction, Profile,
-    RecordingFormat, StreamState, VideoEncoder, check_name, load_stream_key, store_stream_key,
+    Accelerator, AudioChannel, Command, DEFAULT_COLLECTION, DEFAULT_PROFILE, GlobalHotkeys,
+    HotkeyAction, Profile, RecordingFormat, StreamState, VideoEncoder, check_collection_name,
+    check_name, load_stream_key, obs_collections, store_stream_key,
 };
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
@@ -39,6 +40,79 @@ fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
     *shell.profile_name.borrow_mut() = name.to_owned();
     *shell.profile.borrow_mut() = profile;
     shell.each_app(|app| app.set_profile_name(name.into()));
+}
+
+// --- Scene collections -----------------------------------------------------------
+
+/// The core switched to the collection `name` (or deleted another one).
+pub(crate) fn collection_changed(shell: &Shell, name: String) {
+    let stored = (name != DEFAULT_COLLECTION).then(|| name.clone());
+    if shell.settings.borrow().collection != stored {
+        shell.settings.borrow_mut().collection = stored;
+        shell.save_settings();
+    }
+    *shell.collection.borrow_mut() = name;
+    with_window(shell, |w| fill_collections(shell, w));
+}
+
+fn fill_collections(shell: &Shell, w: &SettingsWindow) {
+    let current = shell.collection.borrow().clone();
+    let mut names = shell.collections.list();
+    if !names.contains(&current) {
+        names.push(current.clone());
+    }
+    let names: Vec<slint::SharedString> = names.into_iter().map(Into::into).collect();
+    w.set_collections(ModelRc::from(Rc::new(VecModel::from(names))));
+    w.set_collection(current.as_str().into());
+    let found = obs_collections();
+    let labels: Vec<slint::SharedString> = found.iter().map(|c| c.name.as_str().into()).collect();
+    w.set_obs_collections(ModelRc::from(Rc::new(VecModel::from(labels))));
+    *shell.obs_collections.borrow_mut() = found;
+}
+
+fn add_collection(shell: &Shell, name: &str) {
+    let problem = if let Err(why) = check_collection_name(name) {
+        Some(why)
+    } else if shell.collections.exists(name) || *shell.collection.borrow() == name {
+        Some(format!("A collection called “{name}” already exists"))
+    } else {
+        None
+    };
+    with_window(shell, |w| match &problem {
+        Some(why) => say(w, why, true),
+        None => {
+            w.set_new_collection_name("".into());
+            say(
+                w,
+                &format!("Collection “{name}” created with one scene"),
+                false,
+            );
+        }
+    });
+    if problem.is_none() {
+        shell
+            .commands
+            .send(Command::SwitchCollection(name.to_owned()));
+    }
+}
+
+fn import_obs(shell: &Shell, index: i32) {
+    let Some(found) = usize::try_from(index)
+        .ok()
+        .and_then(|i| shell.obs_collections.borrow().get(i).cloned())
+    else {
+        return;
+    };
+    match shell.collections.import_obs(&found.path) {
+        Ok(name) => {
+            log::info!("imported OBS collection {} as {name}", found.path.display());
+            with_window(shell, |w| {
+                say(w, &format!("Imported “{}” as “{name}”", found.name), false)
+            });
+            shell.commands.send(Command::SwitchCollection(name));
+        }
+        Err(why) => with_window(shell, |w| say(w, &why, true)),
+    }
 }
 
 // --- Window -----------------------------------------------------------------------
@@ -85,6 +159,23 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             });
         });
     });
+    window.on_choose_collection(|name| {
+        defer(move |shell| {
+            if *shell.collection.borrow() != name.as_str() {
+                shell
+                    .commands
+                    .send(Command::SwitchCollection(name.to_string()));
+            }
+        });
+    });
+    window.on_add_collection(|name| defer(move |shell| add_collection(shell, name.trim())));
+    window.on_delete_collection(|| {
+        defer(|shell| {
+            let name = shell.collection.borrow().clone();
+            shell.commands.send(Command::DeleteCollection(name));
+        });
+    });
+    window.on_import_obs(|index| defer(move |shell| import_obs(shell, index)));
     window.on_add_profile(|name| defer(move |shell| add_profile(shell, name.trim())));
     window.on_delete_profile(|| defer(delete_profile));
     window.on_clear_key(|| {
@@ -151,6 +242,7 @@ fn close(shell: &Shell) {
 
 /// Fills the form from the active profile and settings.
 fn fill(shell: &Shell, w: &SettingsWindow) {
+    fill_collections(shell, w);
     let name = shell.profile_name.borrow().clone();
     let p = shell.profile.borrow();
     let profiles: Vec<slint::SharedString> =

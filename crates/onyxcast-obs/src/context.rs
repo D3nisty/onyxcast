@@ -285,10 +285,16 @@ impl Context {
         }
     }
 
-    /// Loads every compatible plugin from the runtime's plugin folder and
-    /// then tells all modules that loading is complete.
-    pub fn load_modules(&self, runtime: &RuntimePaths) -> ModuleReport {
-        let report = modules::load_from_dir(&runtime.plugins_dir);
+    /// Loads every compatible plugin from the runtime's plugin folder, then
+    /// from each of `user_dirs` that exists (plugins installed by the user,
+    /// in the OBS layout `<name>/bin/64bit/<name>.dll` + `<name>/data`, or
+    /// `<name>/<name>.dll` + `<name>/data`), and then tells all modules that
+    /// loading is complete. A user plugin named like a loaded one is skipped.
+    pub fn load_modules(&self, runtime: &RuntimePaths, user_dirs: &[PathBuf]) -> ModuleReport {
+        let mut report = modules::load_from_dir(&runtime.plugins_dir);
+        for dir in user_dirs.iter().filter(|d| d.is_dir()) {
+            report.merge(modules::load_from_dir_except(dir, &report.loaded.clone()));
+        }
         // SAFETY: libobs is running; called once after all modules are loaded.
         unsafe {
             sys::obs_post_load_modules();
@@ -538,7 +544,7 @@ fn enum_ids(mut next: impl FnMut(usize, *mut *const c_char) -> bool) -> Vec<Stri
 /// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, which ignores PATH. Registering the
 /// runtime's bin folder lets their dependencies resolve wherever the
 /// executable lives.
-fn add_dll_directory(dir: &Path) {
+pub(crate) fn add_dll_directory(dir: &Path) {
     use std::os::windows::ffi::OsStrExt;
 
     #[link(name = "kernel32")]

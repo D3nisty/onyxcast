@@ -21,8 +21,8 @@ use slint::{
 use crate::dock::{Drop, Frame, GroupRef, Layout, PanelId, Rect, Tabs, Target};
 use crate::layouts::{DEFAULT_PRESET, Presets};
 use crate::{
-    App, AppWindow, FloatWindow, GroupItem, MiniWindow, PanelKind, PresetItem, Shell, SplitterItem,
-    TabItem, current_shell, dark_theme, defer, init_window, native_handle,
+    App, AppWindow, FloatWindow, GroupItem, MiniWindow, PanelKind, PanelRef, PresetItem, Shell,
+    SplitterItem, TabItem, current_shell, dark_theme, defer, init_window, native_handle,
 };
 
 /// The window a callback came from, or the preview is in.
@@ -300,7 +300,7 @@ fn refresh_lists(shell: &Shell) {
     set_rows(&dock.preset_items, presets);
     let closed: Vec<TabItem> = {
         let layout = dock.layout.borrow();
-        (PanelId::ALL.into_iter())
+        (PanelId::all().into_iter())
             .filter(|&p| !layout.is_open(p))
             .map(tab_item)
             .collect()
@@ -1029,25 +1029,32 @@ fn move_preview_home(shell: &Shell) {
 
 // --- Helpers ----------------------------------------------------------------------
 
-fn panel_kind(panel: PanelId) -> PanelKind {
-    match panel {
+fn panel_kind(panel: PanelId) -> PanelRef {
+    let kind = match panel {
         PanelId::Preview => PanelKind::Preview,
         PanelId::Scenes => PanelKind::Scenes,
         PanelId::Sources => PanelKind::Sources,
         PanelId::Controls => PanelKind::Controls,
         PanelId::Mixer => PanelKind::Mixer,
         PanelId::Stats => PanelKind::Stats,
-    }
+        PanelId::Plugin(_) => PanelKind::Plugin,
+    };
+    let plugin = panel.plugin_slot().map_or(-1, |slot| slot as i32);
+    PanelRef { kind, plugin }
 }
 
-fn panel_id(kind: PanelKind) -> PanelId {
-    match kind {
+fn panel_id(panel: PanelRef) -> PanelId {
+    match panel.kind {
         PanelKind::Preview => PanelId::Preview,
         PanelKind::Scenes => PanelId::Scenes,
         PanelKind::Sources => PanelId::Sources,
         PanelKind::Controls => PanelId::Controls,
         PanelKind::Mixer => PanelId::Mixer,
         PanelKind::Stats => PanelId::Stats,
+        PanelKind::Plugin => usize::try_from(panel.plugin)
+            .ok()
+            .and_then(PanelId::from_plugin_slot)
+            .unwrap_or(PanelId::Preview),
     }
 }
 

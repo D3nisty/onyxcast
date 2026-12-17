@@ -106,6 +106,7 @@ fn scenes_sources_and_recording() {
     let recordings =
         std::env::temp_dir().join(format!("onyxcast-core-test-{}", std::process::id()));
     std::fs::create_dir_all(&recordings).unwrap();
+    let scenes_dir = recordings.join("scenes");
     let plugin_config = std::env::temp_dir().join("onyxcast-plugin-config");
     // rtmp-services leaks one allocation the first time it fills an empty
     // cache folder (upstream bug). Allow exactly that.
@@ -122,6 +123,7 @@ fn scenes_sources_and_recording() {
             plugin_config_dir: Some(plugin_config),
             recordings_dir: recordings.clone(),
             profile_name: PROFILE.into(),
+            scenes_dir: Some(scenes_dir.clone()),
             ..CoreConfig::default()
         },
         move |event| {
@@ -138,7 +140,7 @@ fn scenes_sources_and_recording() {
     assert!(sources(&rx).is_empty(), "the new scene starts empty");
     let items = sources(&rx);
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].kind, SourceKind::Display);
+    assert_eq!(items[0].kind, Some(SourceKind::Display));
     let audio = mixer(&rx);
     assert_eq!(
         audio.iter().map(|a| a.channel).collect::<Vec<_>>(),
@@ -153,7 +155,7 @@ fn scenes_sources_and_recording() {
     let items = sources(&rx);
     assert_eq!(
         items.iter().map(|s| s.kind).collect::<Vec<_>>(),
-        [SourceKind::Color, SourceKind::Display]
+        [Some(SourceKind::Color), Some(SourceKind::Display)]
     );
     let color = items[0].id;
     assert!(items[0].visible);
@@ -300,6 +302,8 @@ fn scenes_sources_and_recording() {
     assert_eq!(stream(&rx), StreamState::Idle);
     store_stream_key(PROFILE, "").unwrap();
 
+    collections(&core, &rx, &scenes_dir);
+
     core.shutdown();
     assert_eq!(
         outstanding_allocations(),
@@ -307,4 +311,105 @@ fn scenes_sources_and_recording() {
         "libobs leaked memory (known first-run rtmp-services leaks: {known_leaks})"
     );
     let _ = std::fs::remove_dir_all(&recordings);
+}
+
+/// Phase 6: the scene collection is saved as it changes, an OBS collection
+/// imports with its nested scene and a source whose plugin is missing, and
+/// switching back restores the first collection.
+fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path) {
+    core.send(Command::AddSource(SourceKind::Color));
+    assert_eq!(sources(rx)[0].kind, Some(SourceKind::Color));
+    saved_with(&scenes_dir.join("Default.json"), "color_source");
+
+    let obs_dir = scenes_dir.parent().unwrap().join("obs");
+    std::fs::create_dir_all(&obs_dir).unwrap();
+    let obs_file = obs_dir.join("show.json");
+    std::fs::write(
+        &obs_file,
+        r#"{
+          "name": "Show",
+          "current_scene": "Main",
+          "scene_order": [{"name": "Main"}, {"name": "Overlay"}],
+          "DesktopAudioDevice1": {"id": "wasapi_output_capture", "name": "Desktop Audio"},
+          "sources": [
+            {"id": "color_source_v3", "versioned_id": "color_source_v3", "name": "Background",
+             "settings": {"color": 4278190335, "width": 1920, "height": 1080}},
+            {"id": "browser_source", "versioned_id": "browser_source", "name": "Alerts",
+             "settings": {"url": "https://example.com/alerts"}},
+            {"id": "scene", "versioned_id": "scene", "name": "Overlay",
+             "settings": {"items": [{"name": "Alerts", "visible": true, "id": 1,
+                                     "scale": {"x": 1.0, "y": 1.0}}]}},
+            {"id": "scene", "versioned_id": "scene", "name": "Main",
+             "settings": {"items": [
+               {"name": "Background", "visible": true, "id": 1, "scale": {"x": 1.0, "y": 1.0}},
+               {"name": "Overlay", "visible": false, "id": 2, "scale": {"x": 1.0, "y": 1.0}}]}}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let imported = onyxcast_core::Collections::new(scenes_dir)
+        .import_obs(&obs_file)
+        .unwrap();
+    assert_eq!(imported, "Show");
+
+    core.send(Command::SwitchCollection(imported.clone()));
+    let names = wait_for(rx, |e| match e {
+        Event::Scenes { scenes, current } => {
+            let current = scenes.iter().find(|s| Some(s.id) == current)?.name.clone();
+            Some((
+                scenes.into_iter().map(|s| s.name).collect::<Vec<_>>(),
+                current,
+            ))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        names,
+        (vec!["Main".into(), "Overlay".into()], "Main".into())
+    );
+    let items = sources(rx);
+    assert_eq!(
+        items
+            .iter()
+            .map(|s| (s.name.as_str(), s.type_name.as_str(), s.visible))
+            .collect::<Vec<_>>(),
+        [("Overlay", "Scene", false), ("Background", "Color", true)]
+    );
+    assert_eq!(items[1].kind, Some(SourceKind::Color));
+    let why = notice(rx);
+    assert!(why.contains("browser_source"), "{why}");
+    let current = wait_for(rx, |e| match e {
+        Event::Collection(name) => Some(name),
+        _ => None,
+    });
+    assert_eq!(current, imported);
+
+    core.send(Command::SwitchCollection("Default".into()));
+    scenes(rx);
+    let items = sources(rx);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].kind, Some(SourceKind::Color));
+
+    // The imported collection was saved on the way out; the source without
+    // its plugin kept its settings.
+    let saved = saved_with(&scenes_dir.join("Show.json"), "https://example.com/alerts");
+    assert!(saved.contains(r#""current_scene": "Main""#), "{saved}");
+}
+
+/// The file's text once it contains `needle`. The core saves right after
+/// it reports a change, so the file may lag the event by a moment.
+fn saved_with(path: &std::path::Path, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if text.contains(needle) || Instant::now() > deadline {
+            assert!(
+                text.contains(needle),
+                "{} lacks {needle}:\n{text}",
+                path.display()
+            );
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

@@ -5,11 +5,11 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button } from "widgets.slint";
-import { App, AudioRow, GroupItem, PanelKind, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
+import { App, AudioRow, GroupItem, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
 import { HotkeyRow, SettingsWindow } from "settings.slint";
 
-export { Theme, App, AudioRow, GroupItem, HotkeyRow, PanelKind, PresetItem, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem }
+export { Theme, App, AudioRow, GroupItem, HotkeyRow, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem }
 
 export component MainWindow inherits Window {
     title: "Onyxcast";
@@ -46,7 +46,7 @@ export component MainWindow inherits Window {
     // Ctrl+1…9: the nth preset.
     callback preset-hotkey(int);
     callback reset-layout();
-    callback open-panel(PanelKind);
+    callback open-panel(PanelRef);
     callback mini-mode();
 
     // Standard widgets (scroll bars) follow the theme's light/dark scheme.
@@ -217,7 +217,7 @@ export component MainWindow inherits Window {
 export component FloatWindow inherits Window {
     in property <[TabItem]> tabs;
     in property <int> active;
-    in property <PanelKind> active-panel;
+    in property <PanelRef> active-panel;
 
     title: "Onyxcast · " + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
     preferred-width: 400px;

@@ -66,7 +66,8 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 | `onyxcast-obs` | Safe wrapper. Implements reference-counted handles (`obs_source_t` → `Source`, released on `Drop`), turns signal callbacks into Rust channels, offers a typed settings builder over `obs_data_t`, and creates displays for the preview. | `-obs-sys` |
 | `onyxcast-core` | Owns the app state. Handles commands (`SwitchScene`, `StartStream`, …), publishes events, saves and loads profiles and scene collections, and manages hotkeys and settings. **Doesn't depend on the UI.** | `-obs` |
 | `onyxcast-themes` | Parses and validates `theme.toml`, resolves inheritance, watches theme files for hot reload, and maps tokens to a flat `Theme` struct. | – |
-| `onyxcast-ui` | Slint components and panels, the docking model, layout presets and mini mode. Embeds the preview HWND. | `-core`, `-themes` |
+| `onyxcast-plugins` | UI plugins: reads `plugin.toml`, runs the Rhai script in a sandbox, turns `render()` into widgets and handlers into actions (§7.2). Knows nothing about Slint or the core. | – |
+| `onyxcast-ui` | Slint components and panels, the docking model, layout presets, mini mode and the plugin panels. Embeds the preview HWND. | `-core`, `-themes`, `-plugins` |
 | `onyxcast` | The binary: starts libobs, core and UI, sets up logging and enforces a single instance. | all |
 | `xtask` | Dev tasks: regenerate bindings, fetch the pinned libobs, bundle runtime files. | – |
 
@@ -103,12 +104,17 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 %APPDATA%\Onyxcast\
   settings.toml            global app settings
   profiles\<name>\         output, encoder and stream settings for each profile
-  scenes\<name>.json       scene collections (libobs obs_data JSON)
+  scenes\<name>.json       scene collections (OBS format)
   layouts\<name>.toml      dock layout presets
   themes\<name>\theme.toml user themes (+ assets)
+  plugins\<id>\            UI plugins (plugin.toml + a Rhai script)
+  plugin_data\<id>.toml    UI plugin settings
   logs\
+%ProgramData%\onyxcast\plugins\   OBS engine plugins the user installs
 ```
-- Scene collections use the same JSON format libobs uses (`obs_data`), so importing OBS collections later mostly means copying them and fixing paths.
+- Scene collections use the format of OBS scene collections: libobs writes and reads the `sources` and `groups` arrays (`obs_save_sources_filtered` / `obs_load_sources`), and Onyxcast adds the name, `scene_order` and `current_scene`. So an OBS collection imports by copying it, and OBS can read ours. The core saves the current collection after every change (scenes, sources, visibility, the current scene) and on shutdown, writing atomically. A file that can't be loaded is renamed to `<name>.json.broken` and the collection starts anew, with a notice.
+- **Switching and importing** (settings window, *Scene collection*): chips for the saved collections switch at once; **Add** creates one with a scene and a display capture; **Delete** removes the current one after switching to another. OBS Studio's collections (`%APPDATA%\obs-studio\basic\scenes\*.json`) are offered for import: the file is copied under a free name and opened. Nested scenes come along; sources whose plugin Onyxcast lacks (e.g. `browser_source`, since obs-browser needs Qt) keep their settings and show nothing, and their source row says "plugin missing". OBS's global audio devices and transitions are not imported; Onyxcast's own mixer sources are never saved into collections.
+- When the canvas size changes, only items that exactly filled the old canvas are refitted; items placed otherwise (e.g. an imported webcam in a corner) stay put.
 - Our own config is TOML and is versioned (`schema = 1`). Files are migrated forward when they're loaded.
 
 ## 4. Theme system
@@ -194,7 +200,7 @@ Value types: colours are `#RRGGBB` or `#RRGGBBAA`. Sizes are numbers of logical 
 ### 5.1 Panels
 Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, **Stats**, **Transitions**, **Chat** (an embedded web view, phase 5+). Plugins can add their own panels (§7).
 
-**State after phase 5:** Preview, Scenes, Sources, Controls, **Mixer** and **Stats** exist (§5.5). Each is a `PanelId` in `src/dock.rs` and a `PanelKind` shown by `PanelContent` in `ui/panels.slint`, so it docks, tabs and floats like the others. Transitions and Chat come later.
+**State after phase 6:** Preview, Scenes, Sources, Controls, **Mixer** and **Stats** exist (§5.5), plus one panel per loaded UI plugin (§7.2). Each is a `PanelId` in `src/dock.rs` and a `PanelKind` shown by `PanelContent` in `ui/panels.slint`, so it docks, tabs and floats like the others. Transitions and Chat come later.
 
 ### 5.2 Docking
 - **The whole UI must be movable and adjustable** (owner requirement): every panel, the preview included, can be moved, resized, docked into another place, tabbed or floated. Nothing stays a fixed arrangement.
@@ -286,18 +292,21 @@ The stream gets its own encoders (constant bitrate), separate from the recording
 ### 7.1 Engine plugins (supported)
 - OBS engine plugins load from:
   1. the plugins bundled with Onyxcast (`core/<plugin>/`, the OBS 33 layout)
-  2. `%ProgramData%\onyxcast\plugins` (plugins you install yourself; phase 6)
+  2. `%ProgramData%\onyxcast\plugins` (plugins you install yourself, since phase 6), in the layout OBS uses under `%ProgramData%\obs-studio\plugins` (`<name>\bin\64bit\<name>.dll` + `<name>\data`) or as `<name>\<name>.dll` + `<name>\data`. A user plugin named like a bundled one is skipped, and its `bin\64bit` folder is added to the DLL search path for its own dependencies.
 - **How they load (since phase 1):** libobs 33's loaders don't fit. `obs_load_all_modules2` is a no-op, and `obs_load_core_modules` resolves paths relative to the CWD and stops at the first plugin that fails. So `onyxcast-obs` opens each plugin itself with `obs_open_module` + `obs_init_module`, then calls `obs_post_load_modules`.
 - Plugins that need `obs-frontend-api` or Qt **aren't supported**. Before loading a plugin we read its PE import table. If it imports `Qt*`, `obs-frontend-api.dll` or `obs-scripting.dll`, we skip it with a log message. With OBS 33.0.3 that skips 7 of the 27 core plugins: `frontend-tools`, `obs-browser`, `obs-websocket`, `obs-vst`, `aja-output-ui`, `decklink-captions` and `decklink-output-ui`. `aja` and `decklink` fail to initialise when there's no capture hardware, as they do in OBS.
 - Licensing note: plugins licensed GPL-2.0-only must not be **distributed** together with Onyxcast (GPLv3). Users can load them themselves.
 
-### 7.2 UI plugins (Onyxcast's own API; the design is decided in phase 6)
-Possible options, with the current preference first:
-1. **Slint markup plus a WASM module.** The panel UI is declared in `.slint` and loaded at runtime with the Slint interpreter. Its logic runs as a sandboxed WASM component that has access to a narrow host API (send commands, subscribe to events, read and write settings).
-2. Native Rust dynamic libraries. Simplest to build, but unsafe, there's no stable ABI and a crash takes down the app.
-3. Scripting with Lua or Rhai. Easy, but more limited.
+### 7.2 UI plugins (Onyxcast's own API, decided in phase 6)
+**Design chosen: declarative panels plus a sandboxed Rhai script** (crate `onyxcast-plugins`). Option 1 (Slint markup loaded with the Slint interpreter plus WASM) was the preference, but Slint 1.x can't place an interpreted component inside the compiled dock tree, so such a panel couldn't dock, tab or float like the others, which the movable-UI requirement rules out. Native libraries (option 2) are unsafe and have no stable ABI. So a plugin describes its panel as data and Onyxcast draws it with its own themed widgets: the panel docks, tabs, floats and follows the theme like any built-in one.
 
-The rules for every option: plugins never get raw libobs pointers, and every call goes through the `onyxcast-core` command and event API.
+- **Layout:** `%APPDATA%\Onyxcast\plugins\<id>\plugin.toml` (`name`, `version`, `api = 1`, optional `panel` title, `script` default `main.rhai`, `description`) and the script. The id is the folder name (`a-z 0-9 - _`). An example is in `examples/plugins/quick-controls`.
+- **Script contract:** `fn render()` returns an array of widgets like `#{ type: "button", id: "go", text: "Go live", checked: false, enabled: true }`. Types: `heading`, `label`, `button`, `toggle`, `slider` (value 0–1), `spacer`. Optional handlers: `init()`, `on_click(id)`, `on_toggle(id, on)`, `on_slider(id, value)`, `on_event(name, data)`. State lives in `this`, which persists between calls. `render()` runs again after every handler and every app event.
+- **Host API:** `app()` (scenes, current_scene, stream, recording, audio, collection), `select_scene(name)`, `start_streaming()`, `stop_streaming()`, `start_recording()`, `stop_recording()`, `set_muted(channel, bool)`, `set_fader(channel, 0..1)` (`"desktop"` or `"mic"`), `notice(text)`, `setting(key)`, `set_setting(key, value)`. Each action becomes a normal core command in `onyxcast-ui/src/plugins.rs`.
+- **Sandbox:** each plugin has its own Rhai engine: no `eval`, no file, network or process access (Rhai has none built in), at most 200 000 operations per call (a runaway loop fails in milliseconds instead of freezing the UI), limits on call depth, string, array and map sizes, at most 200 widgets. A script error shows in red on its panel and in the status line; the last good rows stay.
+- **Docking:** each loaded plugin registers a `PanelId::Plugin` slot before any layout loads; layout files name it `plugin:<id>`. A layout that names a plugin which didn't load drops that panel. A new plugin's panel starts closed and appears in the toolbar's list of closed panels.
+
+The rules hold: plugins never get raw libobs pointers, and every call goes through the `onyxcast-core` command and event API. Not done yet: panels with free-form Slint markup, more than one panel per plugin, more host functions (sources, transforms, profiles).
 
 ## 8. Build and distribution
 
@@ -344,7 +353,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 3 | **Themes** ✅ (2026-12-17) | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
 | 4 | **Docking and mini mode** ✅ (2026-12-17) | Dock tree, floating panels, layout presets, mini mode. |
 | 5 | **Streaming and settings** ✅ (2026-12-17; no real server tested yet) | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
-| 6 | **Plugins and import** | UI plugin API (§7.2), importing OBS scene collections. |
+| 6 | **Plugins and import** ✅ (2026-12-17; no real OBS user collection or third-party engine plugin tested) | UI plugin API (§7.2), importing OBS scene collections. |
 
 ## 11. Risks
 
@@ -365,7 +374,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2026-12-17 | Our own `-obs-sys` crate and wrapper, pinned to one libobs version. |
 | 2026-12-17 | Engine plugins only. The OBS frontend API isn't supported. |
 | 2026-12-17 | Slint under GPLv3. Onyxcast is licensed GPL-3.0-or-later. |
-| 2026-12-17 | Importing OBS scene collections comes after v1 (phase 6). |
+| 2026-12-17 | Importing OBS scene collections is part of phase 6, the last phase of v1. |
 | 2026-12-17 | Name: **Onyxcast**. |
 | 2026-12-17 | Pinned libobs **33.0.3** from the official release, linked with `raw-dylib`, with the bindings committed. |
 | 2026-12-17 | We load plugins ourselves (`obs_open_module`) and skip Qt/frontend plugins by reading their PE import tables. |

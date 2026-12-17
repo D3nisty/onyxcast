@@ -23,10 +23,9 @@ pub const MIN_GROUP: f32 = 80.0;
 /// How close to the dock area's outer edge a drop docks along that whole edge.
 const ROOT_EDGE: f32 = 24.0;
 
-/// The built-in panels (§5.1). Browser docks and plugin panels join with the
-/// phases that build them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// A panel: one of the built-in ones (§5.1) or a UI plugin's (§7.2).
+/// Layout files name them `"preview"`, `"scenes"`, … and `"plugin:<id>"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PanelId {
     Preview,
     Scenes,
@@ -34,9 +33,32 @@ pub enum PanelId {
     Controls,
     Mixer,
     Stats,
+    /// A UI plugin's panel; see [`PanelId::plugin`].
+    Plugin(PluginSlot),
+}
+
+/// A UI plugin's panel, as an index into the plugin panel registry, so
+/// [`PanelId`] stays `Copy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PluginSlot(u16);
+
+struct PluginPanel {
+    id: String,
+    title: String,
+    /// Whether the plugin loaded. Layouts drop panels of plugins that
+    /// didn't (removed or broken), like any unknown panel.
+    loaded: bool,
+}
+
+/// Plugin panels by slot. Only grows; a process has a handful of plugins.
+static PLUGIN_PANELS: std::sync::Mutex<Vec<PluginPanel>> = std::sync::Mutex::new(Vec::new());
+
+fn plugin_panels() -> std::sync::MutexGuard<'static, Vec<PluginPanel>> {
+    PLUGIN_PANELS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl PanelId {
+    /// The built-in panels.
     pub const ALL: [Self; 6] = [
         Self::Preview,
         Self::Scenes,
@@ -46,15 +68,117 @@ impl PanelId {
         Self::Stats,
     ];
 
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Preview => "Preview",
-            Self::Scenes => "Scenes",
-            Self::Sources => "Sources",
-            Self::Controls => "Controls",
-            Self::Mixer => "Mixer",
-            Self::Stats => "Stats",
+    const NAMES: [&'static str; 6] = ["preview", "scenes", "sources", "controls", "mixer", "stats"];
+
+    /// The panel of the plugin with this id (a folder name), loaded or not.
+    pub fn plugin(id: &str) -> Self {
+        let mut panels = plugin_panels();
+        let slot = match panels.iter().position(|p| p.id == id) {
+            Some(slot) => slot,
+            None => {
+                panels.push(PluginPanel {
+                    id: id.to_owned(),
+                    title: id.to_owned(),
+                    loaded: false,
+                });
+                panels.len() - 1
+            }
+        };
+        Self::Plugin(PluginSlot(
+            u16::try_from(slot).expect("fewer than 65536 plugins"),
+        ))
+    }
+
+    /// Makes a loaded plugin's panel available under `title`.
+    pub fn register_plugin(id: &str, title: &str) -> Self {
+        let panel = Self::plugin(id);
+        if let Self::Plugin(PluginSlot(slot)) = panel {
+            let mut panels = plugin_panels();
+            let entry = &mut panels[usize::from(slot)];
+            entry.title = title.to_owned();
+            entry.loaded = true;
         }
+        panel
+    }
+
+    /// The plugin's id, for a plugin panel.
+    pub fn plugin_id(self) -> Option<String> {
+        match self {
+            Self::Plugin(PluginSlot(slot)) => {
+                plugin_panels().get(usize::from(slot)).map(|p| p.id.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The registry index of a plugin panel.
+    pub fn plugin_slot(self) -> Option<usize> {
+        match self {
+            Self::Plugin(PluginSlot(slot)) => Some(usize::from(slot)),
+            _ => None,
+        }
+    }
+
+    /// The plugin panel at a registry index.
+    pub fn from_plugin_slot(slot: usize) -> Option<Self> {
+        let slot = u16::try_from(slot).ok()?;
+        (usize::from(slot) < plugin_panels().len()).then_some(Self::Plugin(PluginSlot(slot)))
+    }
+
+    /// Built-in panels always are; plugin panels once their plugin loaded.
+    pub fn is_available(self) -> bool {
+        match self {
+            Self::Plugin(PluginSlot(slot)) => plugin_panels()
+                .get(usize::from(slot))
+                .is_some_and(|p| p.loaded),
+            _ => true,
+        }
+    }
+
+    /// Every panel that can be opened: the built-in ones, then the loaded
+    /// plugins' panels.
+    pub fn all() -> Vec<Self> {
+        let loaded: Vec<usize> = (plugin_panels().iter().enumerate())
+            .filter(|(_, p)| p.loaded)
+            .map(|(i, _)| i)
+            .collect();
+        (Self::ALL.into_iter())
+            .chain(loaded.into_iter().filter_map(Self::from_plugin_slot))
+            .collect()
+    }
+
+    pub fn title(self) -> String {
+        match self {
+            Self::Preview => "Preview".into(),
+            Self::Scenes => "Scenes".into(),
+            Self::Sources => "Sources".into(),
+            Self::Controls => "Controls".into(),
+            Self::Mixer => "Mixer".into(),
+            Self::Stats => "Stats".into(),
+            Self::Plugin(PluginSlot(slot)) => plugin_panels()
+                .get(usize::from(slot))
+                .map(|p| p.title.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The name in layout files.
+    fn key(self) -> String {
+        match self {
+            Self::Plugin(_) => format!("plugin:{}", self.plugin_id().unwrap_or_default()),
+            builtin => {
+                let index = Self::ALL.iter().position(|&p| p == builtin).unwrap_or(0);
+                Self::NAMES[index].to_owned()
+            }
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        if let Some(id) = key.strip_prefix("plugin:") {
+            return (!id.is_empty()).then(|| Self::plugin(id));
+        }
+        let index = Self::NAMES.iter().position(|&n| n == key)?;
+        Some(Self::ALL[index])
     }
 
     /// Where [`Layout::open`] puts the panel when it is reopened.
@@ -63,6 +187,20 @@ impl PanelId {
             Self::Preview => Zone::Top,
             _ => Zone::Bottom,
         }
+    }
+}
+
+impl Serialize for PanelId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for PanelId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        Self::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown panel `{key}`")))
     }
 }
 
@@ -633,7 +771,7 @@ fn round_sizes(node: &mut Node) {
 fn dedupe(tabs: &mut Tabs, seen: &mut Vec<PanelId>) {
     let active = tabs.active_panel();
     tabs.tabs.retain(|panel| {
-        let new = !seen.contains(panel);
+        let new = panel.is_available() && !seen.contains(panel);
         seen.push(*panel);
         new
     });
@@ -1152,5 +1290,29 @@ mod tests {
             empty.drop_at(Scenes, 500.0, 300.0).unwrap().target,
             Target::Edge(Zone::Center)
         );
+    }
+
+    /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a
+    /// plugin that didn't load, and keeps it once the plugin is back.
+    #[test]
+    fn plugin_panels_in_layout_files() {
+        let mut layout = streaming();
+        let loaded = PanelId::register_plugin("test-loaded", "Loaded");
+        assert_eq!(loaded.title(), "Loaded");
+        assert!(PanelId::all().contains(&loaded));
+        layout.open(loaded);
+        let text = layout.to_toml();
+        assert!(text.contains("\"plugin:test-loaded\""), "{text}");
+        let back = Layout::from_toml(&text).unwrap();
+        assert!(back.is_open(loaded));
+
+        let gone = text.replace("plugin:test-loaded", "plugin:test-missing");
+        let back = Layout::from_toml(&gone).unwrap();
+        let missing = PanelId::plugin("test-missing");
+        assert!(!missing.is_available() && !back.is_open(missing));
+        assert!(!PanelId::all().contains(&missing));
+        all_open(&back);
+
+        assert!(Layout::from_toml(&text.replace("plugin:test-loaded", "nonsense")).is_err());
     }
 }

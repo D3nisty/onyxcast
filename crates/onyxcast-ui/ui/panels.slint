@@ -2,9 +2,10 @@
 // it gets its data through properties and reports user actions through
 // callbacks, so a layout can place, resize or float it anywhere.
 
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, ListFrame, ListRow, MeterBar, Panel, Slider, Toggle } from "widgets.slint";
-import { App, AudioRow, PanelKind, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
+import { App, AudioRow, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -343,12 +344,85 @@ export component StatsPanel inherits Panel {
         }
     }
 }
+// A UI plugin's panel: the rows its script's render() describes
+// (docs/concept.md §7.2). An error replaces nothing: it shows on top.
+export component PluginPanel inherits Panel {
+    in property <PluginPanelData> data;
+    callback click(string);
+    callback toggle(string, bool);
+    callback slide(string, float);
+
+    if root.data.error != "": Text {
+        text: root.data.error;
+        color: Theme.live;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: Theme.space-xs;
+            alignment: start;
+            for w in root.data.widgets: VerticalLayout {
+                if w.kind == "heading": Text {
+                    text: w.text;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-md;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                if w.kind == "label": Text {
+                    text: w.text;
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    wrap: word-wrap;
+                }
+                if w.kind == "button": Button {
+                    text: w.text;
+                    checked: w.checked;
+                    enabled: w.enabled;
+                    clicked => {
+                        root.click(w.id);
+                    }
+                }
+                if w.kind == "toggle": Toggle {
+                    text: w.text;
+                    checked <=> w.checked;
+                    toggled => {
+                        root.toggle(w.id, self.checked);
+                    }
+                }
+                if w.kind == "slider": HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    if w.text != "": Text {
+                        text: w.text;
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                    }
+                    Slider {
+                        label: w.text;
+                        enabled: w.enabled;
+                        value <=> w.value;
+                        changed(v) => {
+                            root.slide(w.id, v);
+                        }
+                    }
+                }
+                if w.kind == "spacer": Rectangle {
+                    height: Theme.space-md;
+                }
+            }
+        }
+    }
+}
+
 // Shows one panel, wired to the App global. Dock groups and floating
 // windows put this in their content area; it fills it.
 export component PanelContent inherits Rectangle {
-    in property <PanelKind> panel;
+    in property <PanelRef> panel;
 
-    if root.panel == PanelKind.preview: PreviewPanel {
+    if root.panel.kind == PanelKind.preview: PreviewPanel {
         width: parent.width;
         height: parent.height;
         engine-ready: App.engine-ready;
@@ -357,7 +431,7 @@ export component PanelContent inherits Rectangle {
             App.preview-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
         }
     }
-    if root.panel == PanelKind.scenes: ScenesPanel {
+    if root.panel.kind == PanelKind.scenes: ScenesPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
@@ -374,7 +448,7 @@ export component PanelContent inherits Rectangle {
             App.select-scene(id);
         }
     }
-    if root.panel == PanelKind.sources: SourcesPanel {
+    if root.panel.kind == PanelKind.sources: SourcesPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
@@ -392,7 +466,7 @@ export component PanelContent inherits Rectangle {
             App.set-source-visible(id, visible);
         }
     }
-    if root.panel == PanelKind.controls: ControlsPanel {
+    if root.panel.kind == PanelKind.controls: ControlsPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
@@ -421,7 +495,7 @@ export component PanelContent inherits Rectangle {
             App.open-settings();
         }
     }
-    if root.panel == PanelKind.mixer: MixerPanel {
+    if root.panel.kind == PanelKind.mixer: MixerPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
@@ -434,10 +508,25 @@ export component PanelContent inherits Rectangle {
             App.set-audio-fader(id, fader);
         }
     }
-    if root.panel == PanelKind.stats: StatsPanel {
+    if root.panel.kind == PanelKind.stats: StatsPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
         stats: App.stats;
+    }
+    if root.panel.kind == PanelKind.plugin: PluginPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        data: App.plugin-panels[root.panel.plugin];
+        click(id) => {
+            App.plugin-click(root.panel.plugin, id);
+        }
+        toggle(id, on) => {
+            App.plugin-toggle(root.panel.plugin, id, on);
+        }
+        slide(id, value) => {
+            App.plugin-slider(root.panel.plugin, id, value);
+        }
     }
 }

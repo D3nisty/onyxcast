@@ -1,0 +1,8 @@
+# An example Onyxcast UI plugin (docs/concept.md §7.2). Copy this folder to
+# %APPDATA%\Onyxcast\plugins\quick-controls and restart Onyxcast; the panel
+# "Quick" then shows up under the toolbar's closed panels.
+name = "Quick Controls"
+version = "1.0.0"
+api = 1
+panel = "Quick"
+description = "One-click scenes, go live, record and mic mute."

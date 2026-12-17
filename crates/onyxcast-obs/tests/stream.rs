@@ -94,7 +94,7 @@ fn meters_stream_and_stats() {
         ..VideoSettings::default()
     })
     .unwrap();
-    ctx.load_modules(&runtime);
+    ctx.load_modules(&runtime, &[]);
 
     {
         // --- Meter, mute, volume -------------------------------------------

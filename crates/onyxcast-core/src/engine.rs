@@ -11,6 +11,7 @@ use onyxcast_obs::{
     outstanding_allocations,
 };
 
+use crate::collections::{CollectionFile, Collections, check_collection_name};
 use crate::mixer::fader_to_multiplier;
 use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
 use crate::{
@@ -91,10 +92,29 @@ struct SceneEntry {
 struct ItemEntry {
     id: ItemId,
     name: String,
-    kind: SourceKind,
+    kind: Option<SourceKind>,
+    type_name: String,
+    missing_plugin: bool,
     visible: bool,
     item: SceneItem,
     _source: Source,
+}
+
+impl ItemEntry {
+    fn new(id: ItemId, item: SceneItem, source: Source) -> Self {
+        let type_id = source.type_id();
+        let type_name = source.type_name();
+        Self {
+            id,
+            name: source.name(),
+            kind: SourceKind::from_type_id(&type_id),
+            missing_plugin: type_name.is_none(),
+            type_name: type_name.unwrap_or(type_id),
+            visible: item.is_visible(),
+            item,
+            _source: source,
+        }
+    }
 }
 
 struct Recording {
@@ -129,6 +149,9 @@ struct AudioEntry {
 struct Engine<'a> {
     events: &'a dyn Fn(Event),
     fallback_recordings_dir: PathBuf,
+    /// Where scene collections are saved; `None` in tests.
+    collections: Option<Collections>,
+    collection: String,
     profile_name: String,
     profile: Profile,
     /// The video settings libobs runs with now.
@@ -183,7 +206,7 @@ impl<'a> Engine<'a> {
             ctx.reset_video(&video).map_err(|e| e.to_string())?;
         }
 
-        let report = ctx.load_modules(&runtime);
+        let report = ctx.load_modules(&runtime, &config.user_plugin_dirs);
         log::info!(
             "plugins: {} loaded, {} skipped (need the OBS frontend), {} failed",
             report.loaded.len(),
@@ -202,6 +225,10 @@ impl<'a> Engine<'a> {
         let mut engine = Self {
             events,
             fallback_recordings_dir,
+            collections: config.scenes_dir.as_ref().map(|dir| {
+                Collections::new(std::path::absolute(dir).unwrap_or_else(|_| dir.clone()))
+            }),
+            collection: config.collection.clone(),
             profile_name: config.profile_name.clone(),
             profile,
             video,
@@ -227,12 +254,11 @@ impl<'a> Engine<'a> {
         if let Some(problem) = video_problem {
             engine.notice(problem);
         }
-        engine.add_scene();
-        engine.add_source(SourceKind::Display);
         for channel in AudioChannel::ALL {
             let state = config.audio.get(&channel).copied().unwrap_or_default();
             engine.add_audio(channel, state);
         }
+        engine.open_collection(config.collection.clone());
         engine.publish_mixer();
         engine.emit(Event::Recording(RecordingState::Idle));
         engine.emit(Event::Stream(StreamState::Idle));
@@ -288,6 +314,13 @@ impl<'a> Engine<'a> {
             C::StopStreaming => self.stop_stream(),
             C::SetAudioMuted(id, muted) => self.set_audio(id, |s| s.muted = muted),
             C::SetAudioFader(id, fader) => self.set_audio(id, |s| s.fader = fader.clamp(0.0, 1.0)),
+            C::SwitchCollection(name) => {
+                if name != self.collection {
+                    self.save_collection();
+                    self.open_collection(name);
+                }
+            }
+            C::DeleteCollection(name) => self.delete_collection(&name),
             C::WatchStats(wanted) => {
                 self.stats_wanted = wanted;
                 if wanted {
@@ -365,8 +398,8 @@ impl<'a> Engine<'a> {
         }
         match self.ctx.reset_video(&wanted) {
             Ok(()) => {
-                let canvas_changed = (wanted.base_width, wanted.base_height)
-                    != (self.video.base_width, self.video.base_height);
+                let old = (self.video.base_width, self.video.base_height);
+                let canvas_changed = (wanted.base_width, wanted.base_height) != old;
                 self.video = wanted;
                 log::info!(
                     "video: canvas {}×{}, output {}×{} at {} fps",
@@ -377,11 +410,14 @@ impl<'a> Engine<'a> {
                     wanted.fps_num
                 );
                 if canvas_changed {
+                    // Items that filled the old canvas fill the new one;
+                    // anything placed otherwise stays where it is.
                     for item in self.scenes.iter().flat_map(|s| &s.items) {
-                        if item.kind.fills_canvas() {
+                        if item.item.is_fit_to(old.0, old.1) {
                             item.item.fit_to(wanted.base_width, wanted.base_height);
                         }
                     }
+                    self.save_collection();
                 }
             }
             Err(err) => self.notice(format!("Video settings could not be applied: {err}")),
@@ -405,8 +441,17 @@ impl<'a> Engine<'a> {
         self.scenes.iter_mut().find(|s| Some(s.id) == current)
     }
 
+    /// `base`, or `base 2`, `base 3`, …: the first name no public source,
+    /// scene or group uses (libobs finds sources by name).
+    fn free_name(&self, base: &str) -> String {
+        std::iter::once(base.to_owned())
+            .chain((2..).map(|i| format!("{base} {i}")))
+            .find(|name| !self.ctx.source_exists(name))
+            .expect("an unused name")
+    }
+
     fn add_scene(&mut self) {
-        let name = unique_name("Scene", self.scenes.iter().map(|s| s.name.as_str()));
+        let name = self.free_name("Scene");
         match self.ctx.create_scene(&name) {
             Ok(scene) => {
                 let id = self.next_id();
@@ -431,13 +476,19 @@ impl<'a> Engine<'a> {
             return;
         };
         let was_current = self.current == Some(id);
-        // Dropping the entry removes the scene from libobs.
-        self.scenes.remove(index);
+        // Dropping the entry removes the scene from libobs, and libobs
+        // removes it from scenes that show it nested.
+        let removed = self.scenes.remove(index);
+        for scene in &mut self.scenes {
+            scene.items.retain(|i| i.name != removed.name);
+        }
+        drop(removed);
         if was_current {
             let next = self.scenes[index.min(self.scenes.len() - 1)].id;
             self.select_scene(next);
         } else {
             self.publish_scenes();
+            self.save_collection();
         }
     }
 
@@ -449,6 +500,7 @@ impl<'a> Engine<'a> {
         self.current = Some(id);
         self.publish_scenes();
         self.publish_sources();
+        self.save_collection();
     }
 
     fn publish_scenes(&self) {
@@ -471,13 +523,7 @@ impl<'a> Engine<'a> {
         if self.current.is_none() {
             return;
         }
-        // libobs source names are global, so make them unique across scenes.
-        let name = unique_name(
-            kind.label(),
-            self.scenes
-                .iter()
-                .flat_map(|s| s.items.iter().map(|i| i.name.as_str())),
-        );
+        let name = self.free_name(kind.label());
         let canvas = (self.video.base_width, self.video.base_height);
         let source = match kind.create(&self.ctx, &name, canvas) {
             Ok(source) => source,
@@ -500,15 +546,9 @@ impl<'a> Engine<'a> {
         if kind.fills_canvas() {
             item.fit_to(canvas.0, canvas.1);
         }
-        scene.items.push(ItemEntry {
-            id,
-            name,
-            kind,
-            visible: item.is_visible(),
-            item,
-            _source: source,
-        });
+        scene.items.push(ItemEntry::new(id, item, source));
         self.publish_sources();
+        self.save_collection();
     }
 
     fn remove_source(&mut self, id: ItemId) {
@@ -522,6 +562,7 @@ impl<'a> Engine<'a> {
         entry.item.remove();
         drop(entry);
         self.publish_sources();
+        self.save_collection();
     }
 
     fn set_source_visible(&mut self, id: ItemId, visible: bool) {
@@ -534,6 +575,7 @@ impl<'a> Engine<'a> {
         entry.item.set_visible(visible);
         entry.visible = visible;
         self.publish_sources();
+        self.save_collection();
     }
 
     fn publish_sources(&self) {
@@ -548,12 +590,164 @@ impl<'a> Engine<'a> {
                         id: i.id,
                         name: i.name.clone(),
                         kind: i.kind,
+                        type_name: i.type_name.clone(),
+                        missing_plugin: i.missing_plugin,
                         visible: i.visible,
                     })
                     .collect()
             })
             .unwrap_or_default();
         self.emit(Event::Sources(items));
+    }
+
+    // --- Scene collections --------------------------------------------------
+
+    /// Replaces the scenes with the collection `name`: loaded from its file,
+    /// or a new one with one scene showing the primary display.
+    fn open_collection(&mut self, name: String) {
+        if let Err(err) = check_collection_name(&name) {
+            self.notice(err);
+            return;
+        }
+        // Clear the old collection, and wait until its sources are gone so
+        // the new one's scenes find their own sources by name.
+        self.ctx.set_output_source(0, None);
+        self.current = None;
+        self.scenes.clear();
+        self.ctx.wait_for_destroyed();
+        self.collection = name;
+
+        let file = self.collections.as_ref().map(|c| c.file(&self.collection));
+        let loaded = match file.as_deref().filter(|f| f.is_file()) {
+            Some(path) => match CollectionFile::read(path).and_then(|f| self.load_collection(f)) {
+                Ok(()) => true,
+                Err(err) => {
+                    let kept = path.with_extension("json.broken");
+                    let _ = std::fs::rename(path, &kept);
+                    self.notice(format!(
+                        "Scene collection “{}” could not be loaded ({err}); \
+                         starting it anew. The old file is kept as {}",
+                        self.collection,
+                        kept.display()
+                    ));
+                    self.scenes.clear();
+                    false
+                }
+            },
+            None => false,
+        };
+        if !loaded {
+            self.add_scene();
+            self.add_source(SourceKind::Display);
+        }
+        self.emit(Event::Collection(self.collection.clone()));
+        self.save_collection();
+    }
+
+    /// Creates the file's sources and scenes and shows its current scene.
+    fn load_collection(&mut self, file: CollectionFile) -> Result<(), String> {
+        let sources = self
+            .ctx
+            .load_sources(&file.sources)
+            .map_err(|e| e.to_string())?;
+        let mut scenes: Vec<Scene> = sources.iter().filter_map(Source::as_scene).collect();
+        drop(sources);
+        if scenes.is_empty() {
+            return Err("it has no scenes".into());
+        }
+        // The saved order first, then any scene it doesn't list.
+        let rank = |scene: &Scene| {
+            let name = scene.name();
+            file.scene_order
+                .iter()
+                .position(|n| *n == name)
+                .unwrap_or(usize::MAX)
+        };
+        scenes.sort_by_key(rank);
+
+        let mut missing: Vec<String> = Vec::new();
+        for scene in scenes {
+            let scene_id = self.next_id();
+            let mut items = Vec::new();
+            for item in scene.items() {
+                let Some(source) = item.source() else {
+                    continue;
+                };
+                let entry = ItemEntry::new(self.next_id(), item, source);
+                if entry.missing_plugin && !missing.contains(&entry.type_name) {
+                    missing.push(entry.type_name.clone());
+                }
+                items.push(entry);
+            }
+            self.scenes.push(SceneEntry {
+                id: scene_id,
+                name: scene.name(),
+                scene,
+                items,
+            });
+        }
+        let current = file
+            .current_scene
+            .and_then(|name| self.scenes.iter().find(|s| s.name == name))
+            .unwrap_or(&self.scenes[0])
+            .id;
+        self.select_scene(current);
+        if !missing.is_empty() {
+            missing.sort();
+            self.notice(format!(
+                "Some sources need plugins that aren't installed and show nothing: {}",
+                missing.join(", ")
+            ));
+        }
+        log::info!(
+            "scene collection “{}” loaded: {} scenes",
+            self.collection,
+            self.scenes.len()
+        );
+        Ok(())
+    }
+
+    fn delete_collection(&mut self, name: &str) {
+        let Some(collections) = self.collections.clone() else {
+            return;
+        };
+        if name == self.collection {
+            let next = collections
+                .list()
+                .into_iter()
+                .find(|n| n != name)
+                .unwrap_or_else(|| crate::DEFAULT_COLLECTION.into());
+            if next == name {
+                self.notice("The only scene collection can't be deleted");
+                return;
+            }
+            // Not saved first: its file is about to go.
+            self.open_collection(next);
+        }
+        match collections.delete(name) {
+            Ok(()) => self.notice(format!("Scene collection “{name}” deleted")),
+            Err(err) => self.notice(format!("Could not delete “{name}”: {err}")),
+        }
+        self.emit(Event::Collection(self.collection.clone()));
+    }
+
+    /// Writes the current collection to its file.
+    fn save_collection(&self) {
+        let Some(collections) = &self.collections else {
+            return;
+        };
+        if self.scenes.is_empty() {
+            return;
+        }
+        let mixer: Vec<&Source> = self.audio.iter().map(|a| &a.source).collect();
+        let sources = self.ctx.save_sources(&mixer);
+        let order: Vec<String> = self.scenes.iter().map(|s| s.name.clone()).collect();
+        let current = self.current_scene().map(|s| s.name.as_str());
+        let path = collections.file(&self.collection);
+        if let Err(err) = CollectionFile::write(&path, &self.collection, current, &order, &sources)
+        {
+            log::warn!("could not save {}: {err}", path.display());
+        }
     }
 
     // --- Mixer --------------------------------------------------------------
@@ -939,6 +1133,7 @@ impl<'a> Engine<'a> {
     // --- Shutdown -----------------------------------------------------------
 
     fn shutdown(mut self) {
+        self.save_collection();
         if let Some(stream) = self.stream.take() {
             log::info!("ending the stream before shutting down");
             if stream.stop_requested.is_none() {
@@ -1013,7 +1208,7 @@ fn stop_reason(code: i64, last_error: Option<&str>) -> String {
 }
 
 /// `base`, or `base 2`, `base 3`, … if that name is taken.
-fn unique_name<'n>(base: &str, taken: impl Iterator<Item = &'n str> + Clone) -> String {
+pub(crate) fn unique_name<'n>(base: &str, taken: impl Iterator<Item = &'n str> + Clone) -> String {
     if !taken.clone().any(|n| n == base) {
         return base.to_owned();
     }

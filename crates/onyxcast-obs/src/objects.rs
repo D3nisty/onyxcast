@@ -78,6 +78,61 @@ pub struct ListItem {
 }
 
 impl Source {
+    /// Takes one more reference to a source libobs lent us.
+    ///
+    /// # Safety
+    /// `raw` must be null or a live source.
+    pub(crate) unsafe fn from_borrowed(raw: *mut sys::obs_source_t) -> Option<Self> {
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: per the contract; obs_source_get_ref returns null if the
+        // source is being destroyed.
+        Self::from_owned(unsafe { sys::obs_source_get_ref(raw) })
+    }
+
+    /// The source's name, unique among public sources.
+    pub fn name(&self) -> String {
+        // SAFETY: the source is live; the name is owned by it and copied at once.
+        unsafe { owned_str(sys::obs_source_get_name(self.as_ptr())) }
+    }
+
+    /// The source type without its version suffix, e.g. `image_source`.
+    pub fn type_id(&self) -> String {
+        // SAFETY: as in name.
+        unsafe { owned_str(sys::obs_source_get_unversioned_id(self.as_ptr())) }
+    }
+
+    /// The type's display name from its plugin, e.g. "Image". `None` when
+    /// no loaded plugin provides the type: sources loaded from a scene
+    /// collection keep their settings then, but show nothing.
+    pub fn type_name(&self) -> Option<String> {
+        // SAFETY: the source is live; obs_source_get_id returns its full
+        // type id, and obs_source_get_display_name only reads the registry
+        // (null for an unknown type). The name is copied at once.
+        unsafe {
+            let id = sys::obs_source_get_id(self.as_ptr());
+            if id.is_null() {
+                return None;
+            }
+            let name = sys::obs_source_get_display_name(id);
+            (!name.is_null()).then(|| owned_str(name))
+        }
+    }
+
+    /// The scene this source is, if it is one (groups are not).
+    pub fn as_scene(&self) -> Option<Scene> {
+        // SAFETY: the source is live. obs_scene_from_source borrows (null if
+        // the source is no scene); we take our own reference.
+        unsafe {
+            let scene = sys::obs_scene_from_source(self.as_ptr());
+            if scene.is_null() {
+                return None;
+            }
+            Scene::from_owned(sys::obs_scene_get_ref(scene))
+        }
+    }
+
     /// Applies new settings (merged into the current ones).
     pub fn update(&self, settings: &Data) {
         // SAFETY: source and settings are live; libobs copies the settings.
@@ -202,6 +257,37 @@ impl Scene {
             id: String::new(),
         })
     }
+
+    /// The scene's name.
+    pub fn name(&self) -> String {
+        // SAFETY: the scene is live; its source is borrowed from it.
+        unsafe { owned_str(sys::obs_source_get_name(self.source_ptr())) }
+    }
+
+    /// The scene's items, bottom-most first.
+    pub fn items(&self) -> Vec<SceneItem> {
+        unsafe extern "C" fn push(
+            _: *mut sys::obs_scene_t,
+            item: *mut sys::obs_sceneitem_t,
+            param: *mut c_void,
+        ) -> bool {
+            // SAFETY: `param` is the Vec below, alive for the enumeration;
+            // `item` is live while the callback runs, and we take our own
+            // reference to it.
+            unsafe {
+                let items = &mut *param.cast::<Vec<SceneItem>>();
+                sys::obs_sceneitem_addref(item);
+                items.extend(SceneItem::from_owned(item));
+            }
+            true
+        }
+        let mut items: Vec<SceneItem> = Vec::new();
+        // SAFETY: the scene is live; the callback only uses `items`.
+        unsafe {
+            sys::obs_scene_enum_items(self.as_ptr(), Some(push), (&raw mut items).cast::<c_void>())
+        };
+        items
+    }
 }
 
 // --- SceneItem ----------------------------------------------------------------
@@ -230,6 +316,33 @@ impl SceneItem {
             sys::obs_sceneitem_set_bounds_alignment(self.as_ptr(), 0); // OBS_ALIGN_CENTER
             sys::obs_sceneitem_set_bounds(self.as_ptr(), &bounds);
         }
+    }
+
+    /// Whether [`SceneItem::fit_to`] with this size placed the item, so it
+    /// can follow a canvas size change. Items the user or an imported
+    /// collection positioned otherwise stay where they are.
+    pub fn is_fit_to(&self, width: u32, height: u32) -> bool {
+        let mut pos = vec2(0.0, 0.0);
+        let mut bounds = vec2(0.0, 0.0);
+        // SAFETY: the item is live; pos and bounds are valid out-pointers.
+        unsafe {
+            sys::obs_sceneitem_get_pos(self.as_ptr(), &mut pos);
+            sys::obs_sceneitem_get_bounds(self.as_ptr(), &mut bounds);
+            let kind = sys::obs_sceneitem_get_bounds_type(self.as_ptr());
+            let ([px, py], [bw, bh]) = (pos.__bindgen_anon_1.ptr, bounds.__bindgen_anon_1.ptr);
+            kind == sys::OBS_BOUNDS_SCALE_INNER
+                && px == 0.0
+                && py == 0.0
+                && bw == width as f32
+                && bh == height as f32
+        }
+    }
+
+    /// The item's source (for a nested scene or a group, that scene's source).
+    pub fn source(&self) -> Option<Source> {
+        // SAFETY: the item is live; its source is borrowed and we take our
+        // own reference.
+        unsafe { Source::from_borrowed(sys::obs_sceneitem_get_source(self.as_ptr())) }
     }
 
     /// Shows or hides the item. Hidden items are not rendered.
@@ -484,4 +597,16 @@ unsafe extern "C" fn on_stop(data: *mut c_void, cd: *mut sys::calldata_t) {
         );
         let _ = (*data.cast::<mpsc::Sender<i64>>()).send(code);
     }
+}
+
+/// Copies a string libobs owns; empty for null.
+///
+/// # Safety
+/// `p` must be null or a NUL-terminated string valid for the call.
+pub(crate) unsafe fn owned_str(p: *const std::ffi::c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    // SAFETY: per the contract.
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }

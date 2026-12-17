@@ -20,7 +20,31 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, plugin }
+
+// A panel in the dock: a built-in kind, or `plugin` with the plugin panel's
+// index into `App.plugin-panels`.
+export struct PanelRef {
+    kind: PanelKind,
+    plugin: int,
+}
+
+// One row of a plugin panel (see onyxcast-plugins). `kind`: "heading",
+// "label", "button", "toggle", "slider" or "spacer".
+export struct PluginWidget {
+    kind: string,
+    id: string,
+    text: string,
+    value: float,
+    checked: bool,
+    enabled: bool,
+}
+
+// A UI plugin's panel. `error`: why the script failed, shown instead.
+export struct PluginPanelData {
+    widgets: [PluginWidget],
+    error: string,
+}
 
 // A mixer channel. Its live levels are in `App.levels`.
 export struct AudioRow {
@@ -43,7 +67,7 @@ export struct StatLine {
 }
 
 export struct TabItem {
-    panel: PanelKind,
+    panel: PanelRef,
     title: string,
 }
 
@@ -55,7 +79,7 @@ export struct GroupItem {
     height: length,
     tabs: [TabItem],
     active: int,
-    active-panel: PanelKind,
+    active-panel: PanelRef,
 }
 
 // The handle between two docked groups. `horizontal`: between groups side
@@ -101,6 +125,8 @@ export global App {
     in property <string> profile-name;
     in property <string> notice;
     in property <string> theme-name;
+    // UI plugin panels, by plugin slot (`PanelRef.plugin`).
+    in property <[PluginPanelData]> plugin-panels;
 
     // --- UI state ----------------------------------------------------------------
     in-out property <int> selected-source: -1;
@@ -120,6 +146,10 @@ export global App {
     callback set-audio-fader(int, float);
     callback open-settings();
     callback next-theme();
+    // A plugin panel's widget was used: plugin slot, widget id (, value).
+    callback plugin-click(int, string);
+    callback plugin-toggle(int, string, bool);
+    callback plugin-slider(int, string, float);
 
     // The preview area moved or changed size: x, y, width, height in
     // physical pixels of this window's client area.
@@ -128,13 +158,13 @@ export global App {
     // --- Docking -----------------------------------------------------------------
     // `group` is the index of the group in this window.
     callback activate-tab(/* group */ int, /* tab */ int);
-    callback close-panel(PanelKind);
+    callback close-panel(PanelRef);
     // Float a docked group, or dock a floating one back.
     callback float-or-dock(/* group */ int);
     // A tab is being dragged, or was dropped, at x, y in this window's
     // coordinates (outside the window too: the tab keeps the mouse).
-    callback tab-drag(PanelKind, length, length);
-    callback tab-drop(PanelKind, length, length);
+    callback tab-drag(PanelRef, length, length);
+    callback tab-drop(PanelRef, length, length);
     // The drag ended without a drop (e.g. the window lost the mouse).
     callback tab-drag-cancel();
 }

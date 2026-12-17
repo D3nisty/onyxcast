@@ -131,7 +131,7 @@ pub fn run(opts: &Options) -> Result<()> {
     ctx.reset_audio(&AudioSettings::default())?;
     ctx.reset_video(&video)?;
 
-    let report = ctx.load_modules(&runtime);
+    let report = ctx.load_modules(&runtime, &[]);
     println!(
         "plugins: {} loaded, {} skipped (need the OBS frontend), {} failed",
         report.loaded.len(),

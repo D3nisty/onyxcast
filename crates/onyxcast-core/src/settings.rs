@@ -22,6 +22,9 @@ pub struct Settings {
     pub layout: Option<String>,
     /// The active profile (`profiles<name>`); `None` uses "Default".
     pub profile: Option<String>,
+    /// The active scene collection (`scenes\<name>.json`); `None` uses
+    /// "Default".
+    pub collection: Option<String>,
     /// Mute and fader of the mixer's sources.
     pub audio: BTreeMap<AudioChannel, AudioState>,
     /// System-wide hotkeys, e.g. `"Ctrl+Shift+F9"`. Unbound by default.
@@ -107,6 +110,7 @@ impl Default for Settings {
             theme: None,
             layout: None,
             profile: None,
+            collection: None,
             audio: BTreeMap::new(),
             hotkeys: HotkeySettings::default(),
         }

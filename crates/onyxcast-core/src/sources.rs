@@ -45,6 +45,18 @@ impl SourceKind {
         self != SourceKind::Text
     }
 
+    /// The kind whose libobs type is `type_id` (unversioned), if any.
+    pub(crate) fn from_type_id(type_id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| {
+            let own = k.type_id();
+            own == type_id
+                || own
+                    .strip_suffix(char::is_numeric)
+                    .and_then(|s| s.strip_suffix("_v"))
+                    == Some(type_id)
+        })
+    }
+
     /// The libobs source type id.
     fn type_id(self) -> &'static str {
         match self {

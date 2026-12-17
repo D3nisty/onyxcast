@@ -20,6 +20,7 @@
 
 #![cfg(windows)]
 
+mod collection;
 mod context;
 mod credentials;
 mod data;
@@ -75,6 +76,8 @@ pub enum Error {
     CreateFailed { kind: &'static str, id: String },
     /// `obs_output_start` failed, with the output's last error if any.
     OutputStart(Option<String>),
+    /// Text passed as JSON could not be parsed.
+    InvalidJson,
 }
 
 impl fmt::Display for Error {
@@ -83,6 +86,7 @@ impl fmt::Display for Error {
             Error::AlreadyStarted => f.write_str("libobs is already running in this process"),
             Error::StartupFailed => f.write_str("libobs failed to start (obs_startup)"),
             Error::InteriorNul => f.write_str("string contains a NUL byte"),
+            Error::InvalidJson => f.write_str("invalid JSON"),
             Error::NonUtf8Path => f.write_str("path is not valid UTF-8"),
             Error::VideoReset(code) => {
                 let why = match *code {

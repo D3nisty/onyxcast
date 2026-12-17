@@ -327,18 +327,23 @@ impl Profiles {
 
 /// Profile names become folder names: keep them short and plain.
 pub fn check_name(name: &str) -> Result<(), String> {
-    let ok = !name.is_empty()
+    if is_plain_name(name) {
+        Ok(())
+    } else {
+        Err("Profile names use letters, digits, spaces, - _ . (up to 40)".into())
+    }
+}
+
+/// Whether a name can be a file or folder name as it is: short, letters,
+/// digits, spaces, `- _ .`, no leading dot or surrounding spaces.
+pub(crate) fn is_plain_name(name: &str) -> bool {
+    !name.is_empty()
         && name.len() <= 40
         && name.trim() == name
         && name
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
-        && !name.starts_with('.');
-    if ok {
-        Ok(())
-    } else {
-        Err("Profile names use letters, digits, spaces, - _ . (up to 40)".into())
-    }
+        && !name.starts_with('.')
 }
 
 fn key_target(profile: &str) -> String {

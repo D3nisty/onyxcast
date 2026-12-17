@@ -3,7 +3,7 @@
 // (src/dock.rs); these only draw and report what the user does.
 
 import { Theme } from "theme.slint";
-import { PanelKind, TabItem } from "app.slint";
+import { PanelRef, TabItem } from "app.slint";
 import { PanelContent } from "panels.slint";
 
 // A small text button for group headers.
@@ -135,14 +135,14 @@ component DockTab inherits Rectangle {
 export component DockGroup inherits Rectangle {
     in property <[TabItem]> tabs;
     in property <int> active;
-    in property <PanelKind> active-panel;
+    in property <PanelRef> active-panel;
     // In a floating window: the button docks the group back.
     in property <bool> floating;
     callback activate(int);
-    callback close(PanelKind);
+    callback close(PanelRef);
     callback float-or-dock();
-    callback drag(PanelKind, length, length);
-    callback drop(PanelKind, length, length);
+    callback drag(PanelRef, length, length);
+    callback drop(PanelRef, length, length);
     callback drag-cancel();
 
     background: Theme.bg-panel;
