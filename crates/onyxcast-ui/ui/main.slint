@@ -5,10 +5,11 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button } from "widgets.slint";
-import { App, GroupItem, PanelKind, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, TabItem } from "app.slint";
+import { App, AudioRow, GroupItem, PanelKind, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
+import { HotkeyRow, SettingsWindow } from "settings.slint";
 
-export { Theme, App, GroupItem, PanelKind, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, TabItem }
+export { Theme, App, AudioRow, GroupItem, HotkeyRow, PanelKind, PresetItem, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem }
 
 export component MainWindow inherits Window {
     title: "Onyxcast";
@@ -111,6 +112,12 @@ export component MainWindow inherits Window {
                 }
                 Rectangle {
                     horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Settings";
+                    clicked => {
+                        App.open-settings();
+                    }
                 }
                 Button {
                     text: "Theme: " + App.theme-name;
@@ -264,9 +271,9 @@ export component MiniWindow inherits Window {
 
     title: "Onyxcast Mini";
     preferred-width: 360px;
-    preferred-height: 200px;
+    preferred-height: 220px;
     min-width: 280px;
-    min-height: 150px;
+    min-height: 170px;
     always-on-top: true;
     background: Theme.bg-app;
     default-font-family: Theme.family-ui;
@@ -295,12 +302,20 @@ export component MiniWindow inherits Window {
 
             HorizontalLayout {
                 spacing: Theme.space-sm;
-                Text {
+                VerticalLayout {
                     horizontal-stretch: 1;
-                    text: App.recording-stopping ? "Stopping…" : App.recording ? "● REC  " + App.recording-time : "Not recording";
-                    color: App.recording ? Theme.rec : Theme.fg-muted;
-                    font-size: Theme.size-lg;
-                    vertical-alignment: center;
+                    Text {
+                        text: App.stream-state == "live" ? "● LIVE  " + App.stream-time : App.stream-state == "connecting" ? "Connecting…" : App.stream-state == "reconnecting" ? "Reconnecting…" : App.stream-state == "stopping" ? "Ending stream…" : "Not streaming";
+                        color: App.stream-state == "live" ? Theme.live : App.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
+                        font-size: Theme.size-lg;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: (App.stream-state != "idle" && App.stream-health != "" ? App.stream-health + "  ·  " : "") + (App.recording-stopping ? "Saving recording…" : App.recording ? "● REC " + App.recording-time : "Not recording");
+                        color: App.recording ? Theme.rec : Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        overflow: elide;
+                    }
                 }
                 Button {
                     text: "Expand";
@@ -328,15 +343,31 @@ export component MiniWindow inherits Window {
                 vertical-stretch: 1;
             }
 
-            Button {
-                text: App.recording-stopping ? "Stopping…" : App.recording ? "Stop Recording" : "Start Recording";
-                primary: !App.recording;
-                enabled: App.engine-ready && !App.recording-stopping;
-                clicked => {
-                    if App.recording {
-                        App.stop-recording();
-                    } else {
-                        App.start-recording();
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    horizontal-stretch: 1;
+                    text: App.stream-state == "stopping" ? "Stopping…" : App.stream-state != "idle" ? "Stop Stream" : "Go Live";
+                    primary: App.stream-state == "idle";
+                    enabled: App.engine-ready && App.stream-state != "stopping";
+                    clicked => {
+                        if App.stream-state != "idle" {
+                            App.stop-streaming();
+                        } else {
+                            App.start-streaming();
+                        }
+                    }
+                }
+                Button {
+                    horizontal-stretch: 1;
+                    text: App.recording-stopping ? "Stopping…" : App.recording ? "Stop Rec" : "Record";
+                    enabled: App.engine-ready && !App.recording-stopping;
+                    clicked => {
+                        if App.recording {
+                            App.stop-recording();
+                        } else {
+                            App.start-recording();
+                        }
                     }
                 }
             }

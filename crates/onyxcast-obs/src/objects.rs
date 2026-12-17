@@ -120,6 +120,27 @@ impl Source {
         }
     }
 
+    pub fn set_muted(&self, muted: bool) {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_set_muted(self.as_ptr(), muted) };
+    }
+
+    pub fn is_muted(&self) -> bool {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_muted(self.as_ptr()) }
+    }
+
+    /// Sets the volume as a linear multiplier (1.0 = unchanged, 0.0 = silent).
+    pub fn set_volume(&self, multiplier: f32) {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_set_volume(self.as_ptr(), multiplier.max(0.0)) };
+    }
+
+    pub fn volume(&self) -> f32 {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_get_volume(self.as_ptr()) }
+    }
+
     /// Current size in pixels (0×0 for audio-only sources or before the
     /// first frame arrives).
     pub fn size(&self) -> (u32, u32) {
@@ -236,6 +257,16 @@ fn vec2(x: f32, y: f32) -> sys::vec2 {
     }
 }
 
+// --- Service ------------------------------------------------------------------
+
+handle!(
+    /// Where a stream goes: server, stream key and protocol details
+    /// (`rtmp_custom`, `whip_custom`).
+    Service,
+    sys::obs_service_t,
+    sys::obs_service_release
+);
+
 // --- Encoder ------------------------------------------------------------------
 
 handle!(
@@ -252,6 +283,22 @@ handle!(
 pub struct OutputStopped {
     pub code: i64,
     pub last_error: Option<String>,
+}
+
+/// Counters of a running output, read with [`Output::stats`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct OutputStats {
+    /// Frames the output has sent (or written).
+    pub total_frames: u64,
+    /// Frames dropped because the connection could not keep up.
+    pub dropped_frames: u64,
+    pub total_bytes: u64,
+    /// 0.0 (none) to 1.0 (the send buffer is full).
+    pub congestion: f32,
+    /// How long connecting took, in ms (0 for file outputs).
+    pub connect_time_ms: u32,
+    /// The connection dropped and the output is trying again.
+    pub reconnecting: bool,
 }
 
 impl OutputStopped {
@@ -307,6 +354,45 @@ impl Output {
     pub fn set_audio_encoder(&self, encoder: &Encoder, track: usize) {
         // SAFETY: both are live; the output takes its own reference.
         unsafe { sys::obs_output_set_audio_encoder(self.as_ptr(), encoder.as_ptr(), track) };
+    }
+
+    /// Sends the output's data to `service` (stream outputs only).
+    pub fn set_service(&self, service: &Service) {
+        // SAFETY: both are live; the output takes its own reference.
+        unsafe { sys::obs_output_set_service(self.as_ptr(), service.as_ptr()) };
+    }
+
+    /// How often and how fast to reconnect after the connection drops.
+    /// `retries` 0 turns reconnecting off.
+    pub fn set_reconnect(&self, retries: u32, delay_secs: u32) {
+        let clamp = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        // SAFETY: the output is live.
+        unsafe {
+            sys::obs_output_set_reconnect_settings(
+                self.as_ptr(),
+                clamp(retries),
+                clamp(delay_secs),
+            );
+        };
+    }
+
+    /// The output's counters. Cheap; meant to be polled about once a second.
+    pub fn stats(&self) -> OutputStats {
+        let count = |v: i32| u64::try_from(v).unwrap_or(0);
+        // SAFETY: the output is live. These getters only read counters
+        // (congestion and connect time ask the output's own callbacks,
+        // which are safe to call at any time while it exists).
+        unsafe {
+            OutputStats {
+                total_frames: count(sys::obs_output_get_total_frames(self.as_ptr())),
+                dropped_frames: count(sys::obs_output_get_frames_dropped(self.as_ptr())),
+                total_bytes: sys::obs_output_get_total_bytes(self.as_ptr()),
+                congestion: sys::obs_output_get_congestion(self.as_ptr()).clamp(0.0, 1.0),
+                connect_time_ms: u32::try_from(sys::obs_output_get_connect_time_ms(self.as_ptr()))
+                    .unwrap_or(0),
+                reconnecting: sys::obs_output_reconnecting(self.as_ptr()),
+            }
+        }
     }
 
     /// Starts the output. Starting is synchronous; failures while running

@@ -23,7 +23,7 @@ pub const MIN_GROUP: f32 = 80.0;
 /// How close to the dock area's outer edge a drop docks along that whole edge.
 const ROOT_EDGE: f32 = 24.0;
 
-/// The built-in panels (§5.1). Mixer, Stats and the others join with the
+/// The built-in panels (§5.1). Browser docks and plugin panels join with the
 /// phases that build them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -32,10 +32,19 @@ pub enum PanelId {
     Scenes,
     Sources,
     Controls,
+    Mixer,
+    Stats,
 }
 
 impl PanelId {
-    pub const ALL: [Self; 4] = [Self::Preview, Self::Scenes, Self::Sources, Self::Controls];
+    pub const ALL: [Self; 6] = [
+        Self::Preview,
+        Self::Scenes,
+        Self::Sources,
+        Self::Controls,
+        Self::Mixer,
+        Self::Stats,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -43,6 +52,8 @@ impl PanelId {
             Self::Scenes => "Scenes",
             Self::Sources => "Sources",
             Self::Controls => "Controls",
+            Self::Mixer => "Mixer",
+            Self::Stats => "Stats",
         }
     }
 
@@ -842,8 +853,9 @@ mod tests {
         }
     }
 
+    /// The test layouts hold these four panels.
     fn all_open(layout: &Layout) {
-        for panel in PanelId::ALL {
+        for panel in [Preview, Scenes, Sources, Controls] {
             assert!(layout.is_open(panel), "{panel:?} missing in {layout:#?}");
         }
     }

@@ -17,6 +17,8 @@ slint::include_modules!();
 mod dock;
 mod docking;
 mod layouts;
+mod live;
+mod settings_window;
 mod theming;
 
 use std::cell::{Cell, RefCell};
@@ -25,8 +27,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    Command, CommandSender, Core, CoreConfig, Event, NativeWindow, RecordingState, Settings,
-    SourceKind,
+    Command, CommandSender, Core, CoreConfig, DEFAULT_PROFILE, Event, GlobalHotkeys, NativeWindow,
+    Profile, Profiles, RecordingState, Settings, SourceKind,
 };
 use onyxcast_themes::{Resolved, Scheme, Tokens};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -52,6 +54,17 @@ pub(crate) struct Shell {
     settings: RefCell<Settings>,
     settings_path: Option<PathBuf>,
     dock: Dock,
+    live: live::Live,
+    profiles: Profiles,
+    /// The active profile, as last sent to the core.
+    profile_name: RefCell<String>,
+    profile: RefCell<Profile>,
+    /// Where recordings go when the profile sets no folder.
+    recordings_dir: PathBuf,
+    nvenc: Cell<bool>,
+    settings_window: RefCell<Option<SettingsWindow>>,
+    hotkey_rows: Rc<VecModel<HotkeyRow>>,
+    hotkeys: RefCell<Option<GlobalHotkeys>>,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -77,8 +90,27 @@ pub(crate) fn defer(f: impl FnOnce(&Shell) + 'static) {
 
 /// Opens the main window, starts the core and runs until the window closes.
 /// Shuts the core down (finishing a running recording) before returning.
-pub fn run(config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let main = MainWindow::new()?;
+
+    let settings_path = Settings::default_path();
+    let settings = settings_path
+        .as_deref()
+        .map(Settings::load)
+        .unwrap_or_default();
+    let profiles =
+        Profiles::new(Profiles::default_dir().unwrap_or_else(|| PathBuf::from("profiles")));
+    let profile_name = settings
+        .profile
+        .clone()
+        .filter(|name| profiles.exists(name))
+        .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
+    let (profile, profile_problem) = profiles.load(&profile_name);
+    log::info!("profile `{profile_name}`");
+    config.profile_name = profile_name.clone();
+    config.profile = profile.clone();
+    config.audio = settings.audio.clone();
+    let recordings_dir = config.recordings_dir.clone();
 
     let core = Core::spawn(config, move |event| {
         // Fails only once the event loop has quit; then nobody is listening.
@@ -89,11 +121,6 @@ pub fn run(config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         });
     })?;
 
-    let settings_path = Settings::default_path();
-    let settings = settings_path
-        .as_deref()
-        .map(Settings::load)
-        .unwrap_or_default();
     let mut themes = theming::Themes::load(settings.theme.as_deref());
     let theme = themes.resolve();
     let dock = Dock::new(settings.layout.as_deref());
@@ -121,6 +148,15 @@ pub fn run(config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         settings: RefCell::new(settings),
         settings_path,
         dock,
+        live: live::Live::new(),
+        profiles,
+        profile_name: RefCell::new(profile_name.clone()),
+        profile: RefCell::new(profile),
+        recordings_dir,
+        nvenc: Cell::new(false),
+        settings_window: RefCell::new(None),
+        hotkey_rows: Rc::new(VecModel::default()),
+        hotkeys: RefCell::new(None),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -128,6 +164,14 @@ pub fn run(config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     docking::connect_main(&shell);
     apply_theme(&shell, theme);
     watch_themes(&shell);
+    shell.each_app(|app| app.set_profile_name(profile_name.as_str().into()));
+    if let Some(problem) = profile_problem {
+        shell.notice(&problem);
+    }
+    let problems = settings_window::register_hotkeys(&shell);
+    if !problems.is_empty() {
+        shell.notice(&problems.join("; "));
+    }
 
     // Closing the main window ends the app: the core shuts down first, so
     // the libobs display is gone before its window is destroyed.
@@ -162,6 +206,11 @@ fn shut_down(core: &RefCell<Option<Core>>) {
     // Only now that the display is gone may its window go, then the others.
     if let Some(shell) = &shell {
         shell.recording_timer.stop();
+        shell.live.stop();
+        drop(shell.hotkeys.borrow_mut().take());
+        if let Some(window) = shell.settings_window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         docking::close_windows(shell);
     }
     let _ = slint::quit_event_loop();
@@ -195,17 +244,20 @@ macro_rules! app_window {
         }
     )*};
 }
-app_window!(MainWindow, FloatWindow, MiniWindow);
+app_window!(MainWindow, FloatWindow, MiniWindow, SettingsWindow);
 
 impl Shell {
     /// Runs `f` for every window: main, floating and mini.
     pub(crate) fn each_window(&self, f: impl Fn(&dyn AppWindow)) {
         f(&self.main);
         self.dock.each_window(&f);
+        if let Some(window) = &*self.settings_window.borrow() {
+            f(window);
+        }
     }
 
     /// Runs `f` with every window's `App` global.
-    fn each_app(&self, f: impl Fn(&App)) {
+    pub(crate) fn each_app(&self, f: impl Fn(&App)) {
         self.each_window(|w| f(&w.app()));
     }
 
@@ -246,6 +298,10 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_recording_time(main.get_recording_time());
     app.set_notice(main.get_notice());
     app.set_theme_name(main.get_theme_name());
+    app.set_stream_state(main.get_stream_state());
+    app.set_stream_time(main.get_stream_time());
+    app.set_stream_health(main.get_stream_health());
+    app.set_profile_name(main.get_profile_name());
     let theme = shell.theme.borrow();
     style_window(window, &theme.tokens);
 }
@@ -255,6 +311,9 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.set_scenes(ModelRc::from(shell.scenes.clone()));
     app.set_sources(ModelRc::from(shell.sources.clone()));
     app.set_source_kinds(ModelRc::from(shell.source_kinds.clone()));
+    app.set_audio(ModelRc::from(shell.live.audio.clone()));
+    app.set_levels(ModelRc::from(shell.live.levels.clone()));
+    app.set_stats(ModelRc::from(shell.live.stats.clone()));
 
     let commands = &shell.commands;
     let send = |command: fn(i32) -> Command| {
@@ -278,6 +337,17 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_start_recording(send0(Command::StartRecording));
     app.on_stop_recording(send0(Command::StopRecording));
+    app.on_start_streaming(send0(Command::StartStreaming));
+    app.on_stop_streaming(send0(Command::StopStreaming));
+    app.on_set_audio_muted({
+        let commands = commands.clone();
+        move |audio, muted| commands.send(Command::SetAudioMuted(id(audio), muted))
+    });
+    app.on_set_audio_fader({
+        let commands = commands.clone();
+        move |audio, fader| commands.send(Command::SetAudioFader(id(audio), fader))
+    });
+    app.on_open_settings(|| defer(settings_window::open));
     app.on_next_theme(|| {
         defer(|shell| {
             let resolved = shell.themes.borrow_mut().next();
@@ -372,8 +442,9 @@ fn watch_themes(shell: &Shell) {
 /// Applies a core event to every window.
 fn apply(shell: &Shell, event: Event) {
     match event {
-        Event::Ready { encoder } => {
+        Event::Ready { encoder, nvenc } => {
             shell.engine_ready.set(true);
+            shell.nvenc.set(nvenc);
             shell.each_app(|app| {
                 app.set_engine_ready(true);
                 app.set_encoder(encoder.as_str().into());
@@ -440,11 +511,32 @@ fn apply(shell: &Shell, event: Event) {
                 RecordingState::Idle | RecordingState::Stopping => shell.recording_timer.stop(),
             }
         }
+        Event::Encoder(encoder) => shell.each_app(|app| app.set_encoder(encoder.as_str().into())),
+        Event::Stream(state) => live::stream_changed(shell, state),
+        Event::Mixer(entries) => {
+            // Remember mute and faders for the next start.
+            let changed = {
+                let mut settings = shell.settings.borrow_mut();
+                let mut changed = false;
+                for entry in &entries {
+                    if settings.audio.get(&entry.channel) != Some(&entry.state) {
+                        settings.audio.insert(entry.channel, entry.state);
+                        changed = true;
+                    }
+                }
+                changed
+            };
+            if changed {
+                shell.save_settings();
+            }
+            live::mixer_changed(shell, entries);
+        }
+        Event::Stats(stats) => live::stats_changed(shell, &stats),
         Event::Notice(text) => shell.notice(&text),
     }
 }
 
-fn elapsed(since: Instant) -> String {
+pub(crate) fn elapsed(since: Instant) -> String {
     let s = since.elapsed().as_secs();
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }

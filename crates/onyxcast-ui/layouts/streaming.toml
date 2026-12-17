@@ -5,14 +5,14 @@ name = "Streaming"
 
 [root]
 split = "column"
-sizes = [0.72, 0.28]
+sizes = [0.7, 0.3]
 
 [[root.children]]
 tabs = ["preview"]
 
 [[root.children]]
 split = "row"
-sizes = [0.22, 0.53, 0.25]
+sizes = [0.18, 0.22, 0.36, 0.24]
 
 [[root.children.children]]
 tabs = ["scenes"]
@@ -21,4 +21,7 @@ tabs = ["scenes"]
 tabs = ["sources"]
 
 [[root.children.children]]
-tabs = ["controls"]
+tabs = ["mixer"]
+
+[[root.children.children]]
+tabs = ["controls", "stats"]

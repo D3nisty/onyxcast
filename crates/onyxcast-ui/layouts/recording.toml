@@ -1,21 +1,25 @@
 # Built-in layout preset (docs/concept.md §5.3). Your changes are saved to
 # %APPDATA%\Onyxcast\layouts\recording.toml; "Reset layout" restores this.
+# Stats is closed; open it from the toolbar.
 schema = 1
 name = "Recording"
 
 [root]
 split = "row"
-sizes = [0.76, 0.24]
+sizes = [0.74, 0.26]
 
 [[root.children]]
 tabs = ["preview"]
 
 [[root.children]]
 split = "column"
-sizes = [0.35, 0.65]
+sizes = [0.3, 0.42, 0.28]
 
 [[root.children.children]]
 tabs = ["controls"]
 
 [[root.children.children]]
 tabs = ["scenes", "sources"]
+
+[[root.children.children]]
+tabs = ["mixer"]

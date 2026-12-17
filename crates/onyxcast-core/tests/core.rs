@@ -11,7 +11,12 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use onyxcast_core::{Command, Core, CoreConfig, Event, RecordingState, SourceInfo, SourceKind};
+use std::net::{TcpListener, UdpSocket};
+
+use onyxcast_core::{
+    AudioChannel, AudioInfo, Command, Core, CoreConfig, Event, Profile, RecordingFormat,
+    RecordingState, SourceInfo, SourceKind, StreamState, VideoEncoder, store_stream_key,
+};
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -46,6 +51,30 @@ fn scenes(rx: &mpsc::Receiver<Event>) -> (Vec<u64>, Option<u64>) {
         _ => None,
     })
 }
+
+fn stream(rx: &mpsc::Receiver<Event>) -> StreamState {
+    wait_for(rx, |e| match e {
+        Event::Stream(state) => Some(state),
+        _ => None,
+    })
+}
+
+fn mixer(rx: &mpsc::Receiver<Event>) -> Vec<AudioInfo> {
+    wait_for(rx, |e| match e {
+        Event::Mixer(entries) => Some(entries),
+        _ => None,
+    })
+}
+
+fn notice(rx: &mpsc::Receiver<Event>) -> String {
+    wait_for(rx, |e| match e {
+        Event::Notice(text) => Some(text),
+        _ => None,
+    })
+}
+
+/// A profile name only this test uses, so its stream key can't clash.
+const PROFILE: &str = "onyxcast-core-test";
 
 fn recording(rx: &mpsc::Receiver<Event>) -> RecordingState {
     wait_for(rx, |e| match e {
@@ -92,6 +121,8 @@ fn scenes_sources_and_recording() {
         CoreConfig {
             plugin_config_dir: Some(plugin_config),
             recordings_dir: recordings.clone(),
+            profile_name: PROFILE.into(),
+            ..CoreConfig::default()
         },
         move |event| {
             let _ = tx.send(event);
@@ -108,7 +139,14 @@ fn scenes_sources_and_recording() {
     let items = sources(&rx);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].kind, SourceKind::Display);
+    let audio = mixer(&rx);
+    assert_eq!(
+        audio.iter().map(|a| a.channel).collect::<Vec<_>>(),
+        AudioChannel::ALL,
+        "desktop audio and mic"
+    );
     assert_eq!(recording(&rx), RecordingState::Idle);
+    assert_eq!(stream(&rx), StreamState::Idle);
 
     // Sources are listed top-most first.
     core.send(Command::AddSource(SourceKind::Color));
@@ -163,6 +201,104 @@ fn scenes_sources_and_recording() {
 
     core.send(Command::RemoveSource(text));
     assert!(sources(&rx).is_empty());
+
+    // --- Phase 5: mixer, stats, profiles, streaming ---------------------------
+
+    let desktop = audio[0].id;
+    core.send(Command::SetAudioMuted(desktop, true));
+    core.send(Command::SetAudioFader(desktop, 0.5));
+    mixer(&rx);
+    let entry = mixer(&rx).into_iter().find(|a| a.id == desktop).unwrap();
+    assert!(entry.state.muted);
+    assert_eq!(entry.state.fader, 0.5);
+    assert!(entry.meter.is_some());
+
+    core.send(Command::WatchStats(true));
+    let stats = wait_for(&rx, |e| match e {
+        Event::Stats(stats) => Some(stats),
+        _ => None,
+    });
+    assert!(stats.stream.is_none() && stats.recording.is_none());
+    core.send(Command::WatchStats(false));
+
+    // A smaller x264 profile that records MP4 and streams MPEG-TS over UDP.
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut profile = Profile::default();
+    profile.stream.server = format!("udp://{}", socket.local_addr().unwrap());
+    profile.stream.reconnect_retries = 0;
+    profile.encoder.video = VideoEncoder::X264;
+    profile.encoder.video_bitrate_kbps = 1500;
+    profile.recording.format = RecordingFormat::Mp4;
+    profile.video.output_width = 1280;
+    profile.video.output_height = 720;
+    profile.video.fps = 30;
+    store_stream_key(PROFILE, "").unwrap();
+    core.send(Command::ApplyProfile {
+        name: PROFILE.into(),
+        profile: Box::new(profile.clone()),
+    });
+
+    core.send(Command::StartStreaming);
+    assert_eq!(stream(&rx), StreamState::Connecting);
+    assert!(matches!(stream(&rx), StreamState::Live { .. }));
+    let mut received = 0;
+    let mut buf = [0u8; 65536];
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        if let Ok(n) = socket.recv(&mut buf) {
+            received += n;
+        }
+    }
+    assert!(received > 50_000, "received only {received} bytes");
+    let stats = wait_for(&rx, |e| match e {
+        Event::Stats(stats) if stats.stream.is_some() => Some(stats),
+        _ => None,
+    });
+    let out = stats.stream.unwrap();
+    assert!(out.total_bytes > 0 && out.dropped_frames == 0, "{out:?}");
+
+    // Video can't change while streaming; it applies after the stream ends.
+    profile.video.fps = 60;
+    core.send(Command::ApplyProfile {
+        name: PROFILE.into(),
+        profile: Box::new(profile.clone()),
+    });
+    assert!(notice(&rx).contains("apply when"));
+    core.send(Command::StopStreaming);
+    assert_eq!(stream(&rx), StreamState::Stopping);
+    assert_eq!(notice(&rx), "Stream ended");
+    assert_eq!(stream(&rx), StreamState::Idle);
+
+    // The profile's recording format.
+    core.send(Command::StartRecording);
+    let path = match recording(&rx) {
+        RecordingState::Recording { path, .. } => path,
+        other => panic!("expected a recording, got {other:?}"),
+    };
+    assert_eq!(path.extension().unwrap(), "mp4");
+    std::thread::sleep(Duration::from_secs(1));
+    core.send(Command::StopRecording);
+    assert_eq!(recording(&rx), RecordingState::Stopping);
+    assert_eq!(recording(&rx), RecordingState::Idle);
+
+    // RTMP to a port nobody listens on fails with a readable reason.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    profile.stream.server = format!("rtmp://{}/live", closed.local_addr().unwrap());
+    drop(closed);
+    store_stream_key(PROFILE, "test-key").unwrap();
+    core.send(Command::ApplyProfile {
+        name: PROFILE.into(),
+        profile: Box::new(profile),
+    });
+    core.send(Command::StartStreaming);
+    assert_eq!(stream(&rx), StreamState::Connecting);
+    let why = notice(&rx);
+    assert!(why.contains("could not connect"), "{why}");
+    assert_eq!(stream(&rx), StreamState::Idle);
+    store_stream_key(PROFILE, "").unwrap();
 
     core.shutdown();
     assert_eq!(

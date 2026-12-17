@@ -12,7 +12,7 @@ use onyxcast_obs_sys as sys;
 use crate::data::{Data, cstring};
 use crate::display::{Display, NativeWindow, display_color};
 use crate::modules::{self, ModuleReport};
-use crate::objects::{AsSource, Encoder, Output, Scene, Source};
+use crate::objects::{AsSource, Encoder, Output, Scene, Service, Source};
 use crate::{Error, RuntimePaths, logging};
 
 // ---------------------------------------------------------------------------
@@ -116,6 +116,19 @@ impl Default for AudioSettings {
             sample_rate: 48_000,
         }
     }
+}
+
+/// How the render loop is doing, from [`Context::render_stats`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RenderStats {
+    /// Frames rendered per second right now.
+    pub active_fps: f64,
+    /// Average time to render a frame, in nanoseconds.
+    pub average_frame_time_ns: u64,
+    /// Frames rendered since startup.
+    pub total_frames: u32,
+    /// Frames skipped because rendering took too long (since startup).
+    pub lagged_frames: u32,
 }
 
 /// The running libobs core. Shuts libobs down when dropped.
@@ -396,6 +409,37 @@ impl Context {
             kind: "output",
             id: id.into(),
         })
+    }
+
+    /// Creates a stream service, e.g. `rtmp_custom` with `server` and `key`.
+    pub fn create_service(&self, id: &str, name: &str, settings: &Data) -> Result<Service, Error> {
+        let (cid, cname) = (cstring(id), cstring(name));
+        // SAFETY: libobs is running; arguments are valid for the call.
+        let raw = unsafe {
+            sys::obs_service_create(
+                cid.as_ptr(),
+                cname.as_ptr(),
+                settings.as_ptr(),
+                ptr::null_mut(),
+            )
+        };
+        Service::from_owned(raw).ok_or_else(|| Error::CreateFailed {
+            kind: "service",
+            id: id.into(),
+        })
+    }
+
+    /// The render loop's counters since startup.
+    pub fn render_stats(&self) -> RenderStats {
+        // SAFETY: libobs is running; these read counters of the video thread.
+        unsafe {
+            RenderStats {
+                active_fps: sys::obs_get_active_fps(),
+                average_frame_time_ns: sys::obs_get_average_frame_time_ns(),
+                total_frames: sys::obs_get_total_frames(),
+                lagged_frames: sys::obs_get_lagged_frames(),
+            }
+        }
     }
 
     /// Creates a display that renders the main view into `window`, sized

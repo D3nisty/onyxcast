@@ -1,0 +1,540 @@
+//! The settings window (profiles, stream key, encoder, recording, video) and
+//! the global hotkeys it configures (`docs/concept.md` §3.4, §5.5).
+//!
+//! Profiles are files under `profiles\<name>`; the stream key goes to the
+//! Windows Credential Manager. Saving sends the profile to the core, which
+//! uses it for the next stream and recording.
+
+use std::rc::Rc;
+use std::str::FromStr;
+
+use onyxcast_core::{
+    Accelerator, AudioChannel, Command, DEFAULT_PROFILE, GlobalHotkeys, HotkeyAction, Profile,
+    RecordingFormat, StreamState, VideoEncoder, check_name, load_stream_key, store_stream_key,
+};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
+
+use crate::docking::{place_near_main, show, toggle_mini};
+use crate::{HotkeyRow, SettingsWindow, Shell, current_shell, defer, style_window};
+
+// --- Profiles ---------------------------------------------------------------------
+
+/// Makes `name` the active profile: loads it, sends it to the core and
+/// remembers the choice.
+pub(crate) fn switch_profile(shell: &Shell, name: &str) {
+    let (profile, problem) = shell.profiles.load(name);
+    if let Some(problem) = &problem {
+        shell.notice(problem);
+    }
+    apply_profile(shell, name, profile);
+    shell.settings.borrow_mut().profile = (name != DEFAULT_PROFILE).then(|| name.to_owned());
+    shell.save_settings();
+}
+
+fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
+    shell.commands.send(Command::ApplyProfile {
+        name: name.to_owned(),
+        profile: Box::new(profile.clone()),
+    });
+    *shell.profile_name.borrow_mut() = name.to_owned();
+    *shell.profile.borrow_mut() = profile;
+    shell.each_app(|app| app.set_profile_name(name.into()));
+}
+
+// --- Window -----------------------------------------------------------------------
+
+pub(crate) fn open(shell: &Shell) {
+    if shell.settings_window.borrow().is_none() {
+        let Some(window) = create(shell) else {
+            return;
+        };
+        // Over the main window, the first time.
+        place_near_main(shell, window.window(), |(x, y, width, _), scale| {
+            let own = (660.0 * scale) as i32;
+            (x + ((width - own) / 2).max(0), y + (40.0 * scale) as i32)
+        });
+        *shell.settings_window.borrow_mut() = Some(window);
+    }
+    // Capturing a hotkey must not trigger the old one.
+    unregister_hotkeys(shell);
+    let slot = shell.settings_window.borrow();
+    if let Some(window) = &*slot {
+        fill(shell, window);
+        window.set_message("".into());
+        window.invoke_scroll_to_top();
+        show(shell, window);
+    }
+}
+
+fn create(shell: &Shell) -> Option<SettingsWindow> {
+    let window = match SettingsWindow::new() {
+        Ok(window) => window,
+        Err(err) => {
+            log::error!("cannot open settings: {err}");
+            return None;
+        }
+    };
+    style_window(&window, &shell.theme.borrow().tokens);
+    window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
+    window.on_choose_profile(|name| {
+        defer(move |shell| {
+            switch_profile(shell, &name);
+            with_window(shell, |w| {
+                fill(shell, w);
+                say(w, &format!("Profile “{name}” is active"), false);
+            });
+        });
+    });
+    window.on_add_profile(|name| defer(move |shell| add_profile(shell, name.trim())));
+    window.on_delete_profile(|| defer(delete_profile));
+    window.on_clear_key(|| {
+        defer(|shell| {
+            let name = shell.profile_name.borrow().clone();
+            let result = store_stream_key(&name, "");
+            with_window(shell, |w| match result {
+                Ok(()) => {
+                    w.set_key_stored(false);
+                    say(w, "Stream key removed", false);
+                }
+                Err(err) => say(w, &format!("Could not remove the key: {err}"), true),
+            });
+        });
+    });
+    window.on_hotkey_captured(|index, key, ctrl, alt, shift, meta| {
+        let Some(shell) = current_shell() else {
+            return;
+        };
+        let Ok(index) = usize::try_from(index) else {
+            return;
+        };
+        match hotkey_from_key(&key, ctrl, alt, shift, meta) {
+            Some(Ok(text)) => set_hotkey_row(&shell, index, &text, false),
+            Some(Err(why)) => with_window(&shell, |w| say(w, &why, true)),
+            // A lone modifier: wait for the key.
+            None => {}
+        }
+    });
+    window.on_hotkey_cleared(|index| {
+        if let (Some(shell), Ok(index)) = (current_shell(), usize::try_from(index)) {
+            set_hotkey_row(&shell, index, "", false);
+        }
+    });
+    window.on_save(|| defer(save));
+    window.on_close_window(|| defer(close));
+    window.window().on_close_requested(|| {
+        defer(close);
+        CloseRequestResponse::HideWindow
+    });
+    Some(window)
+}
+
+fn with_window(shell: &Shell, f: impl FnOnce(&SettingsWindow)) {
+    if let Some(window) = &*shell.settings_window.borrow() {
+        f(window);
+    }
+}
+
+fn say(window: &SettingsWindow, text: &str, error: bool) {
+    window.set_message(text.into());
+    window.set_message_error(error);
+}
+
+fn close(shell: &Shell) {
+    with_window(shell, |w| {
+        let _ = w.hide();
+    });
+    let errors = register_hotkeys(shell);
+    if !errors.is_empty() {
+        shell.notice(&errors.join("; "));
+    }
+}
+
+/// Fills the form from the active profile and settings.
+fn fill(shell: &Shell, w: &SettingsWindow) {
+    let name = shell.profile_name.borrow().clone();
+    let p = shell.profile.borrow();
+    let profiles: Vec<slint::SharedString> =
+        shell.profiles.list().into_iter().map(Into::into).collect();
+    w.set_profiles(ModelRc::from(Rc::new(VecModel::from(profiles))));
+    w.set_profile(name.as_str().into());
+    w.set_new_profile_name("".into());
+
+    w.set_server(p.stream.server.as_str().into());
+    w.set_key("".into());
+    w.set_key_stored(matches!(load_stream_key(&name), Ok(Some(_))));
+    w.set_reconnect_retries(p.stream.reconnect_retries.to_string().into());
+    w.set_reconnect_delay(p.stream.reconnect_delay_secs.to_string().into());
+
+    w.set_encoder(
+        match p.encoder.video {
+            VideoEncoder::Auto => "auto",
+            VideoEncoder::Nvenc => "nvenc",
+            VideoEncoder::X264 => "x264",
+        }
+        .into(),
+    );
+    w.set_nvenc_available(shell.nvenc.get());
+    w.set_video_bitrate(p.encoder.video_bitrate_kbps.to_string().into());
+    w.set_audio_bitrate(p.encoder.audio_bitrate_kbps.to_string().into());
+    w.set_keyframe(p.encoder.keyframe_secs.to_string().into());
+
+    let folder = p.recording.folder.as_ref();
+    w.set_rec_folder(
+        folder
+            .map_or(String::new(), |f| f.display().to_string())
+            .into(),
+    );
+    w.set_rec_folder_default(shell.recordings_dir.display().to_string().into());
+    w.set_rec_format(p.recording.format.extension().into());
+    w.set_rec_quality(p.recording.quality.to_string().into());
+
+    let v = &p.video;
+    w.set_canvas(format!("{}x{}", v.base_width, v.base_height).into());
+    w.set_output(format!("{}x{}", v.output_width, v.output_height).into());
+    w.set_fps(v.fps.to_string().into());
+
+    let hotkeys = &shell.settings.borrow().hotkeys;
+    let rows: Vec<HotkeyRow> = HotkeyAction::ALL
+        .iter()
+        .map(|&action| HotkeyRow {
+            label: action.label().into(),
+            value: hotkeys.get(action).unwrap_or_default().into(),
+            invalid: false,
+        })
+        .collect();
+    crate::docking::set_rows(&shell.hotkey_rows, rows);
+}
+
+/// Reads the form into a profile. The error names the field.
+fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
+    let mut p = Profile::default();
+    p.stream.server = w.get_server().trim().to_owned();
+    p.stream.reconnect_retries = number(&w.get_reconnect_retries(), "Reconnect tries")?;
+    p.stream.reconnect_delay_secs = number(&w.get_reconnect_delay(), "Reconnect delay")?;
+    p.encoder.video = match w.get_encoder().as_str() {
+        "nvenc" => VideoEncoder::Nvenc,
+        "x264" => VideoEncoder::X264,
+        _ => VideoEncoder::Auto,
+    };
+    p.encoder.video_bitrate_kbps = number(&w.get_video_bitrate(), "Video bitrate")?;
+    p.encoder.audio_bitrate_kbps = number(&w.get_audio_bitrate(), "Audio bitrate")?;
+    p.encoder.keyframe_secs = number(&w.get_keyframe(), "Keyframe interval")?;
+    let folder = w.get_rec_folder().trim().to_owned();
+    p.recording.folder = (!folder.is_empty()).then(|| folder.into());
+    p.recording.format = if w.get_rec_format() == "mp4" {
+        RecordingFormat::Mp4
+    } else {
+        RecordingFormat::Mkv
+    };
+    p.recording.quality = number(&w.get_rec_quality(), "Recording quality")?;
+    (p.video.base_width, p.video.base_height) = size(&w.get_canvas(), "Canvas")?;
+    (p.video.output_width, p.video.output_height) = size(&w.get_output(), "Output")?;
+    p.video.fps = number(&w.get_fps(), "FPS")?;
+    p.validate()?;
+    Ok(p)
+}
+
+fn number(text: &str, what: &str) -> Result<u32, String> {
+    text.trim()
+        .parse()
+        .map_err(|_| format!("{what}: “{}” is not a whole number", text.trim()))
+}
+
+/// `"1920x1080"`, also with `×`, `*` or spaces.
+fn size(text: &str, what: &str) -> Result<(u32, u32), String> {
+    let cleaned = text.replace(['×', '*', 'X'], "x");
+    let (w, h) = cleaned
+        .split_once('x')
+        .ok_or_else(|| format!("{what}: write the size like 1920x1080"))?;
+    Ok((number(w, what)?, number(h, what)?))
+}
+
+fn save(shell: &Shell) {
+    let slot = shell.settings_window.borrow();
+    let Some(w) = &*slot else {
+        return;
+    };
+    let profile = match read_form(w) {
+        Ok(profile) => profile,
+        Err(why) => return say(w, &why, true),
+    };
+    let name = shell.profile_name.borrow().clone();
+    if let Err(err) = shell.profiles.save(&name, &profile) {
+        return say(w, &format!("Could not save the profile: {err}"), true);
+    }
+    let key = w.get_key();
+    if !key.is_empty() {
+        if let Err(err) = store_stream_key(&name, &key) {
+            return say(w, &format!("Could not store the stream key: {err}"), true);
+        }
+        w.set_key("".into());
+        w.set_key_stored(true);
+    }
+    apply_profile(shell, &name, profile);
+
+    // Hotkeys: saved now, registered when the window closes.
+    {
+        let mut settings = shell.settings.borrow_mut();
+        for (i, action) in HotkeyAction::ALL.iter().enumerate() {
+            let value = shell
+                .hotkey_rows
+                .row_data(i)
+                .map(|r| r.value.to_string())
+                .filter(|v| !v.is_empty());
+            settings.hotkeys.set(*action, value);
+        }
+    }
+    shell.save_settings();
+    let streaming = *shell.live.stream.borrow() != StreamState::Idle;
+    let note = if streaming {
+        " Stream changes apply to the next stream."
+    } else {
+        ""
+    };
+    say(w, &format!("Saved profile “{name}”.{note}"), false);
+}
+
+fn add_profile(shell: &Shell, name: &str) {
+    let result = (|| {
+        check_name(name)?;
+        if shell.profiles.exists(name) {
+            return Err(format!("A profile “{name}” already exists"));
+        }
+        let mut profile = shell.profile.borrow().clone();
+        if let Some(w) = &*shell.settings_window.borrow() {
+            profile = read_form(w)?;
+        }
+        shell
+            .profiles
+            .save(name, &profile)
+            .map_err(|e| format!("Could not save the profile: {e}"))
+    })();
+    match result {
+        Ok(()) => {
+            switch_profile(shell, name);
+            with_window(shell, |w| {
+                fill(shell, w);
+                say(
+                    w,
+                    &format!("Added profile “{name}” (set its stream key)"),
+                    false,
+                );
+            });
+        }
+        Err(why) => with_window(shell, |w| say(w, &why, true)),
+    }
+}
+
+fn delete_profile(shell: &Shell) {
+    let name = shell.profile_name.borrow().clone();
+    match shell.profiles.delete(&name) {
+        Ok(()) => {
+            switch_profile(shell, DEFAULT_PROFILE);
+            with_window(shell, |w| {
+                fill(shell, w);
+                say(w, &format!("Deleted profile “{name}”"), false);
+            });
+        }
+        Err(err) => with_window(shell, |w| say(w, &format!("Could not delete: {err}"), true)),
+    }
+}
+
+fn set_hotkey_row(shell: &Shell, index: usize, value: &str, invalid: bool) {
+    if let Some(mut row) = shell.hotkey_rows.row_data(index) {
+        row.value = value.into();
+        row.invalid = invalid;
+        shell.hotkey_rows.set_row_data(index, row);
+    }
+    with_window(shell, |w| say(w, "", false));
+}
+
+// --- Hotkeys ----------------------------------------------------------------------
+
+/// A key press in a hotkey field as an accelerator like `"Ctrl+Shift+F9"`.
+/// `None` for a lone modifier; an error for keys that can't be hotkeys.
+fn hotkey_from_key(
+    key: &str,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    meta: bool,
+) -> Option<Result<String, String>> {
+    let mut chars = key.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return Some(Err("That key can't be a hotkey".into()));
+    };
+    let name = match c {
+        // Shift, Control, Alt, AltGr, CapsLock, right-hand variants, Meta.
+        '\u{10}'..='\u{18}' => return None,
+        '\u{F704}'..='\u{F71B}' => format!("F{}", c as u32 - 0xF704 + 1),
+        '\u{F700}' => "Up".into(),
+        '\u{F701}' => "Down".into(),
+        '\u{F702}' => "Left".into(),
+        '\u{F703}' => "Right".into(),
+        '\u{F727}' => "Insert".into(),
+        '\u{F729}' => "Home".into(),
+        '\u{F72B}' => "End".into(),
+        '\u{F72C}' => "PageUp".into(),
+        '\u{F72D}' => "PageDown".into(),
+        '\u{F72F}' => "ScrollLock".into(),
+        '\u{F730}' => "Pause".into(),
+        '\u{F731}' => "PrintScreen".into(),
+        ' ' => "Space".into(),
+        c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase().to_string(),
+        _ => {
+            return Some(Err(
+                "Use letters, digits, F-keys or navigation keys for hotkeys".into(),
+            ));
+        }
+    };
+    let solo_ok =
+        name.starts_with('F') && name.len() > 1 || matches!(name.as_str(), "Pause" | "ScrollLock");
+    if !(ctrl || alt || meta) && !solo_ok {
+        return Some(Err(
+            "Add Ctrl, Alt or Win: a plain key would be taken from your game".into(),
+        ));
+    }
+    let mut text = String::new();
+    for (on, part) in [
+        (ctrl, "Ctrl+"),
+        (alt, "Alt+"),
+        (shift, "Shift+"),
+        (meta, "Win+"),
+    ] {
+        if on {
+            text.push_str(part);
+        }
+    }
+    text.push_str(&name);
+    Some(
+        Accelerator::from_str(&text)
+            .map(|a| a.to_string())
+            .map_err(|e| format!("Not a valid hotkey: {e}")),
+    )
+}
+
+fn unregister_hotkeys(shell: &Shell) {
+    if let Some(hotkeys) = &mut *shell.hotkeys.borrow_mut() {
+        hotkeys.unregister_all();
+    }
+}
+
+/// Registers the hotkeys from the settings. Returns a problem per hotkey
+/// that could not be registered (bad text or taken by another program).
+pub(crate) fn register_hotkeys(shell: &Shell) -> Vec<String> {
+    let bound: Vec<(usize, HotkeyAction, String)> = {
+        let settings = shell.settings.borrow();
+        HotkeyAction::ALL
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &a)| settings.hotkeys.get(a).map(|t| (i, a, t.to_owned())))
+            .collect()
+    };
+    let mut slot = shell.hotkeys.borrow_mut();
+    if slot.is_none() && bound.is_empty() {
+        return Vec::new();
+    }
+    if slot.is_none() {
+        match GlobalHotkeys::new(|id| {
+            let Some(&action) = HotkeyAction::ALL.get(id as usize) else {
+                return;
+            };
+            defer(move |shell| run_hotkey(shell, action));
+        }) {
+            Ok(hotkeys) => *slot = Some(hotkeys),
+            Err(err) => return vec![format!("Global hotkeys are unavailable: {err}")],
+        }
+    }
+    let Some(hotkeys) = slot.as_mut() else {
+        return Vec::new();
+    };
+    hotkeys.unregister_all();
+    let mut problems = Vec::new();
+    for (i, action, text) in bound {
+        let result = Accelerator::from_str(&text)
+            .and_then(|acc| hotkeys.register(i as u32, acc).map_err(|e| e.to_string()));
+        match result {
+            Ok(()) => log::info!("hotkey {text}: {}", action.label()),
+            Err(why) => {
+                log::warn!("hotkey {text} not registered: {why}");
+                problems.push(format!("Hotkey {text} is unavailable ({why})"));
+            }
+        }
+    }
+    problems
+}
+
+fn run_hotkey(shell: &Shell, action: HotkeyAction) {
+    log::info!("hotkey: {}", action.label());
+    let app = shell.main.global::<crate::App>();
+    match action {
+        HotkeyAction::ToggleStream => match *shell.live.stream.borrow() {
+            StreamState::Idle => shell.commands.send(Command::StartStreaming),
+            StreamState::Stopping => {}
+            _ => shell.commands.send(Command::StopStreaming),
+        },
+        HotkeyAction::ToggleRecording => {
+            if app.get_recording_stopping() {
+            } else if app.get_recording() {
+                shell.commands.send(Command::StopRecording);
+            } else {
+                shell.commands.send(Command::StartRecording);
+            }
+        }
+        HotkeyAction::ToggleMicMute | HotkeyAction::ToggleDesktopMute => {
+            let channel = if action == HotkeyAction::ToggleMicMute {
+                AudioChannel::Mic
+            } else {
+                AudioChannel::Desktop
+            };
+            if let Some(audio) = shell.live.audio(channel) {
+                let muted = !audio.state.muted;
+                shell.commands.send(Command::SetAudioMuted(audio.id, muted));
+                let what = channel.label();
+                shell.notice(&format!(
+                    "{what} {}",
+                    if muted { "muted" } else { "unmuted" }
+                ));
+            }
+        }
+        HotkeyAction::ToggleMiniMode => toggle_mini(shell),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_to_hotkeys() {
+        let ok = |key: &str, ctrl, alt, shift| hotkey_from_key(key, ctrl, alt, shift, false);
+        assert_eq!(
+            ok("\u{F70C}", true, false, true),
+            Some(Ok("Ctrl+Shift+F9".into()))
+        );
+        assert_eq!(ok("r", false, true, false), Some(Ok("Alt+R".into())));
+        assert_eq!(
+            ok("\u{F72C}", true, false, false),
+            Some(Ok("Ctrl+PageUp".into()))
+        );
+        // F-keys and Pause may stand alone; letters may not.
+        assert_eq!(ok("\u{F70E}", false, false, false), Some(Ok("F11".into())));
+        assert_eq!(
+            ok("\u{F730}", false, false, false),
+            Some(Ok("Pause".into()))
+        );
+        assert!(matches!(ok("a", false, false, true), Some(Err(_))));
+        // A modifier alone waits for the key.
+        assert_eq!(ok("\u{11}", true, false, false), None);
+        assert!(matches!(ok("§", true, false, false), Some(Err(_))));
+    }
+
+    #[test]
+    fn sizes_and_numbers() {
+        assert_eq!(size("1920x1080", "C"), Ok((1920, 1080)));
+        assert_eq!(size(" 1280 × 720 ", "C"), Ok((1280, 720)));
+        assert_eq!(size("1280X720", "C"), Ok((1280, 720)));
+        assert!(size("1280", "C").is_err());
+        assert!(number("6k", "Bitrate").unwrap_err().contains("Bitrate"));
+    }
+}

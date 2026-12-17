@@ -1,6 +1,6 @@
 # Built-in layout preset (docs/concept.md §5.3). Your changes are saved to
 # %APPDATA%\Onyxcast\layouts\minimal.toml; "Reset layout" restores this.
-# Scenes and Sources are closed; open them from the toolbar.
+# The other panels are closed; open them from the toolbar.
 schema = 1
 name = "Minimal"
 

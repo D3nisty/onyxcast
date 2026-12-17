@@ -23,11 +23,11 @@ use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, M
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GWLP_WNDPROC,
-    GetCursorPos, GetWindowLongPtrW, HTTRANSPARENT, IsIconic, RegisterClassExW, SIZE_MINIMIZED,
-    SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_NCDESTROY,
-    WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_NOPARENTNOTIFY,
+    GetCursorPos, GetWindowLongPtrW, GetWindowPlacement, HTTRANSPARENT, IsIconic, RegisterClassExW,
+    SIZE_MINIMIZED, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
+    WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOPARENTNOTIFY,
 };
 
 use crate::NativeWindow;
@@ -35,7 +35,7 @@ use crate::NativeWindow;
 const CLASS_NAME: &[u16] = &utf16z::<16>("OnyxcastPreview");
 
 /// `"…"` as a NUL-terminated UTF-16 array, for ASCII literals.
-const fn utf16z<const N: usize>(s: &str) -> [u16; N] {
+pub(crate) const fn utf16z<const N: usize>(s: &str) -> [u16; N] {
     let bytes = s.as_bytes();
     let mut out = [0u16; N];
     let mut i = 0;
@@ -390,4 +390,24 @@ pub fn is_on_a_monitor(x: i32, y: i32) -> bool {
 pub fn is_minimized(window: NativeWindow) -> bool {
     // SAFETY: a plain query; an invalid handle gives false.
     unsafe { IsIconic(window.0 as HWND) != 0 }
+}
+
+/// `window`'s outer rect when not minimised or maximised (x, y, width,
+/// height in physical pixels): where it is now, or where it returns to when
+/// restored. Minimised windows report a parking spot far off screen instead.
+pub fn restored_rect(window: NativeWindow) -> Option<(i32, i32, i32, i32)> {
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `placement` is a valid out parameter with its length set; an
+    // invalid handle only makes the call fail.
+    if unsafe { GetWindowPlacement(window.0 as HWND, &mut placement) } == 0 {
+        return None;
+    }
+    // Workspace coordinates; equal to screen coordinates unless a taskbar
+    // sits at the top or left of the primary monitor, which is close enough
+    // for placing a window next to this one.
+    let r = placement.rcNormalPosition;
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
 }

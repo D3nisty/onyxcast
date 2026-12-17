@@ -1,0 +1,394 @@
+//! Live state in the UI: the stream's status and time, the mixer with its
+//! level meters, and the stats panel (`docs/concept.md` §5.1).
+//!
+//! Meters read the core's shared levels directly (no events) about 30 times
+//! a second, and only while the mixer can be seen. Stats come from the core
+//! once a second while the stats panel is visible or an output runs.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use onyxcast_core::{
+    AudioInfo, Command, METER_CHANNELS, OutputStats, Stats, StreamState, db_to_meter, fader_to_db,
+};
+use slint::{Model, Timer, TimerMode, VecModel};
+
+use crate::dock::PanelId;
+use crate::docking::panel_visible;
+use crate::{AudioRow, Shell, StatLine, current_shell, elapsed};
+
+/// About 30 updates a second while the mixer is visible.
+const METER_FRAME: Duration = Duration::from_millis(33);
+/// How often a hidden mixer checks whether it became visible.
+const METER_IDLE: Duration = Duration::from_millis(400);
+/// How fast a meter falls, and its peak marker, in meter positions per second
+/// (1.0 = the full 60 dB scale).
+const LEVEL_FALL: f32 = 1.5;
+const PEAK_FALL: f32 = 0.25;
+/// How long a peak marker stays before it falls.
+const PEAK_HOLD: Duration = Duration::from_millis(1200);
+
+#[derive(Clone, Copy, Default)]
+struct ChannelMeter {
+    level: f32,
+    peak: f32,
+    peak_at: Option<Instant>,
+}
+
+pub(crate) struct Live {
+    pub(crate) audio: Rc<VecModel<AudioRow>>,
+    /// Four meter positions per audio row (see `App.levels`).
+    pub(crate) levels: Rc<VecModel<f32>>,
+    /// The core's mixer entries, with their shared meters.
+    audio_info: RefCell<Vec<AudioInfo>>,
+    meters: RefCell<Vec<[ChannelMeter; METER_CHANNELS]>>,
+    meter_timer: Timer,
+    meter_fast: Cell<bool>,
+    last_meter_tick: Cell<Option<Instant>>,
+
+    pub(crate) stats: Rc<VecModel<StatLine>>,
+    stats_watched: Cell<bool>,
+    /// The stream's byte count at the last stats event, for its bitrate.
+    last_stream_bytes: Cell<Option<(u64, Instant)>>,
+    last_recording_bytes: Cell<Option<(u64, Instant)>>,
+
+    pub(crate) stream: RefCell<StreamState>,
+    stream_timer: Timer,
+}
+
+impl Live {
+    pub(crate) fn new() -> Self {
+        Self {
+            audio: Rc::new(VecModel::default()),
+            levels: Rc::new(VecModel::default()),
+            audio_info: RefCell::new(Vec::new()),
+            meters: RefCell::new(Vec::new()),
+            meter_timer: Timer::default(),
+            meter_fast: Cell::new(false),
+            last_meter_tick: Cell::new(None),
+            stats: Rc::new(VecModel::default()),
+            stats_watched: Cell::new(false),
+            last_stream_bytes: Cell::new(None),
+            last_recording_bytes: Cell::new(None),
+            stream: RefCell::new(StreamState::Idle),
+            stream_timer: Timer::default(),
+        }
+    }
+
+    /// The mixer entry for a global audio channel.
+    pub(crate) fn audio(&self, channel: onyxcast_core::AudioChannel) -> Option<AudioInfo> {
+        (self.audio_info.borrow().iter())
+            .find(|a| a.channel == channel)
+            .cloned()
+    }
+
+    pub(crate) fn stop(&self) {
+        self.meter_timer.stop();
+        self.stream_timer.stop();
+    }
+}
+
+// --- Stream -----------------------------------------------------------------------
+
+pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
+    let name = match state {
+        StreamState::Idle => "idle",
+        StreamState::Connecting => "connecting",
+        StreamState::Live { .. } => "live",
+        StreamState::Reconnecting => "reconnecting",
+        StreamState::Stopping => "stopping",
+    };
+    shell.each_app(|app| app.set_stream_state(name.into()));
+    let live = &shell.live;
+    match state {
+        StreamState::Live { since } => {
+            let time = elapsed(since);
+            shell.each_app(|app| app.set_stream_time(time.as_str().into()));
+            live.stream_timer
+                .start(TimerMode::Repeated, Duration::from_secs(1), move || {
+                    if let Some(shell) = current_shell() {
+                        let time = elapsed(since);
+                        shell.each_app(|app| app.set_stream_time(time.as_str().into()));
+                    }
+                });
+        }
+        StreamState::Idle => {
+            live.stream_timer.stop();
+            live.last_stream_bytes.set(None);
+            shell.each_app(|app| app.set_stream_health("".into()));
+        }
+        StreamState::Connecting | StreamState::Reconnecting | StreamState::Stopping => {}
+    }
+    *live.stream.borrow_mut() = state;
+}
+
+// --- Mixer ------------------------------------------------------------------------
+
+pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
+    let live = &shell.live;
+    let rows: Vec<AudioRow> = entries
+        .iter()
+        .map(|a| {
+            let db = fader_to_db(a.state.fader);
+            AudioRow {
+                id: a.id as i32,
+                name: a.name.as_str().into(),
+                muted: a.state.muted,
+                fader: a.state.fader,
+                fader_label: if db.is_finite() {
+                    // `+ 0.0` turns -0.0 into 0.0.
+                    format!("{:.1} dB", db + 0.0).into()
+                } else {
+                    "-inf dB".into()
+                },
+                has_meter: a.meter.is_some(),
+            }
+        })
+        .collect();
+    // Keep meter state for entries that stay.
+    let same_entries = {
+        let old = live.audio_info.borrow();
+        old.len() == entries.len() && old.iter().zip(&entries).all(|(a, b)| a.id == b.id)
+    };
+    if !same_entries {
+        *live.meters.borrow_mut() = vec![Default::default(); entries.len()];
+        live.levels.set_vec(vec![0.0; entries.len() * 4]);
+    }
+    crate::docking::set_rows(&live.audio, rows);
+    *live.audio_info.borrow_mut() = entries;
+    panels_changed(shell);
+}
+
+/// A panel opened, closed, moved or the app went into or out of mini mode:
+/// start or stop the meters and the stats.
+pub(crate) fn panels_changed(shell: &Shell) {
+    let live = &shell.live;
+    let watch = panel_visible(shell, PanelId::Stats);
+    if watch != live.stats_watched.get() {
+        live.stats_watched.set(watch);
+        shell.commands.send(Command::WatchStats(watch));
+    }
+    let mixer_open =
+        crate::docking::panel_shown(shell, PanelId::Mixer) && !live.audio_info.borrow().is_empty();
+    if !mixer_open {
+        live.meter_timer.stop();
+        live.meter_fast.set(false);
+    } else if !live.meter_timer.running() {
+        meter_tick(shell);
+    }
+}
+
+/// Moves the meters, then schedules the next tick: fast while the mixer is
+/// visible, slow (just checking) while it is hidden or minimised.
+fn meter_tick(shell: &Shell) {
+    let live = &shell.live;
+    let visible = panel_visible(shell, PanelId::Mixer);
+    if visible {
+        update_meters(live);
+    } else {
+        live.last_meter_tick.set(None);
+    }
+    if visible != live.meter_fast.get() || !live.meter_timer.running() {
+        live.meter_fast.set(visible);
+        let interval = if visible { METER_FRAME } else { METER_IDLE };
+        live.meter_timer.start(TimerMode::Repeated, interval, || {
+            if let Some(shell) = current_shell() {
+                meter_tick(&shell);
+            }
+        });
+    }
+}
+
+fn update_meters(live: &Live) {
+    let now = Instant::now();
+    let dt = live
+        .last_meter_tick
+        .replace(Some(now))
+        .map_or(0.0, |t| (now - t).as_secs_f32().min(0.2));
+    let info = live.audio_info.borrow();
+    let mut meters = live.meters.borrow_mut();
+    for (i, entry) in info.iter().enumerate() {
+        let Some(levels) = entry.meter.as_ref().map(|m| m.get()) else {
+            continue;
+        };
+        let Some(state) = meters.get_mut(i) else {
+            continue;
+        };
+        for (channel, level) in state.iter_mut().zip(levels) {
+            let now_level = db_to_meter(level.magnitude);
+            channel.level = now_level.max(channel.level - LEVEL_FALL * dt);
+            let now_peak = db_to_meter(level.peak);
+            let held = channel.peak_at.is_some_and(|t| now - t < PEAK_HOLD);
+            if now_peak >= channel.peak {
+                channel.peak = now_peak;
+                channel.peak_at = Some(now);
+            } else if !held {
+                channel.peak = (channel.peak - PEAK_FALL * dt).max(now_peak);
+            }
+        }
+        let [left, right] = *state;
+        // Steps of a quarter dB: finer than a pixel on any normal meter, and
+        // a steady level changes nothing, so nothing redraws.
+        let quantize = |v: f32| (v * 240.0).round() / 240.0;
+        let values = [left.level, right.level, left.peak, right.peak];
+        for (k, value) in values.into_iter().enumerate() {
+            let index = i * 4 + k;
+            let value = quantize(value);
+            if live.levels.row_data(index).is_some_and(|old| old != value) {
+                live.levels.set_row_data(index, value);
+            }
+        }
+    }
+}
+
+// --- Stats ------------------------------------------------------------------------
+
+pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
+    let live = &shell.live;
+    let now = Instant::now();
+    let stream_kbps = stats
+        .stream
+        .as_ref()
+        .and_then(|s| bitrate(&live.last_stream_bytes, s.total_bytes, now));
+    let recording_kbps = stats
+        .recording
+        .as_ref()
+        .and_then(|s| bitrate(&live.last_recording_bytes, s.total_bytes, now));
+    if stats.recording.is_none() {
+        live.last_recording_bytes.set(None);
+    }
+
+    let health = stats.stream.as_ref().map(|s| {
+        let rate = stream_kbps.map_or(String::new(), |k| format!("{k:.0} kb/s · "));
+        format!(
+            "{rate}{} dropped ({})",
+            s.dropped_frames,
+            percent(s.dropped_frames, s.total_frames)
+        )
+    });
+    let health = health.unwrap_or_default();
+    shell.each_app(|app| app.set_stream_health(health.as_str().into()));
+
+    let lagged_share = share(
+        u64::from(stats.lagged_frames),
+        u64::from(stats.total_frames),
+    );
+    let mut lines = vec![
+        line("FPS", format!("{:.1}", stats.fps), false),
+        line(
+            "Render time",
+            format!("{:.2} ms", stats.frame_time_ms),
+            false,
+        ),
+        line(
+            "Skipped frames (render)",
+            format!(
+                "{} ({})",
+                stats.lagged_frames,
+                percent(
+                    u64::from(stats.lagged_frames),
+                    u64::from(stats.total_frames)
+                )
+            ),
+            lagged_share > 0.01,
+        ),
+        line(
+            "CPU (Onyxcast)",
+            format!("{:.1} %", stats.cpu_percent),
+            stats.cpu_percent > 50.0,
+        ),
+    ];
+    if let Some(s) = &stats.stream {
+        lines.extend(output_lines("Stream", s, stream_kbps));
+    }
+    if let Some(s) = &stats.recording {
+        lines.extend(output_lines("Recording", s, recording_kbps));
+    }
+    if stats.stream.is_none() && stats.recording.is_none() {
+        lines.push(line("Outputs", "idle".into(), false));
+    }
+    crate::docking::set_rows(&live.stats, lines);
+}
+
+fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine> {
+    let mut lines = vec![
+        line(
+            &format!("{name} bitrate"),
+            kbps.map_or("…".into(), |k| format!("{k:.0} kb/s")),
+            false,
+        ),
+        line(
+            &format!("{name} dropped frames"),
+            format!(
+                "{} ({})",
+                s.dropped_frames,
+                percent(s.dropped_frames, s.total_frames)
+            ),
+            share(s.dropped_frames, s.total_frames) > 0.005,
+        ),
+    ];
+    if s.congestion > 0.0 || s.reconnecting {
+        lines.push(line(
+            &format!("{name} congestion"),
+            if s.reconnecting {
+                "reconnecting".into()
+            } else {
+                format!("{:.0} %", s.congestion * 100.0)
+            },
+            s.reconnecting || s.congestion > 0.5,
+        ));
+    }
+    lines.push(line(
+        &format!("{name} data"),
+        format!("{:.1} MB", s.total_bytes as f64 / 1e6),
+        false,
+    ));
+    lines
+}
+
+fn line(label: &str, value: String, warn: bool) -> StatLine {
+    StatLine {
+        label: label.into(),
+        value: value.into(),
+        warn,
+    }
+}
+
+/// kbit/s since the last call, or `None` for the first.
+fn bitrate(last: &Cell<Option<(u64, Instant)>>, bytes: u64, now: Instant) -> Option<f64> {
+    let previous = last.replace(Some((bytes, now)));
+    let (then_bytes, then) = previous?;
+    let secs = (now - then).as_secs_f64();
+    (secs > 0.1 && bytes >= then_bytes).then(|| (bytes - then_bytes) as f64 * 8.0 / 1000.0 / secs)
+}
+
+fn share(part: u64, total: u64) -> f64 {
+    if total == 0 {
+        0.0
+    } else {
+        part as f64 / total as f64
+    }
+}
+
+fn percent(part: u64, total: u64) -> String {
+    format!("{:.1} %", share(part, total) * 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bitrates_and_shares() {
+        let last = Cell::new(None);
+        let t = Instant::now();
+        assert_eq!(bitrate(&last, 0, t), None);
+        let kbps = bitrate(&last, 750_000, t + Duration::from_secs(1)).unwrap();
+        assert!((kbps - 6000.0).abs() < 1.0);
+        // A restarted output (fewer bytes) gives no rate.
+        assert_eq!(bitrate(&last, 10, t + Duration::from_secs(2)), None);
+        assert_eq!(percent(1, 200), "0.5 %");
+        assert_eq!(percent(0, 0), "0.0 %");
+    }
+}

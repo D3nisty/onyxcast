@@ -176,6 +176,8 @@ mod tests {
         assert_eq!((id.as_str(), problem), ("recording", None));
         layout.move_panel(PanelId::Controls, Target::Edge(Zone::Bottom));
         presets.save("recording", &layout).unwrap();
+        // Saving rounds the sizes.
+        let layout = Layout::from_toml(&layout.to_toml()).unwrap();
         assert_eq!(presets.load("recording").1, layout);
 
         // An extra preset of the user's shows up after the built-ins.

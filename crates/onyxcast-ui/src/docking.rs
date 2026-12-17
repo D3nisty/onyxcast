@@ -239,6 +239,7 @@ fn apply_layout(shell: &Shell) {
     refresh_lists(shell);
     sync_floats(shell);
     update_preview(shell);
+    crate::live::panels_changed(shell);
     save_soon(shell);
 }
 
@@ -404,7 +405,7 @@ fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEn
 }
 
 /// Shows a window and gives it a title bar that matches the theme.
-fn show<T: ComponentHandle + 'static>(shell: &Shell, window: &T) {
+pub(crate) fn show<T: ComponentHandle + 'static>(shell: &Shell, window: &T) {
     if let Err(err) = window.show() {
         log::error!("cannot show a window: {err}");
         return;
@@ -783,6 +784,40 @@ fn set_mini(shell: &Shell, on: bool) {
         }
     }
     update_preview(shell);
+    crate::live::panels_changed(shell);
+}
+
+/// Moves a new window to a spot next to the main window that `at` picks from
+/// the main window's rect (x, y, width, height; physical pixels) and the
+/// scale factor. Uses where the main window will be when restored, so a
+/// minimised main window doesn't send the new one off screen. Leaves the
+/// position to Windows if the spot is on no monitor.
+pub(crate) fn place_near_main(
+    shell: &Shell,
+    window: &slint::Window,
+    at: impl FnOnce((i32, i32, i32, i32), f32) -> (i32, i32),
+) {
+    let main = shell.main.window();
+    let rect = native_handle(main)
+        .and_then(onyxcast_core::restored_rect)
+        .unwrap_or_else(|| {
+            let (position, size) = (main.position(), main.size());
+            (
+                position.x,
+                position.y,
+                size.width as i32,
+                size.height as i32,
+            )
+        });
+    let (x, y) = at(rect, main.scale_factor());
+    if is_on_a_monitor(x, y) {
+        window.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+/// Mini mode on or off, e.g. from a global hotkey.
+pub(crate) fn toggle_mini(shell: &Shell) {
+    set_mini(shell, !shell.dock.mini_active.get());
 }
 
 fn open_mini(shell: &Shell) -> Option<MiniWindow> {
@@ -802,12 +837,12 @@ fn open_mini(shell: &Shell) -> Option<MiniWindow> {
         CloseRequestResponse::KeepWindowShown
     });
     // Top right of the main window, the first time.
-    let main = shell.main.window();
-    let (position, size, scale) = (main.position(), main.size(), main.scale_factor());
-    (mini.window()).set_position(PhysicalPosition::new(
-        position.x + size.width as i32 - (400.0 * scale) as i32,
-        position.y + (60.0 * scale) as i32,
-    ));
+    place_near_main(shell, mini.window(), |(x, y, width, _), scale| {
+        (
+            x + width - (400.0 * scale) as i32,
+            y + (60.0 * scale) as i32,
+        )
+    });
     Some(mini)
 }
 
@@ -860,6 +895,32 @@ fn attach_preview(shell: &Shell, attempt: u32) {
     *dock.preview.borrow_mut() = Some(preview);
     dock.preview_host.set(Host::Main);
     update_preview(shell);
+}
+
+/// Whether `panel` is open and its group shows it (it may still be hidden by
+/// mini mode or a minimised window).
+pub(crate) fn panel_shown(shell: &Shell, panel: PanelId) -> bool {
+    shell.dock.layout.borrow().is_shown(panel)
+}
+
+/// Whether `panel` can be seen now: open, its group showing it, not in mini
+/// mode and its window not minimised.
+pub(crate) fn panel_visible(shell: &Shell, panel: PanelId) -> bool {
+    let dock = &shell.dock;
+    if dock.mini_active.get() {
+        return false;
+    }
+    let host = {
+        let layout = dock.layout.borrow();
+        if !layout.is_shown(panel) {
+            return false;
+        }
+        match layout.find(panel) {
+            Some(GroupRef::Floating(i)) => Host::Float(layout.floating[i].id),
+            _ => Host::Main,
+        }
+    };
+    host_handle(shell, host).is_some_and(|handle| !is_minimized(handle))
 }
 
 /// Where the layout wants the preview.
@@ -974,6 +1035,8 @@ fn panel_kind(panel: PanelId) -> PanelKind {
         PanelId::Scenes => PanelKind::Scenes,
         PanelId::Sources => PanelKind::Sources,
         PanelId::Controls => PanelKind::Controls,
+        PanelId::Mixer => PanelKind::Mixer,
+        PanelId::Stats => PanelKind::Stats,
     }
 }
 
@@ -983,6 +1046,8 @@ fn panel_id(kind: PanelKind) -> PanelId {
         PanelKind::Scenes => PanelId::Scenes,
         PanelKind::Sources => PanelId::Sources,
         PanelKind::Controls => PanelId::Controls,
+        PanelKind::Mixer => PanelId::Mixer,
+        PanelKind::Stats => PanelId::Stats,
     }
 }
 
@@ -1010,7 +1075,7 @@ fn tabs_model(tabs: &Tabs, old: Option<ModelRc<TabItem>>) -> ModelRc<TabItem> {
 }
 
 /// Updates a model in place, so unchanged rows keep their widgets.
-fn set_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+pub(crate) fn set_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
     let old = model.row_count();
     for (i, row) in rows.iter().enumerate() {
         if i < old {

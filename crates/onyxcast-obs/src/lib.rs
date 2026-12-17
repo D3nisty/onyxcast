@@ -6,7 +6,7 @@
 //! Lifetime rules:
 //! - [`Context`] is the running core. Create it first, drop it last.
 //! - Handles ([`Source`], [`Scene`], [`SceneItem`], [`Encoder`], [`Output`],
-//!   [`Display`]) each own one libobs reference. Dropping one after the
+//!   [`Service`], [`VolMeter`], [`Display`]) each own one libobs reference. Dropping one after the
 //!   `Context` is safe: it leaks (with a warning) instead of touching a dead
 //!   core. Drop every [`Display`] before the `Context`: libobs doesn't free
 //!   leftover displays at shutdown.
@@ -21,9 +21,12 @@
 #![cfg(windows)]
 
 mod context;
+mod credentials;
 mod data;
 mod display;
+mod hotkeys;
 mod logging;
+mod meter;
 mod modules;
 mod objects;
 mod runtime;
@@ -34,15 +37,21 @@ use std::fmt;
 
 use onyxcast_obs_sys as sys;
 
-pub use context::{AudioSettings, Context, StartupOptions, VideoSettings};
+pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
+pub use credentials::{delete_secret, load_secret, store_secret};
 pub use data::Data;
 pub use display::{Display, NativeWindow};
+pub use hotkeys::{Accelerator, GlobalHotkeys};
+pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
-pub use objects::{AsSource, Encoder, ListItem, Output, OutputStopped, Scene, SceneItem, Source};
+pub use objects::{
+    AsSource, Encoder, ListItem, Output, OutputStats, OutputStopped, Scene, SceneItem, Service,
+    Source,
+};
 pub use runtime::RuntimePaths;
 pub use sys::PINNED_VERSION;
 pub use window::{
-    PreviewWindow, client_origin, cursor_position, is_minimized, is_on_a_monitor,
+    PreviewWindow, client_origin, cursor_position, is_minimized, is_on_a_monitor, restored_rect,
     set_dark_title_bar,
 };
 

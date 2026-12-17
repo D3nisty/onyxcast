@@ -3,8 +3,8 @@
 // callbacks, so a layout can place, resize or float it anywhere.
 
 import { Theme } from "theme.slint";
-import { Button, ListFrame, ListRow, Panel, Toggle } from "widgets.slint";
-import { App, PanelKind, SceneRow, SourceRow, SourceKindRow } from "app.slint";
+import { Button, ListFrame, ListRow, MeterBar, Panel, Slider, Toggle } from "widgets.slint";
+import { App, AudioRow, PanelKind, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -160,44 +160,189 @@ export component SourcesPanel inherits Panel {
     }
 }
 
+// Start and stop streaming and recording; the stream's status.
 export component ControlsPanel inherits Panel {
     in property <bool> engine-ready;
     in property <bool> recording;
     in property <bool> recording-stopping;
     in property <string> recording-time;
+    in property <string> stream-state;
+    in property <string> stream-time;
+    in property <string> stream-health;
     in property <string> encoder;
+    in property <string> profile-name;
     callback start-recording();
     callback stop-recording();
+    callback start-streaming();
+    callback stop-streaming();
+    callback open-settings();
+
+    property <bool> streaming: root.stream-state != "idle";
 
     title: "CONTROLS";
 
-    Button {
-        text: root.recording-stopping ? "Stopping…" : root.recording ? "Stop Recording" : "Start Recording";
-        primary: !root.recording;
-        enabled: root.engine-ready && !root.recording-stopping;
-        clicked => {
-            if root.recording {
-                root.stop-recording();
-            } else {
-                root.start-recording();
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            horizontal-stretch: 1;
+            text: root.stream-state == "stopping" ? "Stopping…" : root.streaming ? "Stop Streaming" : "Start Streaming";
+            primary: !root.streaming;
+            enabled: root.engine-ready && root.stream-state != "stopping";
+            clicked => {
+                if root.streaming {
+                    root.stop-streaming();
+                } else {
+                    root.start-streaming();
+                }
             }
         }
+        Button {
+            horizontal-stretch: 1;
+            text: root.recording-stopping ? "Stopping…" : root.recording ? "Stop Recording" : "Start Recording";
+            enabled: root.engine-ready && !root.recording-stopping;
+            clicked => {
+                if root.recording {
+                    root.stop-recording();
+                } else {
+                    root.start-recording();
+                }
+            }
+        }
+    }
+    Text {
+        text: root.stream-state == "live" ? "● LIVE  " + root.stream-time : root.stream-state == "connecting" ? "Connecting…" : root.stream-state == "reconnecting" ? "Reconnecting…" : root.stream-state == "stopping" ? "Ending stream…" : "Not streaming";
+        color: root.stream-state == "live" ? Theme.live : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
+        font-size: Theme.size-lg;
+    }
+    if root.streaming && root.stream-health != "": Text {
+        text: root.stream-health;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
     }
     Text {
         text: root.recording ? "● REC  " + root.recording-time : "Not recording";
         color: root.recording ? Theme.rec : Theme.fg-muted;
         font-size: Theme.size-lg;
     }
-    Text {
-        text: root.encoder != "" ? "Encoder: " + root.encoder : "";
-        color: Theme.fg-muted;
-        font-size: Theme.size-sm;
-    }
     Rectangle {
         vertical-stretch: 1;
     }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            horizontal-stretch: 1;
+            text: "Profile: " + root.profile-name + (root.encoder != "" ? " · " + root.encoder : "");
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Button {
+            text: "Settings";
+            clicked => {
+                root.open-settings();
+            }
+        }
+    }
 }
 
+// Volume, mute and live levels of the global audio sources.
+export component MixerPanel inherits Panel {
+    in property <[AudioRow]> audio;
+    in property <[float]> levels;
+    callback set-muted(int, bool);
+    callback set-fader(int, float);
+
+    title: "MIXER";
+
+    ListFrame {
+        vertical-stretch: 1;
+        for channel[row] in root.audio: VerticalLayout {
+            padding: Theme.space-xs;
+            spacing: Theme.space-xs;
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Text {
+                    horizontal-stretch: 1;
+                    text: channel.name;
+                    color: channel.muted ? Theme.fg-muted : Theme.fg-primary;
+                    font-size: Theme.size-md;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: channel.muted ? "muted" : channel.fader-label;
+                    color: channel.muted ? Theme.live : Theme.fg-muted;
+                    font-family: Theme.family-mono;
+                    font-size: Theme.size-sm;
+                    vertical-alignment: center;
+                }
+            }
+            if channel.has-meter: VerticalLayout {
+                spacing: 2px;
+                MeterBar {
+                    level: root.levels[row * 4];
+                    peak: root.levels[row * 4 + 2];
+                    dimmed: channel.muted;
+                }
+                MeterBar {
+                    level: root.levels[row * 4 + 1];
+                    peak: root.levels[row * 4 + 3];
+                    dimmed: channel.muted;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Slider {
+                    label: channel.name + " volume";
+                    value: channel.fader;
+                    changed(v) => {
+                        root.set-fader(channel.id, v);
+                    }
+                }
+                Button {
+                    text: channel.muted ? "Unmute" : "Mute";
+                    checked: channel.muted;
+                    clicked => {
+                        root.set-muted(channel.id, !channel.muted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Render, CPU and output health, updated once a second while shown.
+export component StatsPanel inherits Panel {
+    in property <[StatLine]> stats;
+
+    title: "STATS";
+
+    ListFrame {
+        vertical-stretch: 1;
+        for line in root.stats: HorizontalLayout {
+            padding-left: Theme.space-sm;
+            padding-right: Theme.space-sm;
+            height: Theme.row-height;
+            spacing: Theme.space-sm;
+            Text {
+                horizontal-stretch: 1;
+                text: line.label;
+                color: Theme.fg-muted;
+                font-size: Theme.size-md;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: line.value;
+                color: line.warn ? Theme.live : Theme.fg-primary;
+                font-family: Theme.family-mono;
+                font-size: Theme.size-md;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
 // Shows one panel, wired to the App global. Dock groups and floating
 // windows put this in their content area; it fills it.
 export component PanelContent inherits Rectangle {
@@ -255,12 +400,44 @@ export component PanelContent inherits Rectangle {
         recording: App.recording;
         recording-stopping: App.recording-stopping;
         recording-time: App.recording-time;
+        stream-state: App.stream-state;
+        stream-time: App.stream-time;
+        stream-health: App.stream-health;
         encoder: App.encoder;
+        profile-name: App.profile-name;
         start-recording => {
             App.start-recording();
         }
         stop-recording => {
             App.stop-recording();
         }
+        start-streaming => {
+            App.start-streaming();
+        }
+        stop-streaming => {
+            App.stop-streaming();
+        }
+        open-settings => {
+            App.open-settings();
+        }
+    }
+    if root.panel == PanelKind.mixer: MixerPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        audio: App.audio;
+        levels: App.levels;
+        set-muted(id, muted) => {
+            App.set-audio-muted(id, muted);
+        }
+        set-fader(id, fader) => {
+            App.set-audio-fader(id, fader);
+        }
+    }
+    if root.panel == PanelKind.stats: StatsPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        stats: App.stats;
     }
 }

@@ -192,3 +192,267 @@ export component ListFrame inherits Rectangle {
         }
     }
 }
+
+// A single-line text input.
+export component TextField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> password;
+    in property <bool> enabled: true;
+    in property <bool> invalid;
+    callback edited(string);
+    callback accepted(string);
+
+    height: Theme.control-height;
+    min-width: 60px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-sm;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: root.invalid ? Theme.live : input.has-focus ? Theme.focus : Theme.border;
+    background: Theme.bg-app;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: text-input;
+    accessible-value: root.password ? "" : root.text;
+    accessible-placeholder-text: root.placeholder;
+    accessible-action-set-value(value) => {
+        root.text = value;
+        root.edited(value);
+    }
+
+    if root.text == "" && !input.has-focus: Text {
+        x: Theme.space-sm;
+        width: parent.width - 2 * Theme.space-sm;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.fg-muted;
+        font-size: Theme.size-md;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    input := TextInput {
+        accessible-role: none;
+        x: Theme.space-sm;
+        width: parent.width - 2 * Theme.space-sm;
+        height: parent.height;
+        enabled: root.enabled;
+        single-line: true;
+        input-type: root.password ? InputType.password : InputType.text;
+        color: Theme.fg-primary;
+        selection-background-color: Theme.accent.with-alpha(0.5);
+        selection-foreground-color: Theme.fg-primary;
+        font-size: Theme.size-md;
+        vertical-alignment: center;
+        edited => {
+            root.edited(self.text);
+        }
+        accepted => {
+            root.accepted(self.text);
+        }
+    }
+}
+
+// A horizontal fader, 0 to 1. Drag, click, or use the arrow keys.
+export component Slider inherits Rectangle {
+    in-out property <float> value;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback changed(float);
+
+    height: Theme.control-height * 0.7;
+    min-width: 60px;
+    horizontal-stretch: 1;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: round(root.value * 100) + " %";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+    accessible-value-step: 0.05;
+    accessible-action-increment => {
+        root.set(root.value + 0.05);
+    }
+    accessible-action-decrement => {
+        root.set(root.value - 0.05);
+    }
+
+    function set(v: float) {
+        root.value = max(0, min(1, v));
+        root.changed(root.value);
+    }
+
+    track := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.border;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.value;
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+    }
+
+    knob := Rectangle {
+        width: parent.height * 0.7;
+        height: self.width;
+        x: (parent.width - self.width) * root.value;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: focus.has-focus ? 2px : 1px;
+        border-color: focus.has-focus ? Theme.focus : Theme.border;
+        background: touch.pressed || touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                focus.focus();
+                root.set((self.mouse-x - knob.width / 2) / (root.width - knob.width));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.set((self.mouse-x - knob.width / 2) / (root.width - knob.width));
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                root.set(root.value + 0.02);
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                root.set(root.value - 0.02);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// One channel of a level meter. `level` and `peak` are positions, 0 to 1
+// (0 dBFS); the colours change at -20 dB and -9 dB like OBS's meters.
+export component MeterBar inherits Rectangle {
+    in property <float> level;
+    in property <float> peak;
+    in property <bool> dimmed;
+
+    // Meter positions of -20 dB and -9 dB on the -60…0 dB scale.
+    property <float> yellow-from: 40 / 60;
+    property <float> red-from: 51 / 60;
+
+    height: 5px;
+    border-radius: 1px;
+    background: Theme.bg-app;
+    opacity: root.dimmed ? 0.4 : 1;
+    accessible-role: none;
+
+    Rectangle {
+        x: 0;
+        width: parent.width * min(root.level, root.yellow-from);
+        background: Theme.meter-green;
+    }
+    if root.level > root.yellow-from: Rectangle {
+        x: parent.width * root.yellow-from;
+        width: parent.width * (min(root.level, root.red-from) - root.yellow-from);
+        background: Theme.meter-yellow;
+    }
+    if root.level > root.red-from: Rectangle {
+        x: parent.width * root.red-from;
+        width: parent.width * (root.level - root.red-from);
+        background: Theme.meter-red;
+    }
+    // Segment gaps, every 3 dB.
+    if Theme.meter-segmented: HorizontalLayout {
+        padding: 0;
+        spacing: 0;
+        for i in 20: Rectangle {
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Theme.bg-panel;
+            }
+        }
+    }
+    if Theme.meter-peak-hold && root.peak > 0.01: Rectangle {
+        x: max(0, parent.width * root.peak - 2px);
+        width: 2px;
+        background: root.peak > root.red-from ? Theme.meter-red : Theme.fg-primary;
+    }
+}
+
+// Shows a hotkey and records a new one: click it, then press the keys.
+// Backspace or Delete clears it; Escape cancels.
+export component HotkeyField inherits Rectangle {
+    in property <string> value;
+    in property <bool> invalid;
+    // A key went down with these modifiers while recording. Rust turns it
+    // into an accelerator (or ignores lone modifiers).
+    callback captured(/* key */ string, /* ctrl */ bool, /* alt */ bool, /* shift */ bool, /* meta */ bool);
+    callback cleared();
+
+    height: Theme.control-height;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-sm;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: root.invalid ? Theme.live : focus.has-focus ? Theme.focus : Theme.border;
+    background: focus.has-focus ? Theme.accent.with-alpha(0.15) : Theme.bg-app;
+    accessible-role: button;
+    accessible-label: root.value == "" ? "Not set" : root.value;
+
+    TouchArea {
+        clicked => {
+            focus.focus();
+        }
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                self.clear-focus();
+                return accept;
+            }
+            if event.text == Key.Backspace || event.text == Key.Delete {
+                root.cleared();
+                self.clear-focus();
+                return accept;
+            }
+            root.captured(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+            accept
+        }
+    }
+
+    Text {
+        x: Theme.space-sm;
+        width: parent.width - 2 * Theme.space-sm;
+        text: focus.has-focus ? "Press keys… (Del clears, Esc cancels)" : root.value == "" ? "Not set" : root.value;
+        color: focus.has-focus || root.value == "" ? Theme.fg-muted : Theme.fg-primary;
+        font-family: root.value != "" && !focus.has-focus ? Theme.family-mono : Theme.family-ui;
+        font-size: Theme.size-md;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A labelled row in a form: label on the left, field(s) on the right.
+export component FormRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-width: 150px;
+    spacing: Theme.space-sm;
+    Text {
+        width: root.label-width;
+        text: root.label;
+        color: Theme.fg-muted;
+        font-size: Theme.size-md;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    @children
+}

@@ -1,0 +1,467 @@
+//! Profiles: where and how to stream and record (`docs/concept.md` §3.4).
+//!
+//! Each profile is `%APPDATA%\Onyxcast\profiles\<name>\profile.toml`. Stream
+//! keys are not in the file: they live in the Windows Credential Manager
+//! under `Onyxcast/stream-key/<name>` and never appear in logs.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub const PROFILE_SCHEMA: u32 = 1;
+pub const DEFAULT_PROFILE: &str = "Default";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub schema: u32,
+    pub stream: StreamSettings,
+    pub encoder: EncoderSettings,
+    pub recording: RecordingSettings,
+    pub video: VideoProfile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamSettings {
+    /// `rtmp://` / `rtmps://` (RTMP), `srt://` / `rist://` (MPEG-TS), or an
+    /// `https://` WHIP endpoint. Empty until the user sets one.
+    pub server: String,
+    /// How often to reconnect after the connection drops (0 = never).
+    pub reconnect_retries: u32,
+    /// Seconds between reconnect attempts.
+    pub reconnect_delay_secs: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoEncoder {
+    /// NVENC if the GPU has it, otherwise x264.
+    Auto,
+    Nvenc,
+    X264,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EncoderSettings {
+    pub video: VideoEncoder,
+    /// Stream video bitrate (constant), in kbit/s.
+    pub video_bitrate_kbps: u32,
+    /// Stream audio bitrate, in kbit/s.
+    pub audio_bitrate_kbps: u32,
+    /// Seconds between keyframes in the stream; most services want 2.
+    pub keyframe_secs: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingFormat {
+    /// Survives crashes; the default.
+    Mkv,
+    /// Plays everywhere, but a crash leaves an unreadable file.
+    Mp4,
+}
+
+impl RecordingFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Mkv => "mkv",
+            Self::Mp4 => "mp4",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingSettings {
+    /// Folder for recordings; `None` uses the Videos folder.
+    pub folder: Option<PathBuf>,
+    pub format: RecordingFormat,
+    /// Constant quality, 1 (best) to 51; 18–23 looks good.
+    pub quality: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoProfile {
+    /// The canvas sources are placed on.
+    pub base_width: u32,
+    pub base_height: u32,
+    /// What gets encoded (scaled from the canvas).
+    pub output_width: u32,
+    pub output_height: u32,
+    pub fps: u32,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            schema: PROFILE_SCHEMA,
+            stream: StreamSettings::default(),
+            encoder: EncoderSettings::default(),
+            recording: RecordingSettings::default(),
+            video: VideoProfile::default(),
+        }
+    }
+}
+
+impl Default for StreamSettings {
+    fn default() -> Self {
+        Self {
+            server: String::new(),
+            reconnect_retries: 20,
+            reconnect_delay_secs: 2,
+        }
+    }
+}
+
+impl Default for EncoderSettings {
+    fn default() -> Self {
+        Self {
+            video: VideoEncoder::Auto,
+            video_bitrate_kbps: 6000,
+            audio_bitrate_kbps: 160,
+            keyframe_secs: 2,
+        }
+    }
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            folder: None,
+            format: RecordingFormat::Mkv,
+            quality: 20,
+        }
+    }
+}
+
+impl Default for VideoProfile {
+    fn default() -> Self {
+        Self {
+            base_width: 1920,
+            base_height: 1080,
+            output_width: 1920,
+            output_height: 1080,
+            fps: 60,
+        }
+    }
+}
+
+/// How a stream reaches its server, chosen by the URL scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamProtocol {
+    /// `rtmp://`, `rtmps://`: the `rtmp_output`.
+    Rtmp,
+    /// `srt://`, `rist://`, `udp://`, `tcp://`: MPEG-TS through FFmpeg.
+    MpegTs,
+    /// `http://`, `https://`: WebRTC-HTTP ingest (WHIP).
+    Whip,
+}
+
+impl StreamProtocol {
+    pub fn from_url(url: &str) -> Result<Self, String> {
+        let url = url.trim();
+        if url.is_empty() {
+            return Err("Set a stream server in Settings first".into());
+        }
+        let scheme = url
+            .split_once("://")
+            .map(|(scheme, _)| scheme.to_ascii_lowercase())
+            .ok_or_else(|| format!("`{url}` is not a URL (expected e.g. rtmp://…)"))?;
+        match scheme.as_str() {
+            "rtmp" | "rtmps" => Ok(Self::Rtmp),
+            "srt" | "rist" | "udp" | "tcp" => Ok(Self::MpegTs),
+            "http" | "https" => Ok(Self::Whip),
+            other => Err(format!(
+                "`{other}://` is not supported (use rtmp, rtmps, srt, rist or a WHIP https URL)"
+            )),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rtmp => "RTMP",
+            Self::MpegTs => "SRT/RIST",
+            Self::Whip => "WHIP",
+        }
+    }
+}
+
+impl Profile {
+    /// Checks values a user could have typed in. Returns the first problem.
+    pub fn validate(&self) -> Result<(), String> {
+        let e = &self.encoder;
+        if !(100..=100_000).contains(&e.video_bitrate_kbps) {
+            return Err("Video bitrate must be 100–100000 kbit/s".into());
+        }
+        if !(32..=512).contains(&e.audio_bitrate_kbps) {
+            return Err("Audio bitrate must be 32–512 kbit/s".into());
+        }
+        if !(1..=10).contains(&e.keyframe_secs) {
+            return Err("Keyframe interval must be 1–10 s".into());
+        }
+        if !(1..=51).contains(&self.recording.quality) {
+            return Err("Recording quality must be 1–51".into());
+        }
+        let v = &self.video;
+        for (w, h, what) in [
+            (v.base_width, v.base_height, "Canvas"),
+            (v.output_width, v.output_height, "Output"),
+        ] {
+            if !(32..=8192).contains(&w) || !(32..=8192).contains(&h) {
+                return Err(format!("{what} size must be 32–8192 pixels"));
+            }
+            if w % 2 != 0 || h % 2 != 0 {
+                return Err(format!("{what} width and height must be even"));
+            }
+        }
+        if !(1..=240).contains(&v.fps) {
+            return Err("FPS must be 1–240".into());
+        }
+        if !self.stream.server.trim().is_empty() {
+            StreamProtocol::from_url(&self.stream.server)?;
+        }
+        Ok(())
+    }
+}
+
+/// The profiles folder and the files in it.
+#[derive(Debug, Clone)]
+pub struct Profiles {
+    dir: PathBuf,
+}
+
+impl Profiles {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    /// `%APPDATA%\Onyxcast\profiles`.
+    pub fn default_dir() -> Option<PathBuf> {
+        crate::app_dir().map(|dir| dir.join("profiles"))
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name).join("profile.toml")
+    }
+
+    /// Profile names, sorted, always including [`DEFAULT_PROFILE`].
+    pub fn list(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().join("profile.toml").is_file())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        if !names.iter().any(|n| n == DEFAULT_PROFILE) {
+            names.push(DEFAULT_PROFILE.into());
+        }
+        names.sort_by_key(|n| (n != DEFAULT_PROFILE, n.to_lowercase()));
+        names
+    }
+
+    /// Loads a profile. Missing gives the defaults; broken gives the
+    /// defaults and a problem to show.
+    pub fn load(&self, name: &str) -> (Profile, Option<String>) {
+        let path = self.file(name);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str::<Profile>(&text) {
+                Ok(mut profile) => {
+                    profile.schema = PROFILE_SCHEMA;
+                    match profile.validate() {
+                        Ok(()) => (profile, None),
+                        Err(why) => (profile, Some(format!("Profile {name}: {why}"))),
+                    }
+                }
+                Err(err) => (
+                    Profile::default(),
+                    Some(format!(
+                        "Profile {name} is invalid ({}); using defaults",
+                        err.message()
+                    )),
+                ),
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (Profile::default(), None),
+            Err(err) => (
+                Profile::default(),
+                Some(format!("Cannot read profile {name}: {err}")),
+            ),
+        }
+    }
+
+    pub fn save(&self, name: &str, profile: &Profile) -> std::io::Result<()> {
+        check_name(name).map_err(std::io::Error::other)?;
+        let path = self.file(name);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = toml::to_string_pretty(profile).map_err(std::io::Error::other)?;
+        let temp = path.with_extension("toml.tmp");
+        std::fs::write(&temp, text)?;
+        std::fs::rename(&temp, path)
+    }
+
+    /// Deletes a profile's folder and its stream key. The default profile
+    /// can't be deleted.
+    pub fn delete(&self, name: &str) -> std::io::Result<()> {
+        if name == DEFAULT_PROFILE {
+            return Err(std::io::Error::other(
+                "the default profile can't be deleted",
+            ));
+        }
+        check_name(name).map_err(std::io::Error::other)?;
+        let dir = self.dir.join(name);
+        if dir.exists() {
+            std::fs::remove_dir_all(dir)?;
+        }
+        delete_stream_key(name)
+    }
+
+    pub fn exists(&self, name: &str) -> bool {
+        name == DEFAULT_PROFILE || self.file(name).is_file()
+    }
+}
+
+/// Profile names become folder names: keep them short and plain.
+pub fn check_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 40
+        && name.trim() == name
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        && !name.starts_with('.');
+    if ok {
+        Ok(())
+    } else {
+        Err("Profile names use letters, digits, spaces, - _ . (up to 40)".into())
+    }
+}
+
+fn key_target(profile: &str) -> String {
+    format!("Onyxcast/stream-key/{profile}")
+}
+
+/// The stream key (or WHIP bearer token) of a profile, if one is stored.
+pub fn load_stream_key(profile: &str) -> std::io::Result<Option<String>> {
+    onyxcast_obs::load_secret(&key_target(profile))
+}
+
+/// Stores a profile's stream key; an empty key deletes it.
+pub fn store_stream_key(profile: &str, key: &str) -> std::io::Result<()> {
+    onyxcast_obs::store_secret(&key_target(profile), key)
+}
+
+pub fn delete_stream_key(profile: &str) -> std::io::Result<()> {
+    onyxcast_obs::delete_secret(&key_target(profile))
+}
+
+/// The folder recordings go to under `profile`, or `fallback`.
+pub fn recordings_dir(profile: &Profile, fallback: &Path) -> PathBuf {
+    profile
+        .recording
+        .folder
+        .clone()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| fallback.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protocols() {
+        use StreamProtocol::*;
+        assert_eq!(
+            StreamProtocol::from_url("rtmp://live.example/app"),
+            Ok(Rtmp)
+        );
+        assert_eq!(StreamProtocol::from_url(" RTMPS://x "), Ok(Rtmp));
+        assert_eq!(
+            StreamProtocol::from_url("srt://host:9000?mode=caller"),
+            Ok(MpegTs)
+        );
+        assert_eq!(StreamProtocol::from_url("rist://host:5000"), Ok(MpegTs));
+        assert_eq!(
+            StreamProtocol::from_url("https://whip.example/api"),
+            Ok(Whip)
+        );
+        assert!(StreamProtocol::from_url("").is_err());
+        assert!(StreamProtocol::from_url("live.example").is_err());
+        assert!(StreamProtocol::from_url("ftp://x").is_err());
+    }
+
+    #[test]
+    fn validation() {
+        assert_eq!(Profile::default().validate(), Ok(()));
+        let mut p = Profile::default();
+        p.encoder.video_bitrate_kbps = 50;
+        assert!(p.validate().is_err());
+        let mut p = Profile::default();
+        p.video.output_width = 1281;
+        assert!(p.validate().unwrap_err().contains("even"));
+        let mut p = Profile::default();
+        p.stream.server = "ftp://nope".into();
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn names() {
+        assert!(check_name("Twitch 1080p").is_ok());
+        assert!(check_name("YouTube_test-2.0").is_ok());
+        for bad in [
+            "",
+            " x",
+            "a/b",
+            "..",
+            ".hidden",
+            "a\\b",
+            "con:",
+            &"x".repeat(41),
+        ] {
+            assert!(check_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn files() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-profiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = Profiles::new(&dir);
+        assert_eq!(profiles.list(), vec![DEFAULT_PROFILE.to_string()]);
+        assert_eq!(profiles.load("Default"), (Profile::default(), None));
+
+        let mut p = Profile::default();
+        p.stream.server = "rtmp://example/live".into();
+        p.recording.format = RecordingFormat::Mp4;
+        p.encoder.video = VideoEncoder::X264;
+        profiles.save("Test", &p).unwrap();
+        assert_eq!(profiles.load("Test"), (p, None));
+        assert_eq!(
+            profiles.list(),
+            vec!["Default".to_string(), "Test".to_string()]
+        );
+        // A partial file keeps the other defaults.
+        std::fs::write(
+            dir.join("Test").join("profile.toml"),
+            "[encoder]\nvideo_bitrate_kbps = 3000\n",
+        )
+        .unwrap();
+        let (loaded, problem) = profiles.load("Test");
+        assert_eq!(problem, None);
+        assert_eq!(loaded.encoder.video_bitrate_kbps, 3000);
+        assert_eq!(loaded.video, VideoProfile::default());
+        // Broken files fall back with a problem.
+        std::fs::write(dir.join("Test").join("profile.toml"), "[encoder\n").unwrap();
+        assert!(profiles.load("Test").1.is_some());
+
+        assert!(profiles.delete("Default").is_err());
+        profiles.delete("Test").unwrap();
+        assert!(!profiles.exists("Test"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

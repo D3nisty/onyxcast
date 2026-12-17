@@ -19,19 +19,31 @@
 #![cfg(windows)]
 
 mod engine;
+mod mixer;
+mod profile;
 mod settings;
 mod sources;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-pub use onyxcast_obs::{
-    NativeWindow, PreviewWindow, client_origin, cursor_position, is_minimized, is_on_a_monitor,
-    set_dark_title_bar,
+pub use mixer::{
+    AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,
+    db_to_meter, fader_to_db, fader_to_multiplier,
 };
-pub use settings::{SETTINGS_SCHEMA, Settings, app_dir};
+pub use onyxcast_obs::{
+    Accelerator, GlobalHotkeys, NativeWindow, OutputStats, PreviewWindow, client_origin,
+    cursor_position, is_minimized, is_on_a_monitor, restored_rect, set_dark_title_bar,
+};
+pub use profile::{
+    DEFAULT_PROFILE, EncoderSettings, PROFILE_SCHEMA, Profile, Profiles, RecordingFormat,
+    RecordingSettings, StreamProtocol, StreamSettings, VideoEncoder, VideoProfile, check_name,
+    delete_stream_key, load_stream_key, store_stream_key,
+};
+pub use settings::{HotkeyAction, HotkeySettings, SETTINGS_SCHEMA, Settings, app_dir};
 pub use sources::SourceKind;
 
 /// Identifies a scene for as long as the core runs.
@@ -71,6 +83,22 @@ pub enum Command {
     SetSourceVisible(ItemId, bool),
     StartRecording,
     StopRecording,
+    /// Uses this profile for the next stream and recording. Video changes
+    /// apply at once when nothing is streaming or recording, otherwise as
+    /// soon as both have stopped.
+    ApplyProfile {
+        name: String,
+        profile: Box<Profile>,
+    },
+    /// Starts streaming with the current profile and its stored stream key.
+    StartStreaming,
+    StopStreaming,
+    SetAudioMuted(AudioId, bool),
+    /// Fader position, 0.0–1.0 (see [`fader_to_db`]).
+    SetAudioFader(AudioId, f32),
+    /// Whether the UI shows stats. Stats are also sent while streaming or
+    /// recording; otherwise the core sleeps between commands.
+    WatchStats(bool),
 }
 
 /// A scene as the UI lists it.
@@ -101,14 +129,49 @@ pub enum RecordingState {
     Stopping,
 }
 
+/// The stream output's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamState {
+    Idle,
+    /// Started; waiting for the server to accept the connection.
+    Connecting,
+    Live {
+        since: Instant,
+    },
+    /// The connection dropped; the output is trying again.
+    Reconnecting,
+    /// Asked to stop; sending what is left.
+    Stopping,
+}
+
+/// Health numbers for the stats panel, sent about once a second.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Stats {
+    /// Frames rendered per second.
+    pub fps: f64,
+    /// Average time to render a frame, in ms.
+    pub frame_time_ms: f64,
+    /// Frames rendered and skipped (too slow) since startup.
+    pub total_frames: u32,
+    pub lagged_frames: u32,
+    /// This process' CPU use, in percent of all cores.
+    pub cpu_percent: f64,
+    pub stream: Option<OutputStats>,
+    pub recording: Option<OutputStats>,
+}
+
 /// Changes the core reports to the UI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// libobs is running and the default scene exists.
     Ready {
-        /// The video encoder recordings will use, e.g. `"NVENC H.264"`.
+        /// The video encoder the profile uses, e.g. `"NVENC H.264"`.
         encoder: String,
+        /// Whether this PC can encode with NVENC.
+        nvenc: bool,
     },
+    /// The video encoder changed with a new profile.
+    Encoder(String),
     /// libobs could not start. The core accepts no more commands.
     Failed(String),
     /// The scene list or the current scene changed.
@@ -119,6 +182,10 @@ pub enum Event {
     /// The sources of the current scene changed, top-most first.
     Sources(Vec<SourceInfo>),
     Recording(RecordingState),
+    Stream(StreamState),
+    /// The mixer's sources changed (added, muted, fader moved).
+    Mixer(Vec<AudioInfo>),
+    Stats(Stats),
     /// Something to tell the user: a failure or a finished recording.
     Notice(String),
 }
@@ -128,8 +195,13 @@ pub enum Event {
 pub struct CoreConfig {
     /// Where plugins keep their config and caches.
     pub plugin_config_dir: Option<PathBuf>,
-    /// Folder for new recordings.
+    /// Folder for new recordings when the profile doesn't set one.
     pub recordings_dir: PathBuf,
+    /// The profile to start with and its name (for the stream key).
+    pub profile_name: String,
+    pub profile: Profile,
+    /// Saved mute and fader state of the mixer's sources.
+    pub audio: BTreeMap<AudioChannel, AudioState>,
 }
 
 impl Default for CoreConfig {
@@ -142,6 +214,9 @@ impl Default for CoreConfig {
         Self {
             plugin_config_dir: appdata.map(|d| d.join("Onyxcast").join("plugin_config")),
             recordings_dir: std::path::absolute(&videos).unwrap_or(videos),
+            profile_name: DEFAULT_PROFILE.into(),
+            profile: Profile::default(),
+            audio: BTreeMap::new(),
         }
     }
 }

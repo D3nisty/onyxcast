@@ -187,12 +187,14 @@ Value types: colours are `#RRGGBB` or `#RRGGBBAA`. Sizes are numbers of logical 
 ### 4.3 Not done yet
 - **Theme assets:** Slint 1.19 has no public API for loading font files at run time, so themes can only name installed fonts. Icons come with the first icons.
 - **`preview.safe_areas`:** the token is parsed and validated, but the safe-area guides are drawn only once the preview gets overlays (they must be drawn by libobs, because Slint can't draw over the native preview window).
-- **Meter tokens:** these are parsed and in the `Theme` global, ready for the mixer (phase 5).
+- **Meter tokens** are used by the mixer since phase 5 (`meter.segmented`, the three colours, `meter.peak_hold`).
 
 ## 5. Layouts and customisation
 
 ### 5.1 Panels
 Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, **Stats**, **Transitions**, **Chat** (an embedded web view, phase 5+). Plugins can add their own panels (§7).
+
+**State after phase 5:** Preview, Scenes, Sources, Controls, **Mixer** and **Stats** exist (§5.5). Each is a `PanelId` in `src/dock.rs` and a `PanelKind` shown by `PanelContent` in `ui/panels.slint`, so it docks, tabs and floats like the others. Transitions and Chat come later.
 
 ### 5.2 Docking
 - **The whole UI must be movable and adjustable** (owner requirement): every panel, the preview included, can be moved, resized, docked into another place, tabbed or floated. Nothing stays a fixed arrangement.
@@ -208,7 +210,7 @@ Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, 
 - Splitters move the two neighbouring groups; no group gets smaller than 80 px along a split.
 - Changes are applied by one function (`docking::apply_layout`). It updates the Slint models in place, so unchanged groups keep their widgets, then opens or closes floating windows, places the preview and saves the layout 0.8 s later.
 - Every window has its own instance of the Slint globals `App` (state and callbacks) and `Theme`. Rust fills and connects them for each window it opens.
-- Not done yet: dropping onto a floating window (it only takes tabs out, and **Dock** puts it back), keyboard moves of panels, and new panels from later phases (Mixer, Stats).
+- Not done yet: dropping onto a floating window (it only takes tabs out, and **Dock** puts it back) and keyboard moves of panels.
 
 ### 5.3 Layout presets
 Presets are saved as `layouts\<name>.toml`. Built in: **Streaming**, **Recording**, **Minimal**. You switch with a menu or a hotkey. A preset can optionally switch the theme as well.
@@ -225,6 +227,35 @@ A compact, always-on-top window (about 360×200) with:
 While mini mode is active, the main window and its preview are hidden, so the preview display is off.
 
 **Phase 4 state:** the mini window (360×200, always on top, `MiniWindow` in `ui/main.slint`) shows the recording status and time, the first four scenes as buttons, Start/Stop recording and **Expand**. **Mini mode** in the toolbar or **Ctrl+M** switches it on; **Expand**, **Ctrl+M** or closing the mini window switches back. The main and floating windows are hidden while it is on, and the preview display is off. Meters and mute toggles arrive with the mixer, streaming status and dropped frames with streaming (both phase 5).
+
+**Phase 5 state:** the mini window (360×220) shows the stream status and time, the stream's bitrate and dropped frames, and the recording status, with **Go Live** and **Record** buttons. Mini mode can also be a global hotkey (§5.5). Meters and mute toggles in mini mode are still open.
+
+### 5.5 Streaming, profiles and hotkeys
+**Profiles** (`onyxcast-core/src/profile.rs`) live in `profiles\<name>\profile.toml` (`schema = 1`): the stream server and reconnect settings, the encoder (Auto/NVENC/x264, stream bitrate, audio bitrate, keyframe interval), recording (folder, MKV or MP4, quality 1–51) and video (canvas size, scaled output size, FPS). Missing keys keep their defaults; a broken file falls back to the defaults with a notice. `settings.toml` remembers the active profile. There is always a **Default** profile, which can't be deleted.
+
+**Stream keys** are never in a file or a log. They live in the Windows Credential Manager (generic credential `Onyxcast/stream-key/<profile>`, `onyxcast-obs/src/credentials.rs`), and the core reads them only when a stream starts. For WHIP the same field holds the bearer token.
+
+**How a stream goes out** depends on the server URL's scheme (`StreamProtocol::from_url`):
+
+| URL | Service | Output | Audio |
+|---|---|---|---|
+| `rtmp://`, `rtmps://` | `rtmp_custom` (server + key) | `rtmp_output` | AAC |
+| `srt://`, `rist://` (and `udp://`, `tcp://`) | `rtmp_custom` (the key becomes the stream id) | `ffmpeg_mpegts_muxer` | AAC |
+| `http://`, `https://` (WHIP) | `whip_custom` (server + bearer token) | `whip_output` | Opus, no B-frames |
+
+The stream gets its own encoders (constant bitrate), separate from the recording's (constant quality), so both can run at once. The core follows the output every 250 ms: **Connecting** until the first bytes are sent, **Live**, **Reconnecting** while libobs retries after a drop (tries and delay from the profile), **Stopping**, then **Idle**. A stop code becomes a readable reason ("the server rejected the stream (check the stream key)"). An output that doesn't stop within 15 s is dropped anyway. Video changes (canvas, output size, FPS) need a libobs video reset, which fails while an output runs, so they apply as soon as streaming and recording have both stopped.
+
+**Settings window** (`ui/settings.slint`, `src/settings_window.rs`): a normal top-level window (it moves and resizes freely) with profile chips (**Add** copies the current form under a new name, **Delete**), the stream, encoder, recording and video fields, and the hotkeys. Everything is inline; nothing pops up over the preview. **Save** checks every field (wrong values are named at the bottom), writes the profile, stores a typed key and sends the profile to the core. It opens over the main window from the toolbar's or the Controls panel's **Settings** button.
+
+**Global hotkeys** (`onyxcast-obs/src/hotkeys.rs`) work while a game has focus: `RegisterHotKey` on a message-only window of the UI thread, with `MOD_NOREPEAT`. Actions: start/stop streaming, start/stop recording, mute mic, mute desktop audio, mini mode. All are unbound by default and saved in `settings.toml` (`[hotkeys]`, e.g. `toggle_stream = "Ctrl+Shift+F9"`). To set one, click its field and press the keys. Letters, digits and navigation keys need Ctrl, Alt or Win, so a game never loses a plain key; F-keys, Pause and Scroll Lock may stand alone. Hotkeys are switched off while the settings window is open (so recording a combination doesn't trigger the old one) and registered again when it closes; a combination another program owns is reported in the status line.
+
+**Mixer** (`src/live.rs`): desktop audio (`wasapi_output_capture`, channel 1) and the microphone (`wasapi_input_capture`, channel 3), each with a level meter (two channels, level and held peak, green/yellow/red at -20 and -9 dB, drawn with the theme's meter tokens), a fader (linear in dB from -60 to 0, the far left is silence) and **Mute**. Like OBS, a muted source's meter keeps moving but is dimmed. Mute and fader are saved in `settings.toml` (`[audio.desktop]`, `[audio.mic]`). The meters read libobs' levels straight from shared atomics (`MeterLevels`), not through the event bus, at 30 Hz while the mixer can be seen and not at all otherwise (§6).
+
+**Stats** panel: FPS, render time, frames skipped by the renderer, Onyxcast's CPU use, and for the stream and the recording their bitrate, dropped frames (red above 0.5 %), congestion and data sent. The core sends stats once a second while the panel can be seen or an output runs.
+
+**Tested:** the engine test streams MPEG-TS over UDP to a local socket and checks the bytes, the stats and a clean stop; an RTMP stream to a closed port fails with "could not connect"; the core test drives a whole stream (Connecting → Live → Stopping → Idle) plus a profile switch through commands. In the app: streaming, the stats, mute, the settings form (validation, saving, the key in the Credential Manager and in no file or log), hotkeys (sent as `WM_HOTKEY` to the hotkey window, since the test setup can't press keys) and mini mode.
+
+**Not done yet:** a real RTMP/SRT/WHIP server was not tested (none is installed here, so only the local UDP stream and the failure path were), service presets (Twitch, YouTube server lists and recommended settings), choosing audio devices, more audio sources and tracks, meters in mini mode, a stream delay and a bandwidth test.
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
@@ -243,7 +274,9 @@ While mini mode is active, the main window and its preview are hidden, so the pr
 
 **Measured again in phase 4** (same machine and scene, Streaming layout, 20 s per state): window visible 16.1 % for the process and 0.08 % for the UI thread, 96 MB working set, 164 MB private; mini mode (display off) 7.9 % and 0.000 %. Docking costs nothing while idle.
 
-- The UI thread uses no CPU while idle, so the < 0.5 % budget is met. Nothing animates and no timer runs; the recording clock ticks at 1 Hz only while recording.
+**Measured in phase 5** (same machine and scene, Streaming layout with the Mixer visible, 15 s): 18.0 % for the process and **2.2 %** for the UI thread, 111 MB working set, 167 MB private. With the Minimal layout (no mixer) the UI thread is back at 0.00 %. The 2.2 % is the meters redrawing at 30 Hz while there is sound (here a live microphone). Rule 2 allows that, but the default Streaming layout shows the mixer, so a visible window with live audio is now **above the 0.5 % budget**. Lowering the meter rate (e.g. to 20 Hz) or rendering meters more cheaply is open. Hidden or minimised, the mixer costs nothing but a check every 400 ms. A first version that replaced the whole mixer row on every meter update cost 5.8 %; the levels now sit in a model of their own (`App.levels`), so an update only touches the meter bars, and values are rounded to quarter-dB steps, so a steady level redraws nothing.
+
+- Without visible meters the UI thread uses no CPU while idle, so the < 0.5 % budget is met there. Nothing animates; the recording and stream clocks tick at 1 Hz only while they run.
 - Almost all of the process's CPU belongs to libobs: capture and compositing, plus presenting the preview at 60 fps, which costs about half of it. That cost is the same as in OBS (§2).
 - The memory comparison with OBS's Qt UI on the same scene is still open.
 - How to measure: take the process's oldest thread (the UI thread) from `Get-Process onyxcast` and compare `TotalProcessorTime` before and after an idle period.
@@ -310,7 +343,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2 | **Minimal UI** ✅ (2026-12-17: `onyxcast` opens the window) | Slint window with the embedded preview HWND, the scene list and the source list (add, remove, show/hide), and Start/Stop recording. Idle CPU is measured. |
 | 3 | **Themes** ✅ (2026-12-17) | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
 | 4 | **Docking and mini mode** ✅ (2026-12-17) | Dock tree, floating panels, layout presets, mini mode. |
-| 5 | **Streaming and settings** | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
+| 5 | **Streaming and settings** ✅ (2026-12-17; no real server tested yet) | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
 | 6 | **Plugins and import** | UI plugin API (§7.2), importing OBS scene collections. |
 
 ## 11. Risks
@@ -347,3 +380,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2026-12-17 | Docking (§5.2): our own model in `src/dock.rs`, laid out as flat rects that Slint draws; floating groups are separate Slint windows; the preview moves between windows with `SetParent`. Drops are found from the tab's own pointer position, converted to screen coordinates, not from the system cursor. |
 | 2026-12-17 | Layout presets keep the user's changes in `layouts\<id>.toml`; **Reset** deletes the file. The active preset is saved in `settings.toml`. |
 | 2026-12-17 | Every window has its own Slint `App` and `Theme` globals, filled by Rust; the panels read only these globals, so any window can show any panel. |
+| 2026-12-17 | Profiles in `profiles\<name>\profile.toml`; stream keys only in the Windows Credential Manager, read by the core when a stream starts, never logged. The protocol follows the server URL's scheme (RTMP, MPEG-TS for SRT/RIST, WHIP). Streams get their own CBR encoders, separate from the recording's. |
+| 2026-12-17 | The core polls every 250 ms while streaming, recording or showing stats (it sleeps otherwise) and sends stats once a second only then. Video settings that need a libobs reset wait until no output runs. |
+| 2026-12-17 | Audio meters bypass the event bus: libobs' volmeter callback stores levels in shared atomics (`MeterLevels`), which the UI reads on its own timer only while the mixer can be seen. |
+| 2026-12-17 | Global hotkeys use `RegisterHotKey` on a message-only window (in `onyxcast-obs`, to keep `unsafe` there). They are unbound by default, and keys that games use need a modifier. |

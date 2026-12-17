@@ -1,0 +1,371 @@
+// The settings window: profiles (stream, encoder, recording, video) and
+// global hotkeys (docs/concept.md §3.4, §5.5). It is a normal window, so it
+// moves and resizes freely. Everything is inline: no popups, which would
+// hide behind the preview's native window.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, FormRow, HotkeyField, TextField } from "widgets.slint";
+
+export struct HotkeyRow {
+    label: string,
+    value: string,
+    invalid: bool,
+}
+
+component Section inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    font-weight: 600;
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// Chips for one choice among a few.
+component Choice inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in-out property <string> value;
+    spacing: Theme.space-xs;
+    alignment: start;
+    for option[i] in root.options: Button {
+        text: root.labels[i];
+        checked: option == root.value;
+        clicked => {
+            root.value = option;
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Onyxcast · Settings";
+    preferred-width: 660px;
+    preferred-height: 760px;
+    min-width: 480px;
+    min-height: 360px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    // --- Profiles ----------------------------------------------------------------
+    in property <[string]> profiles;
+    in property <string> profile;
+    in-out property <string> new-profile-name;
+
+    // --- Stream ------------------------------------------------------------------
+    in-out property <string> server;
+    // A new key; empty keeps the stored one.
+    in-out property <string> key;
+    in property <bool> key-stored;
+    in-out property <string> reconnect-retries;
+    in-out property <string> reconnect-delay;
+
+    // --- Encoder -----------------------------------------------------------------
+    in-out property <string> encoder: "auto";
+    in property <bool> nvenc-available;
+    in-out property <string> video-bitrate;
+    in-out property <string> audio-bitrate;
+    in-out property <string> keyframe;
+
+    // --- Recording ---------------------------------------------------------------
+    in-out property <string> rec-folder;
+    in property <string> rec-folder-default;
+    in-out property <string> rec-format: "mkv";
+    in-out property <string> rec-quality;
+
+    // --- Video -------------------------------------------------------------------
+    in-out property <string> canvas;
+    in-out property <string> output;
+    in-out property <string> fps;
+
+    // --- Hotkeys -----------------------------------------------------------------
+    in property <[HotkeyRow]> hotkeys;
+
+    // A result or a problem, shown at the bottom.
+    in property <string> message;
+    in property <bool> message-error;
+
+    callback choose-profile(string);
+    callback add-profile(string);
+    callback delete-profile();
+    callback clear-key();
+    callback hotkey-captured(int, string, bool, bool, bool, bool);
+    callback hotkey-cleared(int);
+    callback save();
+    callback close-window();
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function scroll-to-top() {
+        scroll.content-y = 0;
+    }
+
+    VerticalLayout {
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-sm;
+                alignment: start;
+
+                Section {
+                    text: "PROFILE";
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    alignment: start;
+                    for name in root.profiles: Button {
+                        text: name;
+                        checked: name == root.profile;
+                        clicked => {
+                            root.choose-profile(name);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    TextField {
+                        placeholder: "New profile name";
+                        text <=> root.new-profile-name;
+                        accepted(name) => {
+                            root.add-profile(name);
+                        }
+                    }
+                    Button {
+                        text: "Add (copy of this)";
+                        enabled: root.new-profile-name != "";
+                        clicked => {
+                            root.add-profile(root.new-profile-name);
+                        }
+                    }
+                    Button {
+                        text: "Delete " + root.profile;
+                        enabled: root.profile != "Default";
+                        clicked => {
+                            root.delete-profile();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "STREAM";
+                }
+                FormRow {
+                    label: "Server";
+                    TextField {
+                        placeholder: "rtmp://…, srt://…, rist://… or a WHIP https://… URL";
+                        text <=> root.server;
+                    }
+                }
+                FormRow {
+                    label: "Stream key / token";
+                    TextField {
+                        password: true;
+                        placeholder: root.key-stored ? "•••••••• (stored; type to replace)" : "Not set";
+                        text <=> root.key;
+                    }
+                    if root.key-stored: Button {
+                        text: "Remove";
+                        clicked => {
+                            root.clear-key();
+                        }
+                    }
+                }
+                Hint {
+                    text: "The key is kept in the Windows Credential Manager, never in a file or log. For WHIP it is the bearer token.";
+                }
+                FormRow {
+                    label: "Reconnect";
+                    TextField {
+                        text <=> root.reconnect-retries;
+                    }
+                    Text {
+                        text: "tries, every";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                    TextField {
+                        text <=> root.reconnect-delay;
+                    }
+                    Text {
+                        text: "s";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "ENCODER";
+                }
+                FormRow {
+                    label: "Video encoder";
+                    Choice {
+                        options: ["auto", "nvenc", "x264"];
+                        labels: ["Auto", root.nvenc-available ? "NVENC" : "NVENC (n/a)", "x264 (CPU)"];
+                        value <=> root.encoder;
+                    }
+                }
+                FormRow {
+                    label: "Stream bitrate";
+                    TextField {
+                        text <=> root.video-bitrate;
+                    }
+                    Text {
+                        text: "kb/s video,";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                    TextField {
+                        text <=> root.audio-bitrate;
+                    }
+                    Text {
+                        text: "kb/s audio";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+                FormRow {
+                    label: "Keyframe interval";
+                    TextField {
+                        text <=> root.keyframe;
+                    }
+                    Text {
+                        text: "s";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "RECORDING";
+                }
+                FormRow {
+                    label: "Folder";
+                    TextField {
+                        placeholder: root.rec-folder-default;
+                        text <=> root.rec-folder;
+                    }
+                }
+                FormRow {
+                    label: "Format";
+                    Choice {
+                        options: ["mkv", "mp4"];
+                        labels: ["MKV (safe)", "MP4"];
+                        value <=> root.rec-format;
+                    }
+                }
+                FormRow {
+                    label: "Quality";
+                    TextField {
+                        text <=> root.rec-quality;
+                    }
+                    Text {
+                        text: "1 best … 51 smallest (18–23 is good)";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "VIDEO";
+                }
+                FormRow {
+                    label: "Canvas";
+                    TextField {
+                        placeholder: "1920x1080";
+                        text <=> root.canvas;
+                    }
+                }
+                FormRow {
+                    label: "Output (scaled)";
+                    TextField {
+                        placeholder: "1920x1080";
+                        text <=> root.output;
+                    }
+                }
+                FormRow {
+                    label: "FPS";
+                    TextField {
+                        text <=> root.fps;
+                    }
+                }
+                Hint {
+                    text: "Video changes apply when nothing is streaming or recording.";
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "GLOBAL HOTKEYS";
+                }
+                Hint {
+                    text: "These work while a game has focus. Click a field, then press the keys.";
+                }
+                for hotkey[i] in root.hotkeys: FormRow {
+                    label: hotkey.label;
+                    label-width: 200px;
+                    HotkeyField {
+                        value: hotkey.value;
+                        invalid: hotkey.invalid;
+                        captured(key, ctrl, alt, shift, meta) => {
+                            root.hotkey-captured(i, key, ctrl, alt, shift, meta);
+                        }
+                        cleared => {
+                            root.hotkey-cleared(i);
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Footer ------------------------------------------------------------------
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        HorizontalLayout {
+            padding: Theme.space-sm;
+            spacing: Theme.space-sm;
+            Text {
+                horizontal-stretch: 1;
+                text: root.message;
+                color: root.message-error ? Theme.live : Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            Button {
+                text: "Save";
+                primary: true;
+                clicked => {
+                    root.save();
+                }
+            }
+            Button {
+                text: "Close";
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+}

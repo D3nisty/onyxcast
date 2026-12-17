@@ -6,12 +6,16 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use onyxcast_obs::{
-    AudioSettings, Context, Data, Display, Encoder, NativeWindow, Output, RuntimePaths, Scene,
-    SceneItem, Source, StartupOptions, VideoSettings, outstanding_allocations,
+    AudioSettings, Context, CpuUsage, Data, Display, Encoder, NativeWindow, Output, RuntimePaths,
+    Scene, SceneItem, Service, Source, StartupOptions, VideoSettings, VolMeter,
+    outstanding_allocations,
 };
 
+use crate::mixer::fader_to_multiplier;
+use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
 use crate::{
-    CoreConfig, Event, ItemId, Message, RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind,
+    AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event, ItemId, Message, Meter,
+    RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind, Stats, StreamState,
 };
 
 const NVENC: &str = "obs_nvenc_h264_tex";
@@ -21,12 +25,15 @@ const X264: &str = "obs_x264";
 /// the theme's `preview.background`.
 const DEFAULT_PREVIEW_BACKGROUND: [u8; 3] = [0x16, 0x18, 0x1D];
 
-/// How often a running recording is checked for failures. The core thread
-/// only wakes up on a timer while recording; otherwise it sleeps until the
-/// next command.
-const RECORDING_POLL: Duration = Duration::from_millis(250);
+/// How often running outputs are checked. The core thread only wakes up on
+/// a timer while streaming, recording or showing stats; otherwise it sleeps
+/// until the next command.
+const POLL: Duration = Duration::from_millis(250);
 
-/// How long shutting down waits for a recording to finish its file.
+/// How often stats are sent.
+const STATS_EVERY: Duration = Duration::from_secs(1);
+
+/// How long stopping an output may take before it is dropped anyway.
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(Event)) {
@@ -48,8 +55,8 @@ pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(E
     log::info!("core ready in {} ms", started.elapsed().as_millis());
 
     loop {
-        let msg = if engine.recording.is_some() {
-            match rx.recv_timeout(RECORDING_POLL) {
+        let msg = if engine.needs_polling() {
+            match rx.recv_timeout(POLL) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -60,7 +67,7 @@ pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(E
                 Err(_) => break,
             }
         };
-        engine.poll_recording();
+        engine.poll();
         match msg {
             Some(Message::Command(command)) => {
                 log::debug!("command: {command:?}");
@@ -93,26 +100,52 @@ struct ItemEntry {
 struct Recording {
     output: Output,
     path: PathBuf,
-    stopping: bool,
+    stop_requested: Option<Instant>,
     // The output holds its own references; these keep ours until it's done.
     _video: Encoder,
     _audio: Encoder,
 }
 
+struct Stream {
+    output: Output,
+    state: StreamState,
+    live_since: Option<Instant>,
+    stop_requested: Option<Instant>,
+    _service: Service,
+    _video: Encoder,
+    _audio: Encoder,
+}
+
+/// A global audio source in the mixer. Field order: the meter goes first.
+struct AudioEntry {
+    meter: Option<VolMeter>,
+    id: AudioId,
+    channel: AudioChannel,
+    state: AudioState,
+    source: Source,
+}
+
 /// Field order is drop order: every engine object goes before `ctx`.
 struct Engine<'a> {
     events: &'a dyn Fn(Event),
-    recordings_dir: PathBuf,
+    fallback_recordings_dir: PathBuf,
+    profile_name: String,
+    profile: Profile,
+    /// The video settings libobs runs with now.
     video: VideoSettings,
-    encoder_id: &'static str,
+    nvenc: bool,
     preview: Option<Display>,
     preview_enabled: bool,
     preview_background: [u8; 3],
     recording: Option<Recording>,
+    stream: Option<Stream>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
     next_id: u64,
-    desktop_audio: Option<Source>,
+    audio: Vec<AudioEntry>,
+    stats_wanted: bool,
+    last_stats: Option<Instant>,
+    cpu: Option<CpuUsage>,
     ctx: Context,
 }
 
@@ -126,18 +159,29 @@ impl<'a> Engine<'a> {
             ));
         }
         // libobs changes the working directory; resolve our paths first.
-        let recordings_dir = std::path::absolute(&config.recordings_dir)
+        let fallback_recordings_dir = std::path::absolute(&config.recordings_dir)
             .unwrap_or_else(|_| config.recordings_dir.clone());
+        let mut profile = config.profile.clone();
+        if let Some(folder) = &mut profile.recording.folder {
+            *folder = std::path::absolute(&*folder).unwrap_or_else(|_| folder.clone());
+        }
 
         let ctx = Context::startup(StartupOptions {
             module_config_dir: config.plugin_config_dir.clone(),
             ..StartupOptions::new(runtime.clone())
         })
         .map_err(|e| e.to_string())?;
-        let video = VideoSettings::default();
         ctx.reset_audio(&AudioSettings::default())
             .map_err(|e| e.to_string())?;
-        ctx.reset_video(&video).map_err(|e| e.to_string())?;
+        let mut video = video_settings(&profile.video);
+        let mut video_problem = None;
+        if let Err(err) = ctx.reset_video(&video) {
+            video_problem = Some(format!(
+                "The profile's video settings failed ({err}); using 1920×1080 at 60 fps"
+            ));
+            video = VideoSettings::default();
+            ctx.reset_video(&video).map_err(|e| e.to_string())?;
+        }
 
         let report = ctx.load_modules(&runtime);
         log::info!(
@@ -150,49 +194,48 @@ impl<'a> Engine<'a> {
             log::info!("plugin {name} failed: {why}");
         }
 
-        let encoder_id = if ctx.encoder_types().iter().any(|id| id == NVENC) {
-            NVENC
-        } else {
-            log::warn!("NVENC not available, recordings use x264");
-            X264
-        };
-
-        let desktop_audio = match ctx.create_source(
-            "wasapi_output_capture",
-            "Desktop Audio",
-            &Data::new().set_string("device_id", "default"),
-        ) {
-            Ok(source) => {
-                ctx.set_output_source(1, Some(&source));
-                Some(source)
-            }
-            Err(err) => {
-                log::warn!("no desktop audio: {err}");
-                None
-            }
-        };
+        let nvenc = ctx.encoder_types().iter().any(|id| id == NVENC);
+        if !nvenc {
+            log::warn!("NVENC not available, encoding uses x264");
+        }
 
         let mut engine = Self {
             events,
-            recordings_dir,
+            fallback_recordings_dir,
+            profile_name: config.profile_name.clone(),
+            profile,
             video,
-            encoder_id,
+            nvenc,
             preview: None,
             preview_enabled: true,
             preview_background: DEFAULT_PREVIEW_BACKGROUND,
             recording: None,
+            stream: None,
             scenes: Vec::new(),
             current: None,
             next_id: 1,
-            desktop_audio,
+            audio: Vec::new(),
+            stats_wanted: false,
+            last_stats: None,
+            cpu: CpuUsage::start(),
             ctx,
         };
         engine.emit(Event::Ready {
-            encoder: encoder_label(encoder_id).into(),
+            encoder: encoder_label(engine.video_encoder_id()).into(),
+            nvenc,
         });
+        if let Some(problem) = video_problem {
+            engine.notice(problem);
+        }
         engine.add_scene();
         engine.add_source(SourceKind::Display);
+        for channel in AudioChannel::ALL {
+            let state = config.audio.get(&channel).copied().unwrap_or_default();
+            engine.add_audio(channel, state);
+        }
+        engine.publish_mixer();
         engine.emit(Event::Recording(RecordingState::Idle));
+        engine.emit(Event::Stream(StreamState::Idle));
         Ok(engine)
     }
 
@@ -240,6 +283,36 @@ impl<'a> Engine<'a> {
             C::SetSourceVisible(id, visible) => self.set_source_visible(id, visible),
             C::StartRecording => self.start_recording(),
             C::StopRecording => self.stop_recording(),
+            C::ApplyProfile { name, profile } => self.apply_profile(name, *profile),
+            C::StartStreaming => self.start_stream(),
+            C::StopStreaming => self.stop_stream(),
+            C::SetAudioMuted(id, muted) => self.set_audio(id, |s| s.muted = muted),
+            C::SetAudioFader(id, fader) => self.set_audio(id, |s| s.fader = fader.clamp(0.0, 1.0)),
+            C::WatchStats(wanted) => {
+                self.stats_wanted = wanted;
+                if wanted {
+                    self.last_stats = None;
+                    self.send_stats();
+                }
+            }
+        }
+    }
+
+    /// Whether the loop should wake up regularly instead of sleeping.
+    fn needs_polling(&self) -> bool {
+        self.recording.is_some() || self.stream.is_some() || self.stats_wanted
+    }
+
+    fn poll(&mut self) {
+        self.poll_recording();
+        self.poll_stream();
+        self.send_stats();
+    }
+
+    fn video_encoder_id(&self) -> &'static str {
+        match self.profile.encoder.video {
+            VideoEncoder::Auto | VideoEncoder::Nvenc if self.nvenc => NVENC,
+            _ => X264,
         }
     }
 
@@ -256,6 +329,62 @@ impl<'a> Engine<'a> {
                 self.preview = Some(display);
             }
             Err(err) => self.notice(format!("Preview unavailable: {err}")),
+        }
+    }
+
+    // --- Profile and video --------------------------------------------------
+
+    fn apply_profile(&mut self, name: String, mut profile: Profile) {
+        if let Some(folder) = &mut profile.recording.folder {
+            *folder = std::path::absolute(&*folder).unwrap_or_else(|_| folder.clone());
+        }
+        if self.profile.encoder.video != profile.encoder.video
+            && profile.encoder.video == VideoEncoder::Nvenc
+            && !self.nvenc
+        {
+            self.notice("NVENC is not available on this PC; using x264");
+        }
+        self.profile_name = name;
+        self.profile = profile;
+        self.emit(Event::Encoder(
+            encoder_label(self.video_encoder_id()).into(),
+        ));
+        self.apply_video();
+    }
+
+    /// Resets libobs' video to the profile's settings when they changed and
+    /// no output is running (resetting fails while one is).
+    fn apply_video(&mut self) {
+        let wanted = video_settings(&self.profile.video);
+        if wanted == self.video {
+            return;
+        }
+        if self.recording.is_some() || self.stream.is_some() {
+            self.notice("New video settings apply when streaming and recording have stopped");
+            return;
+        }
+        match self.ctx.reset_video(&wanted) {
+            Ok(()) => {
+                let canvas_changed = (wanted.base_width, wanted.base_height)
+                    != (self.video.base_width, self.video.base_height);
+                self.video = wanted;
+                log::info!(
+                    "video: canvas {}×{}, output {}×{} at {} fps",
+                    wanted.base_width,
+                    wanted.base_height,
+                    wanted.output_width,
+                    wanted.output_height,
+                    wanted.fps_num
+                );
+                if canvas_changed {
+                    for item in self.scenes.iter().flat_map(|s| &s.items) {
+                        if item.kind.fills_canvas() {
+                            item.item.fit_to(wanted.base_width, wanted.base_height);
+                        }
+                    }
+                }
+            }
+            Err(err) => self.notice(format!("Video settings could not be applied: {err}")),
         }
     }
 
@@ -427,6 +556,73 @@ impl<'a> Engine<'a> {
         self.emit(Event::Sources(items));
     }
 
+    // --- Mixer --------------------------------------------------------------
+
+    fn add_audio(&mut self, channel: AudioChannel, state: AudioState) {
+        // OBS's channels: 1–2 desktop audio, 3–5 mic/aux.
+        let (kind, obs_channel) = match channel {
+            AudioChannel::Desktop => ("wasapi_output_capture", 1),
+            AudioChannel::Mic => ("wasapi_input_capture", 3),
+        };
+        let source = match self.ctx.create_source(
+            kind,
+            channel.label(),
+            &Data::new().set_string("device_id", "default"),
+        ) {
+            Ok(source) => source,
+            Err(err) => {
+                log::warn!("no {}: {err}", channel.label());
+                return;
+            }
+        };
+        source.set_muted(state.muted);
+        source.set_volume(fader_to_multiplier(state.fader));
+        self.ctx.set_output_source(obs_channel, Some(&source));
+        let meter = VolMeter::new(&source);
+        if meter.is_none() {
+            log::warn!("no level meter for {}", channel.label());
+        }
+        let id = self.next_id();
+        self.audio.push(AudioEntry {
+            meter,
+            id,
+            channel,
+            state,
+            source,
+        });
+    }
+
+    fn set_audio(&mut self, id: AudioId, change: impl FnOnce(&mut AudioState)) {
+        let Some(entry) = self.audio.iter_mut().find(|a| a.id == id) else {
+            return;
+        };
+        let before = entry.state;
+        change(&mut entry.state);
+        if entry.state == before {
+            return;
+        }
+        entry.source.set_muted(entry.state.muted);
+        entry
+            .source
+            .set_volume(fader_to_multiplier(entry.state.fader));
+        self.publish_mixer();
+    }
+
+    fn publish_mixer(&self) {
+        self.emit(Event::Mixer(
+            self.audio
+                .iter()
+                .map(|a| AudioInfo {
+                    id: a.id,
+                    channel: a.channel,
+                    name: a.channel.label().into(),
+                    state: a.state,
+                    meter: a.meter.as_ref().map(|m| Meter(m.levels())),
+                })
+                .collect(),
+        ));
+    }
+
     // --- Recording ----------------------------------------------------------
 
     fn start_recording(&mut self) {
@@ -447,22 +643,27 @@ impl<'a> Engine<'a> {
     }
 
     fn create_recording(&self) -> Result<Recording, String> {
-        let path = recording_path(&self.recordings_dir);
-        let video_settings = if self.encoder_id == NVENC {
+        let dir = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let path = recording_path(&dir, self.profile.recording.format.extension());
+        let quality = i64::from(self.profile.recording.quality);
+        let encoder_id = self.video_encoder_id();
+        let video_settings = if encoder_id == NVENC {
             Data::new()
                 .set_string("rate_control", "CQP")
-                .set_int("cqp", 20)
+                .set_int("cqp", quality)
                 .set_string("preset", "p5")
         } else {
             Data::new()
                 .set_string("rate_control", "CRF")
-                .set_int("crf", 20)
+                .set_int("crf", quality)
                 .set_string("preset", "veryfast")
         };
         let err = |e: onyxcast_obs::Error| e.to_string();
         let video = self
             .ctx
-            .create_video_encoder(self.encoder_id, "Recording Video", &video_settings)
+            .create_video_encoder(encoder_id, "Recording Video", &video_settings)
             .map_err(err)?;
         let audio = self
             .ctx
@@ -487,7 +688,7 @@ impl<'a> Engine<'a> {
         Ok(Recording {
             output,
             path,
-            stopping: false,
+            stop_requested: None,
             _video: video,
             _audio: audio,
         })
@@ -497,8 +698,8 @@ impl<'a> Engine<'a> {
         let Some(recording) = &mut self.recording else {
             return;
         };
-        if !recording.stopping {
-            recording.stopping = true;
+        if recording.stop_requested.is_none() {
+            recording.stop_requested = Some(Instant::now());
             recording.output.stop();
             self.emit(Event::Recording(RecordingState::Stopping));
         }
@@ -506,31 +707,250 @@ impl<'a> Engine<'a> {
 
     /// Notices a recording that stopped, on request or because it failed.
     fn poll_recording(&mut self) {
-        let Some(stop) = self.recording.as_ref().and_then(|r| r.output.try_stopped()) else {
+        let Some(recording) = &self.recording else {
             return;
         };
+        let stop = recording.output.try_stopped();
+        let timed_out = recording
+            .stop_requested
+            .is_some_and(|t| t.elapsed() > STOP_TIMEOUT);
+        if stop.is_none() && !timed_out {
+            return;
+        }
         let Some(recording) = self.recording.take() else {
             return;
         };
-        if stop.is_success() {
-            self.notice(format!("Recording saved to {}", recording.path.display()));
-        } else {
-            self.notice(format!(
-                "Recording stopped with an error (code {}): {}",
-                stop.code,
-                stop.last_error.unwrap_or_default()
-            ));
+        match stop {
+            Some(stop) if stop.is_success() => {
+                self.notice(format!("Recording saved to {}", recording.path.display()));
+            }
+            Some(stop) => self.notice(format!(
+                "Recording stopped with an error: {}",
+                stop_reason(stop.code, stop.last_error.as_deref())
+            )),
+            None => self.notice("The recording did not finish in time; the file may be cut short"),
         }
         drop(recording);
         self.emit(Event::Recording(RecordingState::Idle));
+        self.apply_video();
+    }
+
+    // --- Streaming ----------------------------------------------------------
+
+    fn start_stream(&mut self) {
+        if self.stream.is_some() {
+            return;
+        }
+        match self.create_stream() {
+            Ok(stream) => {
+                self.stream = Some(stream);
+                self.emit(Event::Stream(StreamState::Connecting));
+            }
+            Err(err) => self.notice(format!("Streaming failed to start: {err}")),
+        }
+    }
+
+    fn create_stream(&self) -> Result<Stream, String> {
+        let settings = &self.profile.stream;
+        let server = settings.server.trim();
+        let protocol = StreamProtocol::from_url(server)?;
+        let key = profile::load_stream_key(&self.profile_name)
+            .map_err(|e| format!("cannot read the stream key: {e}"))?
+            .unwrap_or_default();
+        let enc = &self.profile.encoder;
+        let encoder_id = self.video_encoder_id();
+        // WebRTC has no B-frames.
+        let b_frames = if protocol == StreamProtocol::Whip {
+            0
+        } else {
+            2
+        };
+        let mut video_settings = Data::new()
+            .set_string("rate_control", "CBR")
+            .set_int("bitrate", i64::from(enc.video_bitrate_kbps))
+            .set_int("keyint_sec", i64::from(enc.keyframe_secs))
+            .set_int("bf", b_frames);
+        video_settings = if encoder_id == NVENC {
+            video_settings.set_string("preset", "p5")
+        } else {
+            let opts = if b_frames == 0 { "bframes=0" } else { "" };
+            video_settings
+                .set_string("preset", "veryfast")
+                .set_string("x264opts", opts)
+        };
+        let err = |e: onyxcast_obs::Error| e.to_string();
+        let video = self
+            .ctx
+            .create_video_encoder(encoder_id, "Stream Video", &video_settings)
+            .map_err(err)?;
+        let audio_id = if protocol == StreamProtocol::Whip {
+            "ffmpeg_opus"
+        } else {
+            "ffmpeg_aac"
+        };
+        let audio = self
+            .ctx
+            .create_audio_encoder(
+                audio_id,
+                "Stream Audio",
+                &Data::new().set_int("bitrate", i64::from(enc.audio_bitrate_kbps)),
+                0,
+            )
+            .map_err(err)?;
+        let (service_id, output_id, service_settings) = match protocol {
+            StreamProtocol::Rtmp => (
+                "rtmp_custom",
+                "rtmp_output",
+                Data::new()
+                    .set_string("server", server)
+                    .set_string("key", &key),
+            ),
+            StreamProtocol::MpegTs => (
+                "rtmp_custom",
+                "ffmpeg_mpegts_muxer",
+                Data::new()
+                    .set_string("server", server)
+                    .set_string("key", &key),
+            ),
+            StreamProtocol::Whip => (
+                "whip_custom",
+                "whip_output",
+                Data::new()
+                    .set_string("server", server)
+                    .set_string("bearer_token", &key),
+            ),
+        };
+        drop(key);
+        let service = self
+            .ctx
+            .create_service(service_id, "Stream Service", &service_settings)
+            .map_err(err)?;
+        drop(service_settings);
+        let output = self
+            .ctx
+            .create_output(output_id, "Stream", &Data::new())
+            .map_err(err)?;
+        output.set_video_encoder(&video);
+        output.set_audio_encoder(&audio, 0);
+        output.set_service(&service);
+        output.set_reconnect(settings.reconnect_retries, settings.reconnect_delay_secs);
+        output.start().map_err(|e| match e {
+            onyxcast_obs::Error::OutputStart(msg) => stop_reason(-4, msg.as_deref()),
+            other => other.to_string(),
+        })?;
+        log::info!(
+            "streaming over {} with {}",
+            protocol.label(),
+            encoder_label(encoder_id)
+        );
+        Ok(Stream {
+            output,
+            state: StreamState::Connecting,
+            live_since: None,
+            stop_requested: None,
+            _service: service,
+            _video: video,
+            _audio: audio,
+        })
+    }
+
+    fn stop_stream(&mut self) {
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
+        if stream.stop_requested.is_none() {
+            stream.stop_requested = Some(Instant::now());
+            stream.output.stop();
+            stream.state = StreamState::Stopping;
+            self.emit(Event::Stream(StreamState::Stopping));
+        }
+    }
+
+    /// Follows the stream's state: connecting, live, reconnecting, ended.
+    fn poll_stream(&mut self) {
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
+        let stop = stream.output.try_stopped();
+        let timed_out = stream
+            .stop_requested
+            .is_some_and(|t| t.elapsed() > STOP_TIMEOUT);
+        if stop.is_some() || timed_out {
+            let requested = stream.stop_requested.is_some();
+            self.stream = None;
+            match stop {
+                Some(stop) if stop.is_success() || requested => {
+                    self.notice("Stream ended");
+                }
+                Some(stop) => self.notice(format!(
+                    "Stream stopped: {}",
+                    stop_reason(stop.code, stop.last_error.as_deref())
+                )),
+                None => self.notice("Stream ended (the output did not stop in time)"),
+            }
+            self.emit(Event::Stream(StreamState::Idle));
+            self.apply_video();
+            return;
+        }
+        if stream.stop_requested.is_some() {
+            return;
+        }
+        let stats = stream.output.stats();
+        let state = if stats.reconnecting {
+            StreamState::Reconnecting
+        } else if stats.total_bytes > 0 && stream.output.is_active() {
+            StreamState::Live {
+                since: *stream.live_since.get_or_insert_with(Instant::now),
+            }
+        } else {
+            StreamState::Connecting
+        };
+        if state != stream.state {
+            log::info!("stream: {state:?}");
+            stream.state = state.clone();
+            self.emit(Event::Stream(state));
+        }
+    }
+
+    // --- Stats --------------------------------------------------------------
+
+    fn send_stats(&mut self) {
+        let active = self.recording.is_some() || self.stream.is_some();
+        if !(self.stats_wanted || active) {
+            return;
+        }
+        if self.last_stats.is_some_and(|t| t.elapsed() < STATS_EVERY) {
+            return;
+        }
+        self.last_stats = Some(Instant::now());
+        let render = self.ctx.render_stats();
+        let stats = Stats {
+            fps: render.active_fps,
+            frame_time_ms: render.average_frame_time_ns as f64 / 1e6,
+            total_frames: render.total_frames,
+            lagged_frames: render.lagged_frames,
+            cpu_percent: self.cpu.as_mut().map_or(0.0, CpuUsage::query),
+            stream: self.stream.as_ref().map(|s| s.output.stats()),
+            recording: self.recording.as_ref().map(|r| r.output.stats()),
+        };
+        self.emit(Event::Stats(stats));
     }
 
     // --- Shutdown -----------------------------------------------------------
 
     fn shutdown(mut self) {
+        if let Some(stream) = self.stream.take() {
+            log::info!("ending the stream before shutting down");
+            if stream.stop_requested.is_none() {
+                stream.output.stop();
+            }
+            if stream.output.wait_stopped(STOP_TIMEOUT).is_none() {
+                log::warn!("stream did not stop within {STOP_TIMEOUT:?}");
+            }
+        }
         if let Some(recording) = self.recording.take() {
             log::info!("finishing the recording before shutting down");
-            if !recording.stopping {
+            if recording.stop_requested.is_none() {
                 recording.output.stop();
             }
             match recording.output.wait_stopped(STOP_TIMEOUT) {
@@ -543,7 +963,8 @@ impl<'a> Engine<'a> {
         }
         self.preview = None;
         self.scenes.clear();
-        self.desktop_audio = None;
+        self.audio.clear();
+        self.cpu = None;
         drop(self);
         log::info!(
             "libobs shut down with {} outstanding allocations",
@@ -552,11 +973,42 @@ impl<'a> Engine<'a> {
     }
 }
 
+fn video_settings(video: &VideoProfile) -> VideoSettings {
+    VideoSettings {
+        base_width: video.base_width,
+        base_height: video.base_height,
+        output_width: video.output_width,
+        output_height: video.output_height,
+        fps_num: video.fps,
+        fps_den: 1,
+        ..VideoSettings::default()
+    }
+}
+
 fn encoder_label(id: &str) -> &'static str {
     match id {
         NVENC => "NVENC H.264",
         X264 => "x264",
         _ => "unknown encoder",
+    }
+}
+
+/// A user-facing reason for an output's `OBS_OUTPUT_*` stop code.
+fn stop_reason(code: i64, last_error: Option<&str>) -> String {
+    let reason = match code {
+        0 => "it ended normally",
+        -1 => "the server address is invalid",
+        -2 => "could not connect to the server (check the address and your connection)",
+        -3 => "the server rejected the stream (check the stream key)",
+        -5 => "the connection to the server was lost",
+        -6 => "the server doesn't support these settings",
+        -7 => "the disk is full",
+        -8 => "the encoder failed",
+        _ => "an error occurred",
+    };
+    match last_error.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(detail) => format!("{reason} ({detail})"),
+        None => reason.to_owned(),
     }
 }
 
@@ -571,16 +1023,16 @@ fn unique_name<'n>(base: &str, taken: impl Iterator<Item = &'n str> + Clone) -> 
         .expect("an unused name")
 }
 
-fn recording_path(dir: &Path) -> PathBuf {
+fn recording_path(dir: &Path, extension: &str) -> PathBuf {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    dir.join(format!("onyxcast-{secs}.mkv"))
+    dir.join(format!("onyxcast-{secs}.{extension}"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::unique_name;
+    use super::{stop_reason, unique_name};
 
     #[test]
     fn unique_names() {
@@ -589,5 +1041,15 @@ mod tests {
         let taken = ["Scene", "Scene 2", "Text"];
         assert_eq!(unique_name("Scene", taken.iter().copied()), "Scene 3");
         assert_eq!(unique_name("Color", taken.iter().copied()), "Color");
+    }
+
+    #[test]
+    fn stop_reasons() {
+        assert!(stop_reason(-3, None).contains("stream key"));
+        assert_eq!(
+            stop_reason(-2, Some(" timed out ")),
+            "could not connect to the server (check the address and your connection) (timed out)"
+        );
+        assert_eq!(stop_reason(-99, Some("")), "an error occurred");
     }
 }

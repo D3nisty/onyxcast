@@ -20,7 +20,27 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats }
+
+// A mixer channel. Its live levels are in `App.levels`.
+export struct AudioRow {
+    id: int,
+    name: string,
+    muted: bool,
+    // 0 (silent) to 1 (0 dB); see onyxcast_core::fader_to_db.
+    fader: float,
+    // e.g. "-6.0 dB" or "-inf dB".
+    fader-label: string,
+    has-meter: bool,
+}
+
+// One line of the stats panel. `warn`: the value is a problem (dropped
+// frames, high CPU).
+export struct StatLine {
+    label: string,
+    value: string,
+    warn: bool,
+}
 
 export struct TabItem {
     panel: PanelKind,
@@ -66,6 +86,19 @@ export global App {
     in property <bool> recording;
     in property <bool> recording-stopping;
     in property <string> recording-time: "00:00:00";
+    // "idle", "connecting", "live", "reconnecting" or "stopping".
+    in property <string> stream-state: "idle";
+    in property <string> stream-time: "00:00:00";
+    // Short stream health for status lines, e.g. "6012 kb/s · 0 dropped".
+    in property <string> stream-health;
+    in property <[AudioRow]> audio;
+    // Meter positions, 0 (silence or below -60 dBFS) to 1 (0 dBFS), four per
+    // `audio` row: level left, level right, peak left, peak right. A model
+    // of its own, so the ~30 updates a second while the mixer is visible
+    // only touch the meters.
+    in property <[float]> levels;
+    in property <[StatLine]> stats;
+    in property <string> profile-name;
     in property <string> notice;
     in property <string> theme-name;
 
@@ -81,6 +114,11 @@ export global App {
     callback set-source-visible(int, bool);
     callback start-recording();
     callback stop-recording();
+    callback start-streaming();
+    callback stop-streaming();
+    callback set-audio-muted(int, bool);
+    callback set-audio-fader(int, float);
+    callback open-settings();
     callback next-theme();
 
     // The preview area moved or changed size: x, y, width, height in

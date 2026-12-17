@@ -1,14 +1,17 @@
 //! Global app settings: `%APPDATA%\Onyxcast\settings.toml` (`docs/concept.md` §3.4).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::{AudioChannel, AudioState};
 
 /// The settings file format this build writes. Older files are migrated
 /// forward when loaded.
 pub const SETTINGS_SCHEMA: u32 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub schema: u32,
@@ -17,6 +20,84 @@ pub struct Settings {
     /// The id of the active layout preset (`layouts\<id>.toml`); `None`
     /// uses the default preset.
     pub layout: Option<String>,
+    /// The active profile (`profiles<name>`); `None` uses "Default".
+    pub profile: Option<String>,
+    /// Mute and fader of the mixer's sources.
+    pub audio: BTreeMap<AudioChannel, AudioState>,
+    /// System-wide hotkeys, e.g. `"Ctrl+Shift+F9"`. Unbound by default.
+    pub hotkeys: HotkeySettings,
+}
+
+/// System-wide hotkeys (they work while a game has focus). Each is an
+/// accelerator like `"Ctrl+Shift+F9"`, or `None` for unbound.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeySettings {
+    pub toggle_stream: Option<String>,
+    pub toggle_recording: Option<String>,
+    pub toggle_mic_mute: Option<String>,
+    pub toggle_desktop_mute: Option<String>,
+    pub toggle_mini_mode: Option<String>,
+}
+
+/// What a global hotkey does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyAction {
+    ToggleStream,
+    ToggleRecording,
+    ToggleMicMute,
+    ToggleDesktopMute,
+    ToggleMiniMode,
+}
+
+impl HotkeyAction {
+    pub const ALL: [Self; 5] = [
+        Self::ToggleStream,
+        Self::ToggleRecording,
+        Self::ToggleMicMute,
+        Self::ToggleDesktopMute,
+        Self::ToggleMiniMode,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ToggleStream => "Start/stop streaming",
+            Self::ToggleRecording => "Start/stop recording",
+            Self::ToggleMicMute => "Mute/unmute mic",
+            Self::ToggleDesktopMute => "Mute/unmute desktop audio",
+            Self::ToggleMiniMode => "Mini mode on/off",
+        }
+    }
+}
+
+impl HotkeySettings {
+    pub fn get(&self, action: HotkeyAction) -> Option<&str> {
+        self.slot(action).as_deref()
+    }
+
+    pub fn set(&mut self, action: HotkeyAction, value: Option<String>) {
+        *self.slot_mut(action) = value;
+    }
+
+    fn slot(&self, action: HotkeyAction) -> &Option<String> {
+        match action {
+            HotkeyAction::ToggleStream => &self.toggle_stream,
+            HotkeyAction::ToggleRecording => &self.toggle_recording,
+            HotkeyAction::ToggleMicMute => &self.toggle_mic_mute,
+            HotkeyAction::ToggleDesktopMute => &self.toggle_desktop_mute,
+            HotkeyAction::ToggleMiniMode => &self.toggle_mini_mode,
+        }
+    }
+
+    fn slot_mut(&mut self, action: HotkeyAction) -> &mut Option<String> {
+        match action {
+            HotkeyAction::ToggleStream => &mut self.toggle_stream,
+            HotkeyAction::ToggleRecording => &mut self.toggle_recording,
+            HotkeyAction::ToggleMicMute => &mut self.toggle_mic_mute,
+            HotkeyAction::ToggleDesktopMute => &mut self.toggle_desktop_mute,
+            HotkeyAction::ToggleMiniMode => &mut self.toggle_mini_mode,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -25,6 +106,9 @@ impl Default for Settings {
             schema: SETTINGS_SCHEMA,
             theme: None,
             layout: None,
+            profile: None,
+            audio: BTreeMap::new(),
+            hotkeys: HotkeySettings::default(),
         }
     }
 }
@@ -110,6 +194,18 @@ mod tests {
         // Unknown keys and a missing schema are fine.
         std::fs::write(&path, "theme = \"x\"\nfuture = 1\n").unwrap();
         assert_eq!(Settings::load(&path).theme.as_deref(), Some("x"));
+        // Hotkeys and audio state round-trip.
+        let mut settings = Settings::default();
+        settings.hotkeys.toggle_stream = Some("Ctrl+Shift+F9".into());
+        settings.audio.insert(
+            AudioChannel::Mic,
+            AudioState {
+                muted: true,
+                fader: 0.5,
+            },
+        );
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
