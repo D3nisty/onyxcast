@@ -40,7 +40,8 @@ pub use mixer::{
 };
 pub use onyxcast_obs::{
     Accelerator, GlobalHotkeys, NativeWindow, OutputStats, PreviewWindow, client_origin,
-    cursor_position, is_minimized, is_on_a_monitor, restored_rect, set_dark_title_bar,
+    cursor_position, delete_secret, is_minimized, is_on_a_monitor, load_secret, local_clock,
+    restored_rect, set_dark_title_bar, store_secret,
 };
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, PROFILE_SCHEMA, Profile, Profiles, RecordingFormat,
@@ -48,7 +49,8 @@ pub use profile::{
     delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
-    DEFAULT_METER_RATE, HotkeyAction, HotkeySettings, SETTINGS_SCHEMA, Settings, app_dir,
+    DEFAULT_METER_RATE, HotkeyAction, HotkeySettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
+    app_dir,
 };
 pub use sources::SourceKind;
 

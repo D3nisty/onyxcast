@@ -1037,6 +1037,9 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::Controls => PanelKind::Controls,
         PanelId::Mixer => PanelKind::Mixer,
         PanelId::Stats => PanelKind::Stats,
+        PanelId::Chat => PanelKind::Chat,
+        PanelId::Activity => PanelKind::Activity,
+        PanelId::StreamInfo => PanelKind::StreamInfo,
         PanelId::Plugin(_) => PanelKind::Plugin,
     };
     let plugin = panel.plugin_slot().map_or(-1, |slot| slot as i32);
@@ -1051,6 +1054,9 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::Controls => PanelId::Controls,
         PanelKind::Mixer => PanelId::Mixer,
         PanelKind::Stats => PanelId::Stats,
+        PanelKind::Chat => PanelId::Chat,
+        PanelKind::Activity => PanelId::Activity,
+        PanelKind::StreamInfo => PanelId::StreamInfo,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)

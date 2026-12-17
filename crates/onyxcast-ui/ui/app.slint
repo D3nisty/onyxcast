@@ -20,7 +20,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, plugin }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, plugin }
 
 // A panel in the dock: a built-in kind, or `plugin` with the plugin panel's
 // index into `App.plugin-panels`.
@@ -66,6 +66,32 @@ export struct StatLine {
     label: string,
     value: string,
     warn: bool,
+}
+
+// A chat message (docs/concept.md §5.6). `badges`: e.g. "MOD SUB", may be
+// empty. `has-color`: the user chose a name colour.
+export struct ChatLine {
+    user: string,
+    color: color,
+    has-color: bool,
+    badges: string,
+    text: string,
+}
+
+// One entry of the activity feed. `kind`: "follow", "subscription",
+// "resubscription", "gift", "cheer", "raid" or "tip".
+export struct ActivityLine {
+    kind: string,
+    summary: string,
+    message: string,
+    // Local time, e.g. "21:04".
+    time: string,
+    service: string,
+}
+
+export struct CategoryRow {
+    id: string,
+    name: string,
 }
 
 export struct TabItem {
@@ -130,6 +156,25 @@ export global App {
     // UI plugin panels, by plugin slot (`PanelRef.plugin`).
     in property <[PluginPanelData]> plugin-panels;
 
+    // --- Platform services (docs/concept.md §5.6) --------------------------------
+    // Twitch is connected: chat can be sent, the channel changed.
+    in property <bool> twitch-connected;
+    // One line about the Twitch connection, e.g. "Connected as Ada".
+    in property <string> twitch-status: "Twitch is not connected";
+    // While logging in: the code to enter on twitch.tv/activate.
+    in property <string> twitch-code;
+    in property <string> streamlabs-status;
+    in property <string> streamelements-status;
+    // Oldest first.
+    in property <[ChatLine]> chat;
+    // Newest first.
+    in property <[ActivityLine]> activity;
+    in property <string> channel-title;
+    in property <string> channel-category;
+    in property <string> channel-category-id;
+    // Results of the last category search.
+    in property <[CategoryRow]> categories;
+
     // --- UI state ----------------------------------------------------------------
     in-out property <int> selected-source: -1;
 
@@ -158,6 +203,13 @@ export global App {
     callback plugin-toggle(int, string, bool);
     callback plugin-slider(int, string, float);
     callback plugin-input(int, string, string);
+    // Platform services.
+    callback send-chat(string);
+    callback clear-activity();
+    callback load-channel();
+    callback search-categories(string);
+    // Title, category id (empty keeps the category).
+    callback set-channel(string, string);
 
     // The preview area moved or changed size: x, y, width, height in
     // physical pixels of this window's client area.

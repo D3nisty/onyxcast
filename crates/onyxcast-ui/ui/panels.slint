@@ -2,10 +2,10 @@
 // it gets its data through properties and reports user actions through
 // callbacks, so a layout can place, resize or float it anywhere.
 
-import { ScrollView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
-import { App, AudioRow, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
+import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -445,6 +445,259 @@ export component StatsPanel inherits Panel {
         }
     }
 }
+// A line saying why a service panel is empty, e.g. "Twitch is not connected".
+component StatusLine inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// Twitch chat, newest at the bottom (docs/concept.md §5.6). Follows new
+// messages unless the user scrolled up to read.
+export component ChatPanel inherits Panel {
+    in property <[ChatLine]> chat;
+    in property <bool> connected;
+    in property <string> status;
+    callback send(string);
+
+    title: "CHAT";
+
+    if !root.connected: StatusLine {
+        text: root.status + " · Settings → Accounts";
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        background: Theme.bg-app;
+        border-radius: Theme.radius-sm;
+        list := ListView {
+            // Stuck to the bottom: new messages scroll into view.
+            property <bool> follow: true;
+            scrolled => {
+                self.follow = self.content-y <= self.visible-height - self.content-height + 8px;
+            }
+            changed content-height => {
+                if self.follow {
+                    self.content-y = min(0px, self.visible-height - self.content-height);
+                }
+            }
+            for line in root.chat: HorizontalLayout {
+                padding-left: Theme.space-sm;
+                padding-right: Theme.space-sm;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                spacing: Theme.space-xs;
+                alignment: start;
+                if line.badges != "": Text {
+                    text: line.badges;
+                    color: Theme.accent;
+                    font-size: Theme.size-sm;
+                    font-weight: 600;
+                    vertical-alignment: top;
+                }
+                Text {
+                    text: line.user + ":";
+                    color: line.has-color ? line.color : Theme.fg-primary;
+                    font-size: Theme.size-md;
+                    font-weight: 600;
+                    vertical-alignment: top;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: line.text;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-md;
+                    wrap: word-wrap;
+                    vertical-alignment: top;
+                }
+            }
+        }
+    }
+    message := TextField {
+        placeholder: root.connected ? "Send a message" : "Connect Twitch to chat";
+        enabled: root.connected;
+        accepted(text) => {
+            if text != "" {
+                root.send(text);
+                self.text = "";
+                list.follow = true;
+            }
+        }
+    }
+}
+
+// Follows, subs, gifts, cheers, raids and tips, newest first.
+export component ActivityPanel inherits Panel {
+    in property <[ActivityLine]> activity;
+    in property <string> status;
+    callback clear();
+
+    title: "ACTIVITY";
+
+    if root.activity.length == 0: StatusLine {
+        text: "Nothing yet. " + root.status + ".";
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        background: Theme.bg-app;
+        border-radius: Theme.radius-sm;
+        ListView {
+            for item in root.activity: VerticalLayout {
+                padding-left: Theme.space-sm;
+                padding-right: Theme.space-sm;
+                padding-top: Theme.space-xs;
+                padding-bottom: Theme.space-xs;
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    Text {
+                        text: item.time;
+                        color: Theme.fg-muted;
+                        font-family: Theme.family-mono;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: item.summary;
+                        color: item.kind == "tip" || item.kind == "cheer" ? Theme.rec : item.kind == "raid" ? Theme.live : item.kind == "follow" ? Theme.fg-primary : Theme.accent;
+                        font-size: Theme.size-md;
+                        font-weight: 600;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: item.service;
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                    }
+                }
+                if item.message != "": Text {
+                    text: item.message;
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Clear";
+            enabled: root.activity.length > 0;
+            clicked => {
+                root.clear();
+            }
+        }
+    }
+}
+
+// The channel's title and category, changed without leaving Onyxcast.
+export component StreamInfoPanel inherits Panel {
+    in property <bool> connected;
+    in property <string> status;
+    in property <string> channel-title;
+    in property <string> channel-category;
+    in property <string> channel-category-id;
+    in property <[CategoryRow]> categories;
+    callback reload();
+    callback search(string);
+    callback apply(string, string);
+    // The category chosen from the search, until applied.
+    property <string> category-id;
+    property <string> category-name;
+    property <bool> searching;
+
+    title: "STREAM INFO";
+
+    init => {
+        title-field.text = root.channel-title;
+        root.category-id = root.channel-category-id;
+        root.category-name = root.channel-category;
+    }
+    changed channel-title => {
+        title-field.text = root.channel-title;
+    }
+    changed channel-category-id => {
+        root.category-id = root.channel-category-id;
+        root.category-name = root.channel-category;
+    }
+
+    // Scrolls when the group is small: every panel works at any size.
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: Theme.space-sm;
+            alignment: start;
+            if !root.connected: StatusLine {
+                text: root.status + " · Settings → Accounts";
+            }
+            title-field := TextField {
+                placeholder: "Stream title";
+                enabled: root.connected;
+            }
+            Text {
+                text: "Category: " + (root.category-name == "" ? "none" : root.category-name);
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                query := TextField {
+                    placeholder: "Search categories";
+                    enabled: root.connected;
+                    accepted(text) => {
+                        root.searching = true;
+                        root.search(text);
+                    }
+                }
+                Button {
+                    text: "Search";
+                    enabled: root.connected && query.text != "";
+                    clicked => {
+                        root.searching = true;
+                        root.search(query.text);
+                    }
+                }
+            }
+            if root.searching: VerticalLayout {
+                for category in root.categories: ListRow {
+                    text: category.name;
+                    selected: category.id == root.category-id;
+                    clicked => {
+                        root.category-id = category.id;
+                        root.category-name = category.name;
+                        root.searching = false;
+                        query.text = "";
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+                Button {
+                    text: "Update";
+                    primary: true;
+                    enabled: root.connected && title-field.text != "";
+                    clicked => {
+                        root.searching = false;
+                        root.apply(title-field.text, root.category-id == root.channel-category-id ? "" : root.category-id);
+                    }
+                }
+                Button {
+                    text: "Reload";
+                    enabled: root.connected;
+                    clicked => {
+                        root.searching = false;
+                        root.reload();
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A UI plugin's panel: the rows its script's render() describes
 // (docs/concept.md §7.2). An error replaces nothing: it shows on top.
 export component PluginPanel inherits Panel {
@@ -635,6 +888,47 @@ export component PanelContent inherits Rectangle {
         height: parent.height;
         chrome: false;
         stats: App.stats;
+    }
+    if root.panel.kind == PanelKind.chat: ChatPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        chat: App.chat;
+        connected: App.twitch-connected;
+        status: App.twitch-status;
+        send(text) => {
+            App.send-chat(text);
+        }
+    }
+    if root.panel.kind == PanelKind.activity: ActivityPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        activity: App.activity;
+        status: App.twitch-status;
+        clear => {
+            App.clear-activity();
+        }
+    }
+    if root.panel.kind == PanelKind.stream-info: StreamInfoPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        connected: App.twitch-connected;
+        status: App.twitch-status;
+        channel-title: App.channel-title;
+        channel-category: App.channel-category;
+        channel-category-id: App.channel-category-id;
+        categories: App.categories;
+        reload => {
+            App.load-channel();
+        }
+        search(query) => {
+            App.search-categories(query);
+        }
+        apply(title, category) => {
+            App.set-channel(title, category);
+        }
     }
     if root.panel.kind == PanelKind.plugin: PluginPanel {
         width: parent.width;

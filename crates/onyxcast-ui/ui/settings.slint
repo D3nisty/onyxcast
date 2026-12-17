@@ -1,5 +1,5 @@
 // The settings window: profiles (stream, encoder, recording, video), scene
-// collections with OBS import, and
+// collections with OBS import, accounts (Twitch, tips) and
 // global hotkeys (docs/concept.md §3.4, §5.5). It is a normal window, so it
 // moves and resizes freely. Everything is inline: no popups, which would
 // hide behind the preview's native window.
@@ -7,6 +7,7 @@
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, FormRow, HotkeyField, TextField } from "widgets.slint";
+import { App } from "app.slint";
 
 export struct HotkeyRow {
     label: string,
@@ -97,6 +98,19 @@ export component SettingsWindow inherits Window {
     // Updates a second: "0" (off), "10", "20" or "30".
     in-out property <string> meter-rate: "20";
     callback choose-meter-rate(string);
+
+    // --- Accounts (apply at once; status lines come from App) ---------------------
+    in-out property <string> twitch-client-id;
+    in-out property <string> streamlabs-token;
+    in property <bool> streamlabs-stored;
+    in-out property <string> streamelements-token;
+    in property <bool> streamelements-stored;
+    callback apply-client-id(string);
+    callback twitch-connect();
+    callback twitch-disconnect();
+    callback open-activation();
+    // "streamlabs" or "streamelements"; an empty token removes the stored one.
+    callback set-tip-token(string, string);
 
     // A result or a problem, shown at the bottom.
     in property <string> message;
@@ -388,6 +402,94 @@ export component SettingsWindow inherits Window {
                 }
                 Hint {
                     text: "Video changes apply when nothing is streaming or recording.";
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "ACCOUNTS";
+                }
+                Hint {
+                    text: "Chat, activity and the stream title come from Twitch. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.";
+                }
+                FormRow {
+                    label: "Twitch Client ID";
+                    TextField {
+                        placeholder: "Not set: Twitch is off";
+                        text <=> root.twitch-client-id;
+                    }
+                    Button {
+                        text: "Apply";
+                        clicked => {
+                            root.apply-client-id(root.twitch-client-id);
+                        }
+                    }
+                }
+                FormRow {
+                    label: "Twitch";
+                    Text {
+                        horizontal-stretch: 1;
+                        text: App.twitch-status;
+                        color: App.twitch-connected ? Theme.fg-primary : Theme.fg-muted;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if App.twitch-code != "": Button {
+                        text: "Open twitch.tv/activate";
+                        primary: true;
+                        clicked => {
+                            root.open-activation();
+                        }
+                    }
+                    if !App.twitch-connected && App.twitch-code == "": Button {
+                        text: "Connect";
+                        clicked => {
+                            root.twitch-connect();
+                        }
+                    }
+                    if App.twitch-connected || App.twitch-code != "": Button {
+                        text: App.twitch-connected ? "Disconnect" : "Cancel";
+                        clicked => {
+                            root.twitch-disconnect();
+                        }
+                    }
+                }
+                FormRow {
+                    label: "Streamlabs token";
+                    TextField {
+                        password: true;
+                        placeholder: root.streamlabs-stored ? "•••••••• (stored; type to replace)" : "Socket API token";
+                        text <=> root.streamlabs-token;
+                    }
+                    Button {
+                        text: root.streamlabs-token == "" && root.streamlabs-stored ? "Remove" : "Use";
+                        enabled: root.streamlabs-token != "" || root.streamlabs-stored;
+                        clicked => {
+                            root.set-tip-token("streamlabs", root.streamlabs-token);
+                        }
+                    }
+                }
+                Hint {
+                    text: App.streamlabs-status + ". The token is under Settings → API Settings → API Tokens → Your Socket API Token on streamlabs.com.";
+                }
+                FormRow {
+                    label: "StreamElements JWT";
+                    TextField {
+                        password: true;
+                        placeholder: root.streamelements-stored ? "•••••••• (stored; type to replace)" : "JWT token";
+                        text <=> root.streamelements-token;
+                    }
+                    Button {
+                        text: root.streamelements-token == "" && root.streamelements-stored ? "Remove" : "Use";
+                        enabled: root.streamelements-token != "" || root.streamelements-stored;
+                        clicked => {
+                            root.set-tip-token("streamelements", root.streamelements-token);
+                        }
+                    }
+                }
+                Hint {
+                    text: App.streamelements-status + ". The JWT is on your StreamElements account page under Channels → Show secrets.";
                 }
 
                 Rectangle {

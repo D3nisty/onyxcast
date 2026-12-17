@@ -302,6 +302,10 @@ fn perform(shell: &Shell, title: &str, action: Action) {
             shell.notice(&format!("{title}: {text}"));
             None
         }
+        Action::SendChat(text) => {
+            crate::services::plugin_chat(shell, title, &text);
+            None
+        }
     };
     if let Some(command) = command {
         shell.commands.send(command);

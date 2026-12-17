@@ -4,24 +4,38 @@ schema = 1
 name = "Streaming"
 
 [root]
+split = "row"
+sizes = [0.8, 0.2]
+
+[[root.children]]
 split = "column"
 sizes = [0.7, 0.3]
 
-[[root.children]]
+[[root.children.children]]
 tabs = ["preview"]
 
-[[root.children]]
-split = "row"
-sizes = [0.18, 0.22, 0.36, 0.24]
-
 [[root.children.children]]
+split = "row"
+sizes = [0.2, 0.22, 0.28, 0.3]
+
+[[root.children.children.children]]
 tabs = ["scenes"]
 
-[[root.children.children]]
+[[root.children.children.children]]
 tabs = ["sources"]
 
-[[root.children.children]]
+[[root.children.children.children]]
 tabs = ["mixer"]
 
-[[root.children.children]]
+[[root.children.children.children]]
 tabs = ["controls", "stats"]
+
+[[root.children]]
+split = "column"
+sizes = [0.62, 0.38]
+
+[[root.children.children]]
+tabs = ["chat", "activity"]
+
+[[root.children.children]]
+tabs = ["stream-info"]

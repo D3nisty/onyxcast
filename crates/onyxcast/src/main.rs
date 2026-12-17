@@ -29,6 +29,13 @@ Log detail: set RUST_LOG, e.g. RUST_LOG=libobs=info.
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,libobs=warn"))
         .format_timestamp_millis()
+        // Whatever RUST_LOG says: the HTTP and WebSocket libraries log
+        // request URLs and headers at debug level, which carry tokens
+        // (Streamlabs wants its token in the URL). Onyxcast's own logs
+        // never do (docs/concept.md §5.6).
+        .filter_module("ureq", log::LevelFilter::Info)
+        .filter_module("ureq_proto", log::LevelFilter::Info)
+        .filter_module("tungstenite", log::LevelFilter::Info)
         .init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();

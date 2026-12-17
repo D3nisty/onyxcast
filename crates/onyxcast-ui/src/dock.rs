@@ -25,7 +25,6 @@ const ROOT_EDGE: f32 = 24.0;
 
 /// Layout files name them `"preview"`, `"scenes"`, … and `"plugin:<id>"` or
 /// `"plugin:<id>/<panel>"`.
-/// Layout files name them `"preview"`, `"scenes"`, … and `"plugin:<id>"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PanelId {
     Preview,
@@ -34,6 +33,12 @@ pub enum PanelId {
     Controls,
     Mixer,
     Stats,
+    /// Twitch chat (`docs/concept.md` §5.6).
+    Chat,
+    /// Follows, subs, cheers, raids and tips, newest first.
+    Activity,
+    /// The channel's title and category.
+    StreamInfo,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(PluginSlot),
 }
@@ -60,16 +65,29 @@ fn plugin_panels() -> std::sync::MutexGuard<'static, Vec<PluginPanel>> {
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
         Self::Controls,
         Self::Mixer,
         Self::Stats,
+        Self::Chat,
+        Self::Activity,
+        Self::StreamInfo,
     ];
 
-    const NAMES: [&'static str; 6] = ["preview", "scenes", "sources", "controls", "mixer", "stats"];
+    const NAMES: [&'static str; 9] = [
+        "preview",
+        "scenes",
+        "sources",
+        "controls",
+        "mixer",
+        "stats",
+        "chat",
+        "activity",
+        "stream-info",
+    ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
     /// folder name), or `<id>/<panel>` for one of several panels.
@@ -158,6 +176,9 @@ impl PanelId {
             Self::Controls => "Controls".into(),
             Self::Mixer => "Mixer".into(),
             Self::Stats => "Stats".into(),
+            Self::Chat => "Chat".into(),
+            Self::Activity => "Activity".into(),
+            Self::StreamInfo => "Stream Info".into(),
             Self::Plugin(PluginSlot(slot)) => plugin_panels()
                 .get(usize::from(slot))
                 .map(|p| p.title.clone())

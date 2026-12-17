@@ -1,0 +1,18 @@
+[package]
+name = "onyxcast-services"
+description = "Onyxcast platform connections: Twitch chat, events and channel info; Streamlabs and StreamElements tips"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+log = "0.4.35"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "json", "platform-verifier"] }
+
+[lints]
+workspace = true

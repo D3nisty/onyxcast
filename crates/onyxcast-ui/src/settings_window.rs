@@ -16,6 +16,7 @@ use onyxcast_core::{
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::docking::{place_near_main, show, toggle_mini};
+use crate::services;
 use crate::{HotkeyRow, SettingsWindow, Shell, current_shell, defer, style_window};
 
 // --- Profiles ---------------------------------------------------------------------
@@ -189,6 +190,34 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             crate::live::set_meter_rate(shell, rate);
         });
     });
+    // Accounts: the status lines come from the window's App global.
+    crate::services::bind_app(shell, &window.global::<crate::App>());
+    window.on_apply_client_id(|id| {
+        defer(move |shell| {
+            let message = services::set_client_id(shell, &id);
+            with_window(shell, |w| {
+                w.set_twitch_client_id(services::client_id(shell).into());
+                say(w, &message, false);
+            });
+        });
+    });
+    window.on_twitch_connect(|| defer(services::twitch_connect));
+    window.on_twitch_disconnect(|| defer(services::twitch_disconnect));
+    window.on_open_activation(|| defer(services::open_activation_page));
+    window.on_set_tip_token(|service, token| {
+        defer(move |shell| {
+            services::set_tip_token(shell, &service, &token);
+            with_window(shell, |w| {
+                fill_accounts(shell, w);
+                let what = if token.is_empty() {
+                    "removed"
+                } else {
+                    "stored; connecting"
+                };
+                say(w, &format!("Token {what}"), false);
+            });
+        });
+    });
     window.on_add_profile(|name| defer(move |shell| add_profile(shell, name.trim())));
     window.on_delete_profile(|| defer(delete_profile));
     window.on_clear_key(|| {
@@ -253,9 +282,27 @@ fn close(shell: &Shell) {
     }
 }
 
+/// A service connected, disconnected or changed state.
+pub(crate) fn accounts_changed(shell: &Shell) {
+    with_window(shell, |w| {
+        w.set_streamlabs_stored(services::has_tip_token(shell, "streamlabs"));
+        w.set_streamelements_stored(services::has_tip_token(shell, "streamelements"));
+    });
+}
+
+/// Token fields start empty; the stored ones only show as stored.
+fn fill_accounts(shell: &Shell, w: &SettingsWindow) {
+    w.set_twitch_client_id(services::client_id(shell).into());
+    w.set_streamlabs_token("".into());
+    w.set_streamelements_token("".into());
+    w.set_streamlabs_stored(services::has_tip_token(shell, "streamlabs"));
+    w.set_streamelements_stored(services::has_tip_token(shell, "streamelements"));
+}
+
 /// Fills the form from the active profile and settings.
 fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_collections(shell, w);
+    fill_accounts(shell, w);
     let rate = crate::live::nearest_rate(shell.settings.borrow().meter_rate);
     w.set_meter_rate(rate.to_string().into());
     let name = shell.profile_name.borrow().clone();

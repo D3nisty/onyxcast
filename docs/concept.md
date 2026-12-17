@@ -67,7 +67,8 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 | `onyxcast-core` | Owns the app state. Handles commands (`SwitchScene`, `StartStream`, …), publishes events, saves and loads profiles and scene collections, and manages hotkeys and settings. **Doesn't depend on the UI.** | `-obs` |
 | `onyxcast-themes` | Parses and validates `theme.toml`, resolves inheritance, watches theme files for hot reload, and maps tokens to a flat `Theme` struct. | – |
 | `onyxcast-plugins` | UI plugins: reads `plugin.toml`, runs the Rhai script in a sandbox, turns `render()` into widgets and handlers into actions (§7.2). Knows nothing about Slint or the core. | – |
-| `onyxcast-ui` | Slint components and panels, the docking model, layout presets, mini mode and the plugin panels. Embeds the preview HWND. | `-core`, `-themes`, `-plugins` |
+| `onyxcast-services` | Platform connections (§5.6): Twitch login, chat, events and channel info; Streamlabs and StreamElements tips. Each connection runs on its own thread and reports `ServiceEvent`s. Knows nothing about libobs or Slint. | – |
+| `onyxcast-ui` | Slint components and panels, the docking model, layout presets, mini mode and the plugin panels. Embeds the preview HWND. | `-core`, `-themes`, `-plugins`, `-services` |
 | `onyxcast` | The binary: starts libobs, core and UI, sets up logging and enforces a single instance. | all |
 | `xtask` | Dev tasks: regenerate bindings, fetch the pinned libobs, bundle runtime files. | – |
 
@@ -265,6 +266,21 @@ The stream gets its own encoders (constant bitrate), separate from the recording
 
 **Not done yet:** a real RTMP/SRT/WHIP server was not tested (none is installed here, so only the local UDP stream and the failure path were), service presets (Twitch, YouTube server lists and recommended settings), choosing audio devices, more audio sources and tracks, meters in mini mode, a stream delay and a bandwidth test.
 
+### 5.6 Platform services: chat, activity and tips (phase 7)
+Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch first; the code keeps platforms behind one `ServiceEvent` type so YouTube or Kick can be added later.
+
+- **Twitch login:** the OAuth **device code flow** as a **public** client (no client secret in the app). Onyxcast shows a code and opens `twitch.tv/activate`; the user approves there. Access tokens last about 4 hours and are refreshed with the refresh token, which is single-use (each refresh returns a new one) and expires after 30 days unused. The refresh token lives only in the Windows Credential Manager (`Onyxcast/twitch-refresh-token`), never in a file or a log. The app's Twitch **Client ID** is not secret; it is a setting (`[twitch] client_id`) until Onyxcast ships its own registration. Scopes: `user:read:chat`, `user:write:chat`, `moderator:read:followers`, `channel:read:subscriptions`, `bits:read`, `channel:manage:broadcast`.
+- **Twitch chat and events:** an EventSub WebSocket (`wss://eventsub.wss.twitch.tv/ws`): chat messages (`channel.chat.message`), follows, subs, resubs, gift subs, cheers and raids. Sending chat and reading or changing the title and category use the Helix API. Not IRC: Twitch recommends EventSub for new apps.
+- **Tips:** Streamlabs (its Socket API, Socket.IO v2, with the user's socket token) and StreamElements (the Astro gateway, topic `channel.tips`, with the user's JWT). Both tokens live in the Credential Manager. Only tips are taken from them; Twitch events come from Twitch itself.
+- **Panels:** **Chat** (messages with badges as text, an input to send), **Activity** (follows, subs, gifts, raids, cheers and tips, newest first) and **Stream Info** (title and category, with a category search). They dock, tab and float like every panel. Settings has an **Accounts** section: Twitch connect and disconnect, the Client ID, and the two tip tokens.
+- **Threads and cost:** each connection is a blocking thread with its own reconnect and backoff (1 s doubling to 60 s). Events reach the UI thread through Slint's event loop, as core events do. Nothing polls: chat and activity only cause a redraw when something arrives. The chat keeps the last 500 messages and the activity list the last 200 entries.
+- **Plugins** get `chat` and `activity` events through `on_event`, and `send_chat(text)` (plugin API 3). Plugins together send at most one chat message every 2 seconds, so a script that answers chat (its own messages included) cannot flood the channel.
+- **Without a Client ID** Twitch is simply off; Connect explains that one is needed. Registering one: dev.twitch.tv → Applications, client type "Public", redirect URL `http://localhost` (the device flow never uses it).
+- **Logs:** the HTTP and WebSocket libraries (ureq, tungstenite) are capped at `info` whatever `RUST_LOG` says, because at `debug` they print request URLs and headers, and Streamlabs takes its token in the URL. Onyxcast's own lines name the service and state only, never a code, token or message.
+- **Streaming preset:** Chat and Activity tabbed in a column on the right, Stream Info below them.
+- **Privacy:** messages and events stay in memory and are not written to disk or logs (logs name the event type only).
+- **Phase 8:** native on-stream alerts (text, image and sound drawn with libobs sources, no browser engine) and a goal bar, fed by the same events.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -369,6 +385,8 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 4 | **Docking and mini mode** ✅ (2026-12-17) | Dock tree, floating panels, layout presets, mini mode. |
 | 5 | **Streaming and settings** ✅ (2026-12-17; no real server tested yet) | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
 | 6 | **Plugins and import** ✅ (2026-12-17; no real OBS user collection or third-party engine plugin tested) | UI plugin API (§7.2), importing OBS scene collections. |
+| 7 | **Chat, activity and tips** ✅ (2026-12-17; no real Twitch login yet: needs a registered Client ID) | Twitch login, Chat, Activity and Stream Info panels, Streamlabs and StreamElements tips (§5.6). |
+| 8 | **Native alerts** | On-stream alerts and a goal bar drawn with libobs sources, fed by the phase 7 events. |
 
 ## 11. Risks
 
@@ -410,3 +428,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-17 | Global hotkeys use `RegisterHotKey` on a message-only window (in `onyxcast-obs`, to keep `unsafe` there). They are unbound by default, and keys that games use need a modifier. |
 | 2026-12-17 | After v1: scenes and sources can be renamed (unique among both, as libobs finds them by name). Mixer meters default to 20 Hz and their rate is a setting (off, 10, 20, 30), because each redraw has a fixed cost of about 0.8 ms with the software renderer (§6). |
 | 2026-12-17 | UI plugin API 2: several panels per plugin (`panels`, `render(panel)`, layout key `plugin:<id>/<panel>`), the `input` widget with `on_input`, `app().sources` and `set_source_visible`. API 1 plugins run unchanged. |
+| 2026-12-17 | Phase 7 (§5.6): Twitch only, through the device code flow as a public client with the Client ID as a setting; tips from Streamlabs and StreamElements; Chat, Activity and Stream Info are ordinary dock panels. Plugin API 3 adds the `chat` and `activity` events and a rate-limited `send_chat`. ureq and tungstenite logs are capped at `info` so no token reaches a log. Local times for the activity list come from Windows (`local_clock` in `onyxcast-obs`). |

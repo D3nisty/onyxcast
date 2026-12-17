@@ -110,6 +110,9 @@ pub enum Action {
     },
     /// Show a short message in the status bar.
     Notice(String),
+    /// Send a Twitch chat message as the logged-in channel (API 3). The
+    /// app limits how often plugins may send.
+    SendChat(String),
 }
 
 /// A mixer channel as plugins see it.
@@ -139,6 +142,19 @@ pub enum HostEvent {
     Collection(String),
     /// The current scene's sources, top-most first.
     Sources(Vec<SourceState>),
+    /// A chat message arrived (API 3). Not kept in `app()`.
+    Chat {
+        user: String,
+        text: String,
+    },
+    /// A follow, sub, gift, cheer, raid or tip (API 3). `kind` as in
+    /// onyxcast-services: `"follow"`, `"tip"`, … Not kept in `app()`.
+    Activity {
+        kind: String,
+        user: String,
+        summary: String,
+        message: String,
+    },
 }
 
 /// A source of the current scene as plugins see it.
@@ -160,6 +176,8 @@ impl HostEvent {
             Self::Audio(_) => "audio",
             Self::Collection(_) => "collection",
             Self::Sources(_) => "sources",
+            Self::Chat { .. } => "chat",
+            Self::Activity { .. } => "activity",
         }
     }
 
@@ -212,6 +230,25 @@ impl HostEvent {
                 let value = Dynamic::from_array(list);
                 app.insert("sources".into(), value.clone());
                 value
+            }
+            Self::Chat { user, text } => {
+                let mut m = Map::new();
+                m.insert("user".into(), Dynamic::from(user.clone()));
+                m.insert("text".into(), Dynamic::from(text.clone()));
+                Dynamic::from_map(m)
+            }
+            Self::Activity {
+                kind,
+                user,
+                summary,
+                message,
+            } => {
+                let mut m = Map::new();
+                m.insert("kind".into(), Dynamic::from(kind.clone()));
+                m.insert("user".into(), Dynamic::from(user.clone()));
+                m.insert("summary".into(), Dynamic::from(summary.clone()));
+                m.insert("message".into(), Dynamic::from(message.clone()));
+                Dynamic::from_map(m)
             }
         }
     }
@@ -563,6 +600,13 @@ fn sandboxed_engine(id: &str, host: &Rc<RefCell<HostState>>) -> Engine {
         let text: String = text.chars().take(200).collect();
         act(Action::Notice(text))
     });
+    let act = push(host);
+    engine.register_fn("send_chat", move |text: &str| {
+        let text: String = text.trim().chars().take(500).collect();
+        if !text.is_empty() {
+            act(Action::SendChat(text));
+        }
+    });
 
     let shared = host.clone();
     engine.register_fn("app", move || {
@@ -676,6 +720,38 @@ mod tests {
         );
         // No handler: nothing happens.
         assert_eq!(p.toggle("x", true).unwrap(), []);
+    }
+
+    #[test]
+    fn chat_and_activity() {
+        let mut p = plugin(
+            r#"
+            fn init() { this.last = ""; }
+            fn render() { [#{ type: "label", text: this.last }] }
+            fn on_event(name, data) {
+                if name == "chat" && data.text == "!hello" { send_chat("Hi " + data.user); }
+                if name == "activity" { this.last = data.kind + ": " + data.summary; }
+            }
+            "#,
+        )
+        .unwrap();
+        let chat = |text: &str| HostEvent::Chat {
+            user: "Ada".into(),
+            text: text.into(),
+        };
+        assert_eq!(p.event(&chat("hi")).unwrap(), []);
+        assert_eq!(
+            p.event(&chat("!hello")).unwrap(),
+            [Action::SendChat("Hi Ada".into())]
+        );
+        p.event(&HostEvent::Activity {
+            kind: "follow".into(),
+            user: "Bo".into(),
+            summary: "Bo followed".into(),
+            message: String::new(),
+        })
+        .unwrap();
+        assert_eq!(p.render("").unwrap()[0].text, "follow: Bo followed");
     }
 
     #[test]

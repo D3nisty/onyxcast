@@ -1,0 +1,319 @@
+//! Platform connections (`docs/concept.md` §5.6): Twitch login, chat,
+//! events and channel info, and tips from Streamlabs and StreamElements.
+//!
+//! Every connection runs on its own blocking thread with its own reconnect
+//! and backoff, and reports [`ServiceEvent`]s through a callback. Secrets
+//! (the Twitch refresh token and the tip tokens) go through a
+//! [`SecretStore`] the app provides; they never reach a log, and the
+//! `Debug` output of anything holding one hides it.
+
+mod net;
+mod tips;
+mod twitch;
+
+use std::sync::Arc;
+use std::time::SystemTime;
+
+pub use twitch::Twitch;
+
+/// Where the secrets live (the Windows Credential Manager in the app).
+pub trait SecretStore: Send + Sync {
+    fn load(&self, key: SecretKey) -> Option<String>;
+    /// Stores `value`; an empty value deletes the secret.
+    fn store(&self, key: SecretKey, value: &str);
+}
+
+/// The secrets the services keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SecretKey {
+    TwitchRefreshToken,
+    StreamlabsSocketToken,
+    StreamElementsJwt,
+}
+
+impl SecretKey {
+    /// A stable name, e.g. for a credential target.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TwitchRefreshToken => "twitch-refresh-token",
+            Self::StreamlabsSocketToken => "streamlabs-socket-token",
+            Self::StreamElementsJwt => "streamelements-jwt",
+        }
+    }
+}
+
+/// A platform or tip service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Service {
+    Twitch,
+    Streamlabs,
+    StreamElements,
+}
+
+impl Service {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Twitch => "Twitch",
+            Self::Streamlabs => "Streamlabs",
+            Self::StreamElements => "StreamElements",
+        }
+    }
+}
+
+/// A connection's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Connection {
+    /// Not set up (no login or token).
+    Off,
+    /// Waiting for the user to approve the login on the platform's site.
+    Authorizing {
+        code: String,
+        uri: String,
+    },
+    Connecting,
+    /// Connected; for Twitch, as this channel.
+    Connected {
+        account: String,
+    },
+    /// Lost; retrying in a moment. The reason is for the user.
+    Retrying {
+        reason: String,
+    },
+    /// Stopped for good until the user acts (e.g. a token was refused).
+    Failed {
+        reason: String,
+    },
+}
+
+/// A chat message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatMessage {
+    pub service: Service,
+    /// The platform's message id.
+    pub id: String,
+    pub user: String,
+    /// The name's colour as `#rrggbb`, if the user chose one.
+    pub color: Option<String>,
+    /// Badges as short words, e.g. `"broadcaster"`, `"moderator"`, `"subscriber"`.
+    pub badges: Vec<String>,
+    pub text: String,
+    pub at: SystemTime,
+}
+
+/// Something that happened on the channel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Activity {
+    pub service: Service,
+    pub kind: ActivityKind,
+    /// Who did it; `None` for anonymous gifts and cheers.
+    pub user: Option<String>,
+    /// A message that came with it (resub, cheer or tip), may be empty.
+    pub message: String,
+    pub at: SystemTime,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActivityKind {
+    Follow,
+    /// A new subscription; `tier` is 1, 2 or 3 (Prime counts as 1).
+    Subscription {
+        tier: u8,
+    },
+    Resubscription {
+        tier: u8,
+        months: u32,
+    },
+    GiftSubs {
+        tier: u8,
+        count: u32,
+    },
+    Cheer {
+        bits: u32,
+    },
+    Raid {
+        viewers: u32,
+    },
+    /// A tip; `amount` as the service formatted it, e.g. "$5.00".
+    Tip {
+        amount: String,
+        value: f64,
+        currency: String,
+    },
+}
+
+impl ActivityKind {
+    /// A short name for logs and plugins: `"follow"`, `"tip"`, …
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Subscription { .. } => "subscription",
+            Self::Resubscription { .. } => "resubscription",
+            Self::GiftSubs { .. } => "gift",
+            Self::Cheer { .. } => "cheer",
+            Self::Raid { .. } => "raid",
+            Self::Tip { .. } => "tip",
+        }
+    }
+}
+
+impl Activity {
+    /// One line for the activity list, e.g. "Ada subscribed (Tier 1)".
+    pub fn summary(&self) -> String {
+        let who = self.user.as_deref().unwrap_or("Anonymous");
+        match &self.kind {
+            ActivityKind::Follow => format!("{who} followed"),
+            ActivityKind::Subscription { tier } => format!("{who} subscribed (Tier {tier})"),
+            ActivityKind::Resubscription { tier, months } => {
+                format!("{who} resubscribed for {months} months (Tier {tier})")
+            }
+            ActivityKind::GiftSubs { tier, count } => {
+                let subs = if *count == 1 { "sub" } else { "subs" };
+                format!("{who} gifted {count} Tier {tier} {subs}")
+            }
+            ActivityKind::Cheer { bits } => format!("{who} cheered {bits} bits"),
+            ActivityKind::Raid { viewers } => {
+                let people = if *viewers == 1 { "viewer" } else { "viewers" };
+                format!("{who} raided with {viewers} {people}")
+            }
+            ActivityKind::Tip { amount, .. } => format!("{who} tipped {amount}"),
+        }
+    }
+}
+
+/// A Twitch game or category.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Category {
+    pub id: String,
+    pub name: String,
+}
+
+/// What the services report. Sent from their threads.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServiceEvent {
+    Connection(Service, Connection),
+    Chat(ChatMessage),
+    Activity(Activity),
+    /// The channel's current title and category.
+    ChannelInfo {
+        title: String,
+        category: Category,
+    },
+    /// Results of a category search, best first.
+    Categories(Vec<Category>),
+    /// Something the user asked for failed (sending chat, changing the
+    /// title, …). For a notice.
+    Problem(Service, String),
+}
+
+/// The callback that receives events. Called from service threads.
+pub type EventSink = Arc<dyn Fn(ServiceEvent) + Send + Sync>;
+
+/// Installs the TLS crypto provider (ring) for the process. Call once at
+/// start, before any service connects; later calls do nothing.
+pub fn init_tls() {
+    // ring rather than aws-lc-rs, which needs cmake and NASM to build on
+    // Windows. rustls deprecates ring for lacking post-quantum key exchange;
+    // Twitch and the tip services are fine without it.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
+}
+
+/// Tip services: one thread each while a token is set.
+pub struct Tips {
+    streamlabs: Option<tips::TipThread>,
+    streamelements: Option<tips::TipThread>,
+    secrets: Arc<dyn SecretStore>,
+    events: EventSink,
+}
+
+impl Tips {
+    /// Connects the tip services whose tokens are stored.
+    pub fn start(secrets: Arc<dyn SecretStore>, events: EventSink) -> Self {
+        let mut tips = Self {
+            streamlabs: None,
+            streamelements: None,
+            secrets,
+            events,
+        };
+        tips.restart(Service::Streamlabs);
+        tips.restart(Service::StreamElements);
+        tips
+    }
+
+    /// Whether a token is stored for this tip service.
+    pub fn has_token(&self, service: Service) -> bool {
+        tip_key(service)
+            .and_then(|key| self.secrets.load(key))
+            .is_some_and(|t| !t.is_empty())
+    }
+
+    /// Stores a new token (empty removes it) and reconnects.
+    pub fn set_token(&mut self, service: Service, token: &str) {
+        if let Some(key) = tip_key(service) {
+            self.secrets.store(key, token.trim());
+            self.restart(service);
+        }
+    }
+
+    fn restart(&mut self, service: Service) {
+        let slot = match service {
+            Service::Streamlabs => &mut self.streamlabs,
+            Service::StreamElements => &mut self.streamelements,
+            Service::Twitch => return,
+        };
+        // Dropping the old thread's handle stops it.
+        *slot = None;
+        let token = tip_key(service)
+            .and_then(|key| self.secrets.load(key))
+            .filter(|t| !t.trim().is_empty());
+        match token {
+            Some(token) => {
+                *slot = Some(tips::TipThread::start(service, token, self.events.clone()))
+            }
+            None => (self.events)(ServiceEvent::Connection(service, Connection::Off)),
+        }
+    }
+}
+
+fn tip_key(service: Service) -> Option<SecretKey> {
+    match service {
+        Service::Streamlabs => Some(SecretKey::StreamlabsSocketToken),
+        Service::StreamElements => Some(SecretKey::StreamElementsJwt),
+        Service::Twitch => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activity_summaries() {
+        let a = |kind, user: Option<&str>| Activity {
+            service: Service::Twitch,
+            kind,
+            user: user.map(Into::into),
+            message: String::new(),
+            at: SystemTime::now(),
+        };
+        assert_eq!(
+            a(ActivityKind::Follow, Some("Ada")).summary(),
+            "Ada followed"
+        );
+        assert_eq!(
+            a(ActivityKind::GiftSubs { tier: 1, count: 5 }, None).summary(),
+            "Anonymous gifted 5 Tier 1 subs"
+        );
+        assert_eq!(
+            a(ActivityKind::Raid { viewers: 1 }, Some("Bo")).summary(),
+            "Bo raided with 1 viewer"
+        );
+        let tip = ActivityKind::Tip {
+            amount: "$5.00".into(),
+            value: 5.0,
+            currency: "USD".into(),
+        };
+        assert_eq!(a(tip, Some("Cy")).summary(), "Cy tipped $5.00");
+    }
+}

@@ -19,6 +19,7 @@ mod docking;
 mod layouts;
 mod live;
 mod plugins;
+mod services;
 mod settings_window;
 mod theming;
 
@@ -74,6 +75,7 @@ pub(crate) struct Shell {
     /// OBS collections found when the settings window last opened.
     obs_collections: RefCell<Vec<ObsCollection>>,
     plugins: plugins::Plugins,
+    services: services::Services,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -182,6 +184,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         collection: RefCell::new(collection),
         obs_collections: RefCell::new(Vec::new()),
         plugins,
+        services: services::Services::new(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -199,6 +202,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
             plugin_problems.join("; ")
         ));
     }
+    services::start(&shell);
     let problems = settings_window::register_hotkeys(&shell);
     if !problems.is_empty() {
         shell.notice(&problems.join("; "));
@@ -238,6 +242,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
     if let Some(shell) = &shell {
         shell.recording_timer.stop();
         shell.live.stop();
+        shell.services.stop();
         drop(shell.hotkeys.borrow_mut().take());
         if let Some(window) = shell.settings_window.borrow_mut().take() {
             let _ = window.hide();
@@ -362,6 +367,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_plugin_input(|slot, id, text| {
         defer(move |shell| plugins::input(shell, slot, &id, &text));
     });
+    services::bind_app(shell, app);
 
     let commands = &shell.commands;
     let send = |command: fn(i32) -> Command| {

@@ -4,9 +4,10 @@ use serde::Deserialize;
 
 /// The plugin API version this build provides. Plugins written for a newer
 /// one are not loaded. Version 2 added `panels`, the `input` widget,
-/// `app().sources` and `set_source_visible`; plugins for version 1 run
+/// `app().sources` and `set_source_visible`; version 3 the `chat` and
+/// `activity` events and `send_chat`. Plugins for older versions run
 /// unchanged.
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 
 /// Panels one plugin may add.
 pub const MAX_PANELS: usize = 8;
@@ -139,7 +140,8 @@ mod tests {
         assert_eq!(m.panel_title(), "Hello");
         let m = Manifest::parse("name = \"Hello\"\napi = 1\npanel = \"Hi\"\n").unwrap();
         assert_eq!(m.panel_title(), "Hi");
-        assert!(Manifest::parse("name = \"Hello\"\napi = 3\n").is_err());
+        assert!(Manifest::parse("name = \"Hello\"\napi = 3\n").is_ok());
+        assert!(Manifest::parse("name = \"Hello\"\napi = 4\n").is_err());
         let two = "name = \"x\"\napi = 2\npanels = [{ id = \"a\", title = \"A\" }, { id = \"b\", title = \"B\" }]\n";
         assert_eq!(Manifest::parse(two).unwrap().panels.len(), 2);
         assert!(Manifest::parse(&two.replace("\"b\"", "\"a\"")).is_err());

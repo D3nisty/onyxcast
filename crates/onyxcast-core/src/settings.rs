@@ -34,6 +34,18 @@ pub struct Settings {
     pub hotkeys: HotkeySettings,
     /// Mixer meter updates a second: 0 (off), 10, 20 or 30.
     pub meter_rate: u32,
+    /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
+    /// in the Windows Credential Manager, never here.
+    pub twitch: TwitchSettings,
+}
+
+/// Twitch settings that are not secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TwitchSettings {
+    /// The Client ID of the user's Twitch application (dev.twitch.tv, client
+    /// type "Public"). A Client ID is not a secret; empty turns Twitch off.
+    pub client_id: String,
 }
 
 /// System-wide hotkeys (they work while a game has focus). Each is an
@@ -119,6 +131,7 @@ impl Default for Settings {
             audio: BTreeMap::new(),
             hotkeys: HotkeySettings::default(),
             meter_rate: DEFAULT_METER_RATE,
+            twitch: TwitchSettings::default(),
         }
     }
 }

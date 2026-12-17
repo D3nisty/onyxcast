@@ -11,6 +11,7 @@ log = "0.4.35"
 onyxcast-core.workspace = true
 onyxcast-themes.workspace = true
 onyxcast-plugins.workspace = true
+onyxcast-services.workspace = true
 raw-window-handle = "0.6.2"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
