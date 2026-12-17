@@ -164,6 +164,30 @@ fn scenes_sources_and_recording() {
     let items = sources(&rx);
     assert!(!items.iter().find(|s| s.id == color).unwrap().visible);
 
+    // Renaming trims the name and refuses empty or taken ones.
+    core.send(Command::RenameSource(color, "  Background ".into()));
+    let items = sources(&rx);
+    assert_eq!(
+        items.iter().find(|s| s.id == color).unwrap().name,
+        "Background"
+    );
+    let display = items.iter().find(|s| s.id != color).unwrap().name.clone();
+    core.send(Command::RenameSource(color, display));
+    assert!(notice(&rx).contains("already"));
+    core.send(Command::RenameSource(color, "   ".into()));
+    assert!(notice(&rx).contains("empty"));
+    core.send(Command::RenameScene(first, "Main".into()));
+    let names = wait_for(&rx, |e| match e {
+        Event::Scenes { scenes, .. } => {
+            Some(scenes.into_iter().map(|s| s.name).collect::<Vec<_>>())
+        }
+        _ => None,
+    });
+    assert_eq!(names, ["Main"]);
+    // A scene and a source can't share a name either.
+    core.send(Command::RenameScene(first, "Background".into()));
+    assert!(notice(&rx).contains("already"));
+
     // A new scene becomes current and starts empty.
     core.send(Command::AddScene);
     let (all, current) = scenes(&rx);
@@ -383,6 +407,20 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
         _ => None,
     });
     assert_eq!(current, imported);
+
+    // Renaming the nested scene through its item renames the scene, and the
+    // saved collection still nests it under the new name.
+    core.send(Command::RenameSource(items[0].id, "Overlay 2".into()));
+    let names = wait_for(rx, |e| match e {
+        Event::Scenes { scenes, .. } => {
+            Some(scenes.into_iter().map(|s| s.name).collect::<Vec<_>>())
+        }
+        _ => None,
+    });
+    assert_eq!(names, ["Main", "Overlay 2"]);
+    assert_eq!(sources(rx)[0].name, "Overlay 2");
+    let saved = saved_with(&scenes_dir.join("Show.json"), "Overlay 2");
+    assert!(!saved.contains("\"Overlay\""), "{saved}");
 
     core.send(Command::SwitchCollection("Default".into()));
     scenes(rx);

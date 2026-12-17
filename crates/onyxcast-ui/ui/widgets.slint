@@ -144,6 +144,7 @@ export component ListRow inherits Rectangle {
     // List entries that select something; false for entries that act like buttons.
     in property <bool> selectable: true;
     callback clicked();
+    callback double-clicked();
 
     height: Theme.row-height;
     border-radius: Theme.radius-sm;
@@ -161,6 +162,9 @@ export component ListRow inherits Rectangle {
     touch := TouchArea {
         clicked => {
             root.clicked();
+        }
+        double-clicked => {
+            root.double-clicked();
         }
     }
 
@@ -202,6 +206,12 @@ export component TextField inherits Rectangle {
     in property <bool> invalid;
     callback edited(string);
     callback accepted(string);
+
+    // Puts the cursor in the field with all its text selected.
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
 
     height: Theme.control-height;
     min-width: 60px;
@@ -353,19 +363,22 @@ export component MeterBar inherits Rectangle {
     opacity: root.dimmed ? 0.4 : 1;
     accessible-role: none;
 
+    // The bars and the peak marker always exist and only change width or
+    // position: `if` elements would be created and destroyed whenever the
+    // level crosses a colour boundary, which with real audio is all the time.
     Rectangle {
         x: 0;
         width: parent.width * min(root.level, root.yellow-from);
         background: Theme.meter-green;
     }
-    if root.level > root.yellow-from: Rectangle {
+    Rectangle {
         x: parent.width * root.yellow-from;
-        width: parent.width * (min(root.level, root.red-from) - root.yellow-from);
+        width: parent.width * max(0, min(root.level, root.red-from) - root.yellow-from);
         background: Theme.meter-yellow;
     }
-    if root.level > root.red-from: Rectangle {
+    Rectangle {
         x: parent.width * root.red-from;
-        width: parent.width * (root.level - root.red-from);
+        width: parent.width * max(0, root.level - root.red-from);
         background: Theme.meter-red;
     }
     // Segment gaps, every 3 dB.
@@ -380,9 +393,9 @@ export component MeterBar inherits Rectangle {
             }
         }
     }
-    if Theme.meter-peak-hold && root.peak > 0.01: Rectangle {
+    Rectangle {
         x: max(0, parent.width * root.peak - 2px);
-        width: 2px;
+        width: Theme.meter-peak-hold && root.peak > 0.01 ? 2px : 0;
         background: root.peak > root.red-from ? Theme.meter-red : Theme.fg-primary;
     }
 }

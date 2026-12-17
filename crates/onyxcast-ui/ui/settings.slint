@@ -93,6 +93,11 @@ export component SettingsWindow inherits Window {
     // --- Hotkeys -----------------------------------------------------------------
     in property <[HotkeyRow]> hotkeys;
 
+    // --- Mixer meters (apply at once) ---------------------------------------------
+    // Updates a second: "0" (off), "10", "20" or "30".
+    in-out property <string> meter-rate: "20";
+    callback choose-meter-rate(string);
+
     // A result or a problem, shown at the bottom.
     in property <string> message;
     in property <bool> message-error;
@@ -109,6 +114,10 @@ export component SettingsWindow inherits Window {
     callback hotkey-cleared(int);
     callback save();
     callback close-window();
+
+    changed meter-rate => {
+        root.choose-meter-rate(self.meter-rate);
+    }
 
     public function sync-color-scheme() {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
@@ -379,6 +388,21 @@ export component SettingsWindow inherits Window {
                 }
                 Hint {
                     text: "Video changes apply when nothing is streaming or recording.";
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "MIXER METERS";
+                }
+                Hint {
+                    text: "Updates a second while the mixer can be seen. Each update redraws part of the window, so fewer updates use less CPU.";
+                }
+                Choice {
+                    options: ["0", "10", "20", "30"];
+                    labels: ["Off", "10", "20", "30"];
+                    value <=> root.meter-rate;
                 }
 
                 Rectangle {

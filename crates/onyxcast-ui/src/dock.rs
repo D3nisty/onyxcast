@@ -23,7 +23,8 @@ pub const MIN_GROUP: f32 = 80.0;
 /// How close to the dock area's outer edge a drop docks along that whole edge.
 const ROOT_EDGE: f32 = 24.0;
 
-/// A panel: one of the built-in ones (§5.1) or a UI plugin's (§7.2).
+/// Layout files name them `"preview"`, `"scenes"`, … and `"plugin:<id>"` or
+/// `"plugin:<id>/<panel>"`.
 /// Layout files name them `"preview"`, `"scenes"`, … and `"plugin:<id>"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PanelId {
@@ -70,7 +71,8 @@ impl PanelId {
 
     const NAMES: [&'static str; 6] = ["preview", "scenes", "sources", "controls", "mixer", "stats"];
 
-    /// The panel of the plugin with this id (a folder name), loaded or not.
+    /// The plugin panel with this key, loaded or not: the plugin's id (a
+    /// folder name), or `<id>/<panel>` for one of several panels.
     pub fn plugin(id: &str) -> Self {
         let mut panels = plugin_panels();
         let slot = match panels.iter().position(|p| p.id == id) {
@@ -89,7 +91,8 @@ impl PanelId {
         ))
     }
 
-    /// Makes a loaded plugin's panel available under `title`.
+    /// Makes a loaded plugin's panel (see [`PanelId::plugin`]) available
+    /// under `title`.
     pub fn register_plugin(id: &str, title: &str) -> Self {
         let panel = Self::plugin(id);
         if let Self::Plugin(PluginSlot(slot)) = panel {
@@ -101,7 +104,7 @@ impl PanelId {
         panel
     }
 
-    /// The plugin's id, for a plugin panel.
+    /// The plugin panel's key (see [`PanelId::plugin`]).
     pub fn plugin_id(self) -> Option<String> {
         match self {
             Self::Plugin(PluginSlot(slot)) => {

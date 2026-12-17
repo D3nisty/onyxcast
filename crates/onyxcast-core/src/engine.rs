@@ -6,8 +6,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use onyxcast_obs::{
-    AudioSettings, Context, CpuUsage, Data, Display, Encoder, NativeWindow, Output, RuntimePaths,
-    Scene, SceneItem, Service, Source, StartupOptions, VideoSettings, VolMeter,
+    AsSource, AudioSettings, Context, CpuUsage, Data, Display, Encoder, NativeWindow, Output,
+    RuntimePaths, Scene, SceneItem, Service, Source, StartupOptions, VideoSettings, VolMeter,
     outstanding_allocations,
 };
 
@@ -36,6 +36,8 @@ const STATS_EVERY: Duration = Duration::from_secs(1);
 
 /// How long stopping an output may take before it is dropped anyway.
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest scene or source name, in characters.
+const MAX_NAME_CHARS: usize = 100;
 
 pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(Event)) {
     let started = Instant::now();
@@ -97,7 +99,7 @@ struct ItemEntry {
     missing_plugin: bool,
     visible: bool,
     item: SceneItem,
-    _source: Source,
+    source: Source,
 }
 
 impl ItemEntry {
@@ -112,7 +114,7 @@ impl ItemEntry {
             type_name: type_name.unwrap_or(type_id),
             visible: item.is_visible(),
             item,
-            _source: source,
+            source,
         }
     }
 }
@@ -304,6 +306,8 @@ impl<'a> Engine<'a> {
             C::AddScene => self.add_scene(),
             C::RemoveScene(id) => self.remove_scene(id),
             C::SelectScene(id) => self.select_scene(id),
+            C::RenameScene(id, name) => self.rename_scene(id, &name),
+            C::RenameSource(id, name) => self.rename_source(id, &name),
             C::AddSource(kind) => self.add_source(kind),
             C::RemoveSource(id) => self.remove_source(id),
             C::SetSourceVisible(id, visible) => self.set_source_visible(id, visible),
@@ -499,6 +503,96 @@ impl<'a> Engine<'a> {
         self.ctx.set_output_source(0, Some(&entry.scene));
         self.current = Some(id);
         self.publish_scenes();
+        self.publish_sources();
+        self.save_collection();
+    }
+
+    /// The trimmed new name for something called `old`: `Ok(None)` if it
+    /// doesn't change, `Err` with a notice if it can't be used.
+    fn new_name(&self, old: &str, name: &str) -> Result<Option<String>, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A name can't be empty".into());
+        }
+        if name.chars().count() > MAX_NAME_CHARS {
+            return Err(format!(
+                "A name can have at most {MAX_NAME_CHARS} characters"
+            ));
+        }
+        if name.chars().any(char::is_control) {
+            return Err("A name can't contain control characters".into());
+        }
+        if name == old {
+            return Ok(None);
+        }
+        if self.ctx.source_exists(name) {
+            return Err(format!(
+                "\"{name}\" is already the name of a scene or source"
+            ));
+        }
+        Ok(Some(name.to_owned()))
+    }
+
+    /// Items that show the source `old` (in any scene) are now called `new`.
+    fn item_renamed(&mut self, old: &str, new: &str) {
+        for item in self.scenes.iter_mut().flat_map(|s| s.items.iter_mut()) {
+            if item.name == old {
+                item.name = new.to_owned();
+            }
+        }
+    }
+
+    fn rename_scene(&mut self, id: SceneId, name: &str) {
+        let Some(old) = self
+            .scenes
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.name.clone())
+        else {
+            return;
+        };
+        let name = match self.new_name(&old, name) {
+            Ok(Some(name)) => name,
+            Ok(None) => return,
+            Err(err) => return self.notice(err),
+        };
+        let Some(entry) = self.scenes.iter_mut().find(|s| s.id == id) else {
+            return;
+        };
+        if let Err(err) = entry.scene.set_name(&name) {
+            return self.notice(format!("Could not rename the scene: {err}"));
+        }
+        entry.name.clone_from(&name);
+        self.item_renamed(&old, &name);
+        self.publish_scenes();
+        self.publish_sources();
+        self.save_collection();
+    }
+
+    fn rename_source(&mut self, id: ItemId, name: &str) {
+        let Some(old) = (self.scenes.iter().flat_map(|s| &s.items))
+            .find(|i| i.id == id)
+            .map(|i| i.name.clone())
+        else {
+            return;
+        };
+        let name = match self.new_name(&old, name) {
+            Ok(Some(name)) => name,
+            Ok(None) => return,
+            Err(err) => return self.notice(err),
+        };
+        let Some(entry) = (self.scenes.iter().flat_map(|s| &s.items)).find(|i| i.id == id) else {
+            return;
+        };
+        if let Err(err) = entry.source.set_name(&name) {
+            return self.notice(format!("Could not rename {old}: {err}"));
+        }
+        // A nested scene is a scene too.
+        if let Some(scene) = self.scenes.iter_mut().find(|s| s.name == old) {
+            scene.name.clone_from(&name);
+            self.publish_scenes();
+        }
+        self.item_renamed(&old, &name);
         self.publish_sources();
         self.save_collection();
     }

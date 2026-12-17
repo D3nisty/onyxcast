@@ -78,6 +78,8 @@ pub enum Error {
     OutputStart(Option<String>),
     /// Text passed as JSON could not be parsed.
     InvalidJson,
+    /// An empty name for a source or scene.
+    InvalidName,
 }
 
 impl fmt::Display for Error {
@@ -87,6 +89,7 @@ impl fmt::Display for Error {
             Error::StartupFailed => f.write_str("libobs failed to start (obs_startup)"),
             Error::InteriorNul => f.write_str("string contains a NUL byte"),
             Error::InvalidJson => f.write_str("invalid JSON"),
+            Error::InvalidName => f.write_str("the name is empty"),
             Error::NonUtf8Path => f.write_str("path is not valid UTF-8"),
             Error::VideoReset(code) => {
                 let why = match *code {

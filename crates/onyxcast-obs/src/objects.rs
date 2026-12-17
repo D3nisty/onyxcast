@@ -51,6 +51,19 @@ mod sealed {
 pub trait AsSource: sealed::Sealed {
     #[doc(hidden)]
     fn source_ptr(&self) -> *mut sys::obs_source_t;
+
+    /// Renames the source or scene. libobs doesn't refuse a name another
+    /// public source has (see [`crate::Context::source_exists`]); scenes
+    /// that show this one keep showing it.
+    fn set_name(&self, name: &str) -> Result<(), Error> {
+        if name.is_empty() {
+            return Err(Error::InvalidName);
+        }
+        let name = std::ffi::CString::new(name).map_err(|_| Error::InteriorNul)?;
+        // SAFETY: the source is live, and libobs copies the name.
+        unsafe { sys::obs_source_set_name(self.source_ptr(), name.as_ptr()) };
+        Ok(())
+    }
 }
 
 // --- Source -----------------------------------------------------------------

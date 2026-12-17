@@ -176,6 +176,19 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         });
     });
     window.on_import_obs(|index| defer(move |shell| import_obs(shell, index)));
+    window.on_choose_meter_rate(|rate| {
+        let Ok(rate) = rate.parse::<u32>() else {
+            return;
+        };
+        defer(move |shell| {
+            let rate = crate::live::nearest_rate(rate);
+            if shell.settings.borrow().meter_rate != rate {
+                shell.settings.borrow_mut().meter_rate = rate;
+                shell.save_settings();
+            }
+            crate::live::set_meter_rate(shell, rate);
+        });
+    });
     window.on_add_profile(|name| defer(move |shell| add_profile(shell, name.trim())));
     window.on_delete_profile(|| defer(delete_profile));
     window.on_clear_key(|| {
@@ -243,6 +256,8 @@ fn close(shell: &Shell) {
 /// Fills the form from the active profile and settings.
 fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_collections(shell, w);
+    let rate = crate::live::nearest_rate(shell.settings.borrow().meter_rate);
+    w.set_meter_rate(rate.to_string().into());
     let name = shell.profile_name.borrow().clone();
     let p = shell.profile.borrow();
     let profiles: Vec<slint::SharedString> =

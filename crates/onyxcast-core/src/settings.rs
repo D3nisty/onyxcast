@@ -11,6 +11,9 @@ use crate::{AudioChannel, AudioState};
 /// forward when loaded.
 pub const SETTINGS_SCHEMA: u32 = 1;
 
+/// Mixer meter updates a second unless the settings say otherwise.
+pub const DEFAULT_METER_RATE: u32 = 20;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -29,6 +32,8 @@ pub struct Settings {
     pub audio: BTreeMap<AudioChannel, AudioState>,
     /// System-wide hotkeys, e.g. `"Ctrl+Shift+F9"`. Unbound by default.
     pub hotkeys: HotkeySettings,
+    /// Mixer meter updates a second: 0 (off), 10, 20 or 30.
+    pub meter_rate: u32,
 }
 
 /// System-wide hotkeys (they work while a game has focus). Each is an
@@ -113,6 +118,7 @@ impl Default for Settings {
             collection: None,
             audio: BTreeMap::new(),
             hotkeys: HotkeySettings::default(),
+            meter_rate: DEFAULT_METER_RATE,
         }
     }
 }

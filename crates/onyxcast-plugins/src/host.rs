@@ -18,6 +18,8 @@ use crate::manifest::{Manifest, check_id};
 const MAX_OPERATIONS: u64 = 200_000;
 /// Widgets one panel may show.
 const MAX_WIDGETS: usize = 200;
+/// Characters an input passes to `on_input`.
+const MAX_INPUT_CHARS: usize = 1000;
 
 /// The kinds of rows a plugin panel shows, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,9 @@ pub enum WidgetKind {
     Slider,
     /// Empty space.
     Spacer,
+    /// A one-line text field; `text` is its content, `hint` shows while
+    /// it is empty. Enter calls `on_input(id, text)`.
+    Input,
 }
 
 impl WidgetKind {
@@ -45,6 +50,7 @@ impl WidgetKind {
             "toggle" => Self::Toggle,
             "slider" => Self::Slider,
             "spacer" => Self::Spacer,
+            "input" => Self::Input,
             _ => return None,
         })
     }
@@ -58,6 +64,7 @@ impl WidgetKind {
             Self::Toggle => "toggle",
             Self::Slider => "slider",
             Self::Spacer => "spacer",
+            Self::Input => "input",
         }
     }
 }
@@ -74,6 +81,8 @@ pub struct Widget {
     /// A toggle's state, or a highlighted button.
     pub checked: bool,
     pub enabled: bool,
+    /// An input's placeholder.
+    pub hint: String,
 }
 
 /// What a script asked the app to do. The UI turns these into core commands.
@@ -93,6 +102,11 @@ pub enum Action {
     SetFader {
         channel: String,
         fader: f32,
+    },
+    /// Shows or hides a source of the current scene, by name.
+    SetSourceVisible {
+        name: String,
+        visible: bool,
     },
     /// Show a short message in the status bar.
     Notice(String),
@@ -123,6 +137,17 @@ pub enum HostEvent {
     Audio(Vec<AudioChannelState>),
     /// The scene collection in use.
     Collection(String),
+    /// The current scene's sources, top-most first.
+    Sources(Vec<SourceState>),
+}
+
+/// A source of the current scene as plugins see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceState {
+    pub name: String,
+    /// The type's name for the user, e.g. "Image".
+    pub kind: String,
+    pub visible: bool,
 }
 
 impl HostEvent {
@@ -134,6 +159,7 @@ impl HostEvent {
             Self::Recording(_) => "recording",
             Self::Audio(_) => "audio",
             Self::Collection(_) => "collection",
+            Self::Sources(_) => "sources",
         }
     }
 
@@ -170,6 +196,21 @@ impl HostEvent {
                     .collect();
                 let value = Dynamic::from_array(list);
                 app.insert("audio".into(), value.clone());
+                value
+            }
+            Self::Sources(sources) => {
+                let list: Array = sources
+                    .iter()
+                    .map(|s| {
+                        let mut m = Map::new();
+                        m.insert("name".into(), Dynamic::from(s.name.clone()));
+                        m.insert("type".into(), Dynamic::from(s.kind.clone()));
+                        m.insert("visible".into(), Dynamic::from_bool(s.visible));
+                        Dynamic::from_map(m)
+                    })
+                    .collect();
+                let value = Dynamic::from_array(list);
+                app.insert("sources".into(), value.clone());
                 value
             }
         }
@@ -259,8 +300,14 @@ impl Plugin {
         let ast = engine
             .compile(script)
             .map_err(|e| format!("{}: {e}", manifest.script))?;
-        if !has_fn(&ast, "render", 0) {
+        if manifest.panels.is_empty() && !has_fn(&ast, "render", 0) {
             return Err(format!("{} has no `fn render()`", manifest.script));
+        }
+        if !manifest.panels.is_empty() && !has_fn(&ast, "render", 1) {
+            return Err(format!(
+                "{} has no `fn render(panel)` for its panels",
+                manifest.script
+            ));
         }
         let mut plugin = Self {
             id: id.to_owned(),
@@ -270,7 +317,8 @@ impl Plugin {
             state: Dynamic::from_map(Map::new()),
             host,
         };
-        // Top-level statements run once (constants and the like).
+        // Top-level statements run once, to catch errors early. Their
+        // variables and constants are not visible inside functions.
         plugin
             .engine
             .run_ast(&plugin.ast)
@@ -290,14 +338,35 @@ impl Plugin {
         &self.manifest
     }
 
-    /// The panel's tab title.
+    /// The plugin's name for messages.
     pub fn title(&self) -> &str {
-        self.manifest.panel_title()
+        if self.manifest.panels.is_empty() {
+            self.manifest.panel_title()
+        } else {
+            &self.manifest.name
+        }
     }
 
-    /// The panel's rows, from the script's `render()`.
-    pub fn render(&mut self) -> Result<Vec<Widget>, String> {
-        let rows = self.call("render", ())?;
+    /// The plugin's panels as (id, tab title). A plugin with one panel
+    /// has the id `""`.
+    pub fn panels(&self) -> Vec<(String, String)> {
+        if self.manifest.panels.is_empty() {
+            vec![(String::new(), self.manifest.panel_title().to_owned())]
+        } else {
+            (self.manifest.panels.iter())
+                .map(|p| (p.id.clone(), p.title.clone()))
+                .collect()
+        }
+    }
+
+    /// A panel's rows, from the script's `render()` (or `render(panel)`
+    /// for a plugin with several panels).
+    pub fn render(&mut self, panel: &str) -> Result<Vec<Widget>, String> {
+        let rows = if self.manifest.panels.is_empty() {
+            self.call("render", ())?
+        } else {
+            self.call("render", (panel.to_owned(),))?
+        };
         let rows = rows
             .try_cast::<Array>()
             .ok_or("render() must return an array of widgets")?;
@@ -331,6 +400,15 @@ impl Plugin {
                 Dynamic::from(id.to_owned()),
                 Dynamic::from_float(FLOAT::from(value)),
             ],
+        )
+    }
+
+    /// Enter was pressed in an input: calls `on_input(id, text)`.
+    pub fn input(&mut self, id: &str, text: &str) -> Result<Vec<Action>, String> {
+        let text: String = text.chars().take(MAX_INPUT_CHARS).collect();
+        self.handle(
+            "on_input",
+            vec![Dynamic::from(id.to_owned()), Dynamic::from(text)],
         )
     }
 
@@ -397,7 +475,9 @@ fn widget(row: Dynamic) -> Result<Widget, String> {
     };
     let kind_name = text("type")?;
     let kind = WidgetKind::parse(&kind_name).ok_or_else(|| {
-        format!("unknown type “{kind_name}” (heading, label, button, toggle, slider or spacer)")
+        format!(
+            "unknown type “{kind_name}” (heading, label, button, toggle, slider, spacer or input)"
+        )
     })?;
     let value = match map.get("value") {
         None => 0.0,
@@ -410,7 +490,7 @@ fn widget(row: Dynamic) -> Result<Widget, String> {
     let id = text("id")?;
     if matches!(
         kind,
-        WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Slider
+        WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Slider | WidgetKind::Input
     ) && id.is_empty()
     {
         return Err(format!("a {} needs an `id`", kind.name()));
@@ -422,6 +502,7 @@ fn widget(row: Dynamic) -> Result<Widget, String> {
         value,
         checked: flag("checked", false)?,
         enabled: flag("enabled", true)?,
+        hint: text("hint")?,
     })
 }
 
@@ -468,6 +549,13 @@ fn sandboxed_engine(id: &str, host: &Rc<RefCell<HostState>>) -> Engine {
         act(Action::SetFader {
             channel: channel.to_owned(),
             fader: fader.clamp(0.0, 1.0) as f32,
+        })
+    });
+    let act = push(host);
+    engine.register_fn("set_source_visible", move |name: &str, visible: bool| {
+        act(Action::SetSourceVisible {
+            name: name.to_owned(),
+            visible,
         })
     });
     let act = push(host);
@@ -564,7 +652,7 @@ mod tests {
     #[test]
     fn renders_and_handles_clicks() {
         let mut p = plugin(COUNTER).unwrap();
-        let rows = p.render().unwrap();
+        let rows = p.render("").unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].kind, WidgetKind::Heading);
         assert_eq!(rows[0].text, "Clicks: 0");
@@ -572,14 +660,14 @@ mod tests {
 
         assert_eq!(p.click("more").unwrap(), []);
         assert_eq!(p.click("more").unwrap(), [Action::Notice("two".into())]);
-        assert_eq!(p.render().unwrap()[0].text, "Clicks: 2");
+        assert_eq!(p.render("").unwrap()[0].text, "Clicks: 2");
 
         let event = HostEvent::Scenes {
             names: vec!["Intro".into(), "Game".into()],
             current: Some("Game".into()),
         };
         assert_eq!(p.event(&event).unwrap(), []);
-        let rows = p.render().unwrap();
+        let rows = p.render("").unwrap();
         assert_eq!(rows.len(), 4);
         assert!(!rows[2].checked && rows[3].checked);
         assert_eq!(
@@ -604,7 +692,7 @@ mod tests {
         )
         .unwrap();
         p.event(&HostEvent::Stream("live".into())).unwrap();
-        assert_eq!(p.render().unwrap()[0].text, "LIVE");
+        assert_eq!(p.render("").unwrap()[0].text, "LIVE");
         let audio = HostEvent::Audio(vec![AudioChannelState {
             channel: "desktop".into(),
             name: "Desktop Audio".into(),
@@ -627,18 +715,18 @@ mod tests {
         assert!(plugin("fn render() { [] } eval(\"1\")").is_err());
 
         let mut p = plugin(r#"fn render() { [#{ type: "rocket" }] }"#).unwrap();
-        assert!(p.render().unwrap_err().contains("unknown type"));
+        assert!(p.render("").unwrap_err().contains("unknown type"));
         let mut p = plugin(r#"fn render() { [#{ type: "button", text: "x" }] }"#).unwrap();
-        assert!(p.render().unwrap_err().contains("needs an `id`"));
+        assert!(p.render("").unwrap_err().contains("needs an `id`"));
         let mut p = plugin("fn render() { 42 }").unwrap();
-        assert!(p.render().is_err());
+        assert!(p.render("").is_err());
     }
 
     #[test]
     fn stops_runaway_scripts() {
         let mut p = plugin("fn render() { loop { } }").unwrap();
         let start = std::time::Instant::now();
-        let err = p.render().unwrap_err();
+        let err = p.render("").unwrap_err();
         assert!(
             err.contains("operations") || err.contains("Too many"),
             "{err}"
@@ -658,10 +746,72 @@ mod tests {
         let manifest = Manifest::parse("name = \"Test\"\napi = 1\n").unwrap();
         let mut p =
             Plugin::from_source("test", manifest.clone(), script, Some(path.clone())).unwrap();
-        assert_eq!(p.render().unwrap()[0].text, "none");
+        assert_eq!(p.render("").unwrap()[0].text, "none");
         p.click("hello").unwrap();
         let mut again = Plugin::from_source("test", manifest, script, Some(path.clone())).unwrap();
-        assert_eq!(again.render().unwrap()[0].text, "hello");
+        assert_eq!(again.render("").unwrap()[0].text, "hello");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn several_panels_inputs_and_sources() {
+        let manifest = Manifest::parse(
+            "name = \"Two\"\napi = 2\npanels = [{ id = \"a\", title = \"A\" }, { id = \"b\", title = \"B\" }]\n",
+        )
+        .unwrap();
+        let script = r#"
+            fn render(panel) {
+                if panel == "a" {
+                    [#{ type: "input", id: "name", text: this.name ?? "", hint: "Name" }]
+                } else {
+                    let rows = [];
+                    for s in app().sources ?? [] {
+                        rows.push(#{ type: "toggle", id: s.name, text: s.type, checked: s.visible });
+                    }
+                    rows
+                }
+            }
+            fn on_input(id, text) { this.name = text; }
+            fn on_toggle(id, on) { set_source_visible(id, on); }
+        "#;
+        assert!(
+            Plugin::from_source("two", manifest.clone(), "fn render() { [] }", None)
+                .unwrap_err()
+                .contains("render(panel)")
+        );
+        let mut p = Plugin::from_source("two", manifest, script, None).unwrap();
+        assert_eq!(
+            p.panels(),
+            vec![("a".into(), "A".into()), ("b".into(), "B".into())]
+        );
+        let input = &p.render("a").unwrap()[0];
+        assert_eq!(
+            (input.kind, input.hint.as_str()),
+            (WidgetKind::Input, "Name")
+        );
+        p.input("name", "Ada").unwrap();
+        assert_eq!(p.render("a").unwrap()[0].text, "Ada");
+
+        p.event(&HostEvent::Sources(vec![SourceState {
+            name: "Cam".into(),
+            kind: "Video Capture Device".into(),
+            visible: true,
+        }]))
+        .unwrap();
+        let toggle = &p.render("b").unwrap()[0];
+        assert_eq!((toggle.id.as_str(), toggle.checked), ("Cam", true));
+        assert_eq!(
+            p.toggle("Cam", false).unwrap(),
+            vec![Action::SetSourceVisible {
+                name: "Cam".into(),
+                visible: false
+            }]
+        );
+    }
+
+    #[test]
+    fn one_panel_plugins_keep_their_title() {
+        let p = plugin("fn render() { [] }").unwrap();
+        assert_eq!(p.panels(), vec![(String::new(), "Test".into())]);
     }
 }

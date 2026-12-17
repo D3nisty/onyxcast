@@ -20,8 +20,8 @@
 mod host;
 mod manifest;
 
-pub use host::{Action, AudioChannelState, HostEvent, Plugin, Widget, WidgetKind};
-pub use manifest::{API_VERSION, Manifest, check_id};
+pub use host::{Action, AudioChannelState, HostEvent, Plugin, SourceState, Widget, WidgetKind};
+pub use manifest::{API_VERSION, MAX_PANELS, Manifest, PanelDef, check_id};
 
 use std::path::{Path, PathBuf};
 
@@ -79,7 +79,7 @@ mod tests {
             .find(|p| p.id() == "quick-controls")
             .unwrap();
         assert_eq!(quick.title(), "Quick");
-        let rows = quick.render().unwrap();
+        let rows = quick.render("").unwrap();
         assert_eq!(rows[1].text, "Go live");
 
         quick
@@ -96,7 +96,7 @@ mod tests {
                 fader: 1.0,
             }]))
             .unwrap();
-        let rows = quick.render().unwrap();
+        let rows = quick.render("").unwrap();
         assert!(rows.iter().any(|w| w.id == "scene:Game" && w.checked));
         assert!(rows.iter().any(|w| w.id == "mic" && !w.checked));
 
@@ -113,15 +113,55 @@ mod tests {
             }]
         );
         quick.event(&HostEvent::Stream("live".into())).unwrap();
-        assert_eq!(quick.render().unwrap()[0].text, "● LIVE");
+        assert_eq!(quick.render("").unwrap()[0].text, "● LIVE");
         assert_eq!(quick.click("stream").unwrap(), [Action::StopStreaming]);
         quick.toggle("compact", true).unwrap();
         assert!(
             !quick
-                .render()
+                .render("")
                 .unwrap()
                 .iter()
                 .any(|w| w.id.starts_with("scene:"))
         );
+    }
+
+    /// The two-panel example plugin (API 2) loads and works.
+    #[test]
+    fn two_panel_example_works() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let path = std::env::temp_dir().join(format!("onyxcast-desk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let (mut plugins, errors) = load_all(&dir, Some(&path));
+        assert_eq!(errors, []);
+        let desk = plugins
+            .iter_mut()
+            .find(|p| p.id() == "stream-desk")
+            .unwrap();
+        assert_eq!(desk.panels().len(), 2);
+
+        desk.event(&HostEvent::Sources(vec![host::SourceState {
+            name: "Cam".into(),
+            kind: "Video Capture Device".into(),
+            visible: true,
+        }]))
+        .unwrap();
+        let layers = desk.render("layers").unwrap();
+        assert!(layers.iter().any(|w| w.id == "source:Cam" && w.checked));
+        assert_eq!(
+            desk.toggle("source:Cam", false).unwrap(),
+            [Action::SetSourceVisible {
+                name: "Cam".into(),
+                visible: false
+            }]
+        );
+
+        desk.input("note", "  thank the raid\n ").unwrap();
+        desk.input("note", "   ").unwrap();
+        let notes = desk.render("notes").unwrap();
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert_eq!(notes[1].text, "✓  thank the raid");
+        desk.click("done:0").unwrap();
+        assert_eq!(desk.render("notes").unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&path);
     }
 }

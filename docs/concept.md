@@ -200,7 +200,9 @@ Value types: colours are `#RRGGBB` or `#RRGGBBAA`. Sizes are numbers of logical 
 ### 5.1 Panels
 Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, **Stats**, **Transitions**, **Chat** (an embedded web view, phase 5+). Plugins can add their own panels (§7).
 
-**State after phase 6:** Preview, Scenes, Sources, Controls, **Mixer** and **Stats** exist (§5.5), plus one panel per loaded UI plugin (§7.2). Each is a `PanelId` in `src/dock.rs` and a `PanelKind` shown by `PanelContent` in `ui/panels.slint`, so it docks, tabs and floats like the others. Transitions and Chat come later.
+**State after phase 6:** Preview, Scenes, Sources, Controls, **Mixer** and **Stats** exist (§5.5), plus the panels of loaded UI plugins (§7.2). Each is a `PanelId` in `src/dock.rs` and a `PanelKind` shown by `PanelContent` in `ui/panels.slint`, so it docks, tabs and floats like the others. Transitions and Chat come later.
+
+**Renaming:** scenes and sources are renamed with **Rename** or a double-click on the row; the name is edited in place of the panel's buttons (Enter or **OK** applies it, **Cancel** keeps the old one). Names are trimmed, at most 100 characters, without control characters, and unique among scenes and sources together, because libobs finds both by name; a refused name gives a notice. Renaming a source renames it in every scene that shows it, and renaming a nested scene's item renames the scene.
 
 ### 5.2 Docking
 - **The whole UI must be movable and adjustable** (owner requirement): every panel, the preview included, can be moved, resized, docked into another place, tabbed or floated. Nothing stays a fixed arrangement.
@@ -265,7 +267,7 @@ The stream gets its own encoders (constant bitrate), separate from the recording
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
-2. **Audio meters** update at no more than 30 Hz. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
+2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
 3. **Stats** (CPU, FPS, dropped frames) update at 1 Hz and only while visible.
 4. **No frame copies** from libobs into the UI (§3.3).
 5. **Lazy panels:** hidden and closed panels have no live bindings or timers.
@@ -281,6 +283,19 @@ The stream gets its own encoders (constant bitrate), separate from the recording
 **Measured again in phase 4** (same machine and scene, Streaming layout, 20 s per state): window visible 16.1 % for the process and 0.08 % for the UI thread, 96 MB working set, 164 MB private; mini mode (display off) 7.9 % and 0.000 %. Docking costs nothing while idle.
 
 **Measured in phase 5** (same machine and scene, Streaming layout with the Mixer visible, 15 s): 18.0 % for the process and **2.2 %** for the UI thread, 111 MB working set, 167 MB private. With the Minimal layout (no mixer) the UI thread is back at 0.00 %. The 2.2 % is the meters redrawing at 30 Hz while there is sound (here a live microphone). Rule 2 allows that, but the default Streaming layout shows the mixer, so a visible window with live audio is now **above the 0.5 % budget**. Lowering the meter rate (e.g. to 20 Hz) or rendering meters more cheaply is open. Hidden or minimised, the mixer costs nothing but a check every 400 ms. A first version that replaced the whole mixer row on every meter update cost 5.8 %; the levels now sit in a model of their own (`App.levels`), so an update only touches the meter bars, and values are rounded to quarter-dB steps, so a steady level redraws nothing.
+
+**Measured after v1** (2026-12-17, release build, same machine, Streaming layout with the Mixer visible, desktop audio from a game, 15–20 s per run; single runs vary by up to 2× with the game's load, so runs were repeated and alternated):
+
+| Meters | UI thread |
+|---|---|
+| 30 Hz, before (meter parts created and destroyed at the colour boundaries) | 1.3–3.7 % |
+| 30 Hz, meter parts always present | 2.4–3.4 % |
+| **20 Hz, half-dB steps (the new default)** | **0.6–1.3 %** |
+| Off | 0.00 % |
+
+- **Where the cost is:** with synthetic levels, one moving bar cost 2.4–2.5 % at 30 Hz and all four bars 2.6–3.4 %. So almost all of it is a fixed price per redraw (about 0.8 ms: Slint's software renderer walks the item tree to find what changed, then presents the damaged area), not the meters themselves. Removing the 80 segment-gap rectangles saved nothing measurable. The only lever left is the rate.
+- **Changes:** the meter bars and the peak marker always exist and only change width or position (before, the yellow and red parts were `if` elements, created and destroyed whenever the level crossed -20 or -9 dB, which with real audio is all the time). The default rate is 20 Hz, with half-dB steps (about 3 px on a typical meter). The rate is a setting, applied at once; **Off** leaves the meters empty and the UI thread idle.
+- **Budget:** with moving meters the < 0.5 % budget (rule 6) can't be met at any rate that still reads as a meter; it is met with the meters off or the mixer hidden. A cheaper renderer path (drawing all meters into one image, or a GPU renderer) would not remove the fixed per-redraw price, so it is not planned.
 
 - Without visible meters the UI thread uses no CPU while idle, so the < 0.5 % budget is met there. Nothing animates; the recording and stream clocks tick at 1 Hz only while they run.
 - Almost all of the process's CPU belongs to libobs: capture and compositing, plus presenting the preview at 60 fps, which costs about half of it. That cost is the same as in OBS (§2).
@@ -300,13 +315,13 @@ The stream gets its own encoders (constant bitrate), separate from the recording
 ### 7.2 UI plugins (Onyxcast's own API, decided in phase 6)
 **Design chosen: declarative panels plus a sandboxed Rhai script** (crate `onyxcast-plugins`). Option 1 (Slint markup loaded with the Slint interpreter plus WASM) was the preference, but Slint 1.x can't place an interpreted component inside the compiled dock tree, so such a panel couldn't dock, tab or float like the others, which the movable-UI requirement rules out. Native libraries (option 2) are unsafe and have no stable ABI. So a plugin describes its panel as data and Onyxcast draws it with its own themed widgets: the panel docks, tabs, floats and follows the theme like any built-in one.
 
-- **Layout:** `%APPDATA%\Onyxcast\plugins\<id>\plugin.toml` (`name`, `version`, `api = 1`, optional `panel` title, `script` default `main.rhai`, `description`) and the script. The id is the folder name (`a-z 0-9 - _`). An example is in `examples/plugins/quick-controls`.
-- **Script contract:** `fn render()` returns an array of widgets like `#{ type: "button", id: "go", text: "Go live", checked: false, enabled: true }`. Types: `heading`, `label`, `button`, `toggle`, `slider` (value 0–1), `spacer`. Optional handlers: `init()`, `on_click(id)`, `on_toggle(id, on)`, `on_slider(id, value)`, `on_event(name, data)`. State lives in `this`, which persists between calls. `render()` runs again after every handler and every app event.
-- **Host API:** `app()` (scenes, current_scene, stream, recording, audio, collection), `select_scene(name)`, `start_streaming()`, `stop_streaming()`, `start_recording()`, `stop_recording()`, `set_muted(channel, bool)`, `set_fader(channel, 0..1)` (`"desktop"` or `"mic"`), `notice(text)`, `setting(key)`, `set_setting(key, value)`. Each action becomes a normal core command in `onyxcast-ui/src/plugins.rs`.
+- **Layout:** `%APPDATA%\Onyxcast\plugins\<id>\plugin.toml` (`name`, `version`, `api` (1 or 2), optional `panel` title, `script` default `main.rhai`, `description`) and the script. The id is the folder name (`a-z 0-9 - _`). A plugin with several panels (API 2, up to 8) lists them as `panels = [{ id = "main", title = "Quick" }, …]` instead of `panel`. Examples: `examples/plugins/quick-controls` (API 1, one panel) and `examples/plugins/stream-desk` (API 2: two panels, an input, sources).
+- **Script contract:** `fn render()` (or `fn render(panel)`, called with each panel's id, for a plugin with `panels`) returns an array of widgets like `#{ type: "button", id: "go", text: "Go live", checked: false, enabled: true }`. Types: `heading`, `label`, `button`, `toggle`, `slider` (value 0–1), `spacer`, and since API 2 `input` (a one-line text field: `text` is its content, `hint` its placeholder). Optional handlers: `init()`, `on_click(id)`, `on_toggle(id, on)`, `on_slider(id, value)`, `on_input(id, text)` (Enter in an input; at most 1000 characters), `on_event(name, data)`. State lives in `this`, which persists between calls and is shared by all of a plugin's panels. Only `render` and the handlers see `this`, and top-level `const`s are not visible inside functions. Every panel of the plugin renders again after every handler and every app event.
+- **Host API:** `app()` (scenes, current_scene, stream, recording, audio, collection, and since API 2 `sources`: the current scene's sources, top-most first, as `#{ name, type, visible }`), `select_scene(name)`, `start_streaming()`, `stop_streaming()`, `start_recording()`, `stop_recording()`, `set_muted(channel, bool)`, `set_fader(channel, 0..1)` (`"desktop"` or `"mic"`), `set_source_visible(name, bool)` (API 2, a source of the current scene), `notice(text)`, `setting(key)`, `set_setting(key, value)`. Each action becomes a normal core command in `onyxcast-ui/src/plugins.rs`. Plugins for API 1 run unchanged.
 - **Sandbox:** each plugin has its own Rhai engine: no `eval`, no file, network or process access (Rhai has none built in), at most 200 000 operations per call (a runaway loop fails in milliseconds instead of freezing the UI), limits on call depth, string, array and map sizes, at most 200 widgets. A script error shows in red on its panel and in the status line; the last good rows stay.
-- **Docking:** each loaded plugin registers a `PanelId::Plugin` slot before any layout loads; layout files name it `plugin:<id>`. A layout that names a plugin which didn't load drops that panel. A new plugin's panel starts closed and appears in the toolbar's list of closed panels.
+- **Docking:** each panel of a loaded plugin registers a `PanelId::Plugin` slot before any layout loads; layout files name it `plugin:<id>`, or `plugin:<id>/<panel>` for a plugin with several panels. A layout that names a plugin which didn't load drops its panels. A new plugin's panels start closed and appear in the toolbar's list of closed panels.
 
-The rules hold: plugins never get raw libobs pointers, and every call goes through the `onyxcast-core` command and event API. Not done yet: panels with free-form Slint markup, more than one panel per plugin, more host functions (sources, transforms, profiles).
+The rules hold: plugins never get raw libobs pointers, and every call goes through the `onyxcast-core` command and event API. Not done yet: panels with free-form Slint markup; host functions for adding, removing or moving sources, transforms and profiles.
 
 ## 8. Build and distribution
 
@@ -393,3 +408,5 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-17 | The core polls every 250 ms while streaming, recording or showing stats (it sleeps otherwise) and sends stats once a second only then. Video settings that need a libobs reset wait until no output runs. |
 | 2026-12-17 | Audio meters bypass the event bus: libobs' volmeter callback stores levels in shared atomics (`MeterLevels`), which the UI reads on its own timer only while the mixer can be seen. |
 | 2026-12-17 | Global hotkeys use `RegisterHotKey` on a message-only window (in `onyxcast-obs`, to keep `unsafe` there). They are unbound by default, and keys that games use need a modifier. |
+| 2026-12-17 | After v1: scenes and sources can be renamed (unique among both, as libobs finds them by name). Mixer meters default to 20 Hz and their rate is a setting (off, 10, 20, 30), because each redraw has a fixed cost of about 0.8 ms with the software renderer (§6). |
+| 2026-12-17 | UI plugin API 2: several panels per plugin (`panels`, `render(panel)`, layout key `plugin:<id>/<panel>`), the `input` widget with `on_input`, `app().sources` and `set_source_visible`. API 1 plugins run unchanged. |

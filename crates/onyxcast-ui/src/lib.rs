@@ -107,6 +107,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         .as_deref()
         .map(Settings::load)
         .unwrap_or_default();
+    let settings_meter_rate = settings.meter_rate;
     let profiles =
         Profiles::new(Profiles::default_dir().unwrap_or_else(|| PathBuf::from("profiles")));
     let profile_name = settings
@@ -168,7 +169,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         settings: RefCell::new(settings),
         settings_path,
         dock,
-        live: live::Live::new(),
+        live: live::Live::new(live::nearest_rate(settings_meter_rate)),
         profiles,
         profile_name: RefCell::new(profile_name.clone()),
         profile: RefCell::new(profile),
@@ -344,11 +345,22 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.set_audio(ModelRc::from(shell.live.audio.clone()));
     app.set_levels(ModelRc::from(shell.live.levels.clone()));
     app.set_stats(ModelRc::from(shell.live.stats.clone()));
+    app.on_scene_name({
+        let scenes = shell.scenes.clone();
+        move |id| (scenes.iter().find(|s| s.id == id)).map_or_else(Default::default, |s| s.name)
+    });
+    app.on_source_name({
+        let sources = shell.sources.clone();
+        move |id| (sources.iter().find(|s| s.id == id)).map_or_else(Default::default, |s| s.name)
+    });
     app.set_plugin_panels(ModelRc::from(shell.plugins.panels.clone()));
     app.on_plugin_click(|slot, id| defer(move |shell| plugins::click(shell, slot, &id)));
     app.on_plugin_toggle(|slot, id, on| defer(move |shell| plugins::toggle(shell, slot, &id, on)));
     app.on_plugin_slider(|slot, id, value| {
         defer(move |shell| plugins::slide(shell, slot, &id, value));
+    });
+    app.on_plugin_input(|slot, id, text| {
+        defer(move |shell| plugins::input(shell, slot, &id, &text));
     });
 
     let commands = &shell.commands;
@@ -370,6 +382,14 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_set_source_visible({
         let commands = commands.clone();
         move |item, visible| commands.send(Command::SetSourceVisible(id(item), visible))
+    });
+    app.on_rename_scene({
+        let commands = commands.clone();
+        move |scene, name| commands.send(Command::RenameScene(id(scene), name.into()))
+    });
+    app.on_rename_source({
+        let commands = commands.clone();
+        move |item, name| commands.send(Command::RenameSource(id(item), name.into()))
     });
     app.on_start_recording(send0(Command::StartRecording));
     app.on_stop_recording(send0(Command::StopRecording));
@@ -509,6 +529,7 @@ fn apply(shell: &Shell, event: Event) {
             plugins::event(shell, HostEvent::Scenes { names, current });
         }
         Event::Sources(sources) => {
+            let for_plugins = plugins::sources(&sources);
             shell.sources.set_vec(
                 sources
                     .into_iter()
@@ -530,6 +551,7 @@ fn apply(shell: &Shell, event: Event) {
                     app.set_selected_source(-1);
                 }
             });
+            plugins::event(shell, for_plugins);
         }
         Event::Recording(state) => {
             plugins::event(shell, plugins::recording_state(&state));

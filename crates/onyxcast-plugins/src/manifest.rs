@@ -3,17 +3,32 @@
 use serde::Deserialize;
 
 /// The plugin API version this build provides. Plugins written for a newer
-/// one are not loaded.
-pub const API_VERSION: u32 = 1;
+/// one are not loaded. Version 2 added `panels`, the `input` widget,
+/// `app().sources` and `set_source_visible`; plugins for version 1 run
+/// unchanged.
+pub const API_VERSION: u32 = 2;
+
+/// Panels one plugin may add.
+pub const MAX_PANELS: usize = 8;
 
 /// A UI plugin's `plugin.toml`.
 ///
 /// ```toml
 /// name = "Scene Buttons"
 /// version = "1.0.0"
-/// api = 1
+/// api = 2
 /// panel = "Scenes+"       # the panel's tab title; defaults to `name`
 /// script = "main.rhai"    # the default
+/// ```
+///
+/// A plugin with several panels lists them instead of `panel`; its script
+/// then has `fn render(panel)`, called with each panel's `id`:
+///
+/// ```toml
+/// panels = [
+///     { id = "main", title = "Quick" },
+///     { id = "notes", title = "Notes" },
+/// ]
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,10 +39,21 @@ pub struct Manifest {
     pub api: u32,
     #[serde(default)]
     pub panel: Option<String>,
+    #[serde(default)]
+    pub panels: Vec<PanelDef>,
     #[serde(default = "default_script")]
     pub script: String,
     #[serde(default)]
     pub description: String,
+}
+
+/// One of several panels of a plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelDef {
+    /// Passed to `render(panel)`; a-z, 0-9, `-` and `_`.
+    pub id: String,
+    pub title: String,
 }
 
 fn default_script() -> String {
@@ -55,10 +81,30 @@ impl Manifest {
         {
             return Err("`script` must be a file inside the plugin folder".into());
         }
+        if !manifest.panels.is_empty() {
+            if manifest.panel.is_some() {
+                return Err("use either `panel` or `panels`, not both".into());
+            }
+            if manifest.panels.len() > MAX_PANELS {
+                return Err(format!("at most {MAX_PANELS} panels"));
+            }
+            for (i, panel) in manifest.panels.iter().enumerate() {
+                check_id(&panel.id).map_err(|e| format!("panel `{}`: {e}", panel.id))?;
+                if panel.title.trim().is_empty() || panel.title.len() > 40 {
+                    return Err(format!(
+                        "panel `{}`: `title` must be 1–40 characters",
+                        panel.id
+                    ));
+                }
+                if manifest.panels[..i].iter().any(|p| p.id == panel.id) {
+                    return Err(format!("panel `{}` is listed twice", panel.id));
+                }
+            }
+        }
         Ok(manifest)
     }
 
-    /// The panel's tab title.
+    /// The panel's tab title, for a plugin with one panel.
     pub fn panel_title(&self) -> &str {
         self.panel
             .as_deref()
@@ -67,8 +113,8 @@ impl Manifest {
     }
 }
 
-/// Plugin ids are folder names and appear in layout files: lowercase
-/// letters, digits, `-` and `_`, up to 40.
+/// Plugin and panel ids are folder names and appear in layout files:
+/// lowercase letters, digits, `-` and `_`, up to 40.
 pub fn check_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty()
         && id.len() <= 40
@@ -78,7 +124,7 @@ pub fn check_id(id: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err("plugin folder names use a-z, 0-9, - and _ (up to 40)".into())
+        Err("ids use a-z, 0-9, - and _ (up to 40)".into())
     }
 }
 
@@ -93,7 +139,12 @@ mod tests {
         assert_eq!(m.panel_title(), "Hello");
         let m = Manifest::parse("name = \"Hello\"\napi = 1\npanel = \"Hi\"\n").unwrap();
         assert_eq!(m.panel_title(), "Hi");
-        assert!(Manifest::parse("name = \"Hello\"\napi = 2\n").is_err());
+        assert!(Manifest::parse("name = \"Hello\"\napi = 3\n").is_err());
+        let two = "name = \"x\"\napi = 2\npanels = [{ id = \"a\", title = \"A\" }, { id = \"b\", title = \"B\" }]\n";
+        assert_eq!(Manifest::parse(two).unwrap().panels.len(), 2);
+        assert!(Manifest::parse(&two.replace("\"b\"", "\"a\"")).is_err());
+        assert!(Manifest::parse(&two.replace("\"b\"", "\"B\"")).is_err());
+        assert!(Manifest::parse(&format!("{two}panel = \"p\"\n")).is_err());
         assert!(Manifest::parse("name = \"\"\napi = 1\n").is_err());
         assert!(Manifest::parse("name = \"x\"\napi = 1\nscript = \"../evil.rhai\"\n").is_err());
         assert!(Manifest::parse("name = \"x\"\napi = 1\nscript = \"C:/x.rhai\"\n").is_err());

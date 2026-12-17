@@ -30,7 +30,8 @@ export struct PanelRef {
 }
 
 // One row of a plugin panel (see onyxcast-plugins). `kind`: "heading",
-// "label", "button", "toggle", "slider" or "spacer".
+// "label", "button", "toggle", "slider", "spacer" or "input" (`hint`: its
+// placeholder).
 export struct PluginWidget {
     kind: string,
     id: string,
@@ -38,6 +39,7 @@ export struct PluginWidget {
     value: float,
     checked: bool,
     enabled: bool,
+    hint: string,
 }
 
 // A UI plugin's panel. `error`: why the script failed, shown instead.
@@ -138,6 +140,11 @@ export global App {
     callback add-source(int);
     callback remove-source(int);
     callback set-source-visible(int, bool);
+    callback rename-scene(int, string);
+    callback rename-source(int, string);
+    // Names by id, for renaming.
+    callback scene-name(int) -> string;
+    callback source-name(int) -> string;
     callback start-recording();
     callback stop-recording();
     callback start-streaming();
@@ -150,6 +157,7 @@ export global App {
     callback plugin-click(int, string);
     callback plugin-toggle(int, string, bool);
     callback plugin-slider(int, string, float);
+    callback plugin-input(int, string, string);
 
     // The preview area moved or changed size: x, y, width, height in
     // physical pixels of this window's client area.

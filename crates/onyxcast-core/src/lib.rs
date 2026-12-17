@@ -47,7 +47,9 @@ pub use profile::{
     RecordingSettings, StreamProtocol, StreamSettings, VideoEncoder, VideoProfile, check_name,
     delete_stream_key, load_stream_key, store_stream_key,
 };
-pub use settings::{HotkeyAction, HotkeySettings, SETTINGS_SCHEMA, Settings, app_dir};
+pub use settings::{
+    DEFAULT_METER_RATE, HotkeyAction, HotkeySettings, SETTINGS_SCHEMA, Settings, app_dir,
+};
 pub use sources::SourceKind;
 
 /// Identifies a scene for as long as the core runs.
@@ -81,6 +83,12 @@ pub enum Command {
     AddScene,
     RemoveScene(SceneId),
     SelectScene(SceneId),
+    /// Renames a scene. Names are trimmed and must be unique among scenes
+    /// and sources (libobs finds both by name); a taken or empty name is
+    /// refused with a notice.
+    RenameScene(SceneId, String),
+    /// Renames the source behind an item, in every scene that shows it.
+    RenameSource(ItemId, String),
     /// Adds a new source of this kind on top of the current scene.
     AddSource(SourceKind),
     RemoveSource(ItemId),

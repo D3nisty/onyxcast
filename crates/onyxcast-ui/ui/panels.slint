@@ -4,7 +4,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, ListFrame, ListRow, MeterBar, Panel, Slider, Toggle } from "widgets.slint";
+import { Button, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
 import { App, AudioRow, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
@@ -52,6 +52,39 @@ export component PreviewPanel inherits Rectangle {
     }
 }
 
+// Takes the place of a panel's buttons while something is renamed: the new
+// name (Enter applies it), OK and Cancel.
+component RenameBar inherits HorizontalLayout {
+    in property <string> name;
+    callback done(string);
+    callback cancelled();
+
+    spacing: Theme.space-xs;
+    field := TextField {
+        text: root.name;
+        placeholder: "Name";
+        accepted(text) => {
+            root.done(text);
+        }
+    }
+    Button {
+        text: "OK";
+        enabled: field.text != "";
+        clicked => {
+            root.done(field.text);
+        }
+    }
+    Button {
+        text: "Cancel";
+        clicked => {
+            root.cancelled();
+        }
+    }
+    init => {
+        field.focus-input();
+    }
+}
+
 export component ScenesPanel inherits Panel {
     in property <[SceneRow]> scenes;
     in property <int> current-scene: -1;
@@ -59,8 +92,21 @@ export component ScenesPanel inherits Panel {
     callback add-scene();
     callback remove-scene(int);
     callback select-scene(int);
+    callback rename-scene(int, string);
+    // The name of a scene, by id.
+    callback scene-name(int) -> string;
+    // The scene being renamed, or -1.
+    property <int> renaming: -1;
+    property <string> rename-text;
 
     title: "SCENES";
+
+    function start-rename(id: int) {
+        if root.engine-ready && id >= 0 {
+            root.rename-text = root.scene-name(id);
+            root.renaming = id;
+        }
+    }
 
     ListFrame {
         vertical-stretch: 1;
@@ -70,15 +116,35 @@ export component ScenesPanel inherits Panel {
             clicked => {
                 root.select-scene(scene.id);
             }
+            double-clicked => {
+                root.start-rename(scene.id);
+            }
         }
     }
-    HorizontalLayout {
+    if root.renaming >= 0: RenameBar {
+        name: root.rename-text;
+        done(name) => {
+            root.rename-scene(root.renaming, name);
+            root.renaming = -1;
+        }
+        cancelled => {
+            root.renaming = -1;
+        }
+    }
+    if root.renaming < 0: HorizontalLayout {
         spacing: Theme.space-xs;
         Button {
             text: "Add";
             enabled: root.engine-ready;
             clicked => {
                 root.add-scene();
+            }
+        }
+        Button {
+            text: "Rename";
+            enabled: root.engine-ready && root.current-scene >= 0;
+            clicked => {
+                root.start-rename(root.current-scene);
             }
         }
         Button {
@@ -100,8 +166,21 @@ export component SourcesPanel inherits Panel {
     callback add-source(int);
     callback remove-source(int);
     callback set-source-visible(int, bool);
+    callback rename-source(int, string);
+    // The name of a source, by item id.
+    callback source-name(int) -> string;
+    // The item being renamed, or -1.
+    property <int> renaming: -1;
+    property <string> rename-text;
 
     title: root.adding-source ? "ADD SOURCE" : "SOURCES";
+
+    function start-rename(id: int) {
+        if root.engine-ready && id >= 0 {
+            root.rename-text = root.source-name(id);
+            root.renaming = id;
+        }
+    }
 
     // Choosing a kind happens inline, not in a popup: a popup over the
     // preview would be hidden behind its native window.
@@ -125,6 +204,10 @@ export component SourcesPanel inherits Panel {
             clicked => {
                 root.selected-source = source.id;
             }
+            double-clicked => {
+                root.selected-source = source.id;
+                root.start-rename(source.id);
+            }
             Toggle {
                 text: "Visible";
                 checked: source.visible;
@@ -134,7 +217,17 @@ export component SourcesPanel inherits Panel {
             }
         }
     }
-    HorizontalLayout {
+    if root.renaming >= 0 && !root.adding-source: RenameBar {
+        name: root.rename-text;
+        done(name) => {
+            root.rename-source(root.renaming, name);
+            root.renaming = -1;
+        }
+        cancelled => {
+            root.renaming = -1;
+        }
+    }
+    if root.renaming < 0 || root.adding-source: HorizontalLayout {
         spacing: Theme.space-xs;
         alignment: start;
         if root.adding-source: Button {
@@ -147,7 +240,15 @@ export component SourcesPanel inherits Panel {
             text: "Add";
             enabled: root.engine-ready;
             clicked => {
+                root.renaming = -1;
                 root.adding-source = true;
+            }
+        }
+        if !root.adding-source: Button {
+            text: "Rename";
+            enabled: root.engine-ready && root.selected-source >= 0;
+            clicked => {
+                root.start-rename(root.selected-source);
             }
         }
         if !root.adding-source: Button {
@@ -351,6 +452,7 @@ export component PluginPanel inherits Panel {
     callback click(string);
     callback toggle(string, bool);
     callback slide(string, float);
+    callback input(string, string);
 
     if root.data.error != "": Text {
         text: root.data.error;
@@ -412,6 +514,14 @@ export component PluginPanel inherits Panel {
                 if w.kind == "spacer": Rectangle {
                     height: Theme.space-md;
                 }
+                if w.kind == "input": TextField {
+                    text <=> w.text;
+                    placeholder: w.hint;
+                    enabled: w.enabled;
+                    accepted(text) => {
+                        root.input(w.id, text);
+                    }
+                }
             }
         }
     }
@@ -447,6 +557,12 @@ export component PanelContent inherits Rectangle {
         select-scene(id) => {
             App.select-scene(id);
         }
+        rename-scene(id, name) => {
+            App.rename-scene(id, name);
+        }
+        scene-name(id) => {
+            App.scene-name(id)
+        }
     }
     if root.panel.kind == PanelKind.sources: SourcesPanel {
         width: parent.width;
@@ -464,6 +580,12 @@ export component PanelContent inherits Rectangle {
         }
         set-source-visible(id, visible) => {
             App.set-source-visible(id, visible);
+        }
+        rename-source(id, name) => {
+            App.rename-source(id, name);
+        }
+        source-name(id) => {
+            App.source-name(id)
         }
     }
     if root.panel.kind == PanelKind.controls: ControlsPanel {
@@ -527,6 +649,9 @@ export component PanelContent inherits Rectangle {
         }
         slide(id, value) => {
             App.plugin-slider(root.panel.plugin, id, value);
+        }
+        input(id, text) => {
+            App.plugin-input(root.panel.plugin, id, text);
         }
     }
 }

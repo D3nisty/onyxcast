@@ -1,0 +1,11 @@
+# An example Onyxcast UI plugin with two panels (plugin API 2). Copy this
+# folder to %APPDATA%\Onyxcast\plugins\stream-desk and restart Onyxcast; the
+# panels "Layers" and "Notes" then show up under the toolbar's closed panels.
+name = "Stream Desk"
+version = "1.0.0"
+api = 2
+panels = [
+    { id = "layers", title = "Layers" },
+    { id = "notes", title = "Notes" },
+]
+description = "Show and hide the current scene's sources; keep notes for the stream."

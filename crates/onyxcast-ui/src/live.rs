@@ -1,8 +1,9 @@
 //! Live state in the UI: the stream's status and time, the mixer with its
 //! level meters, and the stats panel (`docs/concept.md` §5.1).
 //!
-//! Meters read the core's shared levels directly (no events) about 30 times
-//! a second, and only while the mixer can be seen. Stats come from the core
+//! Meters read the core's shared levels directly (no events) at the rate set
+//! in the settings (20 a second by default), and only while the mixer can be
+//! seen. Stats come from the core
 //! once a second while the stats panel is visible or an output runs.
 
 use std::cell::{Cell, RefCell};
@@ -18,8 +19,12 @@ use crate::dock::PanelId;
 use crate::docking::panel_visible;
 use crate::{AudioRow, Shell, StatLine, current_shell, elapsed};
 
-/// About 30 updates a second while the mixer is visible.
-const METER_FRAME: Duration = Duration::from_millis(33);
+/// Meter updates a second the settings offer; 0 turns meters off. Each
+/// update redraws part of the window, and with the software renderer every
+/// redraw costs about 0.8 ms of the UI thread however little changed
+/// (`docs/concept.md` §6), so the rate is the price.
+pub(crate) const METER_RATES: [u32; 4] = [0, 10, 20, 30];
+pub(crate) const DEFAULT_METER_RATE: u32 = onyxcast_core::DEFAULT_METER_RATE;
 /// How often a hidden mixer checks whether it became visible.
 const METER_IDLE: Duration = Duration::from_millis(400);
 /// How fast a meter falls, and its peak marker, in meter positions per second
@@ -45,6 +50,8 @@ pub(crate) struct Live {
     meters: RefCell<Vec<[ChannelMeter; METER_CHANNELS]>>,
     meter_timer: Timer,
     meter_fast: Cell<bool>,
+    /// Updates a second, one of [`METER_RATES`].
+    meter_rate: Cell<u32>,
     last_meter_tick: Cell<Option<Instant>>,
 
     pub(crate) stats: Rc<VecModel<StatLine>>,
@@ -58,7 +65,7 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(meter_rate: u32) -> Self {
         Self {
             audio: Rc::new(VecModel::default()),
             levels: Rc::new(VecModel::default()),
@@ -66,6 +73,7 @@ impl Live {
             meters: RefCell::new(Vec::new()),
             meter_timer: Timer::default(),
             meter_fast: Cell::new(false),
+            meter_rate: Cell::new(meter_rate),
             last_meter_tick: Cell::new(None),
             stats: Rc::new(VecModel::default()),
             stats_watched: Cell::new(false),
@@ -169,8 +177,9 @@ pub(crate) fn panels_changed(shell: &Shell) {
         live.stats_watched.set(watch);
         shell.commands.send(Command::WatchStats(watch));
     }
-    let mixer_open =
-        crate::docking::panel_shown(shell, PanelId::Mixer) && !live.audio_info.borrow().is_empty();
+    let mixer_open = crate::docking::panel_shown(shell, PanelId::Mixer)
+        && !live.audio_info.borrow().is_empty()
+        && live.meter_rate.get() > 0;
     if !mixer_open {
         live.meter_timer.stop();
         live.meter_fast.set(false);
@@ -191,13 +200,45 @@ fn meter_tick(shell: &Shell) {
     }
     if visible != live.meter_fast.get() || !live.meter_timer.running() {
         live.meter_fast.set(visible);
-        let interval = if visible { METER_FRAME } else { METER_IDLE };
+        let interval = if visible {
+            Duration::from_millis(1000 / u64::from(live.meter_rate.get().max(1)))
+        } else {
+            METER_IDLE
+        };
         live.meter_timer.start(TimerMode::Repeated, interval, || {
             if let Some(shell) = current_shell() {
                 meter_tick(&shell);
             }
         });
     }
+}
+
+/// Changes how often the meters update (see [`METER_RATES`]); 0 turns
+/// them off and empties them.
+pub(crate) fn set_meter_rate(shell: &Shell, rate: u32) {
+    let live = &shell.live;
+    let rate = nearest_rate(rate);
+    if rate == live.meter_rate.get() {
+        return;
+    }
+    live.meter_rate.set(rate);
+    live.meter_timer.stop();
+    live.meter_fast.set(false);
+    if rate == 0 {
+        let len = live.levels.row_count();
+        live.levels.set_vec(vec![0.0; len]);
+        for meter in live.meters.borrow_mut().iter_mut() {
+            *meter = Default::default();
+        }
+    }
+    panels_changed(shell);
+}
+
+/// The offered rate closest to `rate`.
+pub(crate) fn nearest_rate(rate: u32) -> u32 {
+    (METER_RATES.into_iter())
+        .min_by_key(|&r| r.abs_diff(rate))
+        .unwrap_or(DEFAULT_METER_RATE)
 }
 
 fn update_meters(live: &Live) {
@@ -228,9 +269,9 @@ fn update_meters(live: &Live) {
             }
         }
         let [left, right] = *state;
-        // Steps of a quarter dB: finer than a pixel on any normal meter, and
-        // a steady level changes nothing, so nothing redraws.
-        let quantize = |v: f32| (v * 240.0).round() / 240.0;
+        // Steps of half a dB: about two pixels on a wide meter, and a
+        // steady level changes nothing, so nothing redraws.
+        let quantize = |v: f32| (v * 120.0).round() / 120.0;
         let values = [left.level, right.level, left.peak, right.peak];
         for (k, value) in values.into_iter().enumerate() {
             let index = i * 4 + k;

@@ -1,30 +1,35 @@
 //! UI plugin panels (`docs/concept.md` §7.2): the glue between
 //! `onyxcast-plugins` and the dock.
 //!
-//! Each loaded plugin gets a [`PanelId::Plugin`] slot and a row in
-//! `App.plugin-panels` at the same index, so its panel docks, tabs and
-//! floats like a built-in one. Core events reach every plugin as
-//! [`HostEvent`]s; what a script asks for becomes core commands here.
+//! Each panel of a loaded plugin gets a [`PanelId::Plugin`] slot and a row
+//! in `App.plugin-panels` at the same index, so it docks, tabs and floats
+//! like a built-in one. Core events reach every plugin as [`HostEvent`]s;
+//! what a script asks for becomes core commands here.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use onyxcast_core::{AudioChannel, Command, RecordingState, StreamState};
-use onyxcast_plugins::{Action, HostEvent, Plugin, Widget};
+use onyxcast_core::{AudioChannel, Command, RecordingState, SourceInfo, StreamState};
+use onyxcast_plugins::{Action, HostEvent, Plugin, SourceState, Widget};
 use slint::{Model, ModelRc, VecModel};
 
 use crate::dock::PanelId;
 use crate::docking::set_rows;
 use crate::{PluginPanelData, PluginWidget, Shell};
 
-struct Entry {
-    plugin: Plugin,
+/// One plugin panel.
+struct Slot {
+    /// Index into `Plugins::plugins`.
+    plugin: usize,
+    /// The panel's id for `render(panel)`; `""` for a plugin's only panel.
+    panel: String,
     widgets: Rc<VecModel<PluginWidget>>,
 }
 
-/// The loaded UI plugins, in panel-slot order.
+/// The loaded UI plugins and their panels, in panel-slot order.
 pub(crate) struct Plugins {
-    entries: RefCell<Vec<Entry>>,
+    plugins: RefCell<Vec<Plugin>>,
+    slots: Vec<Slot>,
     /// `App.plugin-panels`, shared by every window.
     pub(crate) panels: Rc<VecModel<PluginPanelData>>,
 }
@@ -35,8 +40,9 @@ impl Plugins {
     /// get the first slots and saved layouts find them. Returns the
     /// plugins that failed, for a notice.
     pub(crate) fn load() -> (Self, Vec<String>) {
-        let plugins = Self {
-            entries: RefCell::new(Vec::new()),
+        let mut plugins = Self {
+            plugins: RefCell::new(Vec::new()),
+            slots: Vec::new(),
             panels: Rc::new(VecModel::default()),
         };
         let Some(dir) = onyxcast_plugins::default_dir() else {
@@ -45,21 +51,34 @@ impl Plugins {
         let data_dir = onyxcast_core::app_dir().map(|d| d.join("plugin_data"));
         let (loaded, errors) = onyxcast_plugins::load_all(&dir, data_dir.as_deref());
         for plugin in loaded {
-            let panel = PanelId::register_plugin(plugin.id(), plugin.title());
-            debug_assert_eq!(panel.plugin_slot(), Some(plugins.entries.borrow().len()));
             log::info!(
                 "UI plugin {} {} loaded",
                 plugin.id(),
                 plugin.manifest().version
             );
-            let widgets = Rc::new(VecModel::default());
-            plugins.panels.push(PluginPanelData {
-                widgets: ModelRc::from(widgets.clone()),
-                error: "".into(),
-            });
-            plugins.entries.borrow_mut().push(Entry { plugin, widgets });
+            let index = plugins.plugins.borrow().len();
+            for (panel, title) in plugin.panels() {
+                let key = if panel.is_empty() {
+                    plugin.id().to_owned()
+                } else {
+                    format!("{}/{panel}", plugin.id())
+                };
+                let id = PanelId::register_plugin(&key, &title);
+                debug_assert_eq!(id.plugin_slot(), Some(plugins.slots.len()));
+                let widgets = Rc::new(VecModel::default());
+                plugins.panels.push(PluginPanelData {
+                    widgets: ModelRc::from(widgets.clone()),
+                    error: "".into(),
+                });
+                plugins.slots.push(Slot {
+                    plugin: index,
+                    panel,
+                    widgets,
+                });
+            }
+            plugins.plugins.borrow_mut().push(plugin);
         }
-        for slot in 0..plugins.len() {
+        for slot in 0..plugins.slots.len() {
             plugins.render(slot);
         }
         let failed = errors
@@ -69,20 +88,28 @@ impl Plugins {
         (plugins, failed)
     }
 
-    /// Runs the plugin's `render()` and shows the result (or the error).
+    /// Runs `render()` for one panel and shows the result (or the error).
     fn render(&self, slot: usize) {
-        let mut entries = self.entries.borrow_mut();
-        let Some(entry) = entries.get_mut(slot) else {
+        let Some(entry) = self.slots.get(slot) else {
             return;
         };
-        let error = match entry.plugin.render() {
+        let result = {
+            let mut plugins = self.plugins.borrow_mut();
+            let Some(plugin) = plugins.get_mut(entry.plugin) else {
+                return;
+            };
+            plugin
+                .render(&entry.panel)
+                .map_err(|err| (plugin.id().to_owned(), err))
+        };
+        let error = match result {
             Ok(widgets) => {
                 set_rows(&entry.widgets, widgets.iter().map(row).collect());
                 String::new()
             }
             // The last good rows stay, under the error.
-            Err(err) => {
-                log::warn!("UI plugin {}: {err}", entry.plugin.id());
+            Err((id, err)) => {
+                log::warn!("UI plugin {id}: {err}");
                 err
             }
         };
@@ -94,20 +121,20 @@ impl Plugins {
         }
     }
 
-    /// Calls into one plugin, then re-renders it and carries out what it
-    /// asked for.
+    /// Calls into one plugin, then re-renders its panels and carries out
+    /// what it asked for.
     fn call(
         &self,
         shell: &Shell,
-        slot: usize,
+        plugin: usize,
         f: impl FnOnce(&mut Plugin) -> Result<Vec<Action>, String>,
     ) {
         let (title, result) = {
-            let mut entries = self.entries.borrow_mut();
-            let Some(entry) = entries.get_mut(slot) else {
+            let mut plugins = self.plugins.borrow_mut();
+            let Some(entry) = plugins.get_mut(plugin) else {
                 return;
             };
-            (entry.plugin.title().to_owned(), f(&mut entry.plugin))
+            (entry.title().to_owned(), f(entry))
         };
         match result {
             Ok(actions) => {
@@ -120,11 +147,17 @@ impl Plugins {
                 shell.notice(&format!("Plugin “{title}”: {err}"));
             }
         }
-        self.render(slot);
+        for (slot, entry) in self.slots.iter().enumerate() {
+            if entry.plugin == plugin {
+                self.render(slot);
+            }
+        }
     }
 
-    fn len(&self) -> usize {
-        self.entries.borrow().len()
+    /// The plugin behind a panel slot from the UI.
+    fn plugin_of(&self, slot: i32) -> Option<usize> {
+        let slot = usize::try_from(slot).ok()?;
+        self.slots.get(slot).map(|s| s.plugin)
     }
 }
 
@@ -136,26 +169,33 @@ fn row(widget: &Widget) -> PluginWidget {
         value: widget.value,
         checked: widget.checked,
         enabled: widget.enabled,
+        hint: widget.hint.as_str().into(),
     }
 }
 
 // --- From the panels ----------------------------------------------------------------
 
 pub(crate) fn click(shell: &Shell, slot: i32, id: &str) {
-    if let Ok(slot) = usize::try_from(slot) {
-        shell.plugins.call(shell, slot, |p| p.click(id));
+    if let Some(plugin) = shell.plugins.plugin_of(slot) {
+        shell.plugins.call(shell, plugin, |p| p.click(id));
     }
 }
 
 pub(crate) fn toggle(shell: &Shell, slot: i32, id: &str, on: bool) {
-    if let Ok(slot) = usize::try_from(slot) {
-        shell.plugins.call(shell, slot, |p| p.toggle(id, on));
+    if let Some(plugin) = shell.plugins.plugin_of(slot) {
+        shell.plugins.call(shell, plugin, |p| p.toggle(id, on));
     }
 }
 
 pub(crate) fn slide(shell: &Shell, slot: i32, id: &str, value: f32) {
-    if let Ok(slot) = usize::try_from(slot) {
-        shell.plugins.call(shell, slot, |p| p.slide(id, value));
+    if let Some(plugin) = shell.plugins.plugin_of(slot) {
+        shell.plugins.call(shell, plugin, |p| p.slide(id, value));
+    }
+}
+
+pub(crate) fn input(shell: &Shell, slot: i32, id: &str, text: &str) {
+    if let Some(plugin) = shell.plugins.plugin_of(slot) {
+        shell.plugins.call(shell, plugin, |p| p.input(id, text));
     }
 }
 
@@ -163,8 +203,9 @@ pub(crate) fn slide(shell: &Shell, slot: i32, id: &str, value: f32) {
 
 /// Passes an app event to every plugin.
 pub(crate) fn event(shell: &Shell, event: HostEvent) {
-    for slot in 0..shell.plugins.len() {
-        shell.plugins.call(shell, slot, |p| p.event(&event));
+    let count = shell.plugins.plugins.borrow().len();
+    for plugin in 0..count {
+        shell.plugins.call(shell, plugin, |p| p.event(&event));
     }
 }
 
@@ -213,6 +254,19 @@ pub(crate) fn audio(entries: &[onyxcast_core::AudioInfo]) -> HostEvent {
     )
 }
 
+pub(crate) fn sources(sources: &[SourceInfo]) -> HostEvent {
+    HostEvent::Sources(
+        sources
+            .iter()
+            .map(|s| SourceState {
+                name: s.name.clone(),
+                kind: s.type_name.clone(),
+                visible: s.visible,
+            })
+            .collect(),
+    )
+}
+
 // --- To the core ----------------------------------------------------------------------
 
 fn perform(shell: &Shell, title: &str, action: Action) {
@@ -239,6 +293,11 @@ fn perform(shell: &Shell, title: &str, action: Action) {
         Action::SetFader { channel, fader } => {
             audio_id(&channel).map(|id| Command::SetAudioFader(id, fader))
         }
+        Action::SetSourceVisible { name, visible } => shell
+            .sources
+            .iter()
+            .find(|s| s.name == name.as_str())
+            .map(|s| Command::SetSourceVisible(u64::try_from(s.id).unwrap_or_default(), visible)),
         Action::Notice(text) => {
             shell.notice(&format!("{title}: {text}"));
             None
