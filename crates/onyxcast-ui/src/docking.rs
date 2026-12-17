@@ -1,0 +1,1027 @@
+//! Docking in the running app (`docs/concept.md` §5.2–5.4): keeps the
+//! windows in line with the dock [`Layout`], follows tab drags, switches
+//! presets, runs mini mode, and keeps the preview's native window over its
+//! panel in whichever window shows it.
+//!
+//! Every change goes the same way: change the layout, then
+//! [`apply_layout`] brings the main window's dock area, the floating
+//! windows and the preview up to date and saves the layout a moment later.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use onyxcast_core::{Command, PreviewWindow, client_origin, is_minimized, is_on_a_monitor};
+use slint::{
+    CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, Timer,
+    TimerMode, VecModel,
+};
+
+use crate::dock::{Drop, Frame, GroupRef, Layout, PanelId, Rect, Tabs, Target};
+use crate::layouts::{DEFAULT_PRESET, Presets};
+use crate::{
+    App, AppWindow, FloatWindow, GroupItem, MiniWindow, PanelKind, PresetItem, Shell, SplitterItem,
+    TabItem, current_shell, dark_theme, defer, init_window, native_handle,
+};
+
+/// The window a callback came from, or the preview is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Host {
+    Main,
+    /// A floating group's window, by [`crate::dock::Floating::id`].
+    Float(u64),
+    Mini,
+}
+
+/// A rect in a window's client area, in physical pixels.
+type PixelRect = (i32, i32, i32, i32);
+
+/// The default size of a panel floated from nowhere in particular.
+const FLOAT_SIZE: (f32, f32) = (420.0, 320.0);
+
+struct FloatEntry {
+    id: u64,
+    window: FloatWindow,
+    tabs: Rc<VecModel<TabItem>>,
+}
+
+pub(crate) struct Dock {
+    presets: Presets,
+    /// The active preset's id.
+    preset: RefCell<String>,
+    layout: RefCell<Layout>,
+    /// The layout as last loaded or saved, to skip needless writes.
+    saved: RefCell<Layout>,
+    /// The docked groups as laid out in the main window now.
+    frame: RefCell<Frame>,
+    groups: Rc<VecModel<GroupItem>>,
+    splitters: Rc<VecModel<SplitterItem>>,
+    preset_items: Rc<VecModel<PresetItem>>,
+    closed: Rc<VecModel<TabItem>>,
+    floats: RefCell<Vec<FloatEntry>>,
+    mini: RefCell<Option<MiniWindow>>,
+    mini_active: Cell<bool>,
+    /// The panel whose tab is being dragged.
+    dragging: Cell<Option<PanelId>>,
+    save_timer: Timer,
+    /// Shown once the window is up: a problem loading the layout.
+    startup_notice: RefCell<Option<String>>,
+
+    preview: RefCell<Option<PreviewWindow>>,
+    /// The window the preview's native window is in now.
+    preview_host: Cell<Host>,
+    /// The preview area each window last reported.
+    preview_rects: RefCell<HashMap<Host, PixelRect>>,
+    preview_size: Cell<(i32, i32)>,
+    preview_minimized: Cell<bool>,
+    preview_enabled: Cell<Option<bool>>,
+    /// Attempts to move the preview into a window that has no native
+    /// handle yet.
+    preview_retries: Cell<u32>,
+}
+
+impl Dock {
+    pub(crate) fn new(preset: Option<&str>) -> Self {
+        let presets = Presets::new(Presets::default_dir());
+        let (id, layout, problem) = presets.load(preset.unwrap_or(DEFAULT_PRESET));
+        if let Some(problem) = &problem {
+            log::warn!("{problem}");
+        }
+        log::info!("layout preset `{id}`");
+        Self {
+            presets,
+            preset: RefCell::new(id),
+            saved: RefCell::new(layout.clone()),
+            layout: RefCell::new(layout),
+            frame: RefCell::new(Frame::default()),
+            groups: Rc::new(VecModel::default()),
+            splitters: Rc::new(VecModel::default()),
+            preset_items: Rc::new(VecModel::default()),
+            closed: Rc::new(VecModel::default()),
+            floats: RefCell::new(Vec::new()),
+            mini: RefCell::new(None),
+            mini_active: Cell::new(false),
+            dragging: Cell::new(None),
+            save_timer: Timer::default(),
+            startup_notice: RefCell::new(problem),
+            preview: RefCell::new(None),
+            preview_host: Cell::new(Host::Main),
+            preview_rects: RefCell::new(HashMap::new()),
+            preview_size: Cell::new((0, 0)),
+            preview_minimized: Cell::new(false),
+            preview_enabled: Cell::new(None),
+            preview_retries: Cell::new(0),
+        }
+    }
+
+    /// Runs `f` for the floating windows and the mini window.
+    pub(crate) fn each_window(&self, f: &dyn Fn(&dyn AppWindow)) {
+        for entry in self.floats.borrow().iter() {
+            f(&entry.window);
+        }
+        if let Some(mini) = &*self.mini.borrow() {
+            f(mini);
+        }
+    }
+}
+
+// --- Setup ------------------------------------------------------------------------
+
+/// Connects the main window's dock area and toolbar.
+pub(crate) fn connect_main(shell: &Shell) {
+    let dock = &shell.dock;
+    let main = &shell.main;
+    main.set_groups(ModelRc::from(dock.groups.clone()));
+    main.set_splitters(ModelRc::from(dock.splitters.clone()));
+    main.set_presets(ModelRc::from(dock.preset_items.clone()));
+    main.set_closed_panels(ModelRc::from(dock.closed.clone()));
+
+    main.on_dock_resized(|| {
+        if let Some(shell) = current_shell() {
+            refresh_frame(&shell);
+        }
+    });
+    main.on_splitter_moved(|index, delta| {
+        if let Some(shell) = current_shell() {
+            splitter_moved(&shell, index, delta);
+        }
+    });
+    main.on_choose_preset(|id| defer(move |shell| choose_preset(shell, &id)));
+    main.on_preset_hotkey(|index| {
+        defer(move |shell| {
+            let presets = shell.dock.presets.list();
+            if let Some(preset) = usize::try_from(index).ok().and_then(|i| presets.get(i)) {
+                choose_preset(shell, &preset.id);
+            }
+        });
+    });
+    main.on_reset_layout(|| defer(reset_layout));
+    main.on_open_panel(|kind| defer(move |shell| change(shell, |l| l.open(panel_id(kind)))));
+    main.on_mini_mode(|| defer(|shell| set_mini(shell, true)));
+}
+
+/// The docking callbacks of a window's `App` global.
+pub(crate) fn bind_app(app: &App, host: Host) {
+    app.on_preview_geometry(move |x, y, width, height| {
+        if let Some(shell) = current_shell() {
+            (shell.dock.preview_rects.borrow_mut()).insert(host, (x, y, width, height));
+            update_preview(&shell);
+        }
+    });
+    app.on_activate_tab(move |group, tab| {
+        defer(move |shell| {
+            if let Some(group) = group_ref(shell, host, group) {
+                change(shell, |l| {
+                    l.activate(&group, usize::try_from(tab).unwrap_or(0))
+                });
+            }
+        });
+    });
+    app.on_close_panel(|kind| {
+        defer(move |shell| {
+            change(shell, |l| {
+                l.close(panel_id(kind));
+            });
+        });
+    });
+    app.on_float_or_dock(move |group| defer(move |shell| float_or_dock(shell, host, group)));
+    app.on_tab_drag(move |kind, x, y| {
+        if let Some(shell) = current_shell() {
+            drag(&shell, panel_id(kind), screen_point(&shell, host, x, y));
+        }
+    });
+    app.on_tab_drop(move |kind, x, y| {
+        defer(move |shell| {
+            let point = screen_point(shell, host, x, y);
+            drop_panel(shell, panel_id(kind), point);
+        });
+    });
+    app.on_tab_drag_cancel(|| defer(end_drag));
+}
+
+/// Lays out the main window, opens the floating windows and attaches the
+/// preview once the main window exists.
+pub(crate) fn start(shell: &Shell) {
+    apply_layout(shell);
+    if let Some(problem) = shell.dock.startup_notice.take() {
+        shell.notice(&problem);
+    }
+    attach_preview(shell, 0);
+}
+
+/// Closes the preview window (the core must have shut down: libobs renders
+/// into it until then), then the floating and mini windows.
+pub(crate) fn close_windows(shell: &Shell) {
+    let dock = &shell.dock;
+    dock.save_timer.stop();
+    drop(dock.preview.borrow_mut().take());
+    let floats = std::mem::take(&mut *dock.floats.borrow_mut());
+    for entry in floats {
+        let _ = entry.window.hide();
+    }
+    if let Some(mini) = dock.mini.borrow_mut().take() {
+        let _ = mini.hide();
+    }
+}
+
+// --- Layout changes ---------------------------------------------------------------
+
+/// Changes the layout and brings every window up to date.
+fn change(shell: &Shell, f: impl FnOnce(&mut Layout)) {
+    capture_floats(shell);
+    f(&mut shell.dock.layout.borrow_mut());
+    apply_layout(shell);
+}
+
+fn apply_layout(shell: &Shell) {
+    refresh_frame(shell);
+    refresh_lists(shell);
+    sync_floats(shell);
+    update_preview(shell);
+    save_soon(shell);
+}
+
+/// Lays the docked groups out in the main window's dock area.
+fn refresh_frame(shell: &Shell) {
+    let dock = &shell.dock;
+    let area = Rect::new(
+        0.0,
+        0.0,
+        shell.main.get_dock_width(),
+        shell.main.get_dock_height(),
+    );
+    let frame = dock.layout.borrow().frame(area);
+    let groups: Vec<GroupItem> = frame
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, group)| {
+            let old = dock.groups.row_data(i).map(|g| g.tabs);
+            GroupItem {
+                x: group.rect.x,
+                y: group.rect.y,
+                width: group.rect.width,
+                height: group.rect.height,
+                tabs: tabs_model(&group.tabs, old),
+                active: group.tabs.active as i32,
+                active_panel: panel_kind(group.tabs.active_panel().unwrap_or(PanelId::Preview)),
+            }
+        })
+        .collect();
+    let splitters: Vec<SplitterItem> = frame
+        .splitters
+        .iter()
+        .map(|s| SplitterItem {
+            x: s.rect.x,
+            y: s.rect.y,
+            width: s.rect.width,
+            height: s.rect.height,
+            horizontal: s.axis == crate::dock::Axis::Row,
+        })
+        .collect();
+    *dock.frame.borrow_mut() = frame;
+    set_rows(&dock.groups, groups);
+    set_rows(&dock.splitters, splitters);
+}
+
+/// The toolbar: presets and closed panels.
+fn refresh_lists(shell: &Shell) {
+    let dock = &shell.dock;
+    let current = dock.preset.borrow().clone();
+    let presets: Vec<PresetItem> = (dock.presets.list().into_iter())
+        .map(|p| PresetItem {
+            active: p.id == current,
+            id: p.id.into(),
+            name: p.name.into(),
+        })
+        .collect();
+    set_rows(&dock.preset_items, presets);
+    let closed: Vec<TabItem> = {
+        let layout = dock.layout.borrow();
+        (PanelId::ALL.into_iter())
+            .filter(|&p| !layout.is_open(p))
+            .map(tab_item)
+            .collect()
+    };
+    set_rows(&dock.closed, closed);
+}
+
+/// Opens, updates and closes floating windows to match the layout.
+fn sync_floats(shell: &Shell) {
+    let dock = &shell.dock;
+    let wanted = dock.layout.borrow().floating.clone();
+
+    // The preview leaves a window before it closes.
+    if let Host::Float(id) = dock.preview_host.get()
+        && !wanted.iter().any(|f| f.id == id)
+    {
+        move_preview_home(shell);
+    }
+    let closing: Vec<FloatEntry> = {
+        let mut floats = dock.floats.borrow_mut();
+        let (keep, close) = std::mem::take(&mut *floats)
+            .into_iter()
+            .partition(|e| wanted.iter().any(|f| f.id == e.id));
+        *floats = keep;
+        close
+    };
+    for entry in closing {
+        let _ = entry.window.hide();
+    }
+
+    for floating in &wanted {
+        let existing = dock
+            .floats
+            .borrow()
+            .iter()
+            .position(|e| e.id == floating.id);
+        match existing {
+            Some(index) => {
+                let floats = dock.floats.borrow();
+                let entry = &floats[index];
+                let tabs: Vec<TabItem> = floating.group.tabs.iter().map(|&p| tab_item(p)).collect();
+                if !entry.tabs.iter().eq(tabs.iter().cloned()) {
+                    entry.tabs.set_vec(tabs);
+                }
+                entry.window.set_active(floating.group.active as i32);
+                entry.window.set_active_panel(panel_kind(
+                    floating.group.active_panel().unwrap_or(PanelId::Preview),
+                ));
+            }
+            None => {
+                if let Some(entry) = open_float(shell, floating) {
+                    dock.floats.borrow_mut().push(entry);
+                }
+            }
+        }
+    }
+}
+
+fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEntry> {
+    let window = match FloatWindow::new() {
+        Ok(window) => window,
+        Err(err) => {
+            log::error!("cannot open a floating window: {err}");
+            return None;
+        }
+    };
+    let id = floating.id;
+    init_window(shell, &window, Host::Float(id));
+    let tabs = Rc::new(VecModel::from(
+        floating
+            .group
+            .tabs
+            .iter()
+            .map(|&p| tab_item(p))
+            .collect::<Vec<_>>(),
+    ));
+    window.set_tabs(ModelRc::from(tabs.clone()));
+    window.set_active(floating.group.active as i32);
+    window.set_active_panel(panel_kind(
+        floating.group.active_panel().unwrap_or(PanelId::Preview),
+    ));
+    // A saved position on a monitor that is gone would hide the window.
+    if is_on_a_monitor(floating.x + 40, floating.y + 20) {
+        (window.window()).set_position(PhysicalPosition::new(floating.x, floating.y));
+    }
+    (window.window()).set_size(LogicalSize::new(floating.width, floating.height));
+    window.window().on_close_requested(move || {
+        // Closing the window closes its panels; the toolbar reopens them.
+        defer(move |shell| {
+            change(shell, |l| {
+                if let Some(index) = l.floating_index(id) {
+                    l.floating.remove(index);
+                }
+            });
+        });
+        CloseRequestResponse::HideWindow
+    });
+    if !shell.dock.mini_active.get() {
+        show(shell, &window);
+    }
+    Some(FloatEntry { id, window, tabs })
+}
+
+/// Shows a window and gives it a title bar that matches the theme.
+fn show<T: ComponentHandle + 'static>(shell: &Shell, window: &T) {
+    if let Err(err) = window.show() {
+        log::error!("cannot show a window: {err}");
+        return;
+    }
+    match native_handle(window.window()) {
+        Some(handle) => onyxcast_core::set_dark_title_bar(handle, dark_theme(shell)),
+        // winit creates the native window a moment later.
+        None => title_bar_later(window.as_weak(), 0),
+    }
+}
+
+fn title_bar_later<T: ComponentHandle + 'static>(window: slint::Weak<T>, attempt: u32) {
+    Timer::single_shot(Duration::from_millis(20), move || {
+        let (Some(strong), Some(shell)) = (window.upgrade(), current_shell()) else {
+            return;
+        };
+        match native_handle(strong.window()) {
+            Some(handle) => onyxcast_core::set_dark_title_bar(handle, dark_theme(&shell)),
+            None if attempt < 50 => title_bar_later(window, attempt + 1),
+            None => {}
+        }
+    });
+}
+
+/// Reads the floating windows' positions and sizes into the layout (the
+/// user moves and resizes them without telling us).
+fn capture_floats(shell: &Shell) {
+    let dock = &shell.dock;
+    let geometry: Vec<(u64, PhysicalPosition, f32, f32)> = (dock.floats.borrow().iter())
+        .filter_map(|e| {
+            let window = e.window.window();
+            let position = window.position();
+            let size = window.size();
+            let scale = window.scale_factor();
+            // Minimised windows report -32000 and no size.
+            (position.x > -30000 && size.width > 0).then(|| {
+                let width = size.width as f32 / scale;
+                (e.id, position, width, size.height as f32 / scale)
+            })
+        })
+        .collect();
+    let mut layout = dock.layout.borrow_mut();
+    for (id, position, width, height) in geometry {
+        if let Some(index) = layout.floating_index(id) {
+            let floating = &mut layout.floating[index];
+            floating.x = position.x;
+            floating.y = position.y;
+            floating.width = width;
+            floating.height = height;
+        }
+    }
+}
+
+fn save_soon(shell: &Shell) {
+    shell
+        .dock
+        .save_timer
+        .start(TimerMode::SingleShot, Duration::from_millis(800), || {
+            if let Some(shell) = current_shell() {
+                save_now(&shell);
+            }
+        });
+}
+
+/// Saves the active preset's layout, if it changed.
+pub(crate) fn save_now(shell: &Shell) {
+    let dock = &shell.dock;
+    dock.save_timer.stop();
+    capture_floats(shell);
+    let layout = dock.layout.borrow().clone();
+    if layout == *dock.saved.borrow() {
+        return;
+    }
+    let preset = dock.preset.borrow().clone();
+    match dock.presets.save(&preset, &layout) {
+        Ok(()) => {
+            log::info!("layout `{preset}` saved");
+            *dock.saved.borrow_mut() = layout;
+        }
+        Err(err) => log::warn!("cannot save layout `{preset}`: {err}"),
+    }
+}
+
+// --- User actions -----------------------------------------------------------------
+
+/// The layout's group behind a window's group index.
+fn group_ref(shell: &Shell, host: Host, group: i32) -> Option<GroupRef> {
+    match host {
+        Host::Main => {
+            let frame = shell.dock.frame.borrow();
+            let group = frame.groups.get(usize::try_from(group).ok()?)?;
+            Some(GroupRef::Docked(group.path.clone()))
+        }
+        Host::Float(id) => shell
+            .dock
+            .layout
+            .borrow()
+            .floating_index(id)
+            .map(GroupRef::Floating),
+        Host::Mini => None,
+    }
+}
+
+fn float_or_dock(shell: &Shell, host: Host, group: i32) {
+    match host {
+        Host::Main => {
+            let Some(group) = usize::try_from(group)
+                .ok()
+                .and_then(|i| shell.dock.frame.borrow().groups.get(i).cloned())
+            else {
+                return;
+            };
+            // The new window opens where the group was.
+            let window = shell.main.window();
+            let scale = window.scale_factor();
+            let (ox, oy) = native_handle(window)
+                .and_then(client_origin)
+                .unwrap_or((100, 100));
+            let x = ox + ((shell.main.get_dock_x() + group.rect.x) * scale) as i32;
+            let y = oy + ((shell.main.get_dock_y() + group.rect.y) * scale) as i32;
+            let rect = Rect::new(x as f32, y as f32, group.rect.width, group.rect.height);
+            change(shell, |l| {
+                l.float_group(&GroupRef::Docked(group.path), rect)
+            });
+        }
+        Host::Float(id) => change(shell, |l| {
+            if let Some(index) = l.floating_index(id) {
+                l.dock_floating(index);
+            }
+        }),
+        Host::Mini => {}
+    }
+}
+
+fn splitter_moved(shell: &Shell, index: i32, delta: f32) {
+    let Some(splitter) = usize::try_from(index)
+        .ok()
+        .and_then(|i| shell.dock.frame.borrow().splitters.get(i).cloned())
+    else {
+        return;
+    };
+    (shell.dock.layout.borrow_mut()).resize(&splitter.path, splitter.index, delta, splitter.span);
+    refresh_frame(shell);
+    save_soon(shell);
+}
+
+fn choose_preset(shell: &Shell, id: &str) {
+    let dock = &shell.dock;
+    if *dock.preset.borrow() == id {
+        return;
+    }
+    save_now(shell);
+    let (id, layout, problem) = dock.presets.load(id);
+    let (name, theme) = (layout.name.clone(), layout.theme.clone());
+    *dock.saved.borrow_mut() = layout.clone();
+    *dock.layout.borrow_mut() = layout;
+    *dock.preset.borrow_mut() = id.clone();
+    shell.settings.borrow_mut().layout = Some(id);
+    shell.save_settings();
+    if let Some(theme) = theme {
+        crate::select_theme(shell, &theme);
+    }
+    apply_layout(shell);
+    shell.notice(&problem.unwrap_or_else(|| format!("Layout “{name}”")));
+}
+
+fn reset_layout(shell: &Shell) {
+    let dock = &shell.dock;
+    let id = dock.preset.borrow().clone();
+    match dock.presets.reset(&id) {
+        Some(layout) => {
+            let name = layout.name.clone();
+            *dock.saved.borrow_mut() = layout.clone();
+            *dock.layout.borrow_mut() = layout;
+            apply_layout(shell);
+            shell.notice(&format!("Layout “{name}” reset"));
+        }
+        None => {
+            let name = dock.layout.borrow().name.clone();
+            shell.notice(&format!(
+                "“{name}” is your own layout; it has no default to go back to"
+            ));
+        }
+    }
+}
+
+// --- Dragging tabs ----------------------------------------------------------------
+
+/// A point in a window (logical pixels) on the screen (physical pixels),
+/// and that window's scale factor.
+fn screen_point(shell: &Shell, host: Host, x: f32, y: f32) -> Option<((i32, i32), f32)> {
+    let place = |window: &slint::Window| {
+        let scale = window.scale_factor();
+        let (ox, oy) = native_handle(window).and_then(client_origin)?;
+        Some((
+            (
+                ox + (x * scale).round() as i32,
+                oy + (y * scale).round() as i32,
+            ),
+            scale,
+        ))
+    };
+    match host {
+        Host::Main => place(shell.main.window()),
+        Host::Float(id) => (shell.dock.floats.borrow().iter())
+            .find(|e| e.id == id)
+            .and_then(|e| place(e.window.window())),
+        Host::Mini => None,
+    }
+}
+
+/// The pointer during a tab drag.
+struct Pointer {
+    /// Physical screen position.
+    screen: (i32, i32),
+    scale: f32,
+    /// Whether it is over the main window's client area.
+    in_main: bool,
+    drop: Option<Drop>,
+}
+
+fn pointer(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) -> Option<Pointer> {
+    let (screen, _) = point?;
+    let main = &shell.main;
+    let window = main.window();
+    let scale = window.scale_factor();
+    let origin = native_handle(window).and_then(client_origin)?;
+    let x = (screen.0 - origin.0) as f32 / scale;
+    let y = (screen.1 - origin.1) as f32 / scale;
+    let size = window.size();
+    let in_main = !shell.dock.mini_active.get()
+        && x >= 0.0
+        && y >= 0.0
+        && x < size.width as f32 / scale
+        && y < size.height as f32 / scale;
+    let (dock_x, dock_y) = (main.get_dock_x(), main.get_dock_y());
+    let drop = in_main
+        .then(|| {
+            shell
+                .dock
+                .frame
+                .borrow()
+                .drop_at(panel, x - dock_x, y - dock_y)
+        })
+        .flatten();
+    Some(Pointer {
+        screen,
+        scale,
+        in_main,
+        drop,
+    })
+}
+
+fn drag(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
+    if shell.dock.dragging.replace(Some(panel)).is_none() {
+        // The drop hint must be visible over the preview's native window.
+        update_preview(shell);
+    }
+    let hint = pointer(shell, panel, point)
+        .and_then(|p| p.drop)
+        .map(|d| d.hint);
+    let main = &shell.main;
+    main.set_drop_visible(hint.is_some());
+    if let Some(hint) = hint {
+        main.set_drop_x(hint.x);
+        main.set_drop_y(hint.y);
+        main.set_drop_width(hint.width);
+        main.set_drop_height(hint.height);
+    }
+}
+
+fn end_drag(shell: &Shell) {
+    shell.dock.dragging.set(None);
+    shell.main.set_drop_visible(false);
+    update_preview(shell);
+}
+
+/// Docks the panel where it was dropped, or floats it there when that is
+/// outside the main window.
+fn drop_panel(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
+    let pointer = pointer(shell, panel, point);
+    end_drag(shell);
+    let Some(pointer) = pointer else {
+        return;
+    };
+    if let Some(drop) = pointer.drop {
+        change(shell, |l| l.move_panel(panel, drop.target));
+        return;
+    }
+    if pointer.in_main {
+        // Over its own group, a splitter or the toolbar: nothing to do.
+        return;
+    }
+    capture_floats(shell);
+    // The window's title bar ends up under the cursor.
+    let x = pointer.screen.0 - (60.0 * pointer.scale) as i32;
+    let y = pointer.screen.1 - (16.0 * pointer.scale) as i32;
+    let dock = &shell.dock;
+    let lone_float = {
+        let layout = dock.layout.borrow();
+        match layout.find(panel) {
+            Some(GroupRef::Floating(i)) if layout.floating[i].group.tabs.len() == 1 => {
+                Some(layout.floating[i].id)
+            }
+            _ => None,
+        }
+    };
+    match lone_float {
+        // Alone in its window already: just move the window.
+        Some(id) => {
+            if let Some(entry) = dock.floats.borrow().iter().find(|e| e.id == id) {
+                (entry.window.window()).set_position(PhysicalPosition::new(x, y));
+            }
+            save_soon(shell);
+        }
+        None => {
+            let (width, height) = panel_size(shell, panel);
+            let rect = Rect::new(x as f32, y as f32, width, height);
+            change(shell, |l| l.move_panel(panel, Target::Float(rect)));
+        }
+    }
+}
+
+/// The panel's size now, in logical pixels, for floating it at that size.
+fn panel_size(shell: &Shell, panel: PanelId) -> (f32, f32) {
+    let dock = &shell.dock;
+    let layout = dock.layout.borrow();
+    let size = match layout.find(panel) {
+        Some(GroupRef::Docked(path)) => (dock.frame.borrow().groups.iter())
+            .find(|g| g.path == path)
+            .map(|g| (g.rect.width, g.rect.height)),
+        Some(GroupRef::Floating(i)) => {
+            let f = &layout.floating[i];
+            Some((f.width, f.height))
+        }
+        None => None,
+    };
+    let (width, height) = size.unwrap_or(FLOAT_SIZE);
+    (width.max(240.0), height.max(160.0))
+}
+
+// --- Mini mode --------------------------------------------------------------------
+
+/// Switches mini mode on or off (§5.4). While it is on, the main window,
+/// the floating windows and so the preview are hidden.
+fn set_mini(shell: &Shell, on: bool) {
+    let dock = &shell.dock;
+    if dock.mini_active.get() == on {
+        return;
+    }
+    capture_floats(shell);
+    if on {
+        if dock.mini.borrow().is_none() {
+            let Some(mini) = open_mini(shell) else {
+                return;
+            };
+            *dock.mini.borrow_mut() = Some(mini);
+        }
+        dock.mini_active.set(true);
+        // The mini window comes first: with no window visible, the app ends.
+        if let Some(mini) = &*dock.mini.borrow() {
+            show(shell, mini);
+        }
+        let _ = shell.main.hide();
+        for entry in dock.floats.borrow().iter() {
+            let _ = entry.window.hide();
+        }
+    } else {
+        dock.mini_active.set(false);
+        show(shell, &shell.main);
+        for entry in dock.floats.borrow().iter() {
+            show(shell, &entry.window);
+        }
+        if let Some(mini) = &*dock.mini.borrow() {
+            let _ = mini.hide();
+        }
+    }
+    update_preview(shell);
+}
+
+fn open_mini(shell: &Shell) -> Option<MiniWindow> {
+    let mini = match MiniWindow::new() {
+        Ok(mini) => mini,
+        Err(err) => {
+            log::error!("cannot open the mini window: {err}");
+            return None;
+        }
+    };
+    init_window(shell, &mini, Host::Mini);
+    mini.set_scenes(ModelRc::from(shell.mini_scenes.clone()));
+    mini.on_expand(|| defer(|shell| set_mini(shell, false)));
+    mini.window().on_close_requested(|| {
+        // Closing mini mode goes back to the main window.
+        defer(|shell| set_mini(shell, false));
+        CloseRequestResponse::KeepWindowShown
+    });
+    // Top right of the main window, the first time.
+    let main = shell.main.window();
+    let (position, size, scale) = (main.position(), main.size(), main.scale_factor());
+    (mini.window()).set_position(PhysicalPosition::new(
+        position.x + size.width as i32 - (400.0 * scale) as i32,
+        position.y + (60.0 * scale) as i32,
+    ));
+    Some(mini)
+}
+
+// --- Preview ----------------------------------------------------------------------
+
+/// Creates the preview window in the main window and hands it to the core.
+/// Retries briefly if the main window has no native window yet.
+fn attach_preview(shell: &Shell, attempt: u32) {
+    let Some(parent) = native_handle(shell.main.window()) else {
+        if attempt < 50 {
+            Timer::single_shot(Duration::from_millis(20), move || {
+                if let Some(shell) = current_shell() {
+                    attach_preview(&shell, attempt + 1);
+                }
+            });
+        } else {
+            log::error!("the main window has no native handle; no preview");
+        }
+        return;
+    };
+    // The theme was applied before the native window existed.
+    onyxcast_core::set_dark_title_bar(parent, dark_theme(shell));
+
+    // Nothing is visible while the preview's window is minimised, so the
+    // display stops rendering. This runs inside a window procedure: the
+    // work waits for the event loop.
+    let preview = match PreviewWindow::new(parent, |minimized| {
+        if let Some(shell) = current_shell() {
+            shell.dock.preview_minimized.set(minimized);
+        }
+        defer(update_preview);
+    }) {
+        Ok(preview) => preview,
+        Err(err) => {
+            log::error!("cannot create the preview window: {err}");
+            shell.notice(&format!("Preview unavailable: {err}"));
+            return;
+        }
+    };
+    let dock = &shell.dock;
+    let (_, _, width, height) = (dock.preview_rects.borrow().get(&Host::Main))
+        .copied()
+        .unwrap_or((0, 0, 1, 1));
+    dock.preview_size.set((width, height));
+    shell.commands.send(Command::AttachPreview {
+        window: preview.handle(),
+        width: width.max(1) as u32,
+        height: height.max(1) as u32,
+    });
+    *dock.preview.borrow_mut() = Some(preview);
+    dock.preview_host.set(Host::Main);
+    update_preview(shell);
+}
+
+/// Where the layout wants the preview.
+fn preview_host(layout: &Layout) -> Host {
+    match layout.find(PanelId::Preview) {
+        Some(GroupRef::Floating(i)) => Host::Float(layout.floating[i].id),
+        _ => Host::Main,
+    }
+}
+
+fn host_handle(shell: &Shell, host: Host) -> Option<onyxcast_core::NativeWindow> {
+    match host {
+        Host::Main => native_handle(shell.main.window()),
+        Host::Float(id) => (shell.dock.floats.borrow().iter())
+            .find(|e| e.id == id)
+            .and_then(|e| native_handle(e.window.window())),
+        Host::Mini => None,
+    }
+}
+
+/// Puts the preview's native window where the layout shows the preview,
+/// shows or hides it, and turns the libobs display on only while it can be
+/// seen.
+pub(crate) fn update_preview(shell: &Shell) {
+    let dock = &shell.dock;
+    // Re-entered from a callback while already updating: try again later.
+    let Ok(mut slot) = dock.preview.try_borrow_mut() else {
+        defer(update_preview);
+        return;
+    };
+    let Some(preview) = slot.as_mut() else {
+        return;
+    };
+    let (host, shown) = {
+        let layout = dock.layout.borrow();
+        (preview_host(&layout), layout.is_shown(PanelId::Preview))
+    };
+    let wanted = shell.engine_ready.get()
+        && shown
+        && !dock.mini_active.get()
+        && dock.dragging.get().is_none();
+
+    if shown && host != dock.preview_host.get() {
+        match host_handle(shell, host) {
+            Some(handle) => match preview.set_parent(handle) {
+                Ok(()) => {
+                    log::debug!("preview moved to {host:?}");
+                    dock.preview_host.set(host);
+                    dock.preview_minimized.set(is_minimized(handle));
+                    dock.preview_retries.set(0);
+                }
+                Err(err) => log::error!("cannot move the preview: {err}"),
+            },
+            // A new window gets its native window a moment later.
+            None if dock.preview_retries.replace(dock.preview_retries.get() + 1) < 50 => {
+                Timer::single_shot(Duration::from_millis(20), || {
+                    if let Some(shell) = current_shell() {
+                        update_preview(&shell);
+                    }
+                });
+            }
+            None => log::error!("the preview's window has no native handle"),
+        }
+    }
+
+    let rect = (host == dock.preview_host.get())
+        .then(|| dock.preview_rects.borrow().get(&host).copied())
+        .flatten();
+    let visible = wanted && rect.is_some();
+    if let (true, Some((x, y, width, height))) = (visible, rect) {
+        preview.set_rect(x, y, width, height);
+        if dock.preview_size.replace((width, height)) != (width, height) {
+            shell.commands.send(Command::ResizePreview {
+                width: width.max(1) as u32,
+                height: height.max(1) as u32,
+            });
+        }
+    }
+    preview.set_visible(visible);
+
+    let enabled = visible && !dock.preview_minimized.get();
+    if dock.preview_enabled.replace(Some(enabled)) != Some(enabled) {
+        log::debug!("preview display {}", if enabled { "on" } else { "off" });
+        shell.commands.send(Command::SetPreviewEnabled(enabled));
+    }
+}
+
+/// Moves the preview back into the main window, e.g. before the floating
+/// window it is in closes.
+fn move_preview_home(shell: &Shell) {
+    let dock = &shell.dock;
+    let Some(handle) = native_handle(shell.main.window()) else {
+        return;
+    };
+    if let Some(preview) = dock.preview.borrow_mut().as_mut() {
+        preview.set_visible(false);
+        match preview.set_parent(handle) {
+            Ok(()) => {
+                dock.preview_host.set(Host::Main);
+                dock.preview_minimized.set(is_minimized(handle));
+            }
+            Err(err) => log::error!("cannot move the preview back: {err}"),
+        }
+    }
+}
+
+// --- Helpers ----------------------------------------------------------------------
+
+fn panel_kind(panel: PanelId) -> PanelKind {
+    match panel {
+        PanelId::Preview => PanelKind::Preview,
+        PanelId::Scenes => PanelKind::Scenes,
+        PanelId::Sources => PanelKind::Sources,
+        PanelId::Controls => PanelKind::Controls,
+    }
+}
+
+fn panel_id(kind: PanelKind) -> PanelId {
+    match kind {
+        PanelKind::Preview => PanelId::Preview,
+        PanelKind::Scenes => PanelId::Scenes,
+        PanelKind::Sources => PanelId::Sources,
+        PanelKind::Controls => PanelId::Controls,
+    }
+}
+
+fn tab_item(panel: PanelId) -> TabItem {
+    TabItem {
+        panel: panel_kind(panel),
+        title: panel.title().into(),
+    }
+}
+
+/// A group's tabs; the old model if the tabs are the same, so the tab
+/// widgets (and a drag in progress) stay.
+fn tabs_model(tabs: &Tabs, old: Option<ModelRc<TabItem>>) -> ModelRc<TabItem> {
+    if let Some(old) = old
+        && old
+            .iter()
+            .map(|t| t.panel)
+            .eq(tabs.tabs.iter().map(|&p| panel_kind(p)))
+    {
+        return old;
+    }
+    ModelRc::new(VecModel::from(
+        tabs.tabs.iter().map(|&p| tab_item(p)).collect::<Vec<_>>(),
+    ))
+}
+
+/// Updates a model in place, so unchanged rows keep their widgets.
+fn set_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    let old = model.row_count();
+    for (i, row) in rows.iter().enumerate() {
+        if i < old {
+            if model.row_data(i).as_ref() != Some(row) {
+                model.set_row_data(i, row.clone());
+            }
+        } else {
+            model.push(row.clone());
+        }
+    }
+    for i in (rows.len()..old).rev() {
+        model.remove(i);
+    }
+}

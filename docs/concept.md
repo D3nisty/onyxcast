@@ -93,6 +93,11 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 - Phase 2 needs no popups. Choosing a source kind happens inline in the Sources panel. Real popups over the preview (context menus, phase 4+) must be top-level windows.
 - Not tested yet: moving the window between monitors with **different** scale factors. Both monitors on the dev machine run at 100 %.
 
+**Across windows (phase 4):**
+- The preview follows its panel into floating windows. The same child window moves with `SetParent`, and libobs keeps rendering into it, so no new display is needed. The minimise watch moves to the new parent too, and the preview starts out minimised if that window is.
+- Each window reports where its preview area is. Rust keeps the rect of every window and places the child window over the area of the one that shows the preview. A floating window that closes hands the preview back to the main window first.
+- The child window is shown, and the display turned on, only while the preview is the shown tab of an open group, mini mode is off, its window isn't minimised and no tab is being dragged. During a drag it is hidden, so the drop hint can show over the preview area.
+
 ### 3.4 Data and files
 ```
 %APPDATA%\Onyxcast\
@@ -191,12 +196,24 @@ Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, 
 
 ### 5.2 Docking
 - **The whole UI must be movable and adjustable** (owner requirement): every panel, the preview included, can be moved, resized, docked into another place, tabbed or floated. Nothing stays a fixed arrangement.
-- The layout is a tree of splits and tab groups. Floating panels are separate top-level windows. A floating preview takes its native child window along (it simply follows its panel's rect inside whichever window hosts it).
+- The layout is a tree of splits and tab groups. Floating panels are separate top-level windows. A floating preview takes its native child window along (it simply follows its panel's rect inside whichever window hosts it, §3.3).
 - Drag-and-drop docking with drop targets, plus "close", "float" and "reset layout" commands.
 - The docking model is plain data in `onyxcast-ui` that we write ourselves (Slint has no docking). That makes it easy to save and test.
 
+**How it works (phase 4):**
+- `src/dock.rs` holds the model: `Layout` = an optional tree of `Split { row | column, sizes, children }` and `Tabs` nodes, plus a list of floating groups (screen position in physical pixels, size in logical pixels). Every panel appears at most once; a panel that appears nowhere is closed. Loading repairs what it can: duplicates, empty groups, one-child splits, bad sizes and bad active tabs.
+- `Layout::frame` lays the tree out as flat rects for an area (groups and splitters). Slint draws them with two `for` loops; it can't recurse. Panels are found by anchor panel, not by path, so moves can't point at a stale place.
+- Moving a tab: dragging it more than 8 px starts a drag. The tab reports its window position, Rust turns that into screen coordinates (`ClientToScreen`) and asks `Frame::drop_at`. Near the dock area's outer edge (24 px) the drop goes along that whole edge. Inside a group, the outer quarter on each side splits the group, and the middle adds a tab. Outside the main window the panel floats at the drop point. If it was alone in a floating window, that window just moves there. Tabs from floating windows can be dropped into the main window the same way.
+- Each group header has **Float** (or **Dock** in a floating window) and every tab a close button. Closed panels appear as **+ Panel** buttons in the toolbar. A reopened preview goes to the top with 70 % of the space, other panels to the bottom with 25 %. Closing a floating window closes its panels.
+- Splitters move the two neighbouring groups; no group gets smaller than 80 px along a split.
+- Changes are applied by one function (`docking::apply_layout`). It updates the Slint models in place, so unchanged groups keep their widgets, then opens or closes floating windows, places the preview and saves the layout 0.8 s later.
+- Every window has its own instance of the Slint globals `App` (state and callbacks) and `Theme`. Rust fills and connects them for each window it opens.
+- Not done yet: dropping onto a floating window (it only takes tabs out, and **Dock** puts it back), keyboard moves of panels, and new panels from later phases (Mixer, Stats).
+
 ### 5.3 Layout presets
 Presets are saved as `layouts\<name>.toml`. Built in: **Streaming**, **Recording**, **Minimal**. You switch with a menu or a hotkey. A preset can optionally switch the theme as well.
+- Each preset remembers how you left it: every change is saved to `%APPDATA%\Onyxcast\layouts\<id>.toml` (written only when something changed; floating windows' positions are read when saving). **Reset** deletes that file and goes back to the built-in version. Any other `.toml` file in the folder is an extra preset of yours, listed after the built-ins. A broken file falls back to the built-in version with a notice.
+- The toolbar lists the presets; **Ctrl+1…9** chooses the nth one. (The keyboard shortcuts are untested so far: the test setup drives the app without focusing it, so it can't send keys.) `settings.toml` remembers the active one (`layout = "…"`). A preset may name a theme (`theme = "…"`), which then becomes active as well.
 
 ### 5.4 Mini mode
 A compact, always-on-top window (about 360×200) with:
@@ -206,6 +223,8 @@ A compact, always-on-top window (about 360×200) with:
 - Start/Stop buttons for streaming and recording
 
 While mini mode is active, the main window and its preview are hidden, so the preview display is off.
+
+**Phase 4 state:** the mini window (360×200, always on top, `MiniWindow` in `ui/main.slint`) shows the recording status and time, the first four scenes as buttons, Start/Stop recording and **Expand**. **Mini mode** in the toolbar or **Ctrl+M** switches it on; **Expand**, **Ctrl+M** or closing the mini window switches back. The main and floating windows are hidden while it is on, and the preview display is off. Meters and mute toggles arrive with the mixer, streaming status and dropped frames with streaming (both phase 5).
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
@@ -221,6 +240,8 @@ While mini mode is active, the main window and its preview are hidden, so the pr
 |---|---|---|---|---|
 | Window visible, idle | **0.000 %** | 15.8 % | 105 MB | 163 MB |
 | Window minimised (display off) | 0.000 % | 7.7 % | 105 MB | 163 MB |
+
+**Measured again in phase 4** (same machine and scene, Streaming layout, 20 s per state): window visible 16.1 % for the process and 0.08 % for the UI thread, 96 MB working set, 164 MB private; mini mode (display off) 7.9 % and 0.000 %. Docking costs nothing while idle.
 
 - The UI thread uses no CPU while idle, so the < 0.5 % budget is met. Nothing animates and no timer runs; the recording clock ticks at 1 Hz only while recording.
 - Almost all of the process's CPU belongs to libobs: capture and compositing, plus presenting the preview at 60 fps, which costs about half of it. That cost is the same as in OBS (§2).
@@ -288,7 +309,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 1 | **Headless PoC** ✅ (2026-12-17: `onyxcast record`) | A CLI loads modules, creates a scene with a monitor or game capture, and records 10 s to an MKV with NVENC. It shuts down cleanly with no leaked references (`bnum_allocs` = 0). |
 | 2 | **Minimal UI** ✅ (2026-12-17: `onyxcast` opens the window) | Slint window with the embedded preview HWND, the scene list and the source list (add, remove, show/hide), and Start/Stop recording. Idle CPU is measured. |
 | 3 | **Themes** ✅ (2026-12-17) | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
-| 4 | **Docking and mini mode** | Dock tree, floating panels, layout presets, mini mode. |
+| 4 | **Docking and mini mode** ✅ (2026-12-17) | Dock tree, floating panels, layout presets, mini mode. |
 | 5 | **Streaming and settings** | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
 | 6 | **Plugins and import** | UI plugin API (§7.2), importing OBS scene collections. |
 
@@ -296,7 +317,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Native preview HWND conflicts with Slint (z-order, DPI, resizing) | Medium (was High) | Phase 2 prototype works: z-order, resizing and minimise are fine (§3.3). Still open: popups over the preview, and monitors with different scale factors. Fallback: make the preview its own top-level owned window |
+| Native preview HWND conflicts with Slint (z-order, DPI, resizing) | Low (was High) | Works: z-order, resizing, minimise (phase 2), moving between windows with `SetParent` and hiding it for drop hints (phase 4, §3.3). Still open: popups over the preview, and monitors with different scale factors. Fallback: make the preview its own top-level owned window |
 | The libobs API changes between versions | Medium | Pin one version, commit the bindings, upgrade deliberately |
 | libobs shutdown order and reference leaks | Medium | RAII handles, shutdown order enforced in `Context`, `bnum_allocs` check in tests |
 | Engine plugins that depend on the frontend API without saying so | Low | Skip them based on their PE import table (done in phase 1) |
@@ -323,3 +344,6 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2026-12-17 | Themes: every inheritance chain ends at `base-dark`; invalid values fall back per token to the next theme down the chain; user themes can't replace built-in ids; the active theme keeps its look while its file is unreadable. |
 | 2026-12-17 | The UI uses its own themed widgets (`Button`, `Toggle`, `Panel`, list rows) instead of Slint's standard ones, so themes reach every pixel. Panels are self-contained components (`ui/panels.slint`) so the dock tree of phase 4 can place them anywhere: **the whole UI must be movable and adjustable** (owner's requirement, 2026-12-17). |
 | 2026-12-17 | Global settings in `%APPDATA%\Onyxcast\settings.toml` (`schema = 1`), owned by `onyxcast-core`, written atomically. |
+| 2026-12-17 | Docking (§5.2): our own model in `src/dock.rs`, laid out as flat rects that Slint draws; floating groups are separate Slint windows; the preview moves between windows with `SetParent`. Drops are found from the tab's own pointer position, converted to screen coordinates, not from the system cursor. |
+| 2026-12-17 | Layout presets keep the user's changes in `layouts\<id>.toml`; **Reset** deletes the file. The active preset is saved in `settings.toml`. |
+| 2026-12-17 | Every window has its own Slint `App` and `Theme` globals, filled by Rust; the panels read only these globals, so any window can show any panel. |

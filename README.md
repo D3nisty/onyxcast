@@ -2,7 +2,7 @@
 
 A themeable streaming and recording client for Windows, written in Rust. It uses libobs, the engine behind OBS Studio, and replaces OBS's Qt interface with its own UI that you can customise with themes, layouts and docking.
 
-**Status:** phase 3 (themes). `onyxcast` opens a window with a live preview rendered by libobs, a scene list, a source list (add, remove, show or hide display capture, game capture, a video capture device, colour or text) and Start/Stop Recording (NVENC or x264 plus AAC desktop audio, to MKV in your Videos folder). The look comes from `theme.toml` themes: four built-in ones (Onyx Dark, Base Dark, Base Light, High Contrast) and your own in `%APPDATA%\Onyxcast\themes\<name>\theme.toml`, which reload as soon as you save them. The Theme button switches between them. Scenes aren't saved yet, and docking and streaming come in later phases. `onyxcast record` is the headless proof of concept from phase 1. See [`docs/concept.md`](docs/concept.md) for the design and the roadmap (§4 for the theme format).
+**Status:** phase 4 (docking and mini mode). `onyxcast` opens a window with a live preview rendered by libobs, a scene list, a source list (add, remove, show or hide display capture, game capture, a video capture device, colour or text) and Start/Stop Recording (NVENC or x264 plus AAC desktop audio, to MKV in your Videos folder). The look comes from `theme.toml` themes: four built-in ones (Onyx Dark, Base Dark, Base Light, High Contrast) and your own in `%APPDATA%\Onyxcast\themes\<name>\theme.toml`, which reload as soon as you save them. The Theme button switches between them. Every panel, the preview included, can be dragged by its tab to another place or into a tab group, resized with the splitters, floated into its own window, docked back and closed (closed panels reopen from the toolbar). Three layout presets (Streaming, Recording, Minimal; Ctrl+1…3) remember your changes in `%APPDATA%\Onyxcast\layouts\<preset>.toml`, and Reset restores the original. Mini mode (Ctrl+M) swaps the window for a small always-on-top one with the recording status, scene buttons and Start/Stop. Scenes aren't saved yet, and streaming comes in a later phase. `onyxcast record` is the headless proof of concept from phase 1. See [`docs/concept.md`](docs/concept.md) for the design and the roadmap (§4 for the theme format).
 
 Onyxcast is not affiliated with the OBS Project.
 
@@ -41,7 +41,7 @@ cargo test -p onyxcast-core --test core -- --ignored    # scenes, sources, recor
 | `onyxcast-obs` | Safe wrapper; the engine boundary |
 | `onyxcast-core` | App state on its own thread: commands in, events out. Profiles, scene collections and hotkeys follow |
 | `onyxcast-themes` | Theme engine: `theme.toml` parsing, inheritance, references, validation, hot reload |
-| `onyxcast-ui` | Slint UI with the embedded native preview |
+| `onyxcast-ui` | Slint UI: the dock layout model, floating windows, layout presets, mini mode and the embedded native preview |
 | `onyxcast` | The application binary |
 | `xtask` | Dev tasks: `fetch-obs`, `bindgen` |
 

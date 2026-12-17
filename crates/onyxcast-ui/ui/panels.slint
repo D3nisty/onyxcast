@@ -4,23 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Button, ListFrame, ListRow, Panel, Toggle } from "widgets.slint";
-
-export struct SceneRow {
-    id: int,
-    name: string,
-}
-
-export struct SourceRow {
-    id: int,
-    name: string,
-    kind: string,
-    visible: bool,
-}
-
-export struct SourceKindRow {
-    index: int,
-    label: string,
-}
+import { App, PanelKind, SceneRow, SourceRow, SourceKindRow } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -40,6 +24,8 @@ export component PreviewPanel inherits Rectangle {
     changed px-y => { root.geometry-changed(); }
     changed px-width => { root.geometry-changed(); }
     changed px-height => { root.geometry-changed(); }
+    // A new instance (e.g. after moving to another window) reports at once.
+    init => { root.geometry-changed(); }
 
     min-height: 120px;
     border-width: 1px;
@@ -180,10 +166,8 @@ export component ControlsPanel inherits Panel {
     in property <bool> recording-stopping;
     in property <string> recording-time;
     in property <string> encoder;
-    in property <string> theme-name;
     callback start-recording();
     callback stop-recording();
-    callback next-theme();
 
     title: "CONTROLS";
 
@@ -212,10 +196,71 @@ export component ControlsPanel inherits Panel {
     Rectangle {
         vertical-stretch: 1;
     }
-    Button {
-        text: "Theme: " + root.theme-name;
-        clicked => {
-            root.next-theme();
+}
+
+// Shows one panel, wired to the App global. Dock groups and floating
+// windows put this in their content area; it fills it.
+export component PanelContent inherits Rectangle {
+    in property <PanelKind> panel;
+
+    if root.panel == PanelKind.preview: PreviewPanel {
+        width: parent.width;
+        height: parent.height;
+        engine-ready: App.engine-ready;
+        engine-error: App.engine-error;
+        geometry-changed => {
+            App.preview-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
+        }
+    }
+    if root.panel == PanelKind.scenes: ScenesPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        scenes: App.scenes;
+        current-scene: App.current-scene;
+        engine-ready: App.engine-ready;
+        add-scene => {
+            App.add-scene();
+        }
+        remove-scene(id) => {
+            App.remove-scene(id);
+        }
+        select-scene(id) => {
+            App.select-scene(id);
+        }
+    }
+    if root.panel == PanelKind.sources: SourcesPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        sources: App.sources;
+        source-kinds: App.source-kinds;
+        engine-ready: App.engine-ready;
+        selected-source <=> App.selected-source;
+        add-source(index) => {
+            App.add-source(index);
+        }
+        remove-source(id) => {
+            App.remove-source(id);
+        }
+        set-source-visible(id, visible) => {
+            App.set-source-visible(id, visible);
+        }
+    }
+    if root.panel == PanelKind.controls: ControlsPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        engine-ready: App.engine-ready;
+        recording: App.recording;
+        recording-stopping: App.recording-stopping;
+        recording-time: App.recording-time;
+        encoder: App.encoder;
+        start-recording => {
+            App.start-recording();
+        }
+        stop-recording => {
+            App.stop-recording();
         }
     }
 }

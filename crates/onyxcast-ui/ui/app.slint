@@ -1,0 +1,102 @@
+// App state and actions shared by every window (main, floating panels,
+// mini mode). Each window has its own instance of this global; Rust fills
+// them all with the same data and handles their callbacks.
+
+export struct SceneRow {
+    id: int,
+    name: string,
+}
+
+export struct SourceRow {
+    id: int,
+    name: string,
+    kind: string,
+    visible: bool,
+}
+
+export struct SourceKindRow {
+    index: int,
+    label: string,
+}
+
+// The built-in panels (docs/concept.md §5.1).
+export enum PanelKind { preview, scenes, sources, controls }
+
+export struct TabItem {
+    panel: PanelKind,
+    title: string,
+}
+
+// A docked tab group, placed by Rust's dock layout (src/dock.rs).
+export struct GroupItem {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    tabs: [TabItem],
+    active: int,
+    active-panel: PanelKind,
+}
+
+// The handle between two docked groups. `horizontal`: between groups side
+// by side, so it moves horizontally.
+export struct SplitterItem {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    horizontal: bool,
+}
+
+export struct PresetItem {
+    id: string,
+    name: string,
+    active: bool,
+}
+
+export global App {
+    // --- Engine state ----------------------------------------------------------
+    in property <bool> engine-ready;
+    in property <string> engine-error;
+    in property <string> encoder;
+    in property <[SceneRow]> scenes;
+    in property <int> current-scene: -1;
+    in property <[SourceRow]> sources;
+    in property <[SourceKindRow]> source-kinds;
+    in property <bool> recording;
+    in property <bool> recording-stopping;
+    in property <string> recording-time: "00:00:00";
+    in property <string> notice;
+    in property <string> theme-name;
+
+    // --- UI state ----------------------------------------------------------------
+    in-out property <int> selected-source: -1;
+
+    // --- Engine commands ---------------------------------------------------------
+    callback add-scene();
+    callback remove-scene(int);
+    callback select-scene(int);
+    callback add-source(int);
+    callback remove-source(int);
+    callback set-source-visible(int, bool);
+    callback start-recording();
+    callback stop-recording();
+    callback next-theme();
+
+    // The preview area moved or changed size: x, y, width, height in
+    // physical pixels of this window's client area.
+    callback preview-geometry(int, int, int, int);
+
+    // --- Docking -----------------------------------------------------------------
+    // `group` is the index of the group in this window.
+    callback activate-tab(/* group */ int, /* tab */ int);
+    callback close-panel(PanelKind);
+    // Float a docked group, or dock a floating one back.
+    callback float-or-dock(/* group */ int);
+    // A tab is being dragged, or was dropped, at x, y in this window's
+    // coordinates (outside the window too: the tab keeps the mouse).
+    callback tab-drag(PanelKind, length, length);
+    callback tab-drop(PanelKind, length, length);
+    // The drag ended without a drop (e.g. the window lost the mouse).
+    callback tab-drag-cancel();
+}

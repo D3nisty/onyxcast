@@ -1,49 +1,52 @@
-// Onyxcast main window: the built-in panels in a fixed arrangement. Phase 4
-// replaces the arrangement with a dock tree; the panels stay the same.
+// Onyxcast's windows: the main window with its dock area, floating panel
+// windows, and the mini mode window (docs/concept.md §5). All panels come
+// from panels.slint; Rust decides where they go (src/dock.rs).
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { PreviewPanel, ScenesPanel, SourcesPanel, ControlsPanel, SceneRow, SourceRow, SourceKindRow } from "panels.slint";
+import { Button } from "widgets.slint";
+import { App, GroupItem, PanelKind, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, TabItem } from "app.slint";
+import { DockGroup, Splitter } from "dock.slint";
 
-export { Theme, SceneRow, SourceRow, SourceKindRow }
+export { Theme, App, GroupItem, PanelKind, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, TabItem }
 
 export component MainWindow inherits Window {
     title: "Onyxcast";
     preferred-width: 1280px;
     preferred-height: 820px;
-    min-width: 760px;
-    min-height: 520px;
+    min-width: 640px;
+    min-height: 420px;
     background: Theme.bg-app;
     default-font-family: Theme.family-ui;
     default-font-size: Theme.size-md;
 
-    // --- Engine state (set by Rust) ------------------------------------------
-    in property <bool> engine-ready;
-    in property <string> engine-error;
-    in property <string> encoder;
-    in property <[SceneRow]> scenes;
-    in property <int> current-scene: -1;
-    in property <[SourceRow]> sources;
-    in property <[SourceKindRow]> source-kinds;
-    in property <bool> recording;
-    in property <bool> recording-stopping;
-    in property <string> recording-time: "00:00:00";
-    in property <string> notice;
-    in property <string> theme-name;
+    // --- Dock layout (set by Rust) ------------------------------------------------
+    in property <[GroupItem]> groups;
+    in property <[SplitterItem]> splitters;
+    in property <[PresetItem]> presets;
+    // Closed panels, offered in the toolbar for reopening.
+    in property <[TabItem]> closed-panels;
+    // Where a dragged panel would dock.
+    in property <bool> drop-visible;
+    in property <length> drop-x;
+    in property <length> drop-y;
+    in property <length> drop-width;
+    in property <length> drop-height;
 
-    // --- UI state --------------------------------------------------------------
-    in-out property <int> selected-source <=> sources-panel.selected-source;
+    // The dock area in the window, in logical pixels.
+    out property <length> dock-x: dock.absolute-position.x;
+    out property <length> dock-y: dock.absolute-position.y;
+    out property <length> dock-width: dock.width;
+    out property <length> dock-height: dock.height;
+    callback dock-resized();
 
-    // --- Commands (handled in Rust) ------------------------------------------
-    callback add-scene();
-    callback remove-scene(int);
-    callback select-scene(int);
-    callback add-source(int);
-    callback remove-source(int);
-    callback set-source-visible(int, bool);
-    callback start-recording();
-    callback stop-recording();
-    callback next-theme();
+    callback splitter-moved(/* splitter */ int, length);
+    callback choose-preset(string);
+    // Ctrl+1…9: the nth preset.
+    callback preset-hotkey(int);
+    callback reset-layout();
+    callback open-panel(PanelKind);
+    callback mini-mode();
 
     // Standard widgets (scroll bars) follow the theme's light/dark scheme.
     // Rust calls this after applying a theme.
@@ -51,87 +54,299 @@ export component MainWindow inherits Window {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
     }
 
-    // --- Preview placement (see PreviewPanel) ---------------------------------
-    out property <int> preview-x: preview.px-x;
-    out property <int> preview-y: preview.px-y;
-    out property <int> preview-width: preview.px-width;
-    out property <int> preview-height: preview.px-height;
-    callback preview-geometry-changed();
+    init => {
+        keys.focus();
+    }
 
-    VerticalLayout {
-        padding: Theme.space-sm;
-        spacing: Theme.space-sm;
-
-        preview := PreviewPanel {
-            vertical-stretch: 1;
-            engine-ready: root.engine-ready;
-            engine-error: root.engine-error;
-            geometry-changed => {
-                root.preview-geometry-changed();
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control {
+                if event.text == "m" || event.text == "M" {
+                    root.mini-mode();
+                    return accept;
+                }
+                if event.text.character-count == 1 && event.text.is-float() && event.text != "0" {
+                    root.preset-hotkey(event.text.to-float() - 1);
+                    return accept;
+                }
             }
+            reject
         }
 
-        HorizontalLayout {
-            height: 236px;
+        VerticalLayout {
+            padding: Theme.space-sm;
             spacing: Theme.space-sm;
 
-            ScenesPanel {
-                width: 220px;
-                scenes: root.scenes;
-                current-scene: root.current-scene;
-                engine-ready: root.engine-ready;
-                add-scene => {
-                    root.add-scene();
+            // --- Toolbar ---------------------------------------------------------------
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Text {
+                    text: "LAYOUT";
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
                 }
-                remove-scene(id) => {
-                    root.remove-scene(id);
+                for preset in root.presets: Button {
+                    text: preset.name;
+                    checked: preset.active;
+                    clicked => {
+                        root.choose-preset(preset.id);
+                    }
                 }
-                select-scene(id) => {
-                    root.select-scene(id);
+                Button {
+                    text: "Reset";
+                    clicked => {
+                        root.reset-layout();
+                    }
+                }
+                if root.closed-panels.length > 0: Rectangle {
+                    width: Theme.space-md;
+                }
+                for panel in root.closed-panels: Button {
+                    text: "+ " + panel.title;
+                    clicked => {
+                        root.open-panel(panel.panel);
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Theme: " + App.theme-name;
+                    clicked => {
+                        App.next-theme();
+                    }
+                }
+                Button {
+                    text: "Mini mode";
+                    clicked => {
+                        root.mini-mode();
+                    }
                 }
             }
 
-            sources-panel := SourcesPanel {
-                horizontal-stretch: 1;
-                sources: root.sources;
-                source-kinds: root.source-kinds;
-                engine-ready: root.engine-ready;
-                add-source(index) => {
-                    root.add-source(index);
+            // --- Dock area -------------------------------------------------------------
+            dock := Rectangle {
+                vertical-stretch: 1;
+                changed width => {
+                    root.dock-resized();
                 }
-                remove-source(id) => {
-                    root.remove-source(id);
+                changed height => {
+                    root.dock-resized();
                 }
-                set-source-visible(id, visible) => {
-                    root.set-source-visible(id, visible);
+
+                for group[index] in root.groups: DockGroup {
+                    x: group.x;
+                    y: group.y;
+                    width: group.width;
+                    height: group.height;
+                    tabs: group.tabs;
+                    active: group.active;
+                    active-panel: group.active-panel;
+                    activate(tab) => {
+                        App.activate-tab(index, tab);
+                    }
+                    close(panel) => {
+                        App.close-panel(panel);
+                    }
+                    float-or-dock => {
+                        App.float-or-dock(index);
+                    }
+                    drag(panel, x, y) => {
+                        App.tab-drag(panel, x, y);
+                    }
+                    drop(panel, x, y) => {
+                        App.tab-drop(panel, x, y);
+                    }
+                    drag-cancel => {
+                        App.tab-drag-cancel();
+                    }
+                }
+
+                for splitter[index] in root.splitters: Splitter {
+                    x: splitter.x;
+                    y: splitter.y;
+                    width: splitter.width;
+                    height: splitter.height;
+                    horizontal: splitter.horizontal;
+                    moved(delta) => {
+                        root.splitter-moved(index, delta);
+                    }
+                }
+
+                if root.groups.length == 0: Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "All panels are closed. Open one from the toolbar.";
+                    color: Theme.fg-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                if root.drop-visible: Rectangle {
+                    x: root.drop-x;
+                    y: root.drop-y;
+                    width: root.drop-width;
+                    height: root.drop-height;
+                    border-radius: Theme.radius-md;
+                    border-width: 2px;
+                    border-color: Theme.accent;
+                    background: Theme.accent.with-alpha(0.25);
                 }
             }
 
-            ControlsPanel {
-                width: 240px;
-                engine-ready: root.engine-ready;
-                recording: root.recording;
-                recording-stopping: root.recording-stopping;
-                recording-time: root.recording-time;
-                encoder: root.encoder;
-                theme-name: root.theme-name;
-                start-recording => {
-                    root.start-recording();
-                }
-                stop-recording => {
-                    root.stop-recording();
-                }
-                next-theme => {
-                    root.next-theme();
-                }
+            Text {
+                text: App.notice;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
             }
         }
+    }
+}
 
-        Text {
-            text: root.notice;
-            color: Theme.fg-muted;
-            font-size: Theme.size-sm;
-            overflow: elide;
+// A floating tab group in its own window.
+export component FloatWindow inherits Window {
+    in property <[TabItem]> tabs;
+    in property <int> active;
+    in property <PanelKind> active-panel;
+
+    title: "Onyxcast · " + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
+    preferred-width: 400px;
+    preferred-height: 300px;
+    min-width: 200px;
+    min-height: 140px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    DockGroup {
+        x: Theme.space-xs;
+        y: Theme.space-xs;
+        width: parent.width - 2 * Theme.space-xs;
+        height: parent.height - 2 * Theme.space-xs;
+        floating: true;
+        tabs: root.tabs;
+        active: root.active;
+        active-panel: root.active-panel;
+        activate(tab) => {
+            App.activate-tab(0, tab);
+        }
+        close(panel) => {
+            App.close-panel(panel);
+        }
+        float-or-dock => {
+            App.float-or-dock(0);
+        }
+        drag(panel, x, y) => {
+            App.tab-drag(panel, x, y);
+        }
+        drop(panel, x, y) => {
+            App.tab-drop(panel, x, y);
+        }
+        drag-cancel => {
+            App.tab-drag-cancel();
+        }
+    }
+}
+
+// Mini mode (§5.4): a small always-on-top window while the main window and
+// its preview are hidden.
+export component MiniWindow inherits Window {
+    // The first few scenes, as buttons.
+    in property <[SceneRow]> scenes;
+    callback expand();
+
+    title: "Onyxcast Mini";
+    preferred-width: 360px;
+    preferred-height: 200px;
+    min-width: 280px;
+    min-height: 150px;
+    always-on-top: true;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    init => {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "m" || event.text == "M") {
+                root.expand();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-sm;
+            spacing: Theme.space-sm;
+
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Text {
+                    horizontal-stretch: 1;
+                    text: App.recording-stopping ? "Stopping…" : App.recording ? "● REC  " + App.recording-time : "Not recording";
+                    color: App.recording ? Theme.rec : Theme.fg-muted;
+                    font-size: Theme.size-lg;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: "Expand";
+                    clicked => {
+                        root.expand();
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                for scene in root.scenes: Button {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    text: scene.name;
+                    checked: scene.id == App.current-scene;
+                    enabled: App.engine-ready;
+                    clicked => {
+                        App.select-scene(scene.id);
+                    }
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+            }
+
+            Button {
+                text: App.recording-stopping ? "Stopping…" : App.recording ? "Stop Recording" : "Start Recording";
+                primary: !App.recording;
+                enabled: App.engine-ready && !App.recording-stopping;
+                clicked => {
+                    if App.recording {
+                        App.stop-recording();
+                    } else {
+                        App.start-recording();
+                    }
+                }
+            }
+
+            Text {
+                text: App.notice;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+            }
         }
     }
 }

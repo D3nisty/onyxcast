@@ -27,7 +27,10 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-pub use onyxcast_obs::{NativeWindow, PreviewWindow, set_dark_title_bar};
+pub use onyxcast_obs::{
+    NativeWindow, PreviewWindow, client_origin, cursor_position, is_minimized, is_on_a_monitor,
+    set_dark_title_bar,
+};
 pub use settings::{SETTINGS_SCHEMA, Settings, app_dir};
 pub use sources::SourceKind;
 

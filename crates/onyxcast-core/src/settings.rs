@@ -14,6 +14,9 @@ pub struct Settings {
     pub schema: u32,
     /// The id of the active theme; `None` uses the default theme.
     pub theme: Option<String>,
+    /// The id of the active layout preset (`layouts\<id>.toml`); `None`
+    /// uses the default preset.
+    pub layout: Option<String>,
 }
 
 impl Default for Settings {
@@ -21,6 +24,7 @@ impl Default for Settings {
         Self {
             schema: SETTINGS_SCHEMA,
             theme: None,
+            layout: None,
         }
     }
 }

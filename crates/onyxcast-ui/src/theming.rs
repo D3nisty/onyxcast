@@ -1,54 +1,44 @@
-//! Applies themes to the window: loads the theme library and the chosen
-//! theme, copies its tokens into the Slint `Theme` global, switches themes
-//! and reloads them when their files change.
+//! Themes: loads the theme library and the chosen theme, copies its tokens
+//! into a window's Slint `Theme` global, switches themes and reloads them
+//! when their files change. Every window has its own `Theme` global, so
+//! the caller fills each one (see `lib.rs`).
 
 use std::path::PathBuf;
-use std::time::Instant;
 
-use onyxcast_core::{Command, CommandSender, Settings};
 use onyxcast_themes::{
-    Color, DEFAULT_THEME, Library, MeterStyle, Resolved, Scheme, Severity, ThemeWatcher,
+    Color, DEFAULT_THEME, Library, MeterStyle, Resolved, Scheme, Severity, ThemeWatcher, Tokens,
 };
-use slint::ComponentHandle;
 
-use crate::{MainWindow, Theme};
+use crate::Theme;
 
-/// The theme library, the active theme and where the choice is saved.
+/// The theme library and the active theme.
 pub(crate) struct Themes {
     /// `%APPDATA%\Onyxcast\themes`: the user's themes.
     dir: Option<PathBuf>,
     library: Library,
     /// The id of the theme currently applied.
     active: String,
-    settings: Settings,
-    settings_path: Option<PathBuf>,
     watcher: Option<ThemeWatcher>,
 }
 
 impl Themes {
-    pub(crate) fn load() -> Self {
-        let settings_path = Settings::default_path();
-        let settings = settings_path
-            .as_deref()
-            .map(Settings::load)
-            .unwrap_or_default();
+    /// Loads the library; `active` is the saved choice, if any.
+    pub(crate) fn load(active: Option<&str>) -> Self {
         let dir = onyxcast_core::app_dir().map(|d| d.join("themes"));
         let library = Library::load(dir.as_deref());
         for problem in library.load_errors() {
             log::warn!("theme {problem}");
         }
-        let active = settings
-            .theme
-            .clone()
-            .unwrap_or_else(|| DEFAULT_THEME.to_owned());
         Self {
             dir,
             library,
-            active,
-            settings,
-            settings_path,
+            active: active.unwrap_or(DEFAULT_THEME).to_owned(),
             watcher: None,
         }
+    }
+
+    pub(crate) fn active(&self) -> &str {
+        &self.active
     }
 
     /// Resolves the active theme. If it no longer exists, this falls back
@@ -59,18 +49,18 @@ impl Themes {
         resolved
     }
 
-    /// Switches to the next theme in the library and saves the choice.
+    /// Switches to the next theme in the library.
     pub(crate) fn next(&mut self) -> Resolved {
         let themes = self.library.themes();
         let index = themes.iter().position(|t| t.id == self.active);
         let next = index.map_or(0, |i| (i + 1) % themes.len());
         self.active = themes[next].id.clone();
-        self.settings.theme = Some(self.active.clone());
-        if let Some(path) = &self.settings_path
-            && let Err(err) = self.settings.save(path)
-        {
-            log::warn!("cannot save {}: {err}", path.display());
-        }
+        self.resolve()
+    }
+
+    /// Switches to the theme `id` (e.g. a layout preset's theme).
+    pub(crate) fn select(&mut self, id: &str) -> Resolved {
+        self.active = id.to_owned();
         self.resolve()
     }
 
@@ -112,13 +102,8 @@ impl Themes {
     }
 }
 
-/// Copies a resolved theme into the window and the preview, and reports
-/// its problems in the log and the status line.
-pub(crate) fn apply(ui: &MainWindow, commands: &CommandSender, resolved: &Resolved) {
-    let started = Instant::now();
-    let t = &resolved.tokens;
-    let g = ui.global::<Theme>();
-
+/// Copies a theme's tokens into one window's `Theme` global.
+pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_dark(t.scheme == Scheme::Dark);
     g.set_bg_app(color(t.bg_app));
     g.set_bg_panel(color(t.bg_panel));
@@ -159,47 +144,28 @@ pub(crate) fn apply(ui: &MainWindow, commands: &CommandSender, resolved: &Resolv
     g.set_preview_frame(color(t.preview_frame));
     g.set_preview_background(color(t.preview_background));
     g.set_preview_safe_areas(t.preview_safe_areas);
+}
 
-    ui.invoke_sync_color_scheme();
-    // Before the event loop runs there is no native window yet; the
-    // preview setup applies the title bar then.
-    if let Some(window) = crate::main_window_handle(ui) {
-        onyxcast_core::set_dark_title_bar(window, t.scheme == Scheme::Dark);
-    }
-    ui.set_theme_name(resolved.info.name.as_str().into());
-    let bg = t.preview_background;
-    commands.send(Command::SetPreviewBackground([bg.r, bg.g, bg.b]));
-
+/// Logs a theme's problems and returns a status line for the worst one.
+pub(crate) fn report(resolved: &Resolved) -> Option<String> {
     for problem in &resolved.diagnostics {
         match problem.severity {
             Severity::Warning => log::warn!("theme {problem}"),
             Severity::Error => log::error!("theme {problem}"),
         }
     }
-    let errors = resolved
-        .diagnostics
-        .iter()
+    let errors = (resolved.diagnostics.iter())
         .filter(|d| d.severity == Severity::Error)
         .count();
     let warnings = resolved.diagnostics.len() - errors;
     // Show the most severe problem first.
     let first = (resolved.diagnostics.iter())
         .find(|d| d.severity == Severity::Error)
-        .or(resolved.diagnostics.first());
-    if let Some(first) = first {
-        ui.set_notice(
-            format!(
-                "Theme “{}”: {errors} error(s), {warnings} warning(s). {first}",
-                resolved.info.name
-            )
-            .into(),
-        );
-    }
-    log::info!(
-        "theme `{}` applied in {} µs",
-        resolved.info.id,
-        started.elapsed().as_micros()
-    );
+        .or(resolved.diagnostics.first())?;
+    Some(format!(
+        "Theme “{}”: {errors} error(s), {warnings} warning(s). {first}",
+        resolved.info.name
+    ))
 }
 
 fn color(c: Color) -> slint::Color {

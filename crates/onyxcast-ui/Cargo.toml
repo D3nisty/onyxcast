@@ -11,6 +11,8 @@ log = "0.4.35"
 onyxcast-core.workspace = true
 onyxcast-themes.workspace = true
 raw-window-handle = "0.6.2"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
 # Slint under GPLv3 (docs/concept.md §9). Winit with the software renderer:
 # no GPU context next to libobs' Direct3D device, the smallest footprint,
 # and it presents with GDI, which respects the preview's child window.

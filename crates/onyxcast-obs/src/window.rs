@@ -13,19 +13,21 @@
 //! This is window plumbing rather than libobs, but it lives here so that
 //! `unsafe` code stays in the engine crates (`docs/concept.md` §8.3).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 use std::sync::Once;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromPoint};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GWLP_WNDPROC,
-    GetWindowLongPtrW, HTTRANSPARENT, RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOWNA,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ERASEBKGND,
-    WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_NOPARENTNOTIFY,
+    GetCursorPos, GetWindowLongPtrW, HTTRANSPARENT, IsIconic, RegisterClassExW, SIZE_MINIMIZED,
+    SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_NCDESTROY,
+    WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_NOPARENTNOTIFY,
 };
 
 use crate::NativeWindow;
@@ -48,18 +50,22 @@ const fn utf16z<const N: usize>(s: &str) -> [u16; N] {
 /// it is shown again.
 type MinimizedCallback = Rc<dyn Fn(bool)>;
 
-/// The parent window's original window procedure and our minimise callback.
-/// Window procedures run on the thread that owns the window, which is the
-/// thread that created the [`PreviewWindow`].
+/// A parent window whose window procedure we wrap: its original procedure
+/// and our minimise callback. Window procedures run on the thread that owns
+/// the window, which is the thread that created the [`PreviewWindow`].
 struct ParentHook {
     parent: HWND,
     original: WNDPROC,
     minimized: bool,
-    callback: MinimizedCallback,
+    /// `None` once the preview moved to another parent but this hook could
+    /// not be removed (someone wrapped the procedure after us); it then only
+    /// forwards messages until the window is destroyed.
+    callback: Option<MinimizedCallback>,
 }
 
 thread_local! {
-    static PARENT_HOOK: RefCell<Option<ParentHook>> = const { RefCell::new(None) };
+    static PARENT_HOOKS: RefCell<Vec<ParentHook>> = const { RefCell::new(Vec::new()) };
+    static PREVIEW_EXISTS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A child window for the preview. Lives on the UI thread (it is neither
@@ -67,6 +73,7 @@ thread_local! {
 pub struct PreviewWindow {
     hwnd: HWND,
     parent: HWND,
+    callback: MinimizedCallback,
 }
 
 impl PreviewWindow {
@@ -77,7 +84,7 @@ impl PreviewWindow {
     /// Only one preview window can exist per thread.
     pub fn new(parent: NativeWindow, on_minimized: impl Fn(bool) + 'static) -> io::Result<Self> {
         let parent = parent.0 as HWND;
-        if PARENT_HOOK.with_borrow(Option::is_some) {
+        if PREVIEW_EXISTS.get() {
             return Err(io::Error::other("a preview window already exists"));
         }
         register_class()?;
@@ -104,29 +111,44 @@ impl PreviewWindow {
         if hwnd.is_null() {
             return Err(io::Error::last_os_error());
         }
-
-        // SAFETY: `parent` is a live window of this thread (the child was
-        // just created in it). Adding WS_CLIPCHILDREN keeps the UI's own
-        // drawing out of the preview. Replacing the window procedure is
-        // undone in Drop or when the parent is destroyed; the original is
-        // always called for every message.
-        unsafe {
-            let style = GetWindowLongPtrW(parent, GWL_STYLE);
-            SetWindowLongPtrW(parent, GWL_STYLE, style | WS_CLIPCHILDREN as isize);
-            let original = SetWindowLongPtrW(parent, GWLP_WNDPROC, parent_proc_addr());
-            PARENT_HOOK.set(Some(ParentHook {
-                parent,
-                original: std::mem::transmute::<isize, WNDPROC>(original),
-                minimized: false,
-                callback: Rc::new(on_minimized),
-            }));
-        }
-        Ok(Self { hwnd, parent })
+        PREVIEW_EXISTS.set(true);
+        let callback: MinimizedCallback = Rc::new(on_minimized);
+        hook_parent(parent, callback.clone());
+        Ok(Self {
+            hwnd,
+            parent,
+            callback,
+        })
     }
 
     /// The handle to give to [`crate::Context::create_display`].
     pub fn handle(&self) -> NativeWindow {
         NativeWindow(self.hwnd as isize)
+    }
+
+    /// The window the preview is in now.
+    pub fn parent(&self) -> NativeWindow {
+        NativeWindow(self.parent as isize)
+    }
+
+    /// Moves the preview into another top-level window of this thread, e.g.
+    /// a floating panel's. libobs keeps rendering into it: the window
+    /// handle stays the same. Minimise is then watched on the new parent,
+    /// which is assumed to be shown.
+    pub fn set_parent(&mut self, parent: NativeWindow) -> io::Result<()> {
+        let parent = parent.0 as HWND;
+        if parent == self.parent {
+            return Ok(());
+        }
+        // SAFETY: both windows belong to this thread; an invalid `parent`
+        // makes SetParent fail, which we report.
+        if unsafe { SetParent(self.hwnd, parent) }.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        unhook_parent(self.parent);
+        hook_parent(parent, self.callback.clone());
+        self.parent = parent;
+        Ok(())
     }
 
     /// Moves the window to `x`,`y` in its parent's client area and resizes
@@ -155,21 +177,64 @@ impl PreviewWindow {
 
 impl Drop for PreviewWindow {
     fn drop(&mut self) {
-        // SAFETY: both windows belong to this thread. The parent's window
-        // procedure is restored only if ours is still the active one (a
-        // later subclass on top of ours must not be cut off); otherwise the
-        // hook stays in place, forwarding to the original, until the parent
-        // is destroyed.
+        // SAFETY: the window is ours and lives on this thread.
+        unsafe { DestroyWindow(self.hwnd) };
+        unhook_parent(self.parent);
+        PREVIEW_EXISTS.set(false);
+    }
+}
+
+/// Wraps `parent`'s window procedure to report minimise and restore, and
+/// makes it clip its children so its own drawing stays out of the preview.
+fn hook_parent(parent: HWND, callback: MinimizedCallback) {
+    let existing = PARENT_HOOKS.with_borrow_mut(|hooks| {
+        // Still wrapped from an earlier visit: just reactivate it.
+        let hook = hooks.iter_mut().find(|h| h.parent == parent)?;
+        hook.callback = Some(callback.clone());
+        hook.minimized = false;
+        Some(())
+    });
+    // SAFETY: `parent` is a live window of this thread. The replaced window
+    // procedure is restored in `unhook_parent` or forgotten when the window
+    // is destroyed; the original is always called for every message.
+    unsafe {
+        let style = GetWindowLongPtrW(parent, GWL_STYLE);
+        SetWindowLongPtrW(parent, GWL_STYLE, style | WS_CLIPCHILDREN as isize);
+        if existing.is_some() {
+            return;
+        }
+        let original = SetWindowLongPtrW(parent, GWLP_WNDPROC, parent_proc_addr());
+        PARENT_HOOKS.with_borrow_mut(|hooks| {
+            hooks.push(ParentHook {
+                parent,
+                original: std::mem::transmute::<isize, WNDPROC>(original),
+                minimized: false,
+                callback: Some(callback),
+            });
+        });
+    }
+}
+
+/// Undoes [`hook_parent`]. The original procedure comes back only if ours
+/// is still the active one (a later wrapper on top of ours must not be cut
+/// off); otherwise the hook stays, forwarding only, until the window dies.
+fn unhook_parent(parent: HWND) {
+    PARENT_HOOKS.with_borrow_mut(|hooks| {
+        let Some(index) = hooks.iter().position(|h| h.parent == parent) else {
+            return;
+        };
+        // SAFETY: `parent` is a window of this thread (its hook is removed
+        // when it is destroyed, so it is still live here).
         unsafe {
-            DestroyWindow(self.hwnd);
-            if GetWindowLongPtrW(self.parent, GWLP_WNDPROC) == parent_proc_addr()
-                && let Some(hook) = PARENT_HOOK.take()
-            {
+            if GetWindowLongPtrW(parent, GWLP_WNDPROC) == parent_proc_addr() {
+                let hook = hooks.remove(index);
                 let original = hook.original.map_or(0, |f| f as usize as isize);
-                SetWindowLongPtrW(self.parent, GWLP_WNDPROC, original);
+                SetWindowLongPtrW(parent, GWLP_WNDPROC, original);
+            } else {
+                hooks[index].callback = None;
             }
         }
-    }
+    });
 }
 
 fn register_class() -> io::Result<()> {
@@ -224,27 +289,24 @@ unsafe extern "system" fn parent_proc(
 ) -> LRESULT {
     let mut original: WNDPROC = None;
     let mut notify: Option<(MinimizedCallback, bool)> = None;
-    PARENT_HOOK.with_borrow_mut(|hook| {
-        let Some(hook) = hook.as_mut().filter(|h| h.parent == hwnd) else {
+    PARENT_HOOKS.with_borrow_mut(|hooks| {
+        let Some(index) = hooks.iter().position(|h| h.parent == hwnd) else {
             return;
         };
+        let hook = &mut hooks[index];
         original = hook.original;
         if msg == WM_SIZE {
             let minimized = wparam == SIZE_MINIMIZED as WPARAM;
             if minimized != hook.minimized {
                 hook.minimized = minimized;
-                notify = Some((hook.callback.clone(), minimized));
+                notify = hook.callback.clone().map(|c| (c, minimized));
             }
         }
+        if msg == WM_NCDESTROY {
+            // The parent is going away: forget the hook (it can't be undone).
+            hooks.remove(index);
+        }
     });
-    if msg == WM_NCDESTROY {
-        // The parent is going away: forget the hook (Drop can't restore it).
-        PARENT_HOOK.with_borrow_mut(|hook| {
-            if hook.as_ref().is_some_and(|h| h.parent == hwnd) {
-                *hook = None;
-            }
-        });
-    }
     // The callback runs outside the borrow, so it may create or drop windows.
     if let Some((callback, minimized)) = notify {
         callback(minimized);
@@ -284,5 +346,48 @@ pub fn set_dark_title_bar(window: NativeWindow, dark: bool) {
     };
     if result != 0 {
         log::debug!("DwmSetWindowAttribute(dark mode) failed: {result:#x}");
+        return;
     }
+    // A window that is already shown repaints its title bar only when told.
+    // SAFETY: only asks the window to recompute and redraw its frame.
+    unsafe {
+        SetWindowPos(
+            window.0 as HWND,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// The mouse cursor's position on the virtual screen, in physical pixels.
+pub fn cursor_position() -> Option<(i32, i32)> {
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: `point` is a valid out parameter.
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+/// Where `window`'s client area starts on the virtual screen, in physical
+/// pixels.
+pub fn client_origin(window: NativeWindow) -> Option<(i32, i32)> {
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: `point` is a valid in/out parameter; an invalid handle only
+    // makes the call fail.
+    (unsafe { ClientToScreen(window.0 as HWND, &mut point) } != 0).then_some((point.x, point.y))
+}
+
+/// Whether a point of the virtual screen (physical pixels) is on a monitor,
+/// e.g. before restoring a saved window position after monitors changed.
+pub fn is_on_a_monitor(x: i32, y: i32) -> bool {
+    // SAFETY: a plain query without pointers.
+    !unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_null()
+}
+
+/// Whether `window` is minimised.
+pub fn is_minimized(window: NativeWindow) -> bool {
+    // SAFETY: a plain query; an invalid handle gives false.
+    unsafe { IsIconic(window.0 as HWND) != 0 }
 }

@@ -8,6 +8,9 @@ export component Button inherits Rectangle {
     in property <string> text;
     // The main action of its panel: filled with the accent colour.
     in property <bool> primary;
+    // A chosen option among several (e.g. the current scene): outlined and
+    // tinted with the accent colour.
+    in property <bool> checked;
     in property <bool> enabled: true;
     callback clicked();
 
@@ -15,8 +18,8 @@ export component Button inherits Rectangle {
     min-width: label.preferred-width + 2 * Theme.space-md;
     border-radius: Theme.radius-sm;
     border-width: focus.has-focus ? 2px : 1px;
-    border-color: focus.has-focus ? Theme.focus : root.primary ? Theme.accent : Theme.border;
-    background: root.primary ? (touch.pressed ? Theme.accent.darker(0.2) : touch.has-hover ? Theme.accent.brighter(0.1) : Theme.accent) : (touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised : Theme.bg-panel);
+    border-color: focus.has-focus ? Theme.focus : root.primary || root.checked ? Theme.accent : Theme.border;
+    background: root.checked ? Theme.accent.with-alpha(touch.has-hover ? 0.4 : 0.3) : root.primary ? (touch.pressed ? Theme.accent.darker(0.2) : touch.has-hover ? Theme.accent.brighter(0.1) : Theme.accent) : (touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised : Theme.bg-panel);
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.text;
@@ -52,6 +55,7 @@ export component Button inherits Rectangle {
         font-size: Theme.size-md;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 }
 
@@ -109,18 +113,20 @@ export component Toggle inherits Rectangle {
 }
 
 // A titled panel. Panels are self-contained, so a layout can put them
-// anywhere (docking comes in phase 4).
+// anywhere. In a dock group, which has its own frame and tab, `chrome` is
+// off: no title, border or background.
 export component Panel inherits Rectangle {
     in property <string> title;
-    background: Theme.bg-panel;
+    in property <bool> chrome: true;
+    background: root.chrome ? Theme.bg-panel : transparent;
     border-radius: Theme.radius-md;
-    border-width: 1px;
+    border-width: root.chrome ? 1px : 0px;
     border-color: Theme.border;
 
     VerticalLayout {
         padding: Theme.space-sm;
         spacing: Theme.space-sm;
-        Text {
+        if root.chrome: Text {
             text: root.title;
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
