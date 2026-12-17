@@ -1,0 +1,12 @@
+[package]
+name = "onyxcast-themes"
+description = "Onyxcast theme engine (theme.toml design tokens)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

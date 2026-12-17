@@ -1,0 +1,12 @@
+# The libobs version Onyxcast is built against. Change it deliberately:
+# update the hashes, run `cargo xtask fetch-obs` and `cargo xtask bindgen`,
+# and review the diff of src/bindings.rs.
+version = "33.0.3"
+
+[windows-x64]
+url = "https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Windows-x64.zip"
+sha256 = "18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107"
+
+[sources]
+url = "https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Sources.tar.gz"
+sha256 = "784879e4ce0c5cc69a34bb6ae0ed7f0a7c5fad59950ba04c3b43614f1df41a0c"

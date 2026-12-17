@@ -1,0 +1,12 @@
+[package]
+name = "onyxcast-core"
+description = "Onyxcast app state, profiles, scene collections, hotkeys and settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

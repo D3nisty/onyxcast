@@ -212,16 +212,18 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 ## 8. Build and distribution
 
 ### 8.1 libobs
-- **Pinned version:** the latest stable OBS 32.x tag at bootstrap time (32.1.x as of 2026-12 — confirm on GitHub). The version is recorded in `onyxcast-obs-sys/OBS_VERSION`.
-- **Source of the binaries:** for phase 1 we use the `obs.dll`, its dependencies and the engine plugins from the official OBS release for that tag, and we generate an import library. The headers come from the source at the same tag. Building libobs from source with CMake is the fallback, and we switch to it once we need patches.
-- `cargo xtask fetch-obs` downloads both into `third_party/obs/<version>/`. That folder isn't committed; it's listed in `.gitignore`.
-- At runtime the binary folder looks like this: `onyxcast.exe`, `obs.dll` and its dependencies, `data/libobs/` (shaders), `obs-plugins/64bit/`, and `data/obs-plugins/`.
+- **Pinned version:** **OBS 33.0.3** (released 2026-11-22). The version, the URLs and the SHA-256 hashes are recorded in `crates/onyxcast-obs-sys/obs-pin.toml`.
+- **Source of the binaries:** we use the `obs.dll`, its dependencies and the engine plugins from the official OBS Windows x64 release zip. The headers come from that release's source tarball; only `libobs/` is extracted. Building libobs from source with CMake is the fallback, and we switch to it once we need patches.
+- **Linking:** the generated bindings link `obs.dll` with `#[link(kind = "raw-dylib")]`, so we need **no import library** and building doesn't need the OBS files at all. The CMake-generated `obsconfig.h` is replaced by a small stub in `onyxcast-obs-sys/include/` that is used only for bindgen.
+- `cargo xtask fetch-obs` downloads and verifies both archives and extracts them into `third_party/obs/<version>/`. That folder isn't committed; it's listed in `.gitignore`.
+- **Development runtime:** the `onyxcast-obs-sys` build script hard-links `obs.dll` and its dependencies (FFmpeg, w32-pthreads, zlib, x264, SRT, RIST; not Qt) into its `OUT_DIR`. It declares that folder as a native search path, so Cargo puts it on `PATH` for `cargo run` and `cargo test`. It also puts the files next to `target/<profile>/onyxcast.exe`.
+- **Release layout (OBS 33):** `bin/64bit/` (`obs.dll` and its dependencies), `data/libobs/` (shaders), and **one folder per plugin** under `core/<plugin>/` with `<plugin>.dll` and its `data/`. Older OBS versions used `obs-plugins/64bit/`. Phase 1 registers module paths to match the new layout.
 
 ### 8.2 Toolchain (Windows)
-- Rust stable (MSVC target `x86_64-pc-windows-msvc`), via rustup.
-- MSVC Build Tools 2022 and Windows SDK 10.0.26100 (**already installed**).
-- LLVM/libclang, needed only to regenerate the bindings.
-- CMake, needed only if libobs is built from source.
+- Rust stable (MSVC target `x86_64-pc-windows-msvc`), via rustup. `rust-toolchain.toml` selects it.
+- MSVC Build Tools 2022 and Windows SDK 10.0.26100.
+- LLVM/libclang, needed only for `cargo xtask bindgen`.
+- CMake, needed only if libobs is built from source (not installed yet).
 
 ### 8.3 Repo conventions
 - A Cargo workspace with `resolver = "2"`. The edition and versions are set once at workspace level.
@@ -238,7 +240,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 
 | # | Phase | Definition of done |
 |---|---|---|
-| 0 | **Bootstrap** | The workspace builds and `xtask fetch-obs` works. `onyxcast-obs-sys` links `obs.dll`, and a smoke test calls `obs_startup` / `obs_get_version_string` / `obs_shutdown`. CI is green. |
+| 0 | **Bootstrap** ✅ (2026-12-17; CI not run yet) | The workspace builds and `xtask fetch-obs` works. `onyxcast-obs-sys` links `obs.dll`, and a smoke test calls `obs_startup` / `obs_get_version_string` / `obs_shutdown`. CI is green. |
 | 1 | **Headless PoC** | A CLI loads modules, creates a scene with a monitor or game capture, and records 10 s to an MKV with NVENC. It shuts down cleanly with no leaked references (`bnum_allocs` = 0). |
 | 2 | **Minimal UI** | Slint window with the embedded preview HWND, the scene list and the source list (add, remove, show/hide), and Start/Stop recording. Idle CPU is measured. |
 | 3 | **Themes** | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
@@ -266,3 +268,4 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2026-12-17 | Slint under GPLv3. Onyxcast is licensed GPL-3.0-or-later. |
 | 2026-12-17 | Importing OBS scene collections comes after v1 (phase 6). |
 | 2026-12-17 | Name: **Onyxcast**. |
+| 2026-12-17 | Pinned libobs **33.0.3** from the official release, linked with `raw-dylib`, with the bindings committed. |
