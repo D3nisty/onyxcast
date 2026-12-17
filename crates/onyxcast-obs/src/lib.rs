@@ -31,6 +31,7 @@ mod logging;
 mod meter;
 mod modules;
 mod objects;
+mod properties;
 mod runtime;
 mod window;
 
@@ -48,9 +49,10 @@ pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{
-    AsSource, Encoder, ListItem, Output, OutputStats, OutputStopped, Scene, SceneItem, Service,
-    Source, align,
+    AsSource, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect, Scene, SceneItem,
+    Service, Source, align,
 };
+pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use runtime::RuntimePaths;
 pub use sys::PINNED_VERSION;
 pub use window::{

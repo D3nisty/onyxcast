@@ -1,0 +1,642 @@
+// The Properties panel: the selected source's settings, as its plugin
+// describes them (which display, window or device to capture, text,
+// colours, files…), and presets to place it on the canvas.
+//
+// Nothing here may open a popup: popups over the preview would be hidden
+// behind its native window. Lists open inline instead.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { App, PropRow } from "app.slint";
+
+// A one-line field that follows `value` while it doesn't have the focus,
+// so changes from elsewhere (a slider, a preset) show up in it.
+component SyncedField inherits TextField {
+    in property <string> value;
+    text: root.value;
+    changed value => {
+        if !root.has-focus {
+            root.text = root.value;
+        }
+    }
+}
+
+// Several lines of text (e.g. a text source's text).
+component MultiLineField inherits Rectangle {
+    in property <string> value;
+    in property <bool> enabled: true;
+    callback edited(string);
+    changed value => {
+        if !input.has-focus {
+            input.text = root.value;
+        }
+    }
+
+    height: max(84px, input.preferred-height + 2 * Theme.space-xs);
+    border-radius: Theme.radius-sm;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.focus : Theme.border;
+    background: Theme.bg-app;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: text-input;
+    accessible-value: input.text;
+
+    input := TextInput {
+        accessible-role: none;
+        x: Theme.space-sm;
+        y: Theme.space-xs;
+        width: parent.width - 2 * Theme.space-sm;
+        height: parent.height - 2 * Theme.space-xs;
+        text: root.value;
+        enabled: root.enabled;
+        single-line: false;
+        wrap: word-wrap;
+        color: Theme.fg-primary;
+        selection-background-color: Theme.accent.with-alpha(0.5);
+        selection-foreground-color: Theme.fg-primary;
+        font-size: Theme.size-md;
+        edited => {
+            root.edited(self.text);
+        }
+    }
+}
+
+// A drop-down list that opens inline, below itself.
+component Choice inherits VerticalLayout {
+    in property <[string]> options;
+    in property <int> current: -1;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in-out property <bool> open;
+    callback chosen(int);
+
+    spacing: 2px;
+
+    header := Rectangle {
+        height: Theme.control-height;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: root.open ? Theme.accent : head-touch.has-hover ? Theme.fg-muted : Theme.border;
+        background: Theme.bg-app;
+        opacity: root.enabled ? 1 : 0.45;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        accessible-value: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : "";
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        accessible-action-expand => {
+            root.open = !root.open;
+        }
+        accessible-action-default => {
+            root.open = !root.open;
+        }
+
+        head-touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.open = !root.open;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.space-sm;
+            padding-right: Theme.space-sm;
+            spacing: Theme.space-xs;
+            Text {
+                text: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : root.options.length == 0 ? "Nothing to choose" : "Choose…";
+                color: root.current >= 0 ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-md;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+            Text {
+                text: root.open ? "▴" : "▾";
+                color: Theme.fg-muted;
+                font-size: Theme.size-md;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+
+    if root.open: Rectangle {
+        height: min(root.options.length * Theme.row-height + 6px, 240px);
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.accent;
+        background: Theme.bg-app;
+        list-scroll := ScrollView {
+            content-width: self.visible-width;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: list-scroll.visible-width;
+                padding: 2px;
+                alignment: start;
+                for option[i] in root.options: Rectangle {
+                    height: Theme.row-height;
+                    border-radius: Theme.radius-sm;
+                    background: i == root.current ? Theme.accent.with-alpha(0.3) : option-touch.has-hover ? Theme.bg-raised : transparent;
+                    accessible-role: list-item;
+                    accessible-label: option;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: i == root.current;
+                    accessible-action-default => {
+                        root.open = false;
+                        root.chosen(i);
+                    }
+                    option-touch := TouchArea {
+                        clicked => {
+                            root.open = false;
+                            root.chosen(i);
+                        }
+                    }
+                    Text {
+                        x: Theme.space-sm;
+                        width: parent.width - 2 * Theme.space-sm;
+                        text: option;
+                        color: Theme.fg-primary;
+                        font-size: Theme.size-md;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The editor for one property.
+component PropEditor inherits VerticalLayout {
+    in property <PropRow> data;
+    callback checked(bool);
+    callback number(float);
+    callback fraction(float);
+    callback text(string);
+    callback option(int);
+    callback color-text(string);
+    callback font(string, int);
+    callback browse();
+    callback press();
+
+    spacing: Theme.space-xs;
+
+    if root.data.kind != "bool" && root.data.kind != "button" && root.data.kind != "info": Text {
+        text: root.data.label;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    if root.data.kind == "info": Text {
+        text: root.data.text != "" ? root.data.text : root.data.label;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+
+    if root.data.kind == "bool": Toggle {
+        height: Theme.row-height;
+        text: root.data.label;
+        checked: root.data.checked;
+        toggled => {
+            root.checked(self.checked);
+        }
+    }
+
+    if root.data.kind == "button": HorizontalLayout {
+        alignment: start;
+        Button {
+            text: root.data.label;
+            enabled: root.data.enabled;
+            clicked => {
+                root.press();
+            }
+        }
+    }
+
+    if root.data.kind == "text" || root.data.kind == "password": SyncedField {
+        value: root.data.text;
+        password: root.data.kind == "password";
+        enabled: root.data.enabled;
+        accessible-label: root.data.label;
+        edited(text) => {
+            root.text(text);
+        }
+    }
+
+    if root.data.kind == "multiline": MultiLineField {
+        value: root.data.text;
+        enabled: root.data.enabled;
+        accessible-label: root.data.label;
+        edited(text) => {
+            root.text(text);
+        }
+    }
+
+    if root.data.kind == "path": HorizontalLayout {
+        spacing: Theme.space-xs;
+        SyncedField {
+            value: root.data.text;
+            placeholder: root.data.editable ? "Folder" : "File";
+            enabled: root.data.enabled;
+            accessible-label: root.data.label;
+            accepted(text) => {
+                root.text(text);
+            }
+        }
+        Button {
+            text: "Browse…";
+            enabled: root.data.enabled;
+            clicked => {
+                root.browse();
+            }
+        }
+    }
+
+    if root.data.kind == "list": Choice {
+        options: root.data.options;
+        current: root.data.option;
+        enabled: root.data.enabled;
+        label: root.data.label;
+        chosen(index) => {
+            root.option(index);
+        }
+    }
+    if root.data.kind == "list" && root.data.editable: SyncedField {
+        value: root.data.text;
+        placeholder: "Or type a value";
+        enabled: root.data.enabled;
+        accepted(text) => {
+            root.text(text);
+        }
+    }
+
+    if root.data.kind == "int" || root.data.kind == "float": HorizontalLayout {
+        spacing: Theme.space-xs;
+        if root.data.slider: Slider {
+            value: root.data.fraction;
+            enabled: root.data.enabled;
+            label: root.data.label;
+            changed(value) => {
+                root.fraction(value);
+            }
+        }
+        if !root.data.slider: Button {
+            text: "−";
+            enabled: root.data.enabled;
+            accessible-label: "Less";
+            clicked => {
+                root.number(root.data.number - root.data.step);
+            }
+        }
+        SyncedField {
+            width: root.data.slider ? 72px : 96px;
+            horizontal-stretch: 0;
+            value: root.data.text;
+            enabled: root.data.enabled;
+            accessible-label: root.data.label;
+            edited(text) => {
+                if text.is-float() {
+                    root.number(text.to-float());
+                }
+            }
+        }
+        if !root.data.slider: Button {
+            text: "+";
+            enabled: root.data.enabled;
+            accessible-label: "More";
+            clicked => {
+                root.number(root.data.number + root.data.step);
+            }
+        }
+        if root.data.suffix != "": Text {
+            text: root.data.suffix;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+        }
+        if !root.data.slider: Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+
+    if root.data.kind == "color": VerticalLayout {
+        spacing: Theme.space-xs;
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Rectangle {
+                width: Theme.control-height;
+                height: Theme.control-height;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: root.data.color;
+            }
+            SyncedField {
+                value: root.data.text;
+                placeholder: "#RRGGBB";
+                enabled: root.data.enabled;
+                accessible-label: root.data.label;
+                edited(text) => {
+                    root.color-text(text);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for swatch in [
+                { c: #FFFFFF, hex: "#FFFFFF", name: "White" },
+                { c: #000000, hex: "#000000", name: "Black" },
+                { c: #808080, hex: "#808080", name: "Grey" },
+                { c: #FF3B4E, hex: "#FF3B4E", name: "Red" },
+                { c: #FF8A3D, hex: "#FF8A3D", name: "Orange" },
+                { c: #FFD23F, hex: "#FFD23F", name: "Yellow" },
+                { c: #3DDC84, hex: "#3DDC84", name: "Green" },
+                { c: #3DC8FF, hex: "#3DC8FF", name: "Cyan" },
+                { c: #4A6CFF, hex: "#4A6CFF", name: "Blue" },
+                { c: #7C5CFF, hex: "#7C5CFF", name: "Purple" },
+                { c: #FF5CC8, hex: "#FF5CC8", name: "Pink" },
+            ]: Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 3px;
+                border-width: swatch-touch.has-hover ? 2px : 1px;
+                border-color: swatch-touch.has-hover ? Theme.focus : Theme.border;
+                background: swatch.c;
+                accessible-role: button;
+                accessible-label: swatch.name;
+                accessible-action-default => {
+                    root.color-text(swatch.hex);
+                }
+                swatch-touch := TouchArea {
+                    enabled: root.data.enabled;
+                    clicked => {
+                        root.color-text(swatch.hex);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.data.kind == "font": HorizontalLayout {
+        spacing: Theme.space-xs;
+        SyncedField {
+            value: root.data.text;
+            placeholder: "Font, e.g. Segoe UI";
+            enabled: root.data.enabled;
+            accessible-label: root.data.label;
+            accepted(text) => {
+                root.font(text, root.data.size);
+            }
+        }
+        SyncedField {
+            width: 64px;
+            horizontal-stretch: 0;
+            value: root.data.size;
+            enabled: root.data.enabled;
+            accessible-label: "Size";
+            edited(text) => {
+                if text.is-float() && text.to-float() >= 1 {
+                    root.font(root.data.text, round(text.to-float()));
+                }
+            }
+        }
+        Text {
+            text: "pt";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component PropertiesPanel inherits Panel {
+    in property <[PropRow]> rows;
+    in property <string> name;
+    in property <string> type-name;
+    in property <int> selected: -1;
+    in property <bool> placeable;
+    callback checked(int, bool);
+    callback number(int, float);
+    callback fraction(int, float);
+    callback text(int, string);
+    callback option(int, int);
+    callback color-text(int, string);
+    callback font(int, string, int);
+    callback browse(int);
+    callback press(int);
+    callback arrange(string);
+    callback rename(string);
+
+    title: "PROPERTIES";
+
+    if root.selected < 0: Text {
+        vertical-stretch: 1;
+        text: "Select a source to change its settings: click it in the preview or in Sources.\n\nIn the preview, drag a source to move it and drag a corner to resize it (hold Shift to resize freely).";
+        color: Theme.fg-muted;
+        font-size: Theme.size-md;
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+
+    if root.selected >= 0: HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            text: "Name";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+        }
+        SyncedField {
+            value: root.name;
+            placeholder: "Name";
+            accessible-label: "Name";
+            accepted(text) => {
+                root.rename(text);
+            }
+        }
+        Text {
+            text: root.type-name;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+    }
+
+    if root.selected >= 0: scroll := ScrollView {
+        vertical-stretch: 1;
+        // Only scroll vertically: rows take the visible width.
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            padding-right: Theme.space-md;
+            padding-bottom: Theme.space-sm;
+            spacing: Theme.space-md;
+            alignment: start;
+            for row[i] in root.rows: PropEditor {
+                data: row;
+                checked(on) => {
+                    root.checked(i, on);
+                }
+                number(value) => {
+                    root.number(i, value);
+                }
+                fraction(value) => {
+                    root.fraction(i, value);
+                }
+                text(value) => {
+                    root.text(i, value);
+                }
+                option(index) => {
+                    root.option(i, index);
+                }
+                color-text(value) => {
+                    root.color-text(i, value);
+                }
+                font(face, size) => {
+                    root.font(i, face, size);
+                }
+                browse => {
+                    root.browse(i);
+                }
+                press => {
+                    root.press(i);
+                }
+            }
+            if root.rows.length == 0: Text {
+                text: "This source has no settings.";
+                color: Theme.fg-muted;
+                font-size: Theme.size-md;
+            }
+            if root.placeable: VerticalLayout {
+                spacing: Theme.space-xs;
+                Text {
+                    text: "Position";
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    alignment: start;
+                    Button {
+                        text: "Fit";
+                        accessible-description: "As large as fits, keeping the aspect ratio";
+                        clicked => {
+                            root.arrange("fit");
+                        }
+                    }
+                    Button {
+                        text: "Stretch";
+                        accessible-description: "Fill the whole canvas";
+                        clicked => {
+                            root.arrange("stretch");
+                        }
+                    }
+                    Button {
+                        text: "Center";
+                        clicked => {
+                            root.arrange("center");
+                        }
+                    }
+                    Button {
+                        text: "Reset";
+                        accessible-description: "Natural size, top left";
+                        clicked => {
+                            root.arrange("reset");
+                        }
+                    }
+                }
+                Text {
+                    text: "Or drag it in the preview; drag a corner to resize (Shift: freely). Arrow keys nudge it, Delete removes it.";
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// The Properties window (like OBS's Properties dialog): its own OS window,
+// so it can go anywhere, also on another monitor. It shows the selected
+// source; changes apply at once.
+export component PropertiesWindow inherits Window {
+    title: App.properties-name != "" ? "Properties · " + App.properties-name : "Properties";
+    preferred-width: 460px;
+    preferred-height: 640px;
+    min-width: 340px;
+    min-height: 280px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+    callback close-window();
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+        PropertiesPanel {
+            vertical-stretch: 1;
+            rows: App.properties;
+            name: App.properties-name;
+            type-name: App.properties-type;
+            selected: App.selected-source;
+            placeable: App.properties-placeable;
+            checked(i, on) => {
+                App.prop-checked(i, on);
+            }
+            number(i, value) => {
+                App.prop-number(i, value);
+            }
+            fraction(i, value) => {
+                App.prop-fraction(i, value);
+            }
+            text(i, value) => {
+                App.prop-text(i, value);
+            }
+            option(i, index) => {
+                App.prop-option(i, index);
+            }
+            color-text(i, value) => {
+                App.prop-color(i, value);
+            }
+            font(i, face, size) => {
+                App.prop-font(i, face, size);
+            }
+            browse(i) => {
+                App.prop-browse(i);
+            }
+            press(i) => {
+                App.prop-button(i);
+            }
+            arrange(how) => {
+                App.arrange-source(App.selected-source, how);
+            }
+            rename(name) => {
+                App.rename-source(App.selected-source, name);
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: "Close";
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+}

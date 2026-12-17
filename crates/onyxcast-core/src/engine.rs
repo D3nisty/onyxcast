@@ -6,18 +6,19 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use onyxcast_obs::{
-    AsSource, AudioSettings, Context, CpuUsage, Data, Display, Encoder, NativeWindow, Output,
-    RuntimePaths, Scene, SceneItem, Service, Source, StartupOptions, VideoSettings, VolMeter,
-    outstanding_allocations,
+    AsSource, AudioSettings, Context, CpuUsage, Data, Display, Encoder, NativeWindow, Order,
+    Output, PropertyValue, Rect, RuntimePaths, Scene, SceneItem, Service, Source, StartupOptions,
+    VideoSettings, VolMeter, outstanding_allocations,
 };
 
 use crate::collections::{CollectionFile, Collections, check_collection_name};
-use crate::mixer::fader_to_multiplier;
+use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
 use crate::{
-    AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event, ItemId, Message, Meter,
-    RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind, Stats, StreamState,
+    Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event, ItemId, Message,
+    Meter, MouseAction, RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind,
+    SourceProperties, Stats, StreamState,
 };
 
 const NVENC: &str = "obs_nvenc_h264_tex";
@@ -139,13 +140,28 @@ struct Stream {
     _audio: Encoder,
 }
 
-/// A global audio source in the mixer. Field order: the meter goes first.
+/// A source in the mixer: a global one (desktop audio, mic) or an audio
+/// source of the current scene. Field order: the meter goes first.
 struct AudioEntry {
     meter: Option<VolMeter>,
     id: AudioId,
-    channel: AudioChannel,
+    /// `None` for a scene's source, whose state the collection saves.
+    channel: Option<AudioChannel>,
+    name: String,
     state: AudioState,
     source: Source,
+}
+
+/// A drag in the preview that moves or resizes a source.
+struct Drag {
+    item: ItemId,
+    /// Where it started, in canvas pixels, and the source's rectangle then.
+    start: (f32, f32),
+    rect: Rect,
+    /// The corner being dragged (0 top left, 1 top right, 2 bottom left,
+    /// 3 bottom right), or `None` to move.
+    corner: Option<usize>,
+    moved: bool,
 }
 
 /// Field order is drop order: every engine object goes before `ctx`.
@@ -167,6 +183,9 @@ struct Engine<'a> {
     stream: Option<Stream>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
+    /// The selected source of the current scene.
+    selected: Option<ItemId>,
+    drag: Option<Drag>,
     next_id: u64,
     audio: Vec<AudioEntry>,
     stats_wanted: bool,
@@ -250,6 +269,8 @@ impl<'a> Engine<'a> {
             stream: None,
             scenes: Vec::new(),
             current: None,
+            selected: None,
+            drag: None,
             next_id: 1,
             audio: Vec::new(),
             stats_wanted: false,
@@ -261,6 +282,10 @@ impl<'a> Engine<'a> {
         engine.emit(Event::Ready {
             encoder: encoder_label(engine.video_encoder_id()).into(),
             nvenc,
+        });
+        engine.emit(Event::Canvas {
+            width: video.base_width,
+            height: video.base_height,
         });
         if let Some(problem) = video_problem {
             engine.notice(problem);
@@ -344,6 +369,35 @@ impl<'a> Engine<'a> {
                     overlay.set_goal(goal);
                 }
             }
+            C::SelectSource(id) => self.select(id),
+            C::SetProperty { item, name, value } => self.set_property(item, &name, &value),
+            C::PressPropertyButton { item, name } => {
+                if let Some(entry) = self.find_item(item)
+                    && entry.source.press_button(&name)
+                {
+                    self.publish_properties();
+                }
+            }
+            C::PreviewMouse {
+                action,
+                x,
+                y,
+                pixel,
+                free,
+            } => self.preview_mouse(action, (x, y), pixel, free),
+            C::MoveSource(id, order) => self.move_source(id, order),
+            C::ArrangeSource(id, arrange) => self.arrange_source(id, arrange),
+            C::NudgeSource(id, dx, dy) => {
+                if let Some(entry) = self.find_item(id) {
+                    let r = entry.item.rect();
+                    entry.item.set_rect(Rect {
+                        x: r.x + dx,
+                        y: r.y + dy,
+                        ..r
+                    });
+                    self.save_collection();
+                }
+            }
             C::WatchStats(wanted) => {
                 self.stats_wanted = wanted;
                 if wanted {
@@ -382,6 +436,8 @@ impl<'a> Engine<'a> {
         {
             Ok(display) => {
                 display.set_enabled(self.preview_enabled);
+                let selected = self.selected.and_then(|id| self.find_item(id));
+                display.set_selection(selected.map(|e| &e.item));
                 self.preview = Some(display);
             }
             Err(err) => self.notice(format!("Preview unavailable: {err}")),
@@ -433,6 +489,10 @@ impl<'a> Engine<'a> {
                     wanted.fps_num
                 );
                 if canvas_changed {
+                    self.emit(Event::Canvas {
+                        width: wanted.base_width,
+                        height: wanted.base_height,
+                    });
                     if let Some(overlay) = &mut self.overlay {
                         overlay.set_canvas((wanted.base_width, wanted.base_height));
                     }
@@ -665,6 +725,8 @@ impl<'a> Engine<'a> {
         scene.items.push(ItemEntry::new(id, item, source));
         self.publish_sources();
         self.save_collection();
+        // Show its properties at once, to pick the window, file, device…
+        self.select(Some(id));
     }
 
     fn remove_source(&mut self, id: ItemId) {
@@ -694,7 +756,8 @@ impl<'a> Engine<'a> {
         self.save_collection();
     }
 
-    fn publish_sources(&self) {
+    fn publish_sources(&mut self) {
+        self.sync_scene_audio();
         let items = self
             .current_scene()
             .map(|scene| {
@@ -714,6 +777,153 @@ impl<'a> Engine<'a> {
             })
             .unwrap_or_default();
         self.emit(Event::Sources(items));
+        // The selected source may be gone, or in another scene now.
+        if self.selected.is_some_and(|id| self.find_item(id).is_none()) {
+            self.drag = None;
+            self.select(None);
+        }
+    }
+
+    /// An item of the current scene.
+    fn find_item(&self, id: ItemId) -> Option<&ItemEntry> {
+        self.current_scene()?.items.iter().find(|i| i.id == id)
+    }
+
+    // --- Selection, properties and placement --------------------------------
+
+    fn select(&mut self, id: Option<ItemId>) {
+        let id = id.filter(|id| self.find_item(*id).is_some());
+        if id == self.selected {
+            return;
+        }
+        self.selected = id;
+        if let Some(preview) = &self.preview {
+            let entry = id.and_then(|id| self.find_item(id));
+            preview.set_selection(entry.filter(|e| e.source.has_video()).map(|e| &e.item));
+        }
+        self.emit(Event::Selected(id));
+        self.publish_properties();
+    }
+
+    fn publish_properties(&self) {
+        let properties =
+            self.selected
+                .and_then(|id| self.find_item(id))
+                .map(|e| SourceProperties {
+                    item: e.id,
+                    name: e.name.clone(),
+                    type_name: e.type_name.clone(),
+                    has_video: e.source.has_video(),
+                    properties: e.source.properties(),
+                });
+        self.emit(Event::Properties(properties));
+    }
+
+    fn set_property(&mut self, id: ItemId, name: &str, value: &PropertyValue) {
+        let Some(entry) = self.find_item(id) else {
+            return;
+        };
+        entry.source.set_property(name, value);
+        if self.selected == Some(id) {
+            self.publish_properties();
+        }
+        self.save_collection();
+    }
+
+    fn canvas(&self) -> (f32, f32) {
+        (self.video.base_width as f32, self.video.base_height as f32)
+    }
+
+    fn preview_mouse(&mut self, action: MouseAction, (x, y): (f32, f32), pixel: f32, free: bool) {
+        match action {
+            MouseAction::Press => {
+                let hit = self.hit_test(x, y, pixel);
+                self.select(hit.map(|(id, _, _)| id));
+                self.drag = hit.map(|(item, rect, corner)| Drag {
+                    item,
+                    start: (x, y),
+                    rect,
+                    corner,
+                    moved: false,
+                });
+            }
+            MouseAction::Move => {
+                let canvas = self.canvas();
+                let Some(drag) = &mut self.drag else {
+                    return;
+                };
+                let rect = dragged(drag, (x, y), pixel, free, canvas);
+                drag.moved = true;
+                let id = drag.item;
+                if let Some(entry) = self.find_item(id) {
+                    entry.item.set_rect(rect);
+                }
+            }
+            MouseAction::Release => {
+                if self.drag.take().is_some_and(|d| d.moved) {
+                    self.save_collection();
+                }
+            }
+        }
+    }
+
+    /// What a press at `x`, `y` grabs: a corner handle of the selected
+    /// source, or else the top-most visible source under the point.
+    fn hit_test(&self, x: f32, y: f32, pixel: f32) -> Option<(ItemId, Rect, Option<usize>)> {
+        let reach = 8.0 * pixel;
+        if let Some(entry) = self.selected.and_then(|id| self.find_item(id)) {
+            let rect = entry.item.rect();
+            let corner = corners(rect)
+                .iter()
+                .position(|&(cx, cy)| (x - cx).abs() <= reach && (y - cy).abs() <= reach);
+            let sized = rect.width >= 1.0 && rect.height >= 1.0;
+            if corner.is_some() && entry.visible && sized {
+                return Some((entry.id, rect, corner));
+            }
+        }
+        self.current_scene()?
+            .items
+            .iter()
+            .rev()
+            .filter(|i| i.visible && i.source.has_video())
+            .map(|i| (i.id, i.item.rect()))
+            .find(|(_, r)| x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height)
+            .map(|(id, rect)| (id, rect, None))
+    }
+
+    fn move_source(&mut self, id: ItemId, order: Order) {
+        let Some(scene) = self.current_scene_mut() else {
+            return;
+        };
+        let Some(index) = scene.items.iter().position(|i| i.id == id) else {
+            return;
+        };
+        let entry = scene.items.remove(index);
+        entry.item.move_order(order);
+        // `items` is bottom-most first, like libobs' order.
+        let to = match order {
+            Order::Up => (index + 1).min(scene.items.len()),
+            Order::Down => index.saturating_sub(1),
+            Order::Top => scene.items.len(),
+            Order::Bottom => 0,
+        };
+        scene.items.insert(to, entry);
+        self.publish_sources();
+        self.save_collection();
+    }
+
+    fn arrange_source(&mut self, id: ItemId, arrange: Arrange) {
+        let (width, height) = (self.video.base_width, self.video.base_height);
+        let Some(entry) = self.find_item(id) else {
+            return;
+        };
+        match arrange {
+            Arrange::Fit => entry.item.fit_to(width, height),
+            Arrange::Stretch => entry.item.stretch_to(width, height),
+            Arrange::Center => entry.item.center_in(width, height),
+            Arrange::Reset => entry.item.reset_transform(),
+        }
+        self.save_collection();
     }
 
     // --- Scene collections --------------------------------------------------
@@ -726,7 +936,10 @@ impl<'a> Engine<'a> {
             return;
         }
         // Clear the old collection, and wait until its sources are gone so
-        // the new one's scenes find their own sources by name.
+        // the new one's scenes find their own sources by name. The preview
+        // holds the selected item, so unselect first.
+        self.drag = None;
+        self.select(None);
         self.ctx.set_output_source(0, None);
         self.current = None;
         self.scenes.clear();
@@ -855,7 +1068,11 @@ impl<'a> Engine<'a> {
         if self.scenes.is_empty() {
             return;
         }
-        let mixer: Vec<&Source> = self.audio.iter().map(|a| &a.source).collect();
+        // The global audio sources are saved in the settings, not here.
+        let mixer: Vec<&Source> = (self.audio.iter())
+            .filter(|a| a.channel.is_some())
+            .map(|a| &a.source)
+            .collect();
         let sources = self.ctx.save_sources(&mixer);
         let order: Vec<String> = self.scenes.iter().map(|s| s.name.clone()).collect();
         let current = self.current_scene().map(|s| s.name.as_str());
@@ -896,7 +1113,8 @@ impl<'a> Engine<'a> {
         self.audio.push(AudioEntry {
             meter,
             id,
-            channel,
+            channel: Some(channel),
+            name: channel.label().into(),
             state,
             source,
         });
@@ -918,6 +1136,56 @@ impl<'a> Engine<'a> {
         self.publish_mixer();
     }
 
+    /// Puts the current scene's audio sources (audio capture, media) in
+    /// the mixer after the global ones, keeping entries that stay.
+    fn sync_scene_audio(&mut self) {
+        let wanted: Vec<(String, Source)> = self
+            .current_scene()
+            .map(|scene| {
+                (scene.items.iter().rev())
+                    .filter(|i| i.source.has_audio())
+                    .filter_map(|i| Some((i.name.clone(), i.source.new_ref()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let before: Vec<String> = (self.audio.iter())
+            .filter(|a| a.channel.is_none())
+            .map(|a| a.name.clone())
+            .collect();
+        if before.len() == wanted.len() && before.iter().zip(&wanted).all(|(a, (b, _))| a == b) {
+            return;
+        }
+        let mut kept: Vec<AudioEntry> = Vec::new();
+        let mut old: Vec<AudioEntry> = Vec::new();
+        for entry in self.audio.drain(..) {
+            if entry.channel.is_some() {
+                kept.push(entry);
+            } else {
+                old.push(entry);
+            }
+        }
+        for (name, source) in wanted {
+            if let Some(i) = old.iter().position(|a| a.name == name) {
+                kept.push(old.remove(i));
+                continue;
+            }
+            let state = AudioState {
+                muted: source.is_muted(),
+                fader: multiplier_to_fader(source.volume()),
+            };
+            kept.push(AudioEntry {
+                meter: VolMeter::new(&source),
+                id: self.next_id(),
+                channel: None,
+                name,
+                state,
+                source,
+            });
+        }
+        self.audio = kept;
+        self.publish_mixer();
+    }
+
     fn publish_mixer(&self) {
         self.emit(Event::Mixer(
             self.audio
@@ -925,7 +1193,7 @@ impl<'a> Engine<'a> {
                 .map(|a| AudioInfo {
                     id: a.id,
                     channel: a.channel,
-                    name: a.channel.label().into(),
+                    name: a.name.clone(),
                     state: a.state,
                     meter: a.meter.as_ref().map(|m| Meter(m.levels())),
                 })
@@ -1286,6 +1554,67 @@ impl<'a> Engine<'a> {
     }
 }
 
+/// The corners of `r`: top left, top right, bottom left, bottom right.
+fn corners(r: Rect) -> [(f32, f32); 4] {
+    let (x1, y1) = (r.x + r.width, r.y + r.height);
+    [(r.x, r.y), (x1, r.y), (r.x, y1), (x1, y1)]
+}
+
+/// The rectangle a drag gives with the mouse at `x`, `y`. Moving snaps to
+/// the canvas edges and centre; resizing keeps the aspect ratio and the
+/// opposite corner. `free` turns both off.
+fn dragged(drag: &Drag, (x, y): (f32, f32), pixel: f32, free: bool, canvas: (f32, f32)) -> Rect {
+    let (dx, dy) = (x - drag.start.0, y - drag.start.1);
+    let r = drag.rect;
+    let Some(corner) = drag.corner else {
+        let mut moved = Rect {
+            x: r.x + dx,
+            y: r.y + dy,
+            ..r
+        };
+        if !free {
+            let reach = 10.0 * pixel;
+            moved.x = snap(moved.x, moved.width, canvas.0, reach);
+            moved.y = snap(moved.y, moved.height, canvas.1, reach);
+        }
+        return moved;
+    };
+    let points = corners(r);
+    let (ax, ay) = points[3 - corner];
+    let (cx, cy) = (points[corner].0 + dx, points[corner].1 + dy);
+    let min = 4.0 * pixel;
+    let mut width = (cx - ax).abs().max(min);
+    let mut height = (cy - ay).abs().max(min);
+    if !free && r.width > 0.0 && r.height > 0.0 {
+        let aspect = r.width / r.height;
+        if width / aspect > height {
+            height = width / aspect;
+        } else {
+            width = height * aspect;
+        }
+    }
+    Rect {
+        x: if cx < ax { ax - width } else { ax },
+        y: if cy < ay { ay - height } else { ay },
+        width,
+        height,
+    }
+}
+
+/// `pos` moved onto the canvas edge or centre line if the item's edge or
+/// centre is within `reach` of it.
+fn snap(pos: f32, size: f32, canvas: f32, reach: f32) -> f32 {
+    if pos.abs() < reach {
+        0.0
+    } else if (pos + size - canvas).abs() < reach {
+        canvas - size
+    } else if (pos + size / 2.0 - canvas / 2.0).abs() < reach {
+        (canvas - size) / 2.0
+    } else {
+        pos
+    }
+}
+
 fn video_settings(video: &VideoProfile) -> VideoSettings {
     VideoSettings {
         base_width: video.base_width,
@@ -1345,7 +1674,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{stop_reason, unique_name};
+    use super::{Drag, Rect, dragged, stop_reason, unique_name};
 
     #[test]
     fn unique_names() {
@@ -1354,6 +1683,40 @@ mod tests {
         let taken = ["Scene", "Scene 2", "Text"];
         assert_eq!(unique_name("Scene", taken.iter().copied()), "Scene 3");
         assert_eq!(unique_name("Color", taken.iter().copied()), "Color");
+    }
+
+    #[test]
+    fn drags() {
+        let rect = Rect {
+            x: 100.0,
+            y: 100.0,
+            width: 400.0,
+            height: 200.0,
+        };
+        let drag = |corner| Drag {
+            item: 1,
+            start: (0.0, 0.0),
+            rect,
+            corner,
+            moved: false,
+        };
+        let canvas = (1920.0, 1080.0);
+        // Moving, and snapping to the left edge.
+        let r = dragged(&drag(None), (50.0, 20.0), 1.0, false, canvas);
+        assert_eq!((r.x, r.y, r.width), (150.0, 120.0, 400.0));
+        let r = dragged(&drag(None), (-95.0, 0.0), 1.0, false, canvas);
+        assert_eq!(r.x, 0.0);
+        let r = dragged(&drag(None), (-95.0, 0.0), 1.0, true, canvas);
+        assert_eq!(r.x, 5.0);
+        // The bottom-right corner keeps the top left and the aspect ratio.
+        let r = dragged(&drag(Some(3)), (200.0, 0.0), 1.0, false, canvas);
+        assert_eq!((r.x, r.y, r.width, r.height), (100.0, 100.0, 600.0, 300.0));
+        // Free resizing from the top-left corner keeps the bottom right.
+        let r = dragged(&drag(Some(0)), (50.0, 20.0), 1.0, true, canvas);
+        assert_eq!((r.x, r.y, r.width, r.height), (150.0, 120.0, 350.0, 180.0));
+        // Dragging past the opposite corner flips instead of going negative.
+        let r = dragged(&drag(Some(3)), (-500.0, -300.0), 1.0, true, canvas);
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 100.0, 100.0));
     }
 
     #[test]

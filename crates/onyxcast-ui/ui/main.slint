@@ -8,8 +8,9 @@ import { Button } from "widgets.slint";
 import { App, AudioRow, GroupItem, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
 import { HotkeyRow, SettingsWindow } from "settings.slint";
+import { PropertiesWindow } from "properties.slint";
 
-export { Theme, App, AudioRow, GroupItem, HotkeyRow, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem }
+export { Theme, App, AudioRow, GroupItem, HotkeyRow, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem }
 
 export component MainWindow inherits Window {
     title: "Onyxcast";
@@ -40,6 +41,14 @@ export component MainWindow inherits Window {
     out property <length> dock-width: dock.width;
     out property <length> dock-height: dock.height;
     callback dock-resized();
+    // The window's logical size changed: Rust refits the UI zoom (zoom.rs).
+    callback size-changed();
+    changed width => {
+        root.size-changed();
+    }
+    changed height => {
+        root.size-changed();
+    }
 
     callback splitter-moved(/* splitter */ int, length);
     callback choose-preset(string);

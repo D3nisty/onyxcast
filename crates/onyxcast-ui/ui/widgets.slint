@@ -4,6 +4,21 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
+// Icon glyphs of Windows' icon font (Segoe Fluent Icons on Windows 11,
+// Segoe MDL2 Assets on Windows 10: same code points). Rust sets
+// Theme.family-icon to whichever is installed.
+export global Icons {
+    out property <string> add: "\u{E710}";
+    out property <string> remove: "\u{E74D}";
+    out property <string> rename: "\u{E8AC}";
+    out property <string> up: "\u{E74A}";
+    out property <string> down: "\u{E74B}";
+    out property <string> settings: "\u{E713}";
+    out property <string> volume: "\u{E767}";
+    out property <string> muted: "\u{E74F}";
+    out property <string> close: "\u{E711}";
+}
+
 export component Button inherits Rectangle {
     in property <string> text;
     // The main action of its panel: filled with the accent colour.
@@ -12,10 +27,15 @@ export component Button inherits Rectangle {
     // tinted with the accent colour.
     in property <bool> checked;
     in property <bool> enabled: true;
+    // A glyph from `Icons`: the button shows it instead of `text`, which
+    // screen readers still announce.
+    in property <string> icon;
     callback clicked();
 
     height: Theme.control-height;
-    min-width: label.preferred-width + 2 * Theme.space-md;
+    // Icon buttons give up some width before a row runs out of room.
+    min-width: root.icon != "" ? Theme.control-height - 6px : label.preferred-width + 2 * Theme.space-md;
+    preferred-width: root.icon != "" ? Theme.control-height + 6px : label.preferred-width + 2 * Theme.space-md;
     border-radius: Theme.radius-sm;
     border-width: focus.has-focus ? 2px : 1px;
     border-color: focus.has-focus ? Theme.focus : root.primary || root.checked ? Theme.accent : Theme.border;
@@ -38,7 +58,11 @@ export component Button inherits Rectangle {
         }
     }
 
+    // The TouchArea handles clicks and focuses this itself. With the default
+    // focus-on-click, this FocusScope (on top) swallowed the first press, so
+    // every button and slider needed two clicks.
     focus := FocusScope {
+        focus-on-click: false;
         enabled: root.enabled;
         key-pressed(event) => {
             if event.text == " " || event.text == "\n" {
@@ -50,9 +74,11 @@ export component Button inherits Rectangle {
     }
 
     label := Text {
-        text: root.text;
+        text: root.icon != "" ? root.icon : root.text;
+        font-family: root.icon != "" ? Theme.family-icon : Theme.family-ui;
         color: root.primary ? Theme.fg-on-accent : Theme.fg-primary;
-        font-size: Theme.size-md;
+        font-size: root.icon != "" ? Theme.size-md + 2px : Theme.size-md;
+        accessible-role: none;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
@@ -62,11 +88,13 @@ export component Button inherits Rectangle {
 // A check box with an optional label.
 export component Toggle inherits Rectangle {
     in property <string> text;
+    // The name screen readers use when there is no visible text.
+    in property <string> hint;
     in-out property <bool> checked;
     callback toggled();
 
     accessible-role: checkbox;
-    accessible-label: root.text;
+    accessible-label: root.text != "" ? root.text : root.hint;
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-action-default => {
@@ -204,6 +232,7 @@ export component TextField inherits Rectangle {
     in property <bool> password;
     in property <bool> enabled: true;
     in property <bool> invalid;
+    out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);
 
@@ -330,7 +359,11 @@ export component Slider inherits Rectangle {
         }
     }
 
+    // The TouchArea handles clicks and focuses this itself. With the default
+    // focus-on-click, this FocusScope (on top) swallowed the first press, so
+    // every button and slider needed two clicks.
     focus := FocusScope {
+        focus-on-click: false;
         enabled: root.enabled;
         key-pressed(event) => {
             if event.text == Key.RightArrow || event.text == Key.UpArrow {

@@ -3,46 +3,85 @@
 use onyxcast_obs::{Context, Data, Source};
 
 /// A kind of source the user can add. Each one starts with sensible
-/// settings; editing source properties comes in a later phase.
+/// settings, which the user then changes in the Properties panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceKind {
     /// The primary monitor.
     Display,
+    /// One application window.
+    Window,
     /// Any fullscreen game.
     Game,
     /// The first video capture device (webcam, capture card).
     Camera,
+    /// A picture file.
+    Image,
+    /// A video or sound file.
+    Media,
     /// A solid colour filling the canvas.
     Color,
     /// A line of text.
     Text,
+    /// A microphone or other recording device.
+    AudioInput,
+    /// What a playback device plays (e.g. one app's headset).
+    AudioOutput,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 5] = [
+    pub const ALL: [SourceKind; 10] = [
         SourceKind::Display,
+        SourceKind::Window,
         SourceKind::Game,
         SourceKind::Camera,
+        SourceKind::Image,
+        SourceKind::Media,
         SourceKind::Color,
         SourceKind::Text,
+        SourceKind::AudioInput,
+        SourceKind::AudioOutput,
     ];
 
     /// The name shown to the user and used for new sources.
     pub fn label(self) -> &'static str {
         match self {
             SourceKind::Display => "Display Capture",
+            SourceKind::Window => "Window Capture",
             SourceKind::Game => "Game Capture",
             SourceKind::Camera => "Video Capture Device",
+            SourceKind::Image => "Image",
+            SourceKind::Media => "Media Source",
             SourceKind::Color => "Color",
             SourceKind::Text => "Text",
+            SourceKind::AudioInput => "Audio Input Capture",
+            SourceKind::AudioOutput => "Audio Output Capture",
+        }
+    }
+
+    /// A few words on what the kind is for, shown when adding a source.
+    pub fn hint(self) -> &'static str {
+        match self {
+            SourceKind::Display => "a whole monitor",
+            SourceKind::Window => "apps, browsers, Steam",
+            SourceKind::Game => "fullscreen games",
+            SourceKind::Camera => "webcam, capture card",
+            SourceKind::Image => "picture file",
+            SourceKind::Media => "video or sound file",
+            SourceKind::Color => "solid background",
+            SourceKind::Text => "caption",
+            SourceKind::AudioInput => "microphone",
+            SourceKind::AudioOutput => "desktop sound",
         }
     }
 
     /// Whether new sources of this kind are scaled to fit the canvas.
-    /// Text keeps its natural size in the top-left corner.
+    /// Text, images and audio keep their natural size in the top-left corner.
     pub(crate) fn fills_canvas(self) -> bool {
-        self != SourceKind::Text
+        !matches!(
+            self,
+            SourceKind::Text | SourceKind::Image | SourceKind::AudioInput | SourceKind::AudioOutput
+        )
     }
 
     /// The kind whose libobs type is `type_id` (unversioned), if any.
@@ -61,10 +100,15 @@ impl SourceKind {
     fn type_id(self) -> &'static str {
         match self {
             SourceKind::Display => "monitor_capture",
+            SourceKind::Window => "window_capture",
             SourceKind::Game => "game_capture",
             SourceKind::Camera => "dshow_input",
+            SourceKind::Image => "image_source",
+            SourceKind::Media => "ffmpeg_source",
             SourceKind::Color => "color_source_v3",
             SourceKind::Text => "text_gdiplus_v3",
+            SourceKind::AudioInput => "wasapi_input_capture",
+            SourceKind::AudioOutput => "wasapi_output_capture",
         }
     }
 
@@ -86,7 +130,14 @@ impl SourceKind {
             SourceKind::Text => Data::new()
                 .set_string("text", "Onyxcast")
                 .set_int("color", 0xFFFF_FFFF),
-            SourceKind::Display | SourceKind::Camera => Data::new(),
+            // Loop files by default: most media on a stream is a background.
+            SourceKind::Media => Data::new().set_bool("looping", true),
+            SourceKind::AudioInput | SourceKind::AudioOutput => {
+                Data::new().set_string("device_id", "default")
+            }
+            SourceKind::Display | SourceKind::Window | SourceKind::Camera | SourceKind::Image => {
+                Data::new()
+            }
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)
@@ -110,10 +161,36 @@ impl SourceKind {
                 let first = devices.first().ok_or("no video capture device found")?;
                 source.update(&Data::new().set_string("video_device_id", &first.1));
             }
+            SourceKind::Window => {
+                // Start with the first real app window, so something shows;
+                // the user picks the right one in Properties.
+                let windows = list_choices(&source, "window");
+                if let Some(first) = windows
+                    .iter()
+                    .find(|(_, value)| is_app_window(value))
+                    .or_else(|| windows.first())
+                {
+                    source.update(&Data::new().set_string("window", &first.1));
+                }
+            }
             _ => {}
         }
         Ok(source)
     }
+}
+
+/// Whether a window_capture value (`title:class:exe`) is an ordinary app
+/// window: not Onyxcast itself and not a hidden shell window such as the
+/// Windows search box, which captures as nothing.
+fn is_app_window(value: &str) -> bool {
+    let mut parts = value.rsplitn(3, ':');
+    let exe = parts.next().unwrap_or_default().to_ascii_lowercase();
+    let class = parts.next().unwrap_or_default();
+    class != "Windows.UI.Core.CoreWindow"
+        && !matches!(
+            exe.as_str(),
+            "onyxcast.exe" | "searchhost.exe" | "shellexperiencehost.exe" | "textinputhost.exe"
+        )
 }
 
 /// `(label, value)` of a list property, without placeholder entries.
@@ -124,4 +201,17 @@ fn list_choices(source: &Source, property: &str) -> Vec<(String, String)> {
         .filter(|item| !item.value.is_empty() && item.value != "DUMMY")
         .map(|item| (item.label, item.value))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_app_window;
+
+    #[test]
+    fn app_windows() {
+        assert!(is_app_window("Steam:SDL_app:steamwebhelper.exe"));
+        assert!(is_app_window("a: title with: colons:Chrome_WidgetWin_1:opera.exe"));
+        assert!(!is_app_window("Suche:Windows.UI.Core.CoreWindow:SearchHost.exe"));
+        assert!(!is_app_window("Onyxcast:Window Class:onyxcast.exe"));
+    }
 }

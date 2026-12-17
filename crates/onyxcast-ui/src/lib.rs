@@ -20,9 +20,11 @@ mod docking;
 mod layouts;
 mod live;
 mod plugins;
+mod properties;
 mod services;
 mod settings_window;
 mod theming;
+mod zoom;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -78,6 +80,15 @@ pub(crate) struct Shell {
     plugins: plugins::Plugins,
     services: services::Services,
     alerts: alerts::Alerts,
+    /// The selected source's properties, as the core last sent them, and
+    /// the Properties panel's rows for them.
+    properties: RefCell<Option<onyxcast_core::SourceProperties>>,
+    property_rows: Rc<VecModel<PropRow>>,
+    properties_window: RefCell<Option<PropertiesWindow>>,
+    /// The selected source, as the core last reported it.
+    selected: Cell<Option<u64>>,
+    /// The canvas size, for turning preview clicks into canvas pixels.
+    canvas: Cell<(u32, u32)>,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -163,6 +174,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
                 .map(|(index, kind)| SourceKindRow {
                     index: index as i32,
                     label: kind.label().into(),
+                    hint: kind.hint().into(),
                 })
                 .collect::<Vec<_>>(),
         )),
@@ -188,11 +200,17 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         plugins,
         services: services::Services::new(),
         alerts: alerts::Alerts::default(),
+        properties: RefCell::new(None),
+        property_rows: Rc::new(VecModel::default()),
+        properties_window: RefCell::new(None),
+        selected: Cell::new(None),
+        canvas: Cell::new((1920, 1080)),
     });
     SHELL.set(Some(shell.clone()));
 
     bind_app(&shell, &shell.main.global::<App>(), Host::Main);
     docking::connect_main(&shell);
+    zoom::connect(&shell.main);
     apply_theme(&shell, theme);
     watch_themes(&shell);
     shell.each_app(|app| app.set_profile_name(profile_name.as_str().into()));
@@ -251,6 +269,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.settings_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.properties_window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         docking::close_windows(shell);
     }
     let _ = slint::quit_event_loop();
@@ -284,7 +305,13 @@ macro_rules! app_window {
         }
     )*};
 }
-app_window!(MainWindow, FloatWindow, MiniWindow, SettingsWindow);
+app_window!(
+    MainWindow,
+    FloatWindow,
+    MiniWindow,
+    SettingsWindow,
+    PropertiesWindow
+);
 
 impl Shell {
     /// Runs `f` for every window: main, floating and mini.
@@ -292,6 +319,9 @@ impl Shell {
         f(&self.main);
         self.dock.each_window(&f);
         if let Some(window) = &*self.settings_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.properties_window.borrow() {
             f(window);
         }
     }
@@ -342,6 +372,9 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_stream_time(main.get_stream_time());
     app.set_stream_health(main.get_stream_health());
     app.set_profile_name(main.get_profile_name());
+    app.set_selected_source(main.get_selected_source());
+    app.set_properties_type(main.get_properties_type());
+    app.set_properties_placeable(main.get_properties_placeable());
     let theme = shell.theme.borrow();
     style_window(window, &theme.tokens);
 }
@@ -372,6 +405,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         defer(move |shell| plugins::input(shell, slot, &id, &text));
     });
     services::bind_app(shell, app);
+    properties::bind_app(shell, app);
 
     let commands = &shell.commands;
     let send = |command: fn(i32) -> Command| {
@@ -385,9 +419,17 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_add_scene(send0(Command::AddScene));
     app.on_remove_scene(send(|scene| Command::RemoveScene(id(scene))));
     app.on_select_scene(send(|scene| Command::SelectScene(id(scene))));
-    app.on_add_source(send(|index| {
-        Command::AddSource(SourceKind::ALL[usize::try_from(index).unwrap_or_default()])
-    }));
+    app.on_add_source({
+        let commands = commands.clone();
+        move |index| {
+            let kind = SourceKind::ALL.get(usize::try_from(index).unwrap_or(usize::MAX));
+            if let Some(&kind) = kind {
+                commands.send(Command::AddSource(kind));
+                // The new source is selected; show what can be set on it.
+                defer(properties::open_window);
+            }
+        }
+    });
     app.on_remove_source(send(|item| Command::RemoveSource(id(item))));
     app.on_set_source_visible({
         let commands = commands.clone();
@@ -427,12 +469,28 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
 
 pub(crate) fn style_window(window: &dyn AppWindow, tokens: &Tokens) {
     theming::fill(&window.theme(), tokens);
+    window.theme().set_family_icon(icon_font().into());
     window.sync_color_scheme();
     // Before a window is shown there is no native window yet; the dock
     // sets the title bar once there is one.
     if let Some(handle) = native_handle(window.slint_window()) {
         onyxcast_core::set_dark_title_bar(handle, tokens.scheme == Scheme::Dark);
     }
+}
+
+/// Windows' icon font: Segoe Fluent Icons (Windows 11), or Segoe MDL2
+/// Assets (Windows 10), which has the same glyphs at the same code points.
+fn icon_font() -> &'static str {
+    static FONT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        let windows =
+            std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        if windows.join("Fonts").join("SegoeIcons.ttf").is_file() {
+            "Segoe Fluent Icons"
+        } else {
+            "Segoe MDL2 Assets"
+        }
+    })
 }
 
 /// Applies a theme to every window and the preview, and reports problems.
@@ -599,9 +657,13 @@ fn apply(shell: &Shell, event: Event) {
             let changed = {
                 let mut settings = shell.settings.borrow_mut();
                 let mut changed = false;
+                // Scene sources' state is saved with the scene collection.
                 for entry in &entries {
-                    if settings.audio.get(&entry.channel) != Some(&entry.state) {
-                        settings.audio.insert(entry.channel, entry.state);
+                    let Some(channel) = entry.channel else {
+                        continue;
+                    };
+                    if settings.audio.get(&channel) != Some(&entry.state) {
+                        settings.audio.insert(channel, entry.state);
                         changed = true;
                     }
                 }
@@ -619,6 +681,13 @@ fn apply(shell: &Shell, event: Event) {
             plugins::event(shell, HostEvent::Collection(name.clone()));
             settings_window::collection_changed(shell, name);
         }
+        Event::Selected(item) => {
+            shell.selected.set(item);
+            let id = item.map_or(-1, |id| id as i32);
+            shell.each_app(|app| app.set_selected_source(id));
+        }
+        Event::Properties(props) => properties::show(shell, props),
+        Event::Canvas { width, height } => shell.canvas.set((width, height)),
     }
 }
 

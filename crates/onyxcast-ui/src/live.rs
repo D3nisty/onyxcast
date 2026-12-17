@@ -87,7 +87,7 @@ impl Live {
     /// The mixer entry for a global audio channel.
     pub(crate) fn audio(&self, channel: onyxcast_core::AudioChannel) -> Option<AudioInfo> {
         (self.audio_info.borrow().iter())
-            .find(|a| a.channel == channel)
+            .find(|a| a.channel == Some(channel))
             .cloned()
     }
 

@@ -1,0 +1,629 @@
+//! The Properties panel and placing sources with the mouse
+//! (`docs/concept.md` §5.2).
+//!
+//! The core sends the selected source's properties as its plugin describes
+//! them; this turns them into rows for the panel and the panel's edits back
+//! into commands. It also turns mouse and keys in the preview into canvas
+//! coordinates for the core, which selects, moves and resizes sources.
+
+use std::path::Path;
+
+use onyxcast_core::{
+    Arrange, Command, ItemId, ListFormat, MouseAction, Order, Property, PropertyKind,
+    PropertyValue, SourceProperties,
+};
+use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use crate::docking::{Host, place_near_main};
+use crate::{App, PropRow, PropertiesWindow, Shell, current_shell, defer, init_window};
+
+/// Opens the Properties window (or brings it up), beside the main window's
+/// right edge the first time. It follows the selected source.
+pub(crate) fn open_window(shell: &Shell) {
+    if shell.properties_window.borrow().is_none() {
+        let window = match PropertiesWindow::new() {
+            Ok(window) => window,
+            Err(err) => {
+                log::error!("cannot open the properties window: {err}");
+                return;
+            }
+        };
+        // Its App global gets the shared state and callbacks. It hosts no
+        // dock tabs or preview, so the host never matters.
+        init_window(shell, &window, Host::Main);
+        window.on_close_window(|| defer(close_window));
+        window.window().on_close_requested(|| {
+            defer(close_window);
+            CloseRequestResponse::HideWindow
+        });
+        place_near_main(shell, window.window(), |(x, y, width, _), scale| {
+            let own = (460.0 * scale) as i32;
+            let margin = (24.0 * scale) as i32;
+            (x + (width - own - margin).max(0), y + (80.0 * scale) as i32)
+        });
+        *shell.properties_window.borrow_mut() = Some(window);
+    }
+    if let Some(window) = &*shell.properties_window.borrow() {
+        crate::docking::show(shell, window);
+    }
+}
+
+fn close_window(shell: &Shell) {
+    if let Some(window) = &*shell.properties_window.borrow() {
+        let _ = window.hide();
+    }
+}
+
+/// Shows the selected source's properties in every window.
+pub(crate) fn show(shell: &Shell, properties: Option<SourceProperties>) {
+    let rows: Vec<PropRow> = (properties.iter())
+        .flat_map(|p| p.properties.iter().map(row))
+        .collect();
+    let same_shape = {
+        let old = shell.properties.borrow();
+        old.as_ref().map(|p| p.item) == properties.as_ref().map(|p| p.item)
+            && shell.property_rows.row_count() == rows.len()
+            && (shell.property_rows.iter())
+                .zip(&rows)
+                .all(|(a, b)| a.kind == b.kind && a.label == b.label)
+    };
+    if same_shape {
+        // Update in place, so fields being edited and open lists stay.
+        for (i, row) in rows.into_iter().enumerate() {
+            if shell.property_rows.row_data(i).as_ref() != Some(&row) {
+                shell.property_rows.set_row_data(i, row);
+            }
+        }
+    } else {
+        shell.property_rows.set_vec(rows);
+    }
+    let (name, type_name, placeable) = properties.as_ref().map_or_else(
+        || (String::new(), String::new(), false),
+        |p| (p.name.clone(), p.type_name.clone(), p.has_video),
+    );
+    shell.each_app(|app| {
+        app.set_properties_name(name.as_str().into());
+        app.set_properties_type(type_name.as_str().into());
+        app.set_properties_placeable(placeable);
+    });
+    *shell.properties.borrow_mut() = properties;
+}
+
+/// The panel row for a property.
+fn row(p: &Property) -> PropRow {
+    let mut row = PropRow {
+        label: p.label.as_str().into(),
+        enabled: p.enabled,
+        description: p.description.as_str().into(),
+        option: -1,
+        ..PropRow::default()
+    };
+    let text = |s: &str| SharedString::from(s);
+    match (&p.kind, &p.value) {
+        (PropertyKind::Bool, PropertyValue::Bool(on)) => {
+            row.kind = "bool".into();
+            row.checked = *on;
+        }
+        (
+            PropertyKind::Int {
+                min,
+                max,
+                step,
+                slider,
+                suffix,
+            },
+            PropertyValue::Int(v),
+        ) => {
+            row.kind = "int".into();
+            row.text = v.to_string().into();
+            row.number = *v as f32;
+            row.fraction = fraction(*v as f64, *min as f64, *max as f64);
+            row.step = *step as f32;
+            row.slider = *slider;
+            row.suffix = suffix.trim().into();
+        }
+        (
+            PropertyKind::Float {
+                min,
+                max,
+                step,
+                slider,
+                suffix,
+            },
+            PropertyValue::Float(v),
+        ) => {
+            row.kind = "float".into();
+            row.text = number_text(*v).into();
+            row.number = *v as f32;
+            row.fraction = fraction(*v, *min, *max);
+            row.step = if *step > 0.0 { *step as f32 } else { 1.0 };
+            row.slider = *slider;
+            row.suffix = suffix.trim().into();
+        }
+        (
+            PropertyKind::Text {
+                multiline,
+                password,
+                info,
+            },
+            PropertyValue::Text(s),
+        ) => {
+            row.kind = if *info {
+                "info"
+            } else if *password {
+                "password"
+            } else if *multiline {
+                "multiline"
+            } else {
+                "text"
+            }
+            .into();
+            row.text = text(s);
+        }
+        (PropertyKind::Path { directory, .. }, PropertyValue::Text(s)) => {
+            row.kind = "path".into();
+            row.text = text(s);
+            row.editable = *directory;
+        }
+        (
+            PropertyKind::List {
+                items,
+                editable,
+                format,
+            },
+            _,
+        ) => {
+            row.kind = "list".into();
+            let current = p.list_value();
+            row.options = ModelRc::new(VecModel::from(
+                (items.iter())
+                    .map(|i| SharedString::from(i.label.as_str()))
+                    .collect::<Vec<_>>(),
+            ));
+            row.option = (items.iter())
+                .position(|i| same_value(*format, &i.value, &current))
+                .map_or(-1, |i| i as i32);
+            row.editable = *editable;
+            row.text = current.into();
+        }
+        (PropertyKind::Color { alpha }, PropertyValue::Color(abgr)) => {
+            row.kind = "color".into();
+            let [r, g, b, a] = rgba(*abgr);
+            row.color = Color::from_argb_u8(if *alpha { a } else { 255 }, r, g, b);
+            row.text = if *alpha && a != 255 {
+                format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+            } else {
+                format!("#{r:02X}{g:02X}{b:02X}")
+            }
+            .into();
+        }
+        (PropertyKind::Font, PropertyValue::Font { face, size }) => {
+            row.kind = "font".into();
+            row.text = text(face);
+            row.size = i32::try_from(*size).unwrap_or(0);
+        }
+        (PropertyKind::Button, _) => row.kind = "button".into(),
+        // A value that doesn't match its kind: show the label only.
+        _ => {
+            row.kind = "info".into();
+        }
+    }
+    row
+}
+
+/// Where `v` is between `min` and `max`, 0 to 1.
+fn fraction(v: f64, min: f64, max: f64) -> f32 {
+    if max > min {
+        ((v - min) / (max - min)).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    }
+}
+
+/// A float without needless decimals: `2`, `0.5`, `1.25`.
+fn number_text(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" {
+        "0".into()
+    } else {
+        s.into()
+    }
+}
+
+/// Whether two list values are the same, comparing numbers as numbers.
+fn same_value(format: ListFormat, a: &str, b: &str) -> bool {
+    match format {
+        ListFormat::Float => matches!(
+            (a.parse::<f64>(), b.parse::<f64>()),
+            (Ok(x), Ok(y)) if (x - y).abs() < 1e-9
+        ),
+        _ => a == b,
+    }
+}
+
+/// `0xAABBGGRR` (libobs) as `[r, g, b, a]`.
+fn rgba(abgr: u32) -> [u8; 4] {
+    let [r, g, b, a] = abgr.to_le_bytes();
+    [r, g, b, a]
+}
+
+/// `#RRGGBB` or `#RRGGBBAA` (the `#` is optional) as `0xAABBGGRR`.
+fn parse_color(text: &str) -> Option<u32> {
+    let hex = text.trim().trim_start_matches('#');
+    if !(hex.len() == 6 || hex.len() == 8) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    let a = if hex.len() == 8 { byte(6)? } else { 255 };
+    Some(u32::from_le_bytes([byte(0)?, byte(2)?, byte(4)?, a]))
+}
+
+/// A list choice's value as the setting's type.
+fn list_value(format: ListFormat, value: &str) -> Option<PropertyValue> {
+    Some(match format {
+        ListFormat::Int => PropertyValue::Int(value.trim().parse().ok()?),
+        ListFormat::Float => PropertyValue::Float(value.trim().parse().ok()?),
+        ListFormat::Bool => PropertyValue::Bool(value.trim().parse().ok()?),
+        ListFormat::String => PropertyValue::Text(value.to_owned()),
+    })
+}
+
+/// The property behind row `index` of the panel, and its source.
+fn property(shell: &Shell, index: i32) -> Option<(ItemId, Property)> {
+    let props = shell.properties.borrow();
+    let props = props.as_ref()?;
+    let p = props.properties.get(usize::try_from(index).ok()?)?;
+    Some((props.item, p.clone()))
+}
+
+fn set(shell: &Shell, item: ItemId, p: &Property, value: PropertyValue) {
+    shell.commands.send(Command::SetProperty {
+        item,
+        name: p.name.clone(),
+        value,
+    });
+}
+
+/// Connects a window's Properties panel, source selection and preview mouse.
+pub(crate) fn bind_app(shell: &Shell, app: &App) {
+    app.set_properties(ModelRc::from(shell.property_rows.clone()));
+    let name = shell.properties.borrow().as_ref().map(|p| p.name.clone());
+    app.set_properties_name(name.unwrap_or_default().into());
+
+    app.on_select_source(|id| {
+        if let Some(shell) = current_shell() {
+            let id = u64::try_from(id).ok();
+            shell.commands.send(Command::SelectSource(id));
+        }
+    });
+    app.on_show_properties(|| {
+        defer(open_window);
+    });
+    app.on_move_source(|id, to| {
+        let order = match to.as_str() {
+            "up" => Order::Up,
+            "down" => Order::Down,
+            "top" => Order::Top,
+            _ => Order::Bottom,
+        };
+        send_for(id, |item| Command::MoveSource(item, order));
+    });
+    app.on_arrange_source(|id, how| {
+        let arrange = match how.as_str() {
+            "fit" => Arrange::Fit,
+            "stretch" => Arrange::Stretch,
+            "center" => Arrange::Center,
+            _ => Arrange::Reset,
+        };
+        send_for(id, |item| Command::ArrangeSource(item, arrange));
+    });
+
+    app.on_prop_checked(|index, on| edit(index, |_| Some(PropertyValue::Bool(on))));
+    app.on_prop_number(|index, value| edit(index, |p| number(p, f64::from(value))));
+    app.on_prop_fraction(|index, f| {
+        edit(index, |p| {
+            let f = f64::from(f.clamp(0.0, 1.0));
+            match &p.kind {
+                PropertyKind::Int { min, max, .. } => {
+                    number(p, *min as f64 + f * (*max - *min) as f64)
+                }
+                PropertyKind::Float { min, max, .. } => number(p, min + f * (max - min)),
+                _ => None,
+            }
+        });
+    });
+    app.on_prop_text(|index, text| {
+        edit(index, |p| match &p.kind {
+            PropertyKind::List { format, .. } => list_value(*format, &text),
+            _ => Some(PropertyValue::Text(text.to_string())),
+        });
+    });
+    app.on_prop_option(|index, option| {
+        edit(index, |p| match &p.kind {
+            PropertyKind::List { items, format, .. } => {
+                let item = items.get(usize::try_from(option).ok()?)?;
+                list_value(*format, &item.value)
+            }
+            _ => None,
+        });
+    });
+    app.on_prop_color(|index, text| {
+        edit(index, |p| {
+            let mut color = parse_color(&text)?;
+            if matches!(p.kind, PropertyKind::Color { alpha: false }) {
+                color |= 0xFF00_0000;
+            }
+            Some(PropertyValue::Color(color))
+        });
+    });
+    app.on_prop_font(|index, face, size| {
+        edit(index, |_| {
+            Some(PropertyValue::Font {
+                face: face.to_string(),
+                size: i64::from(size.max(1)),
+            })
+        });
+    });
+    app.on_prop_button(|index| {
+        if let Some(shell) = current_shell()
+            && let Some((item, p)) = property(&shell, index)
+        {
+            shell
+                .commands
+                .send(Command::PressPropertyButton { item, name: p.name });
+        }
+    });
+    app.on_prop_browse(|index| {
+        if let Some(shell) = current_shell()
+            && let Some((item, p)) = property(&shell, index)
+        {
+            browse(item, p);
+        }
+    });
+
+    app.on_preview_mouse(|action, x, y, width, height, shift| {
+        if let Some(shell) = current_shell() {
+            preview_mouse(&shell, &action, (x, y), (width, height), shift);
+        }
+    });
+    app.on_preview_key(|key, shift| {
+        if let Some(shell) = current_shell() {
+            preview_key(&shell, &key, shift);
+        }
+    });
+}
+
+/// Sends `command` for the item `id` (from Slint), if it is one.
+fn send_for(id: i32, command: impl FnOnce(ItemId) -> Command) {
+    if let (Some(shell), Ok(item)) = (current_shell(), u64::try_from(id)) {
+        shell.commands.send(command(item));
+    }
+}
+
+/// Sets row `index`'s property to what `value` makes of it.
+fn edit(index: i32, value: impl FnOnce(&Property) -> Option<PropertyValue>) {
+    let Some(shell) = current_shell() else {
+        return;
+    };
+    let Some((item, p)) = property(&shell, index) else {
+        return;
+    };
+    if let Some(value) = value(&p) {
+        set(&shell, item, &p, value);
+    }
+}
+
+/// A number for an int or float property, kept in its range.
+fn number(p: &Property, value: f64) -> Option<PropertyValue> {
+    if !value.is_finite() {
+        return None;
+    }
+    match &p.kind {
+        PropertyKind::Int { min, max, step, .. } => {
+            let step = (*step).max(1) as f64;
+            let v = ((value - *min as f64) / step).round() * step + *min as f64;
+            Some(PropertyValue::Int((v as i64).clamp(*min, (*max).max(*min))))
+        }
+        PropertyKind::Float { min, max, .. } => {
+            Some(PropertyValue::Float(value.clamp(*min, max.max(*min))))
+        }
+        _ => None,
+    }
+}
+
+/// Opens a file or folder picker for a path property, on its own thread
+/// (the dialog blocks), and sets the chosen path.
+fn browse(item: ItemId, p: Property) {
+    let PropertyKind::Path {
+        directory,
+        save,
+        filter,
+        default_path,
+    } = &p.kind
+    else {
+        return;
+    };
+    let current = match &p.value {
+        PropertyValue::Text(s) => s.clone(),
+        _ => String::new(),
+    };
+    let (directory, save, filter, default_path) =
+        (*directory, *save, filter.clone(), default_path.clone());
+    let spawned = std::thread::Builder::new()
+        .name("file-dialog".into())
+        .spawn(move || {
+            let mut dialog = rfd::FileDialog::new().set_title(p.label.as_str());
+            let start = Path::new(&current);
+            let folder = if current.is_empty() {
+                Path::new(&default_path)
+            } else if directory {
+                start
+            } else {
+                start.parent().unwrap_or(start)
+            };
+            if folder.is_dir() {
+                dialog = dialog.set_directory(folder);
+            }
+            for (name, extensions) in filters(&filter) {
+                dialog = dialog.add_filter(name, &extensions);
+            }
+            let chosen = if directory {
+                dialog.pick_folder()
+            } else if save {
+                dialog.save_file()
+            } else {
+                dialog.pick_file()
+            };
+            let Some(path) = chosen else {
+                return;
+            };
+            let path = path.to_string_lossy().replace('\\', "/");
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(shell) = current_shell() {
+                    set(&shell, item, &p, PropertyValue::Text(path));
+                }
+            });
+        });
+    if let Err(err) = spawned {
+        log::warn!("cannot open the file dialog: {err}");
+    }
+}
+
+/// An OBS file filter, e.g. `"Images (*.png *.jpg);;All files (*.*)"`, as
+/// `(name, extensions)` pairs. "All files" entries are dropped: the dialog
+/// can always show everything.
+fn filters(filter: &str) -> Vec<(String, Vec<String>)> {
+    (filter.split(";;"))
+        .filter_map(|part| {
+            let (name, patterns) = part.split_once('(')?;
+            let extensions: Vec<String> = (patterns.trim_end_matches(')').split_whitespace())
+                .filter_map(|p| p.strip_prefix("*."))
+                .filter(|e| !e.is_empty() && *e != "*")
+                .map(str::to_owned)
+                .collect();
+            (!extensions.is_empty()).then(|| (name.trim().to_owned(), extensions))
+        })
+        .collect()
+}
+
+// --- The preview ------------------------------------------------------------------
+
+/// Turns the mouse at `x`, `y` (physical pixels in the preview area of
+/// `width`×`height`) into canvas pixels, the way the preview letterboxes
+/// the canvas, and sends it to the core.
+fn preview_mouse(shell: &Shell, action: &str, (x, y): (i32, i32), area: (i32, i32), shift: bool) {
+    let action = match action {
+        "press" => MouseAction::Press,
+        "move" => MouseAction::Move,
+        _ => MouseAction::Release,
+    };
+    let Some((cx, cy, pixel)) = to_canvas(shell.canvas.get(), area, (x, y)) else {
+        return;
+    };
+    shell.commands.send(Command::PreviewMouse {
+        action,
+        x: cx,
+        y: cy,
+        pixel,
+        free: shift,
+    });
+}
+
+/// A point in the preview area to canvas pixels, and one preview pixel in
+/// canvas pixels. Matches `letterbox` in onyxcast-obs' display.
+fn to_canvas(canvas: (u32, u32), area: (i32, i32), (x, y): (i32, i32)) -> Option<(f32, f32, f32)> {
+    let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
+    let (aw, ah) = (f64::from(area.0), f64::from(area.1));
+    if cw <= 0.0 || ch <= 0.0 || aw <= 0.0 || ah <= 0.0 {
+        return None;
+    }
+    let scale = (aw / cw).min(ah / ch);
+    let (w, h) = ((cw * scale).round(), (ch * scale).round());
+    let ox = ((aw - w) / 2.0).floor();
+    let oy = ((ah - h) / 2.0).floor();
+    let px = cw / w.max(1.0);
+    Some((
+        ((f64::from(x) - ox) * px) as f32,
+        ((f64::from(y) - oy) * px) as f32,
+        px as f32,
+    ))
+}
+
+fn preview_key(shell: &Shell, key: &str, shift: bool) {
+    let Some(item) = shell.selected.get() else {
+        return;
+    };
+    let step = if shift { 10.0 } else { 1.0 };
+    let command = match key {
+        "delete" => Command::RemoveSource(item),
+        "left" => Command::NudgeSource(item, -step, 0.0),
+        "right" => Command::NudgeSource(item, step, 0.0),
+        "up" => Command::NudgeSource(item, 0.0, -step),
+        "down" => Command::NudgeSource(item, 0.0, step),
+        _ => return,
+    };
+    shell.commands.send(command);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours() {
+        assert_eq!(parse_color("#7C5CFF"), Some(0xFFFF_5C7C));
+        assert_eq!(parse_color("7c5cff80"), Some(0x80FF_5C7C));
+        assert_eq!(parse_color("#12345"), None);
+        assert_eq!(parse_color("#GG0000"), None);
+        assert_eq!(rgba(0xFFFF_5C7C), [0x7C, 0x5C, 0xFF, 0xFF]);
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!(number_text(2.0), "2");
+        assert_eq!(number_text(0.5), "0.5");
+        assert_eq!(number_text(-0.0001), "0");
+        let int = Property {
+            name: "n".into(),
+            label: "N".into(),
+            description: String::new(),
+            kind: PropertyKind::Int {
+                min: 0,
+                max: 100,
+                step: 5,
+                slider: false,
+                suffix: String::new(),
+            },
+            enabled: true,
+            value: PropertyValue::Int(0),
+        };
+        assert_eq!(number(&int, 12.0), Some(PropertyValue::Int(10)));
+        assert_eq!(number(&int, 500.0), Some(PropertyValue::Int(100)));
+        assert_eq!(number(&int, -3.0), Some(PropertyValue::Int(0)));
+    }
+
+    #[test]
+    fn file_filters() {
+        let f = filters("Image Files (*.bmp *.png *.jpg);;All Files (*.*)");
+        assert_eq!(
+            f,
+            vec![(
+                "Image Files".to_owned(),
+                vec!["bmp".into(), "png".into(), "jpg".into()]
+            )]
+        );
+        assert!(filters("").is_empty());
+    }
+
+    #[test]
+    fn canvas_mapping() {
+        // A 1920×1080 canvas in a 1000×360 area: 640×360, 180 px bars.
+        let (x, y, px) = to_canvas((1920, 1080), (1000, 360), (180, 0)).unwrap();
+        assert_eq!((x, y), (0.0, 0.0));
+        assert_eq!(px, 3.0);
+        let (x, y, _) = to_canvas((1920, 1080), (1000, 360), (820, 360)).unwrap();
+        assert_eq!((x, y), (1920.0, 1080.0));
+        assert!(to_canvas((1920, 1080), (0, 0), (0, 0)).is_none());
+    }
+}

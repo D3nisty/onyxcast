@@ -4,7 +4,7 @@
 
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Button, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
@@ -34,11 +34,62 @@ export component PreviewPanel inherits Rectangle {
     border-radius: 0px;
     background: Theme.preview-background;
 
+    // The mouse over the preview: "press", "move" or "release" at x, y in
+    // physical pixels of the area, which is px-width × px-height.
+    callback mouse(string, int, int, bool);
+    // A key while the preview has the focus; returns whether it was used.
+    callback key(string, bool) -> bool;
+    // A double click: opens the clicked source's properties.
+    callback double-clicked();
+    property <bool> shift;
+
     area := Rectangle {
         x: 1px;
         y: 1px;
         width: parent.width - 2px;
         height: parent.height - 2px;
+        // The native preview window lets the mouse through to here.
+        touch := TouchArea {
+            enabled: root.engine-ready;
+            pointer-event(event) => {
+                if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                    keys.focus();
+                    root.shift = event.modifiers.shift;
+                    root.mouse("press", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.shift);
+                } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                    root.mouse("release", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.shift);
+                }
+            }
+            double-clicked => {
+                root.double-clicked();
+            }
+            moved => {
+                if self.pressed {
+                    root.mouse("move", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.shift);
+                }
+            }
+        }
+        keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                if event.text == Key.Delete {
+                    return root.key("delete", false) ? accept : reject;
+                }
+                if event.text == Key.LeftArrow {
+                    return root.key("left", event.modifiers.shift) ? accept : reject;
+                }
+                if event.text == Key.RightArrow {
+                    return root.key("right", event.modifiers.shift) ? accept : reject;
+                }
+                if event.text == Key.UpArrow {
+                    return root.key("up", event.modifiers.shift) ? accept : reject;
+                }
+                if event.text == Key.DownArrow {
+                    return root.key("down", event.modifiers.shift) ? accept : reject;
+                }
+                reject
+            }
+        }
         if !root.engine-ready: Text {
             width: parent.width;
             height: parent.height;
@@ -133,8 +184,10 @@ export component ScenesPanel inherits Panel {
     }
     if root.renaming < 0: HorizontalLayout {
         spacing: Theme.space-xs;
+        alignment: start;
         Button {
             text: "Add";
+            icon: Icons.add;
             enabled: root.engine-ready;
             clicked => {
                 root.add-scene();
@@ -142,6 +195,7 @@ export component ScenesPanel inherits Panel {
         }
         Button {
             text: "Rename";
+            icon: Icons.rename;
             enabled: root.engine-ready && root.current-scene >= 0;
             clicked => {
                 root.start-rename(root.current-scene);
@@ -149,6 +203,7 @@ export component ScenesPanel inherits Panel {
         }
         Button {
             text: "Remove";
+            icon: Icons.remove;
             enabled: root.engine-ready && root.scenes.length > 1;
             clicked => {
                 root.remove-scene(root.current-scene);
@@ -167,6 +222,9 @@ export component SourcesPanel inherits Panel {
     callback remove-source(int);
     callback set-source-visible(int, bool);
     callback rename-source(int, string);
+    callback select-source(int);
+    callback show-properties();
+    callback move-source(int, string);
     // The name of a source, by item id.
     callback source-name(int) -> string;
     // The item being renamed, or -1.
@@ -189,6 +247,14 @@ export component SourcesPanel inherits Panel {
         for kind in root.source-kinds: ListRow {
             text: kind.label;
             selectable: false;
+            Text {
+                text: kind.hint;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
             clicked => {
                 root.adding-source = false;
                 root.add-source(kind.index);
@@ -203,13 +269,15 @@ export component SourcesPanel inherits Panel {
             selected: source.id == root.selected-source;
             clicked => {
                 root.selected-source = source.id;
+                root.select-source(source.id);
             }
             double-clicked => {
                 root.selected-source = source.id;
-                root.start-rename(source.id);
+                root.select-source(source.id);
+                root.show-properties();
             }
             Toggle {
-                text: "Visible";
+                hint: "Visible";
                 checked: source.visible;
                 toggled => {
                     root.set-source-visible(source.id, self.checked);
@@ -227,36 +295,67 @@ export component SourcesPanel inherits Panel {
             root.renaming = -1;
         }
     }
-    if root.renaming < 0 || root.adding-source: HorizontalLayout {
-        spacing: Theme.space-xs;
+    if root.adding-source: HorizontalLayout {
         alignment: start;
-        if root.adding-source: Button {
+        Button {
             text: "Cancel";
             clicked => {
                 root.adding-source = false;
             }
         }
-        if !root.adding-source: Button {
+    }
+    if root.renaming < 0 && !root.adding-source: HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+        Button {
             text: "Add";
+            icon: Icons.add;
+            primary: root.sources.length == 0;
             enabled: root.engine-ready;
             clicked => {
                 root.renaming = -1;
                 root.adding-source = true;
             }
         }
-        if !root.adding-source: Button {
+        Button {
+            text: "Remove";
+            icon: Icons.remove;
+            enabled: root.engine-ready && root.selected-source >= 0;
+            clicked => {
+                root.remove-source(root.selected-source);
+                root.selected-source = -1;
+            }
+        }
+        Button {
             text: "Rename";
+            icon: Icons.rename;
             enabled: root.engine-ready && root.selected-source >= 0;
             clicked => {
                 root.start-rename(root.selected-source);
             }
         }
-        if !root.adding-source: Button {
-            text: "Remove";
+        Button {
+            text: "Move up";
+            icon: Icons.up;
             enabled: root.engine-ready && root.selected-source >= 0;
             clicked => {
-                root.remove-source(root.selected-source);
-                root.selected-source = -1;
+                root.move-source(root.selected-source, "up");
+            }
+        }
+        Button {
+            text: "Move down";
+            icon: Icons.down;
+            enabled: root.engine-ready && root.selected-source >= 0;
+            clicked => {
+                root.move-source(root.selected-source, "down");
+            }
+        }
+        Button {
+            text: "Properties";
+            icon: Icons.settings;
+            enabled: root.engine-ready && root.selected-source >= 0;
+            clicked => {
+                root.show-properties();
             }
         }
     }
@@ -403,7 +502,8 @@ export component MixerPanel inherits Panel {
                     }
                 }
                 Button {
-                    text: channel.muted ? "Unmute" : "Mute";
+                    text: channel.muted ? "Unmute " + channel.name : "Mute " + channel.name;
+                    icon: channel.muted ? Icons.muted : Icons.volume;
                     checked: channel.muted;
                     clicked => {
                         root.set-muted(channel.id, !channel.muted);
@@ -793,6 +893,21 @@ export component PanelContent inherits Rectangle {
         geometry-changed => {
             App.preview-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
         }
+        mouse(action, x, y, shift) => {
+            App.preview-mouse(action, x, y, self.px-width, self.px-height, shift);
+        }
+        double-clicked => {
+            if App.selected-source >= 0 {
+                App.show-properties();
+            }
+        }
+        key(name, shift) => {
+            if App.selected-source < 0 {
+                return false;
+            }
+            App.preview-key(name, shift);
+            true
+        }
     }
     if root.panel.kind == PanelKind.scenes: ScenesPanel {
         width: parent.width;
@@ -839,6 +954,15 @@ export component PanelContent inherits Rectangle {
         }
         source-name(id) => {
             App.source-name(id)
+        }
+        select-source(id) => {
+            App.select-source(id);
+        }
+        show-properties => {
+            App.show-properties();
+        }
+        move-source(id, to) => {
+            App.move-source(id, to);
         }
     }
     if root.panel.kind == PanelKind.controls: ControlsPanel {

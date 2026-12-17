@@ -34,6 +34,16 @@ pub fn fader_to_multiplier(position: f32) -> f32 {
     }
 }
 
+/// A linear volume multiplier to the fader position that gives it (the
+/// inverse of [`fader_to_multiplier`], clamped to 0.0–1.0).
+pub fn multiplier_to_fader(multiplier: f32) -> f32 {
+    if multiplier <= 0.0 {
+        return 0.0;
+    }
+    let db = 20.0 * multiplier.log10();
+    (1.0 - db / FADER_MIN_DB).clamp(0.0, 1.0)
+}
+
 /// A level in dBFS to a meter position, 0.0 (at or below `FADER_MIN_DB`) to 1.0 (0 dBFS).
 pub fn db_to_meter(db: f32) -> f32 {
     if db.is_nan() {
@@ -105,7 +115,8 @@ impl Default for AudioState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioInfo {
     pub id: AudioId,
-    pub channel: AudioChannel,
+    /// `None` for an audio source of the current scene.
+    pub channel: Option<AudioChannel>,
     pub name: String,
     pub state: AudioState,
     /// `None` if no meter could be attached.
@@ -125,6 +136,10 @@ mod tests {
         assert_eq!(fader_to_multiplier(1.0), 1.0);
         assert_eq!(fader_to_multiplier(0.0), 0.0);
         assert!((fader_to_multiplier(0.9) - 0.501).abs() < 0.01); // -6 dB
+        for p in [0.0, 0.25, 0.5, 0.9, 1.0] {
+            assert!((multiplier_to_fader(fader_to_multiplier(p)) - p).abs() < 1e-4);
+        }
+        assert_eq!(multiplier_to_fader(2.0), 1.0);
     }
 
     #[test]

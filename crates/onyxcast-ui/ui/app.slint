@@ -14,9 +14,39 @@ export struct SourceRow {
     visible: bool,
 }
 
+// One property of the selected source (docs/concept.md §5.2). `kind`:
+// "bool", "int", "float", "text", "multiline", "password", "info", "path",
+// "list", "color", "font" or "button".
+export struct PropRow {
+    label: string,
+    kind: string,
+    enabled: bool,
+    // Text, path, font face, "#RRGGBB" colour, or a number as text.
+    text: string,
+    checked: bool,
+    // Numbers: the value, its range and step. `fraction`: the value's
+    // place in the range (0 to 1), for a slider.
+    number: float,
+    fraction: float,
+    step: float,
+    slider: bool,
+    suffix: string,
+    // Lists: the choices' labels and the current one (-1: none of them).
+    options: [string],
+    option: int,
+    // Lists: the user may type their own value. Paths: pick a folder.
+    editable: bool,
+    color: color,
+    // Fonts.
+    size: int,
+    description: string,
+}
+
 export struct SourceKindRow {
     index: int,
     label: string,
+    // What the kind is for, shown next to the label in the Add list.
+    hint: string,
 }
 
 // The built-in panels (docs/concept.md §5.1).
@@ -175,7 +205,16 @@ export global App {
     // Results of the last category search.
     in property <[CategoryRow]> categories;
 
+    // The selected source's properties (rows by index) and its name and type.
+    in property <[PropRow]> properties;
+    in property <string> properties-name;
+    in property <string> properties-type;
+    // The selected source shows video, so it can be placed on the canvas.
+    in property <bool> properties-placeable;
+
     // --- UI state ----------------------------------------------------------------
+    // The selected source (the core reports changes, e.g. from a click in
+    // the preview).
     in-out property <int> selected-source: -1;
 
     // --- Engine commands ---------------------------------------------------------
@@ -184,6 +223,29 @@ export global App {
     callback select-scene(int);
     callback add-source(int);
     callback remove-source(int);
+    callback select-source(int);
+    // Opens (or shows) the Properties panel.
+    callback show-properties();
+    // "up", "down", "top" or "bottom".
+    callback move-source(int, string);
+    // "fit", "stretch", "center" or "reset".
+    callback arrange-source(int, string);
+    // A property of the selected source changed, by row index.
+    callback prop-checked(int, bool);
+    callback prop-number(int, float);
+    // The slider's position, 0 to 1.
+    callback prop-fraction(int, float);
+    callback prop-text(int, string);
+    callback prop-option(int, int);
+    callback prop-color(int, string);
+    callback prop-font(int, string, int);
+    callback prop-browse(int);
+    callback prop-button(int);
+    // The mouse in the preview: "press", "move" or "release", at x, y in
+    // physical pixels of the preview area, which is width × height.
+    callback preview-mouse(string, int, int, int, int, /* shift */ bool);
+    // Delete or arrow keys in the preview: "delete", "left", "right", "up", "down".
+    callback preview-key(string, /* shift */ bool);
     callback set-source-visible(int, bool);
     callback rename-scene(int, string);
     callback rename-source(int, string);

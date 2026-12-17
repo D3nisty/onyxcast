@@ -6,11 +6,14 @@
 
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
-use std::ptr::{self, NonNull};
+use std::ptr::NonNull;
+use std::sync::Mutex;
 
 use onyxcast_obs_sys as sys;
 
+use crate::SceneItem;
 use crate::context::{current_generation, release_if_alive};
+use crate::objects::item_rect;
 
 /// A native window handle (`HWND`) as a plain number, so it can be sent to
 /// the thread that owns the libobs core.
@@ -24,7 +27,13 @@ pub struct NativeWindow(pub isize);
 pub struct Display {
     raw: NonNull<sys::obs_display_t>,
     generation: u64,
+    /// Shared with the draw callback on the graphics thread; freed after
+    /// the display is destroyed.
+    selection: *mut Selection,
 }
+
+/// The scene item outlined in the preview: one reference to it, or null.
+struct Selection(Mutex<*mut sys::obs_sceneitem_t>);
 
 impl Display {
     /// # Safety
@@ -47,19 +56,50 @@ impl Display {
             zsformat: sys::GS_ZS_NONE,
             adapter: 0,
         };
+        let selection = Box::into_raw(Box::new(Selection(Mutex::new(std::ptr::null_mut()))));
         // SAFETY: per the contract; init is fully initialised and only read.
-        // The draw callback has no state, so its param is null.
+        // The callback's param is the selection, which lives until after
+        // the display is destroyed (see Drop).
         let raw = unsafe {
             let raw = sys::obs_display_create(&init, background);
             if !raw.is_null() {
-                sys::obs_display_add_draw_callback(raw, Some(draw_main), ptr::null_mut());
+                sys::obs_display_add_draw_callback(raw, Some(draw_main), selection.cast());
             }
             raw
         };
-        NonNull::new(raw).map(|raw| Self {
+        let Some(raw) = NonNull::new(raw) else {
+            // SAFETY: nothing else has seen the box.
+            drop(unsafe { Box::from_raw(selection) });
+            return None;
+        };
+        Some(Self {
             raw,
             generation: current_generation(),
+            selection,
         })
+    }
+
+    /// Outlines this item in the preview (with resize handles), or nothing.
+    pub fn set_selection(&self, item: Option<&SceneItem>) {
+        // SAFETY: the selection lives as long as self. The item (if any) is
+        // live; we take our own reference and release the old one, under
+        // the lock so the draw callback never sees a released item.
+        unsafe {
+            let mut current = (*self.selection)
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(item) = item {
+                sys::obs_sceneitem_addref(item.raw());
+            }
+            let old = std::mem::replace(
+                &mut *current,
+                item.map_or(std::ptr::null_mut(), SceneItem::raw),
+            );
+            if !old.is_null() {
+                sys::obs_sceneitem_release(old);
+            }
+        }
     }
 
     /// Tells the display the new size of its window, in physical pixels.
@@ -89,15 +129,26 @@ impl Display {
 impl Drop for Display {
     fn drop(&mut self) {
         let raw = self.raw.as_ptr();
+        let selection = self.selection;
+        let mut destroyed = false;
         release_if_alive(self.generation, "Display", || {
+            destroyed = true;
             // SAFETY: the display is live and ours. Removing the callback
             // first means it can't run while the display is torn down;
             // obs_display_destroy waits for the graphics thread.
             unsafe {
-                sys::obs_display_remove_draw_callback(raw, Some(draw_main), ptr::null_mut());
+                sys::obs_display_remove_draw_callback(raw, Some(draw_main), selection.cast());
                 sys::obs_display_destroy(raw);
+                let item = *(*selection).0.lock().unwrap_or_else(|e| e.into_inner());
+                if !item.is_null() {
+                    sys::obs_sceneitem_release(item);
+                }
             }
         });
+        if destroyed {
+            // SAFETY: the callback that shared it is gone.
+            drop(unsafe { Box::from_raw(selection) });
+        }
     }
 }
 
@@ -120,7 +171,7 @@ pub(crate) fn letterbox(base: (u32, u32), area: (u32, u32)) -> (i32, i32, i32, i
 
 /// Draws the main view into the display, scaled to fit. Runs on libobs'
 /// graphics thread with the graphics context entered.
-unsafe extern "C" fn draw_main(_param: *mut c_void, cx: u32, cy: u32) {
+unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
     let mut ovi = MaybeUninit::<sys::obs_video_info>::zeroed();
     // SAFETY: ovi is writable; libobs fills it when video is initialised.
     if !unsafe { sys::obs_get_video_info(ovi.as_mut_ptr()) } {
@@ -148,8 +199,62 @@ unsafe extern "C" fn draw_main(_param: *mut c_void, cx: u32, cy: u32) {
         );
         sys::gs_set_viewport(x, y, w, h);
         sys::obs_render_main_texture();
+        // One preview pixel in canvas pixels, for line widths.
+        let pixel = ovi.base_width as f32 / w.max(1) as f32;
+        let selection = &*param.cast::<Selection>();
+        if let Ok(item) = selection.0.lock()
+            && !item.is_null()
+        {
+            draw_selection(item_rect(*item), pixel);
+        }
         sys::gs_projection_pop();
         sys::gs_viewport_pop();
+    }
+}
+
+/// Outlines `r` (canvas pixels) in the accent colour, with a square handle
+/// on each corner. `pixel` is one preview pixel in canvas pixels.
+///
+/// # Safety
+/// Only inside a display's draw callback (graphics context entered).
+unsafe fn draw_selection(r: crate::Rect, pixel: f32) {
+    let quad = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        // SAFETY: per the function's contract.
+        unsafe {
+            sys::gs_render_start(true);
+            sys::gs_vertex2f(x0, y0);
+            sys::gs_vertex2f(x1, y0);
+            sys::gs_vertex2f(x0, y1);
+            sys::gs_vertex2f(x1, y1);
+            sys::gs_render_stop(sys::GS_TRISTRIP);
+        }
+    };
+    let line = 2.0 * pixel;
+    let handle = 4.0 * pixel;
+    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+    // SAFETY: per the contract; the solid effect is a libobs built-in.
+    unsafe {
+        let effect = sys::obs_get_base_effect(sys::OBS_EFFECT_SOLID);
+        if effect.is_null() {
+            return;
+        }
+        let color = sys::gs_effect_get_param_by_name(effect, c"color".as_ptr());
+        // The accent colour #7C5CFF.
+        let accent = sys::vec4 {
+            __bindgen_anon_1: sys::vec4__bindgen_ty_1 {
+                ptr: [0x7C as f32 / 255.0, 0x5C as f32 / 255.0, 1.0, 1.0],
+            },
+        };
+        sys::gs_effect_set_vec4(color, &accent);
+        while sys::gs_effect_loop(effect, c"Solid".as_ptr()) {
+            quad(x0 - line, y0 - line, x1 + line, y0);
+            quad(x0 - line, y1, x1 + line, y1 + line);
+            quad(x0 - line, y0, x0, y1);
+            quad(x1, y0, x1 + line, y1);
+            for (cx, cy) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+                quad(cx - handle, cy - handle, cx + handle, cy + handle);
+            }
+        }
     }
 }
 

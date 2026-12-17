@@ -244,8 +244,10 @@ pub(crate) fn audio(entries: &[onyxcast_core::AudioInfo]) -> HostEvent {
     HostEvent::Audio(
         entries
             .iter()
-            .map(|a| onyxcast_plugins::AudioChannelState {
-                channel: channel_name(a.channel).into(),
+            // Plugins see the global channels, which they can address.
+            .filter_map(|a| Some((a.channel?, a)))
+            .map(|(channel, a)| onyxcast_plugins::AudioChannelState {
+                channel: channel_name(channel).into(),
                 name: a.name.clone(),
                 muted: a.state.muted,
                 fader: a.state.fader,

@@ -44,6 +44,7 @@ pub use onyxcast_obs::{
     cursor_position, delete_secret, is_minimized, is_on_a_monitor, load_secret, local_clock,
     restored_rect, set_dark_title_bar, store_secret,
 };
+pub use onyxcast_obs::{ListFormat, ListItem, Order, Property, PropertyKind, PropertyValue};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, PROFILE_SCHEMA, Profile, Profiles, RecordingFormat,
@@ -126,6 +127,71 @@ pub enum Command {
     ShowAlert(Option<AlertView>),
     /// Shows or updates the goal bar; `None` hides it.
     SetGoal(Option<GoalView>),
+    /// Selects a source of the current scene, or none: it is outlined in
+    /// the preview and its properties are sent ([`Event::Properties`]).
+    SelectSource(Option<ItemId>),
+    /// Changes one setting of the source behind an item. The properties
+    /// are sent again, since choices may depend on it.
+    SetProperty {
+        item: ItemId,
+        name: String,
+        value: PropertyValue,
+    },
+    /// Presses a button property (e.g. "Refresh").
+    PressPropertyButton {
+        item: ItemId,
+        name: String,
+    },
+    /// The mouse in the preview, in canvas pixels. A press selects the
+    /// top-most source under it; dragging moves it, or resizes it from a
+    /// corner handle of the selected source.
+    PreviewMouse {
+        action: MouseAction,
+        x: f32,
+        y: f32,
+        /// One preview pixel in canvas pixels (for handle sizes and snapping).
+        pixel: f32,
+        /// Resize without keeping the aspect ratio, and don't snap (Shift).
+        free: bool,
+    },
+    /// Moves a source up or down in its scene's stacking order.
+    MoveSource(ItemId, Order),
+    /// Places a source on the canvas with a preset.
+    ArrangeSource(ItemId, Arrange),
+    /// Moves a source by this many canvas pixels (arrow keys).
+    NudgeSource(ItemId, f32, f32),
+}
+
+/// What the mouse did in the preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseAction {
+    Press,
+    Move,
+    Release,
+}
+
+/// Placement presets for a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrange {
+    /// As large as fits on the canvas, keeping the aspect ratio, centred.
+    Fit,
+    /// Fills the canvas exactly.
+    Stretch,
+    /// Centred, same size.
+    Center,
+    /// Natural size in the top-left corner.
+    Reset,
+}
+
+/// A source's editable properties ([`Event::Properties`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceProperties {
+    pub item: ItemId,
+    pub name: String,
+    pub type_name: String,
+    /// It shows video, so it can be placed on the canvas.
+    pub has_video: bool,
+    pub properties: Vec<Property>,
 }
 
 /// A scene as the UI lists it.
@@ -223,6 +289,15 @@ pub enum Event {
     Collection(String),
     /// Something to tell the user: a failure or a finished recording.
     Notice(String),
+    /// The selected source changed (by the UI or a click in the preview).
+    Selected(Option<ItemId>),
+    /// The selected source's properties, or `None` when nothing is selected.
+    Properties(Option<SourceProperties>),
+    /// The canvas size in pixels, at start and when it changes.
+    Canvas {
+        width: u32,
+        height: u32,
+    },
 }
 
 /// Settings for starting the core.

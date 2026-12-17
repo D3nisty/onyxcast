@@ -14,15 +14,16 @@ use std::time::{Duration, Instant};
 use std::net::{TcpListener, UdpSocket};
 
 use onyxcast_core::{
-    AlertView, AudioChannel, AudioInfo, Command, Core, CoreConfig, Event, GoalView,
-    OverlayPosition, Profile, RecordingFormat, RecordingState, SourceInfo, SourceKind, StreamState,
-    VideoEncoder, store_stream_key,
+    AlertView, Arrange, AudioChannel, AudioInfo, Command, Core, CoreConfig, Event, GoalView,
+    MouseAction, Order, OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState,
+    SourceInfo, SourceKind, SourceProperties, StreamState, VideoEncoder, store_stream_key,
 };
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Waits for the next event `pick` accepts, skipping the others.
+#[track_caller]
 fn wait_for<T>(rx: &mpsc::Receiver<Event>, mut pick: impl FnMut(Event) -> Option<T>) -> T {
     let deadline = Instant::now() + TIMEOUT;
     loop {
@@ -39,6 +40,7 @@ fn wait_for<T>(rx: &mpsc::Receiver<Event>, mut pick: impl FnMut(Event) -> Option
     }
 }
 
+#[track_caller]
 fn sources(rx: &mpsc::Receiver<Event>) -> Vec<SourceInfo> {
     wait_for(rx, |e| match e {
         Event::Sources(items) => Some(items),
@@ -63,6 +65,22 @@ fn stream(rx: &mpsc::Receiver<Event>) -> StreamState {
 fn mixer(rx: &mpsc::Receiver<Event>) -> Vec<AudioInfo> {
     wait_for(rx, |e| match e {
         Event::Mixer(entries) => Some(entries),
+        _ => None,
+    })
+}
+
+#[track_caller]
+fn selected(rx: &mpsc::Receiver<Event>) -> Option<u64> {
+    wait_for(rx, |e| match e {
+        Event::Selected(item) => Some(item),
+        _ => None,
+    })
+}
+
+#[track_caller]
+fn properties(rx: &mpsc::Receiver<Event>) -> Option<SourceProperties> {
+    wait_for(rx, |e| match e {
+        Event::Properties(props) => Some(props),
         _ => None,
     })
 }
@@ -144,7 +162,7 @@ fn scenes_sources_and_recording() {
     assert_eq!(items[0].kind, Some(SourceKind::Display));
     let audio = mixer(&rx);
     assert_eq!(
-        audio.iter().map(|a| a.channel).collect::<Vec<_>>(),
+        audio.iter().filter_map(|a| a.channel).collect::<Vec<_>>(),
         AudioChannel::ALL,
         "desktop audio and mic"
     );
@@ -213,6 +231,84 @@ fn scenes_sources_and_recording() {
 
     core.send(Command::AddSource(SourceKind::Text));
     let text = sources(&rx)[0].id;
+
+    // --- Properties, selection and placing with the mouse ----------------------
+
+    // A new source is selected, and its properties are sent.
+    assert_eq!(selected(&rx), Some(text));
+    let props = properties(&rx).expect("the text's properties");
+    assert_eq!(props.item, text);
+    assert!(props.has_video);
+    let value = |props: &SourceProperties, name: &str| {
+        (props.properties.iter())
+            .find(|p| p.name == name)
+            .map(|p| p.value.clone())
+    };
+    assert_eq!(
+        value(&props, "text"),
+        Some(PropertyValue::Text("Onyxcast".into()))
+    );
+    assert!(matches!(
+        value(&props, "font"),
+        Some(PropertyValue::Font { ref face, size }) if !face.is_empty() && size > 0
+    ));
+    core.send(Command::SetProperty {
+        item: text,
+        name: "text".into(),
+        value: PropertyValue::Text("Hello".into()),
+    });
+    let props = properties(&rx).unwrap();
+    assert_eq!(
+        value(&props, "text"),
+        Some(PropertyValue::Text("Hello".into()))
+    );
+
+    // The text sits in the top-left corner. Drag it away, then a press
+    // where it was selects nothing, and one where it is now selects it.
+    let mouse = |action, x, y| Command::PreviewMouse {
+        action,
+        x,
+        y,
+        pixel: 1.0,
+        free: false,
+    };
+    // The text gets its size once it has been rendered.
+    std::thread::sleep(Duration::from_millis(300));
+    core.send(mouse(MouseAction::Press, 30.0, 30.0));
+    core.send(mouse(MouseAction::Move, 330.0, 230.0));
+    core.send(mouse(MouseAction::Release, 330.0, 230.0));
+    core.send(mouse(MouseAction::Press, 30.0, 30.0));
+    assert_eq!(selected(&rx), None);
+    assert_eq!(properties(&rx), None);
+    core.send(mouse(MouseAction::Release, 30.0, 30.0));
+    core.send(mouse(MouseAction::Press, 335.0, 235.0));
+    assert_eq!(selected(&rx), Some(text));
+    core.send(mouse(MouseAction::Release, 335.0, 235.0));
+    core.send(Command::ArrangeSource(text, Arrange::Center));
+    core.send(Command::NudgeSource(text, 10.0, 0.0));
+
+    // Stacking order.
+    core.send(Command::AddSource(SourceKind::Color));
+    let items = sources(&rx);
+    let color = items[0].id;
+    assert_eq!(selected(&rx), Some(color));
+    core.send(Command::MoveSource(color, Order::Bottom));
+    let items = sources(&rx);
+    assert_eq!(
+        items.iter().map(|s| s.id).collect::<Vec<_>>(),
+        [text, color]
+    );
+    core.send(Command::RemoveSource(color));
+    assert_eq!(sources(&rx).len(), 1);
+    assert_eq!(
+        selected(&rx),
+        None,
+        "removing the selected source unselects it"
+    );
+    core.send(Command::SelectSource(Some(text)));
+    assert_eq!(selected(&rx), Some(text));
+    core.send(Command::SelectSource(None));
+    assert_eq!(selected(&rx), None);
 
     core.send(Command::StartRecording);
     let path = match recording(&rx) {
