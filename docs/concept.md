@@ -1,6 +1,6 @@
 # Onyxcast: concept
 
-Status: concept, agreed 2026-12-17. This document is the reference for the bootstrap and phase 1. Change it when a decision changes.
+Status: concept, agreed 2026-12-17. This document is the reference for all phases. Change it when a decision changes.
 
 ## 1. What Onyxcast is
 
@@ -80,8 +80,18 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 ### 3.3 Preview
 - libobs renders into a **native child HWND** with `obs_display_create`. The HWND sits inside the Slint window in the area the preview panel reserves.
 - Slint reports the reserved area's position and size, and the app moves and resizes the child HWND to match. No frames are ever copied into Slint.
-- Panels can't overlap the preview, because a native child window always draws on top of Slint content. Popups and menus over the preview get their own top-level windows. **This is the biggest technical risk in the UI and is tested first in phase 2.**
+- Panels can't overlap the preview, because a native child window always draws on top of Slint content. Popups and menus over the preview get their own top-level windows. **This was the biggest technical risk in the UI. Phase 2 tested it, and it works (see below).**
 - When the preview is hidden or the window is minimised, its display is turned off (`obs_display_set_enabled(false)`), so no GPU time is spent on it.
+
+**How it works (phase 2):**
+- `onyxcast-obs` provides two parts. `PreviewWindow` is the child window and lives on the UI thread. `Display` is the libobs swap chain and lives on the core thread. Only the plain `NativeWindow` handle crosses between the threads. The window code sits in `onyxcast-obs`, so all `unsafe` code stays in the engine crates (§8.3).
+- The child window never paints and answers `WM_NCHITTEST` with `HTTRANSPARENT`, so the mouse still reaches Slint over the preview. It adds `WS_CLIPCHILDREN` to the main window, so Slint's drawing never covers it.
+- Slint computes the preview area in **physical pixels** (`absolute-position / 1phx`), and `changed` handlers report it to Rust, which calls `SetWindowPos`. Because the values are physical pixels, a change of scale factor alone also moves the window. On a size change, the core resizes the display. While the window is resized live, the preview follows without visible lag.
+- The display draws the main texture letterboxed (`obs_render_main_texture` in its own viewport). The area around it has the panel colour, so the canvas edge is visible.
+- To notice minimise and restore, the preview window subclasses its parent's window procedure (`WM_SIZE`/`SIZE_MINIMIZED`), because Slint has no event for it. Minimising halves the process's CPU use (see §6).
+- Slint runs on winit with the **software renderer**. That means no OpenGL context next to libobs' Direct3D device and the smallest memory footprint, and it presents with GDI, which respects the child window's clipping.
+- Phase 2 needs no popups. Choosing a source kind happens inline in the Sources panel. Real popups over the preview (context menus, phase 4+) must be top-level windows.
+- Not tested yet: moving the window between monitors with **different** scale factors. Both monitors on the dev machine run at 100 %.
 
 ### 3.4 Data and files
 ```
@@ -192,6 +202,18 @@ While mini mode is active, the main window and its preview are hidden, so the pr
 5. **Lazy panels:** hidden and closed panels have no live bindings or timers.
 6. **Budget:** the UI's own idle CPU use should be < 0.5 % of one core, and its memory overhead should be below OBS's Qt UI on the same scene. We measure this from phase 2 onwards.
 
+**Measured in phase 2** (2026-12-17, release build, Ryzen + NVIDIA, 1920×1080 at 60 fps canvas, one scene with a display capture of a 2560×1440 monitor showing a game, window 1296×859 on the second monitor). CPU is the share of one core, measured over 30–60 s with no input:
+
+| State | UI thread | Whole process | Working set | Private |
+|---|---|---|---|---|
+| Window visible, idle | **0.000 %** | 15.8 % | 105 MB | 163 MB |
+| Window minimised (display off) | 0.000 % | 7.7 % | 105 MB | 163 MB |
+
+- The UI thread uses no CPU while idle, so the < 0.5 % budget is met. Nothing animates and no timer runs; the recording clock ticks at 1 Hz only while recording.
+- Almost all of the process's CPU belongs to libobs: capture and compositing, plus presenting the preview at 60 fps, which costs about half of it. That cost is the same as in OBS (§2).
+- The memory comparison with OBS's Qt UI on the same scene is still open.
+- How to measure: take the process's oldest thread (the UI thread) from `Get-Process onyxcast` and compare `TotalProcessorTime` before and after an idle period.
+
 ## 7. Plugins
 
 ### 7.1 Engine plugins (supported)
@@ -224,8 +246,9 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
   - Helper programs (`obs-ffmpeg-mux.exe`, `obs-nvenc-test.exe`) are started from the **folder of the running executable**. `onyxcast.exe` therefore has to sit next to them, as it does in `bin/64bit`.
   - Some files are resolved relative to the **current directory**, e.g. the game capture hooks at `..\..\core\win-capture\data`. `Context::startup` switches the CWD to `bin/64bit`, as OBS does; this can be turned off.
   - The libobs data folder is registered with `obs_add_data_path`. libobs keeps that list for the whole process, so each path is registered once and its allocations are left out of the leak count.
-  - DXGI desktop duplication requires a **per-monitor DPI-aware** process. `onyxcast.exe` sets this at startup; a manifest replaces that in phase 2.
+  - DXGI desktop duplication requires a **per-monitor DPI-aware** process. Since phase 2 this comes from the application manifest that `crates/onyxcast/build.rs` embeds (`embed-manifest`). The manifest also sets the UTF-8 code page, long path awareness and Common Controls 6. Test binaries have no manifest, so they can't use monitor capture.
   - Clean shutdown follows the OBS frontend: clear the output channels, call `obs_source_remove` on all scenes and sources (the main canvas holds its own reference to every scene), drain the destroy queue, then call `obs_shutdown`.
+  - `obs_shutdown` doesn't free displays that are still open, so every `Display` must be dropped before the `Context`. When the window closes, the UI first shuts the core down (which finishes a running recording and destroys the display) and only then destroys the preview window.
 
 ### 8.2 Toolchain (Windows)
 - Rust stable (MSVC target `x86_64-pc-windows-msvc`), via rustup. `rust-toolchain.toml` selects it.
@@ -250,7 +273,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 |---|---|---|
 | 0 | **Bootstrap** ✅ (2026-12-17; CI not run yet) | The workspace builds and `xtask fetch-obs` works. `onyxcast-obs-sys` links `obs.dll`, and a smoke test calls `obs_startup` / `obs_get_version_string` / `obs_shutdown`. CI is green. |
 | 1 | **Headless PoC** ✅ (2026-12-17: `onyxcast record`) | A CLI loads modules, creates a scene with a monitor or game capture, and records 10 s to an MKV with NVENC. It shuts down cleanly with no leaked references (`bnum_allocs` = 0). |
-| 2 | **Minimal UI** | Slint window with the embedded preview HWND, the scene list and the source list (add, remove, show/hide), and Start/Stop recording. Idle CPU is measured. |
+| 2 | **Minimal UI** ✅ (2026-12-17: `onyxcast` opens the window) | Slint window with the embedded preview HWND, the scene list and the source list (add, remove, show/hide), and Start/Stop recording. Idle CPU is measured. |
 | 3 | **Themes** | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
 | 4 | **Docking and mini mode** | Dock tree, floating panels, layout presets, mini mode. |
 | 5 | **Streaming and settings** | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
@@ -260,7 +283,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Native preview HWND conflicts with Slint (z-order, DPI, resizing) | High | Prototype it first in phase 2. Fallback: make the preview its own top-level owned window |
+| Native preview HWND conflicts with Slint (z-order, DPI, resizing) | Medium (was High) | Phase 2 prototype works: z-order, resizing and minimise are fine (§3.3). Still open: popups over the preview, and monitors with different scale factors. Fallback: make the preview its own top-level owned window |
 | The libobs API changes between versions | Medium | Pin one version, commit the bindings, upgrade deliberately |
 | libobs shutdown order and reference leaks | Medium | RAII handles, shutdown order enforced in `Context`, `bnum_allocs` check in tests |
 | Engine plugins that depend on the frontend API without saying so | Low | Skip them based on their PE import table (done in phase 1) |
@@ -280,3 +303,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2026-12-17 | Pinned libobs **33.0.3** from the official release, linked with `raw-dylib`, with the bindings committed. |
 | 2026-12-17 | We load plugins ourselves (`obs_open_module`) and skip Qt/frontend plugins by reading their PE import tables. |
 | 2026-12-17 | Handles can't outlive the core unsafely: releases are tied to the core's generation (RwLock), and a release after shutdown leaks with a warning instead. |
+| 2026-12-17 | The core runs on its own thread, which owns the libobs `Context`. The UI sends `Command`s over a bounded channel (it never blocks: a full queue drops commands with a warning) and receives `Event`s through `slint::invoke_from_event_loop`. The core thread sleeps until the next command; it only polls, every 250 ms, while a recording runs. |
+| 2026-12-17 | The preview's child window (`PreviewWindow`) lives in `onyxcast-obs`, so `unsafe` Win32 code stays in the engine crates. |
+| 2026-12-17 | Slint on winit with the software renderer and the `fluent-dark` style. Design tokens sit in one `Theme` global that phase 3 fills from `theme.toml`. |
+| 2026-12-17 | DPI awareness, the UTF-8 code page and long path awareness come from an embedded manifest instead of code. |

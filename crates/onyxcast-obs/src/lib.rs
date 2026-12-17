@@ -5,10 +5,14 @@
 //!
 //! Lifetime rules:
 //! - [`Context`] is the running core. Create it first, drop it last.
-//! - Handles ([`Source`], [`Scene`], [`Encoder`], [`Output`]) each own one
-//!   libobs reference. Dropping one after the `Context` is safe: it leaks
-//!   (with a warning) instead of touching a dead core.
-//! - Everything stays on the thread that created the `Context` for now.
+//! - Handles ([`Source`], [`Scene`], [`SceneItem`], [`Encoder`], [`Output`],
+//!   [`Display`]) each own one libobs reference. Dropping one after the
+//!   `Context` is safe: it leaks (with a warning) instead of touching a dead
+//!   core. Drop every [`Display`] before the `Context`: libobs doesn't free
+//!   leftover displays at shutdown.
+//! - Everything stays on the thread that created the `Context`. The one
+//!   exception is [`PreviewWindow`], which belongs to the UI thread; only its
+//!   [`NativeWindow`] handle crosses over.
 //! - Start libobs once per process. Restarting works, but plugins don't
 //!   fully reset their static state when they are loaded again, so a
 //!   second core that loads plugins leaks a few allocations. OBS never
@@ -18,10 +22,12 @@
 
 mod context;
 mod data;
+mod display;
 mod logging;
 mod modules;
 mod objects;
 mod runtime;
+mod window;
 
 use std::ffi::CStr;
 use std::fmt;
@@ -30,10 +36,12 @@ use onyxcast_obs_sys as sys;
 
 pub use context::{AudioSettings, Context, StartupOptions, VideoSettings};
 pub use data::Data;
+pub use display::{Display, NativeWindow};
 pub use modules::ModuleReport;
 pub use objects::{AsSource, Encoder, ListItem, Output, OutputStopped, Scene, SceneItem, Source};
 pub use runtime::RuntimePaths;
 pub use sys::PINNED_VERSION;
+pub use window::PreviewWindow;
 
 /// Errors from the libobs wrapper.
 #[derive(Debug, Clone, PartialEq, Eq)]

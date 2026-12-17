@@ -7,6 +7,23 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+log = "0.4.35"
+onyxcast-core.workspace = true
+raw-window-handle = "0.6.2"
+# Slint under GPLv3 (docs/concept.md §9). Winit with the software renderer:
+# no GPU context next to libobs' Direct3D device, the smallest footprint,
+# and it presents with GDI, which respects the preview's child window.
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "accessibility",
+    "backend-winit",
+    "renderer-software",
+    "raw-window-handle-06",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
 
 [lints]
 workspace = true

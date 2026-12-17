@@ -10,6 +10,7 @@ use std::sync::{Mutex, RwLock};
 use onyxcast_obs_sys as sys;
 
 use crate::data::{Data, cstring};
+use crate::display::{Display, NativeWindow, display_color};
 use crate::modules::{self, ModuleReport};
 use crate::objects::{AsSource, Encoder, Output, Scene, Source};
 use crate::{Error, RuntimePaths, logging};
@@ -395,6 +396,31 @@ impl Context {
             kind: "output",
             id: id.into(),
         })
+    }
+
+    /// Creates a display that renders the main view into `window`, sized
+    /// `width`×`height` physical pixels, on a background of `background`
+    /// (RGB). The display starts enabled.
+    ///
+    /// Keep the window alive until the display is dropped. Direct3D checks
+    /// window handles, so an invalid one makes creation fail, and a window
+    /// destroyed too early only makes presenting fail (with logged errors).
+    pub fn create_display(
+        &self,
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+        background: [u8; 3],
+    ) -> Result<Display, Error> {
+        let [r, g, b] = background;
+        // SAFETY: libobs is running (&self). The window handle is only
+        // passed to DXGI, which validates it.
+        unsafe { Display::create(window, width, height, display_color(r, g, b)) }.ok_or(
+            Error::CreateFailed {
+                kind: "display",
+                id: format!("window {:#x}", window.0),
+            },
+        )
     }
 
     /// Puts a source or scene on an output channel. Channel 0 is the main

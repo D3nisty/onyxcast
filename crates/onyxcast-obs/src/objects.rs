@@ -4,7 +4,6 @@
 //! while the core it was created in is still running (see `context.rs`).
 
 use std::ffi::{CStr, c_void};
-use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -166,41 +165,68 @@ impl AsSource for Scene {
 
 impl Scene {
     /// Adds a source on top of the scene.
-    pub fn add(&self, source: &Source) -> Result<SceneItem<'_>, Error> {
+    pub fn add(&self, source: &Source) -> Result<SceneItem, Error> {
         // SAFETY: scene and source are live. The scene holds the new item and
-        // takes its own reference to the source.
-        let raw = unsafe { sys::obs_scene_add(self.as_ptr(), source.as_ptr()) };
-        NonNull::new(raw)
-            .map(|raw| SceneItem {
-                raw,
-                _scene: PhantomData,
-            })
-            .ok_or(Error::CreateFailed {
-                kind: "scene item",
-                id: String::new(),
-            })
+        // takes its own reference to the source; we take one more reference
+        // to the item for the returned handle.
+        let raw = unsafe {
+            let raw = sys::obs_scene_add(self.as_ptr(), source.as_ptr());
+            if !raw.is_null() {
+                sys::obs_sceneitem_addref(raw);
+            }
+            raw
+        };
+        SceneItem::from_owned(raw).ok_or(Error::CreateFailed {
+            kind: "scene item",
+            id: String::new(),
+        })
     }
 }
 
-/// A source placed in a scene. Borrowed from the scene, which owns it.
-pub struct SceneItem<'scene> {
-    raw: NonNull<sys::obs_sceneitem_t>,
-    _scene: PhantomData<&'scene Scene>,
-}
+// --- SceneItem ----------------------------------------------------------------
 
-impl SceneItem<'_> {
+handle!(
+    /// A source placed in a scene.
+    ///
+    /// The scene owns the item; this handle holds one more reference, so it
+    /// stays valid after [`SceneItem::remove`] and after its scene is gone.
+    /// Dropping the handle does not remove the item from its scene.
+    SceneItem,
+    sys::obs_sceneitem_t,
+    sys::obs_sceneitem_release
+);
+
+impl SceneItem {
     /// Scales the item to fit inside `width`×`height` (keeping its aspect
     /// ratio) and centres it, like OBS's "Fit to screen".
     pub fn fit_to(&self, width: u32, height: u32) {
         let pos = vec2(0.0, 0.0);
         let bounds = vec2(width as f32, height as f32);
-        // SAFETY: the item is live while its scene is borrowed.
+        // SAFETY: the item is live (we hold a reference).
         unsafe {
-            sys::obs_sceneitem_set_pos(self.raw.as_ptr(), &pos);
-            sys::obs_sceneitem_set_bounds_type(self.raw.as_ptr(), sys::OBS_BOUNDS_SCALE_INNER);
-            sys::obs_sceneitem_set_bounds_alignment(self.raw.as_ptr(), 0); // OBS_ALIGN_CENTER
-            sys::obs_sceneitem_set_bounds(self.raw.as_ptr(), &bounds);
+            sys::obs_sceneitem_set_pos(self.as_ptr(), &pos);
+            sys::obs_sceneitem_set_bounds_type(self.as_ptr(), sys::OBS_BOUNDS_SCALE_INNER);
+            sys::obs_sceneitem_set_bounds_alignment(self.as_ptr(), 0); // OBS_ALIGN_CENTER
+            sys::obs_sceneitem_set_bounds(self.as_ptr(), &bounds);
         }
+    }
+
+    /// Shows or hides the item. Hidden items are not rendered.
+    pub fn set_visible(&self, visible: bool) {
+        // SAFETY: the item is live.
+        unsafe { sys::obs_sceneitem_set_visible(self.as_ptr(), visible) };
+    }
+
+    pub fn is_visible(&self) -> bool {
+        // SAFETY: the item is live.
+        unsafe { sys::obs_sceneitem_visible(self.as_ptr()) }
+    }
+
+    /// Removes the item from its scene, which then drops its references to
+    /// the item and to the item's source. This handle stays valid.
+    pub fn remove(&self) {
+        // SAFETY: the item is live; libobs ignores a second removal.
+        unsafe { sys::obs_sceneitem_remove(self.as_ptr()) };
     }
 }
 
