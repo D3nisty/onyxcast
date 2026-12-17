@@ -2,7 +2,7 @@
 
 A themeable streaming and recording client for Windows, written in Rust. It uses libobs, the engine behind OBS Studio, and replaces OBS's Qt interface with its own UI that you can customise with themes, layouts and docking.
 
-**Status:** phase 0 (bootstrap). Onyxcast can start and stop libobs, and that's all it does so far. See [`docs/concept.md`](docs/concept.md) for the design and the roadmap.
+**Status:** phase 1 (headless proof of concept). `onyxcast record` captures the primary monitor (or a fullscreen game) and encodes it with NVENC or x264, plus AAC desktop audio. It writes an MKV and shuts libobs down without leaks. There is no UI yet. See [`docs/concept.md`](docs/concept.md) for the design and the roadmap.
 
 Onyxcast is not affiliated with the OBS Project.
 
@@ -16,8 +16,11 @@ Prerequisites:
 
 ```sh
 cargo xtask fetch-obs   # download and verify the pinned OBS release (~250 MB, once)
-cargo run               # starts libobs, prints versions, shuts down
+cargo run -- record     # record 10 s of the primary monitor to Videos\onyxcast-<time>.mkv
+cargo run -- help       # options: --seconds, --output, --encoder nvenc|x264,
+                        #          --source monitor|game, --no-audio
 cargo test --workspace
+cargo test -p onyxcast-obs --test record -- --ignored   # full pipeline; needs a GPU
 ```
 
 `fetch-obs` puts the pinned OBS release (see `crates/onyxcast-obs-sys/obs-pin.toml`) into `third_party/obs/<version>/` and checks its SHA-256. The build script makes `obs.dll` and its dependencies available to `cargo run` and `cargo test`, and copies them next to `target/<profile>/onyxcast.exe`.

@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+log = "0.4.35"
+object = { version = "0.41.1", default-features = false, features = ["read_core", "pe", "std"] }
 onyxcast-obs-sys.workspace = true
 
 [lints]

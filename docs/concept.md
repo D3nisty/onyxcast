@@ -195,10 +195,11 @@ While mini mode is active, the main window and its preview are hidden, so the pr
 ## 7. Plugins
 
 ### 7.1 Engine plugins (supported)
-- OBS engine plugins load through `obs_load_all_modules2` from:
-  1. modules bundled with Onyxcast (`obs-plugins/64bit`)
-  2. `%ProgramData%\onyxcast\plugins` (plugins you install yourself)
-- Plugins that need `obs-frontend-api` or Qt **aren't supported**. If they show up, the app logs a warning and skips them.
+- OBS engine plugins load from:
+  1. the plugins bundled with Onyxcast (`core/<plugin>/`, the OBS 33 layout)
+  2. `%ProgramData%\onyxcast\plugins` (plugins you install yourself; phase 6)
+- **How they load (since phase 1):** libobs 33's loaders don't fit. `obs_load_all_modules2` is a no-op, and `obs_load_core_modules` resolves paths relative to the CWD and stops at the first plugin that fails. So `onyxcast-obs` opens each plugin itself with `obs_open_module` + `obs_init_module`, then calls `obs_post_load_modules`.
+- Plugins that need `obs-frontend-api` or Qt **aren't supported**. Before loading a plugin we read its PE import table. If it imports `Qt*`, `obs-frontend-api.dll` or `obs-scripting.dll`, we skip it with a log message. With OBS 33.0.3 that skips 7 of the 27 core plugins: `frontend-tools`, `obs-browser`, `obs-websocket`, `obs-vst`, `aja-output-ui`, `decklink-captions` and `decklink-output-ui`. `aja` and `decklink` fail to initialise when there's no capture hardware, as they do in OBS.
 - Licensing note: plugins licensed GPL-2.0-only must not be **distributed** together with Onyxcast (GPLv3). Users can load them themselves.
 
 ### 7.2 UI plugins (Onyxcast's own API; the design is decided in phase 6)
@@ -217,7 +218,14 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 - **Linking:** the generated bindings link `obs.dll` with `#[link(kind = "raw-dylib")]`, so we need **no import library** and building doesn't need the OBS files at all. The CMake-generated `obsconfig.h` is replaced by a small stub in `onyxcast-obs-sys/include/` that is used only for bindgen.
 - `cargo xtask fetch-obs` downloads and verifies both archives and extracts them into `third_party/obs/<version>/`. That folder isn't committed; it's listed in `.gitignore`.
 - **Development runtime:** the `onyxcast-obs-sys` build script hard-links `obs.dll` and its dependencies (FFmpeg, w32-pthreads, zlib, x264, SRT, RIST; not Qt) into its `OUT_DIR`. It declares that folder as a native search path, so Cargo puts it on `PATH` for `cargo run` and `cargo test`. It also puts the files next to `target/<profile>/onyxcast.exe`.
-- **Release layout (OBS 33):** `bin/64bit/` (`obs.dll` and its dependencies), `data/libobs/` (shaders), and **one folder per plugin** under `core/<plugin>/` with `<plugin>.dll` and its `data/`. Older OBS versions used `obs-plugins/64bit/`. Phase 1 registers module paths to match the new layout.
+- **Release layout (OBS 33):** `bin/64bit/` (`obs.dll` and its dependencies), `data/libobs/` (shaders), and **one folder per plugin** under `core/<plugin>/` with `<plugin>.dll` and its `data/`. Older OBS versions used `obs-plugins/64bit/`.
+- **libobs's assumptions about its environment, and how we meet them (phase 1):**
+  - Plugins and `libobs-d3d11.dll` are loaded with `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, which **ignores `PATH`**. `Context::startup` registers `bin/64bit` with `AddDllDirectory`.
+  - Helper programs (`obs-ffmpeg-mux.exe`, `obs-nvenc-test.exe`) are started from the **folder of the running executable**. `onyxcast.exe` therefore has to sit next to them, as it does in `bin/64bit`.
+  - Some files are resolved relative to the **current directory**, e.g. the game capture hooks at `..\..\core\win-capture\data`. `Context::startup` switches the CWD to `bin/64bit`, as OBS does; this can be turned off.
+  - The libobs data folder is registered with `obs_add_data_path`. libobs keeps that list for the whole process, so each path is registered once and its allocations are left out of the leak count.
+  - DXGI desktop duplication requires a **per-monitor DPI-aware** process. `onyxcast.exe` sets this at startup; a manifest replaces that in phase 2.
+  - Clean shutdown follows the OBS frontend: clear the output channels, call `obs_source_remove` on all scenes and sources (the main canvas holds its own reference to every scene), drain the destroy queue, then call `obs_shutdown`.
 
 ### 8.2 Toolchain (Windows)
 - Rust stable (MSVC target `x86_64-pc-windows-msvc`), via rustup. `rust-toolchain.toml` selects it.
@@ -241,7 +249,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | # | Phase | Definition of done |
 |---|---|---|
 | 0 | **Bootstrap** ✅ (2026-12-17; CI not run yet) | The workspace builds and `xtask fetch-obs` works. `onyxcast-obs-sys` links `obs.dll`, and a smoke test calls `obs_startup` / `obs_get_version_string` / `obs_shutdown`. CI is green. |
-| 1 | **Headless PoC** | A CLI loads modules, creates a scene with a monitor or game capture, and records 10 s to an MKV with NVENC. It shuts down cleanly with no leaked references (`bnum_allocs` = 0). |
+| 1 | **Headless PoC** ✅ (2026-12-17: `onyxcast record`) | A CLI loads modules, creates a scene with a monitor or game capture, and records 10 s to an MKV with NVENC. It shuts down cleanly with no leaked references (`bnum_allocs` = 0). |
 | 2 | **Minimal UI** | Slint window with the embedded preview HWND, the scene list and the source list (add, remove, show/hide), and Start/Stop recording. Idle CPU is measured. |
 | 3 | **Themes** | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
 | 4 | **Docking and mini mode** | Dock tree, floating panels, layout presets, mini mode. |
@@ -255,7 +263,8 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | Native preview HWND conflicts with Slint (z-order, DPI, resizing) | High | Prototype it first in phase 2. Fallback: make the preview its own top-level owned window |
 | The libobs API changes between versions | Medium | Pin one version, commit the bindings, upgrade deliberately |
 | libobs shutdown order and reference leaks | Medium | RAII handles, shutdown order enforced in `Context`, `bnum_allocs` check in tests |
-| Engine plugins that depend on the frontend API without saying so | Low | Skip them with a warning, and keep a known-compatible list |
+| Engine plugins that depend on the frontend API without saying so | Low | Skip them based on their PE import table (done in phase 1) |
+| Known upstream leaks (found in phase 1): rtmp-services leaks 1 allocation the first time it fills an empty cache folder, and a second core in the same process that loads plugins leaks a few | Low | Start libobs once per process. Tests allow exactly the first-run rtmp-services leak. Report it upstream |
 | Users expect lower resource use than OBS | Medium | State the A1 trade-off openly (§2), measure, keep the engine boundary clean |
 
 ## 12. Decisions log
@@ -269,3 +278,5 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2026-12-17 | Importing OBS scene collections comes after v1 (phase 6). |
 | 2026-12-17 | Name: **Onyxcast**. |
 | 2026-12-17 | Pinned libobs **33.0.3** from the official release, linked with `raw-dylib`, with the bindings committed. |
+| 2026-12-17 | We load plugins ourselves (`obs_open_module`) and skip Qt/frontend plugins by reading their PE import tables. |
+| 2026-12-17 | Handles can't outlive the core unsafely: releases are tied to the core's generation (RwLock), and a release after shutdown leaks with a warning instead. |

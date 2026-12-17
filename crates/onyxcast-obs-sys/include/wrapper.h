@@ -2,6 +2,7 @@
 #include <obs.h>
 #include <util/base.h>
 #include <util/bmem.h>
+#include <util/dstr.h>
 #include <util/platform.h>
 #include <callback/calldata.h>
 #include <callback/signal.h>

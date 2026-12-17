@@ -47,6 +47,13 @@ pub const OBS_ALIGN_LEFT: u32 = 1;
 pub const OBS_ALIGN_RIGHT: u32 = 2;
 pub const OBS_ALIGN_TOP: u32 = 4;
 pub const OBS_ALIGN_BOTTOM: u32 = 8;
+pub const MODULE_SUCCESS: u32 = 0;
+pub const MODULE_ERROR: i32 = -1;
+pub const MODULE_FAILED_TO_OPEN: i32 = -2;
+pub const MODULE_FILE_NOT_FOUND: i32 = -2;
+pub const MODULE_MISSING_EXPORTS: i32 = -3;
+pub const MODULE_INCOMPATIBLE_VER: i32 = -4;
+pub const MODULE_HARDCODED_SKIP: i32 = -5;
 pub const OBS_OUTPUT_SUCCESS: u32 = 0;
 pub const OBS_OUTPUT_BAD_PATH: i32 = -1;
 pub const OBS_OUTPUT_CONNECT_FAILED: i32 = -2;
@@ -3720,11 +3727,6 @@ pub type obs_hotkey_callback_router_func = ::std::option::Option<
 >;
 pub type obs_hotkey_atomic_update_func =
     ::std::option::Option<unsafe extern "C" fn(arg1: *mut ::std::os::raw::c_void)>;
-#[repr(C)]
-#[derive(Debug)]
-pub struct dstr {
-    _unused: [u8; 0],
-}
 pub const OBS_ORDER_MOVE_UP: obs_order_movement = 0;
 pub const OBS_ORDER_MOVE_DOWN: obs_order_movement = 1;
 pub const OBS_ORDER_MOVE_TOP: obs_order_movement = 2;
@@ -4506,6 +4508,35 @@ pub const PROGRAM: obs_canvas_flags = 14;
 pub const PREVIEW: obs_canvas_flags = 16;
 pub const DEVICE: obs_canvas_flags = 18;
 pub type obs_canvas_flags = ::std::os::raw::c_int;
+#[repr(C)]
+#[derive(Debug)]
+pub struct strref {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct dstr {
+    pub array: *mut ::std::os::raw::c_char,
+    pub len: usize,
+    pub capacity: usize,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of dstr"][::std::mem::size_of::<dstr>() - 24usize];
+    ["Alignment of dstr"][::std::mem::align_of::<dstr>() - 8usize];
+    ["Offset of field: dstr::array"][::std::mem::offset_of!(dstr, array) - 0usize];
+    ["Offset of field: dstr::len"][::std::mem::offset_of!(dstr, len) - 8usize];
+    ["Offset of field: dstr::capacity"][::std::mem::offset_of!(dstr, capacity) - 16usize];
+};
+impl Default for dstr {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
 #[repr(C)]
 #[derive(Debug)]
 pub struct os_cpu_usage_info {
@@ -8169,6 +8200,46 @@ unsafe extern "C" {
     pub fn obs_canvas_render(canvas: *mut obs_canvas_t);
     #[doc = " Returns true if video of the canvas is active, false otherwise"]
     pub fn obs_canvas_video_active(canvas: *mut obs_canvas_t) -> bool;
+    pub fn dstr_init_copy_strref(dst: *mut dstr, src: *const strref);
+    pub fn dstr_copy(dst: *mut dstr, array: *const ::std::os::raw::c_char);
+    pub fn dstr_copy_strref(dst: *mut dstr, src: *const strref);
+    pub fn dstr_ncopy(dst: *mut dstr, array: *const ::std::os::raw::c_char, len: usize);
+    pub fn dstr_ncopy_dstr(dst: *mut dstr, src: *const dstr, len: usize);
+    pub fn dstr_cat_dstr(dst: *mut dstr, str_: *const dstr);
+    pub fn dstr_cat_strref(dst: *mut dstr, str_: *const strref);
+    pub fn dstr_ncat(dst: *mut dstr, array: *const ::std::os::raw::c_char, len: usize);
+    pub fn dstr_ncat_dstr(dst: *mut dstr, str_: *const dstr, len: usize);
+    pub fn dstr_insert(dst: *mut dstr, idx: usize, array: *const ::std::os::raw::c_char);
+    pub fn dstr_insert_dstr(dst: *mut dstr, idx: usize, str_: *const dstr);
+    pub fn dstr_insert_ch(dst: *mut dstr, idx: usize, ch: ::std::os::raw::c_char);
+    pub fn dstr_remove(dst: *mut dstr, idx: usize, count: usize);
+    pub fn dstr_printf(dst: *mut dstr, format: *const ::std::os::raw::c_char, ...);
+    pub fn dstr_catf(dst: *mut dstr, format: *const ::std::os::raw::c_char, ...);
+    pub fn dstr_vprintf(dst: *mut dstr, format: *const ::std::os::raw::c_char, args: va_list);
+    pub fn dstr_vcatf(dst: *mut dstr, format: *const ::std::os::raw::c_char, args: va_list);
+    pub fn dstr_safe_printf(
+        dst: *mut dstr,
+        format: *const ::std::os::raw::c_char,
+        val1: *const ::std::os::raw::c_char,
+        val2: *const ::std::os::raw::c_char,
+        val3: *const ::std::os::raw::c_char,
+        val4: *const ::std::os::raw::c_char,
+    );
+    pub fn dstr_replace(
+        str_: *mut dstr,
+        find: *const ::std::os::raw::c_char,
+        replace: *const ::std::os::raw::c_char,
+    );
+    pub fn dstr_depad(dst: *mut dstr);
+    pub fn dstr_left(dst: *mut dstr, str_: *const dstr, pos: usize);
+    pub fn dstr_mid(dst: *mut dstr, str_: *const dstr, start: usize, count: usize);
+    pub fn dstr_right(dst: *mut dstr, str_: *const dstr, pos: usize);
+    pub fn dstr_from_mbs(dst: *mut dstr, mbstr: *const ::std::os::raw::c_char);
+    pub fn dstr_to_mbs(str_: *const dstr) -> *mut ::std::os::raw::c_char;
+    pub fn dstr_from_wcs(dst: *mut dstr, wstr: *const wchar_t);
+    pub fn dstr_to_wcs(str_: *const dstr) -> *mut wchar_t;
+    pub fn dstr_to_upper(str_: *mut dstr);
+    pub fn dstr_to_lower(str_: *mut dstr);
     pub fn os_wfopen(path: *const wchar_t, mode: *const ::std::os::raw::c_char) -> *mut FILE;
     pub fn os_fopen(
         path: *const ::std::os::raw::c_char,

@@ -12,9 +12,9 @@ use bindgen::{RustEdition, RustTarget};
 use crate::{Pin, sys_crate_dir};
 
 /// Functions we bind. Types they use are pulled in automatically.
-const FUNCTIONS: &str = r"(obs|gs|calldata|signal_handler|proc_handler|base|video|audio|os)_\w+|b(num_allocs|free|malloc|zalloc|realloc|strdup)|blog";
+const FUNCTIONS: &str = r"(obs|gs|calldata|signal_handler|proc_handler|base|video|audio|os|dstr)_\w+|b(num_allocs|free|malloc|zalloc|realloc|strdup)|blog";
 /// Constants and `#define`s we bind.
-const VARS: &str = r"(OBS|LIBOBS|LOG|GS|VIDEO|AUDIO|SPEAKERS|MAX)_\w+";
+const VARS: &str = r"(OBS|LIBOBS|LOG|GS|VIDEO|AUDIO|SPEAKERS|MAX|MODULE)_\w+";
 
 pub fn run(pin: &Pin) -> Result<()> {
     let headers = pin.dir().join("src").join("libobs");

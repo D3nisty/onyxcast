@@ -3,7 +3,13 @@
 
 #![cfg(windows)]
 
-use onyxcast_obs::{Context, Error, PINNED_VERSION, outstanding_allocations, version};
+use onyxcast_obs::{
+    Context, Error, PINNED_VERSION, RuntimePaths, StartupOptions, outstanding_allocations, version,
+};
+
+fn options() -> StartupOptions {
+    StartupOptions::new(RuntimePaths::dev())
+}
 
 #[test]
 fn startup_version_shutdown() {
@@ -13,14 +19,17 @@ fn startup_version_shutdown() {
         "loaded obs.dll is not the pinned version"
     );
 
-    let ctx = Context::startup("en-US").expect("obs_startup");
+    let ctx = Context::startup(options()).expect("obs_startup");
     assert!(ctx.is_initialized());
-    assert_eq!(Context::startup("en-US").err(), Some(Error::AlreadyStarted));
+    assert_eq!(
+        Context::startup(options()).err(),
+        Some(Error::AlreadyStarted)
+    );
     drop(ctx);
 
     assert_eq!(outstanding_allocations(), 0, "libobs leaked memory");
 
     // libobs can be started again after a clean shutdown.
-    let ctx = Context::startup("en-US").expect("second obs_startup");
+    let ctx = Context::startup(options()).expect("second obs_startup");
     assert!(ctx.is_initialized());
 }

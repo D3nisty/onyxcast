@@ -1,0 +1,375 @@
+//! Reference-counted libobs objects: sources, scenes, encoders and outputs.
+//!
+//! Each handle owns one libobs reference and releases it on drop, but only
+//! while the core it was created in is still running (see `context.rs`).
+
+use std::ffi::{CStr, c_void};
+use std::marker::PhantomData;
+use std::ptr::NonNull;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use onyxcast_obs_sys as sys;
+
+use crate::context::{current_generation, release_if_alive};
+use crate::{Data, Error};
+
+macro_rules! handle {
+    ($(#[$meta:meta])* $name:ident, $raw:ty, $release:path) => {
+        $(#[$meta])*
+        pub struct $name {
+            raw: NonNull<$raw>,
+            generation: u64,
+        }
+
+        impl $name {
+            /// Takes ownership of one reference. Returns None for null.
+            pub(crate) fn from_owned(raw: *mut $raw) -> Option<Self> {
+                NonNull::new(raw).map(|raw| Self { raw, generation: current_generation() })
+            }
+
+            pub(crate) fn as_ptr(&self) -> *mut $raw {
+                self.raw.as_ptr()
+            }
+        }
+
+        impl Drop for $name {
+            fn drop(&mut self) {
+                let raw = self.raw.as_ptr();
+                // SAFETY: we own one reference, and release_if_alive only runs
+                // the release while the creating core is still running.
+                release_if_alive(self.generation, stringify!($name), || unsafe { $release(raw) });
+            }
+        }
+    };
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Anything that can be shown on an output channel: a [`Source`] or a [`Scene`].
+pub trait AsSource: sealed::Sealed {
+    #[doc(hidden)]
+    fn source_ptr(&self) -> *mut sys::obs_source_t;
+}
+
+// --- Source -----------------------------------------------------------------
+
+handle!(
+    /// An input (capture, media, audio device, …).
+    Source,
+    sys::obs_source_t,
+    sys::obs_source_release
+);
+
+impl sealed::Sealed for Source {}
+impl AsSource for Source {
+    fn source_ptr(&self) -> *mut sys::obs_source_t {
+        self.as_ptr()
+    }
+}
+
+/// One choice of a list property, as the source's settings UI would show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListItem {
+    pub label: String,
+    /// The value to store in the settings for this choice.
+    pub value: String,
+}
+
+impl Source {
+    /// Applies new settings (merged into the current ones).
+    pub fn update(&self, settings: &Data) {
+        // SAFETY: source and settings are live; libobs copies the settings.
+        unsafe { sys::obs_source_update(self.as_ptr(), settings.as_ptr()) };
+    }
+
+    /// The choices of a string list property, e.g. `monitor_id` of
+    /// `monitor_capture`. Empty if the source has no such property.
+    pub fn list_items(&self, property: &str) -> Vec<ListItem> {
+        let name = crate::data::cstring(property);
+        let text = |p: *const std::ffi::c_char| {
+            if p.is_null() {
+                String::new()
+            } else {
+                // SAFETY: libobs returns NUL-terminated strings owned by the
+                // properties object, which outlives this closure's use.
+                unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+            }
+        };
+        // SAFETY: the source is live. obs_source_properties returns a new
+        // properties object that we destroy before returning; the property
+        // and its strings are only used while it exists.
+        unsafe {
+            let props = sys::obs_source_properties(self.as_ptr());
+            if props.is_null() {
+                return Vec::new();
+            }
+            let prop = sys::obs_properties_get(props, name.as_ptr());
+            let mut items = Vec::new();
+            if !prop.is_null() {
+                for i in 0..sys::obs_property_list_item_count(prop) {
+                    items.push(ListItem {
+                        label: text(sys::obs_property_list_item_name(prop, i)),
+                        value: text(sys::obs_property_list_item_string(prop, i)),
+                    });
+                }
+            }
+            sys::obs_properties_destroy(props);
+            items
+        }
+    }
+
+    /// Current size in pixels (0×0 for audio-only sources or before the
+    /// first frame arrives).
+    pub fn size(&self) -> (u32, u32) {
+        // SAFETY: the source is live.
+        unsafe {
+            (
+                sys::obs_source_get_width(self.as_ptr()),
+                sys::obs_source_get_height(self.as_ptr()),
+            )
+        }
+    }
+}
+
+// --- Scene --------------------------------------------------------------------
+
+handle!(
+    /// A scene: an ordered list of positioned sources.
+    ///
+    /// The main canvas keeps its own reference to every scene, so dropping
+    /// a `Scene` also removes it from the canvas: dropping it deletes it.
+    Scene,
+    sys::obs_scene_t,
+    remove_and_release_scene
+);
+
+/// # Safety
+/// `scene` must be a live scene we hold one reference to.
+unsafe fn remove_and_release_scene(scene: *mut sys::obs_scene_t) {
+    // SAFETY: per the contract; obs_scene_get_source borrows from the scene.
+    unsafe {
+        sys::obs_source_remove(sys::obs_scene_get_source(scene));
+        sys::obs_scene_release(scene);
+    }
+}
+
+impl sealed::Sealed for Scene {}
+impl AsSource for Scene {
+    fn source_ptr(&self) -> *mut sys::obs_source_t {
+        // SAFETY: the scene is live; the returned pointer is borrowed from it.
+        unsafe { sys::obs_scene_get_source(self.as_ptr()) }
+    }
+}
+
+impl Scene {
+    /// Adds a source on top of the scene.
+    pub fn add(&self, source: &Source) -> Result<SceneItem<'_>, Error> {
+        // SAFETY: scene and source are live. The scene holds the new item and
+        // takes its own reference to the source.
+        let raw = unsafe { sys::obs_scene_add(self.as_ptr(), source.as_ptr()) };
+        NonNull::new(raw)
+            .map(|raw| SceneItem {
+                raw,
+                _scene: PhantomData,
+            })
+            .ok_or(Error::CreateFailed {
+                kind: "scene item",
+                id: String::new(),
+            })
+    }
+}
+
+/// A source placed in a scene. Borrowed from the scene, which owns it.
+pub struct SceneItem<'scene> {
+    raw: NonNull<sys::obs_sceneitem_t>,
+    _scene: PhantomData<&'scene Scene>,
+}
+
+impl SceneItem<'_> {
+    /// Scales the item to fit inside `width`×`height` (keeping its aspect
+    /// ratio) and centres it, like OBS's "Fit to screen".
+    pub fn fit_to(&self, width: u32, height: u32) {
+        let pos = vec2(0.0, 0.0);
+        let bounds = vec2(width as f32, height as f32);
+        // SAFETY: the item is live while its scene is borrowed.
+        unsafe {
+            sys::obs_sceneitem_set_pos(self.raw.as_ptr(), &pos);
+            sys::obs_sceneitem_set_bounds_type(self.raw.as_ptr(), sys::OBS_BOUNDS_SCALE_INNER);
+            sys::obs_sceneitem_set_bounds_alignment(self.raw.as_ptr(), 0); // OBS_ALIGN_CENTER
+            sys::obs_sceneitem_set_bounds(self.raw.as_ptr(), &bounds);
+        }
+    }
+}
+
+fn vec2(x: f32, y: f32) -> sys::vec2 {
+    sys::vec2 {
+        __bindgen_anon_1: sys::vec2__bindgen_ty_1 { ptr: [x, y] },
+    }
+}
+
+// --- Encoder ------------------------------------------------------------------
+
+handle!(
+    /// A video or audio encoder.
+    Encoder,
+    sys::obs_encoder_t,
+    sys::obs_encoder_release
+);
+
+// --- Output -------------------------------------------------------------------
+
+/// Why an output stopped: libobs' `OBS_OUTPUT_*` code and last error text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputStopped {
+    pub code: i64,
+    pub last_error: Option<String>,
+}
+
+impl OutputStopped {
+    pub fn is_success(&self) -> bool {
+        self.code == 0
+    }
+}
+
+/// An output (file recording, stream, replay buffer, …).
+pub struct Output {
+    raw: NonNull<sys::obs_output_t>,
+    generation: u64,
+    /// Receives the `code` of every "stop" signal.
+    stopped: mpsc::Receiver<i64>,
+    /// Owned by the signal connection; freed after disconnecting in Drop.
+    stop_sender: *mut mpsc::Sender<i64>,
+}
+
+impl Output {
+    pub(crate) fn from_owned(raw: *mut sys::obs_output_t) -> Option<Self> {
+        let raw = NonNull::new(raw)?;
+        let (tx, rx) = mpsc::channel();
+        let stop_sender = Box::into_raw(Box::new(tx));
+        // SAFETY: the output is live; stop_sender stays valid until Drop
+        // disconnects the callback.
+        unsafe {
+            let handler = sys::obs_output_get_signal_handler(raw.as_ptr());
+            sys::signal_handler_connect(
+                handler,
+                c"stop".as_ptr(),
+                Some(on_stop),
+                stop_sender.cast(),
+            );
+        }
+        Some(Self {
+            raw,
+            generation: current_generation(),
+            stopped: rx,
+            stop_sender,
+        })
+    }
+
+    fn as_ptr(&self) -> *mut sys::obs_output_t {
+        self.raw.as_ptr()
+    }
+
+    pub fn set_video_encoder(&self, encoder: &Encoder) {
+        // SAFETY: both are live; the output takes its own reference.
+        unsafe { sys::obs_output_set_video_encoder(self.as_ptr(), encoder.as_ptr()) };
+    }
+
+    /// Attaches an audio encoder as audio track `track` (0-based).
+    pub fn set_audio_encoder(&self, encoder: &Encoder, track: usize) {
+        // SAFETY: both are live; the output takes its own reference.
+        unsafe { sys::obs_output_set_audio_encoder(self.as_ptr(), encoder.as_ptr(), track) };
+    }
+
+    /// Starts the output. Starting is synchronous; failures while running
+    /// arrive through [`Output::wait_stopped`].
+    pub fn start(&self) -> Result<(), Error> {
+        // SAFETY: the output is live.
+        if unsafe { sys::obs_output_start(self.as_ptr()) } {
+            Ok(())
+        } else {
+            Err(Error::OutputStart(self.last_error()))
+        }
+    }
+
+    /// Asks the output to stop. Stopping is asynchronous: wait with
+    /// [`Output::wait_stopped`].
+    pub fn stop(&self) {
+        // SAFETY: the output is live.
+        unsafe { sys::obs_output_stop(self.as_ptr()) };
+    }
+
+    pub fn is_active(&self) -> bool {
+        // SAFETY: the output is live.
+        unsafe { sys::obs_output_active(self.as_ptr()) }
+    }
+
+    /// Waits for the next "stop" signal. `None` on timeout.
+    pub fn wait_stopped(&self, timeout: Duration) -> Option<OutputStopped> {
+        let code = self.stopped.recv_timeout(timeout).ok()?;
+        Some(OutputStopped {
+            code,
+            last_error: self.last_error(),
+        })
+    }
+
+    /// Returns a "stop" that already happened (e.g. a failure while
+    /// recording), without waiting.
+    pub fn try_stopped(&self) -> Option<OutputStopped> {
+        let code = self.stopped.try_recv().ok()?;
+        Some(OutputStopped {
+            code,
+            last_error: self.last_error(),
+        })
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        // SAFETY: the output is live; the string is owned by it and copied at once.
+        unsafe {
+            let err = sys::obs_output_get_last_error(self.as_ptr());
+            (!err.is_null()).then(|| CStr::from_ptr(err).to_string_lossy().into_owned())
+        }
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        let raw = self.as_ptr();
+        let sender = self.stop_sender;
+        release_if_alive(self.generation, "Output", || {
+            // SAFETY: the output is live; we disconnect exactly what we
+            // connected, then drop our reference.
+            unsafe {
+                let handler = sys::obs_output_get_signal_handler(raw);
+                sys::signal_handler_disconnect(
+                    handler,
+                    c"stop".as_ptr(),
+                    Some(on_stop),
+                    sender.cast(),
+                );
+                sys::obs_output_release(raw);
+            }
+        });
+        // After a disconnect (or after shutdown destroyed the signal handler)
+        // the callback can no longer run, so the sender can be freed.
+        // SAFETY: created by Box::into_raw in from_owned and freed only here.
+        drop(unsafe { Box::from_raw(sender) });
+    }
+}
+
+unsafe extern "C" fn on_stop(data: *mut c_void, cd: *mut sys::calldata_t) {
+    let mut code: i64 = 0;
+    // SAFETY: data is the Sender we registered; cd is the signal's calldata
+    // whose "code" is a long long.
+    unsafe {
+        sys::calldata_get_data(
+            cd,
+            c"code".as_ptr(),
+            (&raw mut code).cast(),
+            size_of::<i64>(),
+        );
+        let _ = (*data.cast::<mpsc::Sender<i64>>()).send(code);
+    }
+}
