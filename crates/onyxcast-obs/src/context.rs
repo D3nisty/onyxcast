@@ -330,6 +330,37 @@ impl Context {
         })
     }
 
+    /// Creates a private source: libobs neither lists it nor finds it by
+    /// name, so it never clashes with the user's sources (e.g. overlays the
+    /// app draws itself).
+    pub fn create_private_source(
+        &self,
+        id: &str,
+        name: &str,
+        settings: &Data,
+    ) -> Result<Source, Error> {
+        let (cid, cname) = (cstring(id), cstring(name));
+        // SAFETY: libobs is running; strings and settings are valid for the call.
+        let raw = unsafe {
+            sys::obs_source_create_private(cid.as_ptr(), cname.as_ptr(), settings.as_ptr())
+        };
+        Source::from_owned(raw).ok_or_else(|| Error::CreateFailed {
+            kind: "source",
+            id: id.into(),
+        })
+    }
+
+    /// Creates an empty private scene (see [`Context::create_private_source`]).
+    pub fn create_private_scene(&self, name: &str) -> Result<Scene, Error> {
+        let cname = cstring(name);
+        // SAFETY: libobs is running; the name is valid for the call.
+        let raw = unsafe { sys::obs_scene_create_private(cname.as_ptr()) };
+        Scene::from_owned(raw).ok_or_else(|| Error::CreateFailed {
+            kind: "scene",
+            id: name.into(),
+        })
+    }
+
     /// Creates an empty scene.
     pub fn create_scene(&self, name: &str) -> Result<Scene, Error> {
         let cname = cstring(name);

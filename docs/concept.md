@@ -279,7 +279,16 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 - **Logs:** the HTTP and WebSocket libraries (ureq, tungstenite) are capped at `info` whatever `RUST_LOG` says, because at `debug` they print request URLs and headers, and Streamlabs takes its token in the URL. Onyxcast's own lines name the service and state only, never a code, token or message.
 - **Streaming preset:** Chat and Activity tabbed in a column on the right, Stream Info below them.
 - **Privacy:** messages and events stay in memory and are not written to disk or logs (logs name the event type only).
-- **Phase 8:** native on-stream alerts (text, image and sound drawn with libobs sources, no browser engine) and a goal bar, fed by the same events.
+- **Phase 8:** native on-stream alerts and a goal bar, fed by the same events (§5.7).
+
+### 5.7 On-stream alerts and the goal bar (phase 8)
+- **Drawn by libobs, no browser engine.** A private scene ("Onyxcast overlay") sits on output channel 10. libobs draws every output channel on top of channel 0 (the program scene), so the overlay shows over every scene, in the preview, the stream and recordings, and the user's scenes and collection files stay untouched. Its sources are private (`obs_source_create_private`), so they never clash with the user's names and are never saved.
+- **Parts:** GDI+ text for the title (white, bold, black outline) and a wrapped message line, an image (`image_source`), a sound (`ffmpeg_source`, restarted when it is shown), and for the goal two `color_source` rectangles (back and fill) with a text label. A part whose plugin is missing is left out with a log line.
+- **Who decides what:** the core only shows what it is told (`Command::ShowAlert(Option<AlertView>)`, `Command::SetGoal(Option<GoalView>)`). The UI picks events, words the text, queues alerts (one at a time, for the chosen duration, 0.6 s apart, at most 30 waiting) and counts the goal.
+- **Alerts** (Settings → Alerts, saved with Save): on or off; which events (follows, subs and resubs, gifted subs, cheers, raids, tips); duration 3, 5, 8 or 12 s; position top, centre or bottom; an optional image and sound (full paths, checked to be files) and the sound's volume. **Test alert** shows a sample with the form as it is. User text (names, messages) loses control characters and is cut to 80 and 200 characters.
+- **Goal bar** (Settings → Goal bar): counts follows, subs (gifted subs count each), bits or tips (amounts added as they come, whatever the currency) towards a target, with a title, top-left or bottom-left. Progress is saved in `settings.toml` and can be edited or reset.
+- **Layout** scales with the canvas (sizes are given for 1080p) and is redone when the canvas size changes.
+
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
@@ -386,7 +395,7 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 5 | **Streaming and settings** ✅ (2026-12-17; no real server tested yet) | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
 | 6 | **Plugins and import** ✅ (2026-12-17; no real OBS user collection or third-party engine plugin tested) | UI plugin API (§7.2), importing OBS scene collections. |
 | 7 | **Chat, activity and tips** ✅ (2026-12-17; no real Twitch login yet: needs a registered Client ID) | Twitch login, Chat, Activity and Stream Info panels, Streamlabs and StreamElements tips (§5.6). |
-| 8 | **Native alerts** | On-stream alerts and a goal bar drawn with libobs sources, fed by the phase 7 events. |
+| 8 | **Native alerts** ✅ (2026-12-17; test alerts and the goal bar checked in the preview, no real event on stream yet) | On-stream alerts and a goal bar drawn with libobs sources, fed by the phase 7 events. |
 
 ## 11. Risks
 
@@ -429,3 +438,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-17 | After v1: scenes and sources can be renamed (unique among both, as libobs finds them by name). Mixer meters default to 20 Hz and their rate is a setting (off, 10, 20, 30), because each redraw has a fixed cost of about 0.8 ms with the software renderer (§6). |
 | 2026-12-17 | UI plugin API 2: several panels per plugin (`panels`, `render(panel)`, layout key `plugin:<id>/<panel>`), the `input` widget with `on_input`, `app().sources` and `set_source_visible`. API 1 plugins run unchanged. |
 | 2026-12-17 | Phase 7 (§5.6): Twitch only, through the device code flow as a public client with the Client ID as a setting; tips from Streamlabs and StreamElements; Chat, Activity and Stream Info are ordinary dock panels. Plugin API 3 adds the `chat` and `activity` events and a rate-limited `send_chat`. ureq and tungstenite logs are capped at `info` so no token reaches a log. Local times for the activity list come from Windows (`local_clock` in `onyxcast-obs`). |
+| 2026-12-17 | Phase 8 (§5.7): alerts and the goal bar are a private libobs scene on output channel 10, drawn over every scene without touching the user's scenes. The core shows what the UI tells it; the UI queues and times alerts and counts the goal. |

@@ -13,6 +13,7 @@ use onyxcast_obs::{
 
 use crate::collections::{CollectionFile, Collections, check_collection_name};
 use crate::mixer::fader_to_multiplier;
+use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
 use crate::{
     AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event, ItemId, Message, Meter,
@@ -171,6 +172,9 @@ struct Engine<'a> {
     stats_wanted: bool,
     last_stats: Option<Instant>,
     cpu: Option<CpuUsage>,
+    /// Alerts and the goal bar; `None` if it could not be built. Dropped
+    /// before `ctx`.
+    overlay: Option<Overlay>,
     ctx: Context,
 }
 
@@ -219,6 +223,10 @@ impl<'a> Engine<'a> {
             log::info!("plugin {name} failed: {why}");
         }
 
+        let overlay = Overlay::new(&ctx, (video.base_width, video.base_height))
+            .map_err(|e| log::warn!("no alerts or goal bar: {e}"))
+            .ok();
+
         let nvenc = ctx.encoder_types().iter().any(|id| id == NVENC);
         if !nvenc {
             log::warn!("NVENC not available, encoding uses x264");
@@ -247,6 +255,7 @@ impl<'a> Engine<'a> {
             stats_wanted: false,
             last_stats: None,
             cpu: CpuUsage::start(),
+            overlay,
             ctx,
         };
         engine.emit(Event::Ready {
@@ -325,6 +334,16 @@ impl<'a> Engine<'a> {
                 }
             }
             C::DeleteCollection(name) => self.delete_collection(&name),
+            C::ShowAlert(alert) => {
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.show_alert(alert);
+                }
+            }
+            C::SetGoal(goal) => {
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.set_goal(goal);
+                }
+            }
             C::WatchStats(wanted) => {
                 self.stats_wanted = wanted;
                 if wanted {
@@ -414,6 +433,9 @@ impl<'a> Engine<'a> {
                     wanted.fps_num
                 );
                 if canvas_changed {
+                    if let Some(overlay) = &mut self.overlay {
+                        overlay.set_canvas((wanted.base_width, wanted.base_height));
+                    }
                     // Items that filled the old canvas fill the new one;
                     // anything placed otherwise stays where it is.
                     for item in self.scenes.iter().flat_map(|s| &s.items) {
@@ -1250,6 +1272,8 @@ impl<'a> Engine<'a> {
                 None => log::warn!("recording did not stop within {STOP_TIMEOUT:?}"),
             }
         }
+        self.ctx.set_output_source(OVERLAY_CHANNEL, None);
+        self.overlay = None;
         self.preview = None;
         self.scenes.clear();
         self.audio.clear();

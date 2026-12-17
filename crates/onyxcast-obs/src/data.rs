@@ -53,6 +53,15 @@ impl Data {
         self
     }
 
+    /// Nests another settings object, e.g. the `font` of a text source.
+    pub fn set_obj(self, key: &str, value: &Data) -> Self {
+        let key = cstring(key);
+        // SAFETY: both objects are live; libobs takes its own reference to
+        // `value`.
+        unsafe { sys::obs_data_set_obj(self.as_ptr(), key.as_ptr(), value.as_ptr()) };
+        self
+    }
+
     /// The settings as JSON, e.g. for logging or saving.
     pub fn to_json(&self) -> String {
         // SAFETY: self.raw is live. The returned string is owned by the

@@ -377,6 +377,41 @@ impl SceneItem {
     }
 }
 
+/// Alignment flags for [`SceneItem::place`] (`OBS_ALIGN_*`); combine with `|`.
+pub mod align {
+    pub const CENTER: u32 = 0;
+    pub const LEFT: u32 = 1;
+    pub const RIGHT: u32 = 2;
+    pub const TOP: u32 = 4;
+    pub const BOTTOM: u32 = 8;
+}
+
+impl SceneItem {
+    /// Puts the item's `alignment` point (see [`align`]) at `x`, `y` in
+    /// canvas pixels, e.g. `align::TOP` at the top centre of the item.
+    pub fn place(&self, x: f32, y: f32, alignment: u32) {
+        let pos = vec2(x, y);
+        // SAFETY: the item is live; pos is valid for the call.
+        unsafe {
+            sys::obs_sceneitem_set_alignment(self.as_ptr(), alignment);
+            sys::obs_sceneitem_set_pos(self.as_ptr(), &pos);
+        }
+    }
+
+    /// Scales the item to fit inside a `width`×`height` box (keeping its
+    /// aspect ratio), centred in the box. [`SceneItem::place`] then places
+    /// the box.
+    pub fn fit_inside(&self, width: f32, height: f32) {
+        let bounds = vec2(width, height);
+        // SAFETY: the item is live; bounds is valid for the call.
+        unsafe {
+            sys::obs_sceneitem_set_bounds_type(self.as_ptr(), sys::OBS_BOUNDS_SCALE_INNER);
+            sys::obs_sceneitem_set_bounds_alignment(self.as_ptr(), align::CENTER);
+            sys::obs_sceneitem_set_bounds(self.as_ptr(), &bounds);
+        }
+    }
+}
+
 fn vec2(x: f32, y: f32) -> sys::vec2 {
     sys::vec2 {
         __bindgen_anon_1: sys::vec2__bindgen_ty_1 { ptr: [x, y] },

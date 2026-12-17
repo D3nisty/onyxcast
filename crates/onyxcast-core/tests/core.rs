@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 use std::net::{TcpListener, UdpSocket};
 
 use onyxcast_core::{
-    AudioChannel, AudioInfo, Command, Core, CoreConfig, Event, Profile, RecordingFormat,
-    RecordingState, SourceInfo, SourceKind, StreamState, VideoEncoder, store_stream_key,
+    AlertView, AudioChannel, AudioInfo, Command, Core, CoreConfig, Event, GoalView,
+    OverlayPosition, Profile, RecordingFormat, RecordingState, SourceInfo, SourceKind, StreamState,
+    VideoEncoder, store_stream_key,
 };
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
@@ -298,6 +299,22 @@ fn scenes_sources_and_recording() {
     assert_eq!(notice(&rx), "Stream ended");
     assert_eq!(stream(&rx), StreamState::Idle);
 
+    // Phase 8: an alert and the goal bar over the scene while recording,
+    // then hidden again. Nothing may leak at shutdown.
+    core.send(Command::SetGoal(Some(GoalView {
+        label: "Follower goal: 3 / 10".into(),
+        fraction: 0.3,
+        position: OverlayPosition::Bottom,
+    })));
+    core.send(Command::ShowAlert(Some(AlertView {
+        title: "Ada followed!".into(),
+        message: "A longer message that should wrap onto a second line on the canvas".into(),
+        image: None,
+        sound: None,
+        volume: 0.5,
+        position: OverlayPosition::Center,
+    })));
+
     // The profile's recording format.
     core.send(Command::StartRecording);
     let path = match recording(&rx) {
@@ -306,9 +323,16 @@ fn scenes_sources_and_recording() {
     };
     assert_eq!(path.extension().unwrap(), "mp4");
     std::thread::sleep(Duration::from_secs(1));
+    core.send(Command::ShowAlert(None));
+    core.send(Command::SetGoal(Some(GoalView {
+        label: "Follower goal: 10 / 10".into(),
+        fraction: 1.0,
+        position: OverlayPosition::Top,
+    })));
     core.send(Command::StopRecording);
     assert_eq!(recording(&rx), RecordingState::Stopping);
     assert_eq!(recording(&rx), RecordingState::Idle);
+    core.send(Command::SetGoal(None));
 
     // RTMP to a port nobody listens on fails with a readable reason.
     let closed = TcpListener::bind("127.0.0.1:0").unwrap();

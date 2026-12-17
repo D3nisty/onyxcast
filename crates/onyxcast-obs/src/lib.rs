@@ -49,7 +49,7 @@ pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{
     AsSource, Encoder, ListItem, Output, OutputStats, OutputStopped, Scene, SceneItem, Service,
-    Source,
+    Source, align,
 };
 pub use runtime::RuntimePaths;
 pub use sys::PINNED_VERSION;

@@ -21,6 +21,7 @@
 mod collections;
 mod engine;
 mod mixer;
+mod overlay;
 mod profile;
 mod settings;
 mod sources;
@@ -43,14 +44,15 @@ pub use onyxcast_obs::{
     cursor_position, delete_secret, is_minimized, is_on_a_monitor, load_secret, local_clock,
     restored_rect, set_dark_title_bar, store_secret,
 };
+pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, PROFILE_SCHEMA, Profile, Profiles, RecordingFormat,
     RecordingSettings, StreamProtocol, StreamSettings, VideoEncoder, VideoProfile, check_name,
     delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
-    DEFAULT_METER_RATE, HotkeyAction, HotkeySettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
-    app_dir,
+    AlertSettings, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeySettings,
+    OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
 };
 pub use sources::SourceKind;
 
@@ -119,6 +121,11 @@ pub enum Command {
     /// Deletes a scene collection's file. Deleting the current one first
     /// switches to another (without saving the deleted one).
     DeleteCollection(String),
+    /// Shows an on-stream alert over every scene, replacing the one shown;
+    /// `None` hides it (`docs/concept.md` §5.7). The UI times and queues them.
+    ShowAlert(Option<AlertView>),
+    /// Shows or updates the goal bar; `None` hides it.
+    SetGoal(Option<GoalView>),
 }
 
 /// A scene as the UI lists it.

@@ -328,6 +328,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                     message: activity.message.clone(),
                 },
             );
+            crate::alerts::activity(shell, &activity);
             services.activity.insert(0, activity_line(&activity));
             while services.activity.row_count() > MAX_ACTIVITY {
                 services.activity.remove(MAX_ACTIVITY);

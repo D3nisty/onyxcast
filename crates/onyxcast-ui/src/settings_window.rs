@@ -9,9 +9,10 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use onyxcast_core::{
-    Accelerator, AudioChannel, Command, DEFAULT_COLLECTION, DEFAULT_PROFILE, GlobalHotkeys,
-    HotkeyAction, Profile, RecordingFormat, StreamState, VideoEncoder, check_collection_name,
-    check_name, load_stream_key, obs_collections, store_stream_key,
+    Accelerator, AlertSettings, AudioChannel, Command, DEFAULT_COLLECTION, DEFAULT_PROFILE,
+    GlobalHotkeys, GoalKind, GoalSettings, HotkeyAction, OverlayPosition, Profile, RecordingFormat,
+    StreamState, VideoEncoder, check_collection_name, check_name, load_stream_key, obs_collections,
+    store_stream_key,
 };
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
@@ -218,6 +219,17 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             });
         });
     });
+    window.on_test_alert(|| {
+        defer(|shell| {
+            with_window(shell, |w| match read_overlay(w) {
+                Ok((alerts, _)) => {
+                    crate::alerts::test(shell, &alerts);
+                    say(w, "Test alert sent", false);
+                }
+                Err(why) => say(w, &why, true),
+            });
+        });
+    });
     window.on_add_profile(|name| defer(move |shell| add_profile(shell, name.trim())));
     window.on_delete_profile(|| defer(delete_profile));
     window.on_clear_key(|| {
@@ -299,10 +311,121 @@ fn fill_accounts(shell: &Shell, w: &SettingsWindow) {
     w.set_streamelements_stored(services::has_tip_token(shell, "streamelements"));
 }
 
+fn position_name(position: OverlayPosition) -> &'static str {
+    match position {
+        OverlayPosition::Top => "top",
+        OverlayPosition::Center => "center",
+        OverlayPosition::Bottom => "bottom",
+    }
+}
+
+fn position_from(name: &str) -> OverlayPosition {
+    match name {
+        "top" => OverlayPosition::Top,
+        "bottom" => OverlayPosition::Bottom,
+        _ => OverlayPosition::Center,
+    }
+}
+
+fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
+    let settings = shell.settings.borrow();
+    let a = &settings.alerts;
+    w.set_alerts_enabled(if a.enabled { "on" } else { "off" }.into());
+    w.set_alert_duration(a.duration_secs.to_string().into());
+    w.set_alert_position(position_name(a.position).into());
+    w.set_alert_follows(a.follows);
+    w.set_alert_subs(a.subs);
+    w.set_alert_gifts(a.gifts);
+    w.set_alert_cheers(a.cheers);
+    w.set_alert_raids(a.raids);
+    w.set_alert_tips(a.tips);
+    let path = |p: &Option<std::path::PathBuf>| {
+        p.as_ref()
+            .map_or_else(String::new, |p| p.display().to_string())
+    };
+    w.set_alert_image(path(&a.image).into());
+    w.set_alert_sound(path(&a.sound).into());
+    w.set_alert_volume(((a.volume * 100.0).round() as u32).to_string().into());
+
+    let g = &settings.goal;
+    w.set_goal_kind(
+        match g.kind {
+            GoalKind::Off => "off",
+            GoalKind::Follows => "follows",
+            GoalKind::Subs => "subs",
+            GoalKind::Bits => "bits",
+            GoalKind::Tips => "tips",
+        }
+        .into(),
+    );
+    w.set_goal_title(g.title.as_str().into());
+    w.set_goal_target(g.target.to_string().into());
+    w.set_goal_current(g.current.to_string().into());
+    w.set_goal_position(position_name(g.position).into());
+}
+
+/// Reads the alert and goal fields. The error names the field.
+fn read_overlay(w: &SettingsWindow) -> Result<(AlertSettings, GoalSettings), String> {
+    let file =
+        |text: slint::SharedString, what: &str| -> Result<Option<std::path::PathBuf>, String> {
+            let text = text.trim().trim_matches('"');
+            if text.is_empty() {
+                return Ok(None);
+            }
+            let path = std::path::PathBuf::from(text);
+            if path.is_file() {
+                Ok(Some(path))
+            } else {
+                Err(format!("{what}: “{text}” is not a file"))
+            }
+        };
+    let alerts = AlertSettings {
+        enabled: w.get_alerts_enabled() == "on",
+        duration_secs: number(&w.get_alert_duration(), "Alert duration")?,
+        position: position_from(&w.get_alert_position()),
+        image: file(w.get_alert_image(), "Alert image")?,
+        sound: file(w.get_alert_sound(), "Alert sound")?,
+        volume: number(&w.get_alert_volume(), "Sound volume")?.min(100) as f32 / 100.0,
+        follows: w.get_alert_follows(),
+        subs: w.get_alert_subs(),
+        gifts: w.get_alert_gifts(),
+        cheers: w.get_alert_cheers(),
+        raids: w.get_alert_raids(),
+        tips: w.get_alert_tips(),
+    };
+    let amount = |text: slint::SharedString, what: &str| -> Result<f64, String> {
+        let text = text.trim().replace(',', ".");
+        match text.parse::<f64>() {
+            Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
+            _ => Err(format!("{what}: “{text}” is not a number")),
+        }
+    };
+    let kind = match w.get_goal_kind().as_str() {
+        "follows" => GoalKind::Follows,
+        "subs" => GoalKind::Subs,
+        "bits" => GoalKind::Bits,
+        "tips" => GoalKind::Tips,
+        _ => GoalKind::Off,
+    };
+    let target = amount(w.get_goal_target(), "Goal")?;
+    if kind != GoalKind::Off && target <= 0.0 {
+        return Err("Goal: the target must be more than 0".into());
+    }
+    let goal = GoalSettings {
+        kind,
+        title: w.get_goal_title().trim().chars().take(80).collect(),
+        target,
+        current: amount(w.get_goal_current(), "Goal progress")?,
+        position: position_from(&w.get_goal_position()),
+    };
+    Ok((alerts, goal))
+}
+
 /// Fills the form from the active profile and settings.
 fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_collections(shell, w);
     fill_accounts(shell, w);
+    fill_overlay(shell, w);
     let rate = crate::live::nearest_rate(shell.settings.borrow().meter_rate);
     w.set_meter_rate(rate.to_string().into());
     let name = shell.profile_name.borrow().clone();
@@ -412,6 +535,10 @@ fn save(shell: &Shell) {
         Ok(profile) => profile,
         Err(why) => return say(w, &why, true),
     };
+    let (alerts, goal) = match read_overlay(w) {
+        Ok(overlay) => overlay,
+        Err(why) => return say(w, &why, true),
+    };
     let name = shell.profile_name.borrow().clone();
     if let Err(err) = shell.profiles.save(&name, &profile) {
         return say(w, &format!("Could not save the profile: {err}"), true);
@@ -437,8 +564,11 @@ fn save(shell: &Shell) {
                 .filter(|v| !v.is_empty());
             settings.hotkeys.set(*action, value);
         }
+        settings.alerts = alerts;
+        settings.goal = goal;
     }
     shell.save_settings();
+    crate::alerts::update_goal(shell);
     let streaming = *shell.live.stream.borrow() != StreamState::Idle;
     let note = if streaming {
         " Stream changes apply to the next stream."

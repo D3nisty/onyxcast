@@ -14,6 +14,7 @@
 
 slint::include_modules!();
 
+mod alerts;
 mod dock;
 mod docking;
 mod layouts;
@@ -76,6 +77,7 @@ pub(crate) struct Shell {
     obs_collections: RefCell<Vec<ObsCollection>>,
     plugins: plugins::Plugins,
     services: services::Services,
+    alerts: alerts::Alerts,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -185,6 +187,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         obs_collections: RefCell::new(Vec::new()),
         plugins,
         services: services::Services::new(),
+        alerts: alerts::Alerts::default(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -203,6 +206,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         ));
     }
     services::start(&shell);
+    alerts::update_goal(&shell);
     let problems = settings_window::register_hotkeys(&shell);
     if !problems.is_empty() {
         shell.notice(&problems.join("; "));

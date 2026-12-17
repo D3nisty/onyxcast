@@ -37,6 +37,100 @@ pub struct Settings {
     /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
     /// in the Windows Credential Manager, never here.
     pub twitch: TwitchSettings,
+    pub alerts: AlertSettings,
+    pub goal: GoalSettings,
+}
+
+/// Where an overlay appears on the canvas.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayPosition {
+    Top,
+    #[default]
+    Center,
+    Bottom,
+}
+
+/// On-stream alerts for follows, subs, cheers, raids and tips
+/// (`docs/concept.md` §5.7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertSettings {
+    pub enabled: bool,
+    /// How long one alert stays, in seconds.
+    pub duration_secs: u32,
+    pub position: OverlayPosition,
+    /// An image shown above the text (PNG, JPG, GIF).
+    pub image: Option<PathBuf>,
+    /// A sound played with each alert (MP3, WAV, OGG).
+    pub sound: Option<PathBuf>,
+    /// The sound's volume, 0 to 1.
+    pub volume: f32,
+    pub follows: bool,
+    pub subs: bool,
+    pub gifts: bool,
+    pub cheers: bool,
+    pub raids: bool,
+    pub tips: bool,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            duration_secs: 5,
+            position: OverlayPosition::Center,
+            image: None,
+            sound: None,
+            volume: 0.75,
+            follows: true,
+            subs: true,
+            gifts: true,
+            cheers: true,
+            raids: true,
+            tips: true,
+        }
+    }
+}
+
+/// What a goal counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GoalKind {
+    /// No goal bar.
+    #[default]
+    Off,
+    Follows,
+    /// New subs, resubs and gifted subs.
+    Subs,
+    Bits,
+    /// Tips, in whatever currency they come (amounts are added as they are).
+    Tips,
+}
+
+/// The goal bar on stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoalSettings {
+    pub kind: GoalKind,
+    pub title: String,
+    pub target: f64,
+    /// Progress so far; counts up with each matching event.
+    pub current: f64,
+    /// `Top` or `Bottom` (the bar sits on the left).
+    pub position: OverlayPosition,
+}
+
+impl Default for GoalSettings {
+    fn default() -> Self {
+        Self {
+            kind: GoalKind::Off,
+            title: "Goal".into(),
+            target: 10.0,
+            current: 0.0,
+            position: OverlayPosition::Bottom,
+        }
+    }
 }
 
 /// Twitch settings that are not secret.
@@ -132,6 +226,8 @@ impl Default for Settings {
             hotkeys: HotkeySettings::default(),
             meter_rate: DEFAULT_METER_RATE,
             twitch: TwitchSettings::default(),
+            alerts: AlertSettings::default(),
+            goal: GoalSettings::default(),
         }
     }
 }

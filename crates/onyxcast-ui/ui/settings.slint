@@ -6,7 +6,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, FormRow, HotkeyField, TextField } from "widgets.slint";
+import { Button, FormRow, HotkeyField, TextField, Toggle } from "widgets.slint";
 import { App } from "app.slint";
 
 export struct HotkeyRow {
@@ -111,6 +111,27 @@ export component SettingsWindow inherits Window {
     callback open-activation();
     // "streamlabs" or "streamelements"; an empty token removes the stored one.
     callback set-tip-token(string, string);
+
+    // --- Alerts and goal bar (saved with Save) -------------------------------------
+    in-out property <string> alerts-enabled: "on";
+    in-out property <string> alert-duration: "5";
+    in-out property <string> alert-position: "center";
+    in-out property <bool> alert-follows: true;
+    in-out property <bool> alert-subs: true;
+    in-out property <bool> alert-gifts: true;
+    in-out property <bool> alert-cheers: true;
+    in-out property <bool> alert-raids: true;
+    in-out property <bool> alert-tips: true;
+    in-out property <string> alert-image;
+    in-out property <string> alert-sound;
+    in-out property <string> alert-volume: "75";
+    // Shows a sample alert with the form's settings (not saved).
+    callback test-alert();
+    in-out property <string> goal-kind: "off";
+    in-out property <string> goal-title;
+    in-out property <string> goal-target;
+    in-out property <string> goal-current;
+    in-out property <string> goal-position: "bottom";
 
     // A result or a problem, shown at the bottom.
     in property <string> message;
@@ -490,6 +511,162 @@ export component SettingsWindow inherits Window {
                 }
                 Hint {
                     text: App.streamelements-status + ". The JWT is on your StreamElements account page under Channels → Show secrets.";
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "ALERTS";
+                }
+                Hint {
+                    text: "Shown over every scene, on stream and in recordings, for the events of the Activity panel. Saved with Save; Test alert tries the form as it is.";
+                }
+                FormRow {
+                    label: "Alerts";
+                    Choice {
+                        options: ["on", "off"];
+                        labels: ["On", "Off"];
+                        value <=> root.alerts-enabled;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Test alert";
+                        clicked => {
+                            root.test-alert();
+                        }
+                    }
+                }
+                FormRow {
+                    label: "Show for";
+                    VerticalLayout {
+                        spacing: Theme.space-xs;
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+                            alignment: start;
+                            Toggle {
+                                text: "Follows";
+                                checked <=> root.alert-follows;
+                            }
+                            Toggle {
+                                text: "Subs";
+                                checked <=> root.alert-subs;
+                            }
+                            Toggle {
+                                text: "Gifted subs";
+                                checked <=> root.alert-gifts;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+                            alignment: start;
+                            Toggle {
+                                text: "Cheers";
+                                checked <=> root.alert-cheers;
+                            }
+                            Toggle {
+                                text: "Raids";
+                                checked <=> root.alert-raids;
+                            }
+                            Toggle {
+                                text: "Tips";
+                                checked <=> root.alert-tips;
+                            }
+                        }
+                    }
+                }
+                FormRow {
+                    label: "Duration";
+                    Choice {
+                        options: ["3", "5", "8", "12"];
+                        labels: ["3 s", "5 s", "8 s", "12 s"];
+                        value <=> root.alert-duration;
+                    }
+                }
+                FormRow {
+                    label: "Position";
+                    Choice {
+                        options: ["top", "center", "bottom"];
+                        labels: ["Top", "Centre", "Bottom"];
+                        value <=> root.alert-position;
+                    }
+                }
+                FormRow {
+                    label: "Image";
+                    TextField {
+                        placeholder: "Optional: full path to a PNG, JPG or GIF";
+                        text <=> root.alert-image;
+                    }
+                }
+                FormRow {
+                    label: "Sound";
+                    TextField {
+                        placeholder: "Optional: full path to an MP3, WAV or OGG";
+                        text <=> root.alert-sound;
+                    }
+                }
+                FormRow {
+                    label: "Sound volume";
+                    Choice {
+                        options: ["25", "50", "75", "100"];
+                        labels: ["25 %", "50 %", "75 %", "100 %"];
+                        value <=> root.alert-volume;
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "GOAL BAR";
+                }
+                Hint {
+                    text: "A bar on stream that fills up with follows, subs (gifted ones count), bits or tips. Tips of different currencies are added as they come.";
+                }
+                FormRow {
+                    label: "Counts";
+                    Choice {
+                        options: ["off", "follows", "subs", "bits", "tips"];
+                        labels: ["Off", "Follows", "Subs", "Bits", "Tips"];
+                        value <=> root.goal-kind;
+                    }
+                }
+                FormRow {
+                    label: "Title";
+                    TextField {
+                        placeholder: "e.g. Follower goal";
+                        text <=> root.goal-title;
+                    }
+                }
+                FormRow {
+                    label: "Progress";
+                    TextField {
+                        text <=> root.goal-current;
+                    }
+                    Text {
+                        text: "of";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                    TextField {
+                        text <=> root.goal-target;
+                    }
+                    Button {
+                        text: "Reset";
+                        clicked => {
+                            root.goal-current = "0";
+                        }
+                    }
+                }
+                FormRow {
+                    label: "Position";
+                    Choice {
+                        options: ["top", "bottom"];
+                        labels: ["Top left", "Bottom left"];
+                        value <=> root.goal-position;
+                    }
                 }
 
                 Rectangle {

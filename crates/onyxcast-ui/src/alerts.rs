@@ -1,0 +1,259 @@
+//! On-stream alerts and the goal bar (`docs/concept.md` §5.7): which
+//! events become alerts, the queue that shows them one after another, and
+//! the goal's progress. The core draws them with libobs sources.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use onyxcast_core::{AlertSettings, AlertView, Command, GoalKind, GoalSettings, GoalView};
+use onyxcast_services::{Activity, ActivityKind};
+use slint::Timer;
+
+use crate::{Shell, current_shell};
+
+/// Alerts waiting beyond this are dropped (a raid of gift bombs).
+const MAX_QUEUED: usize = 30;
+/// A pause between two alerts.
+const GAP: Duration = Duration::from_millis(600);
+/// Longest title and message on stream, in characters.
+const MAX_TITLE: usize = 80;
+const MAX_MESSAGE: usize = 200;
+
+#[derive(Default)]
+pub(crate) struct Alerts {
+    queue: RefCell<VecDeque<AlertView>>,
+    /// An alert is on screen (or in the pause after one).
+    busy: Cell<bool>,
+    timer: Timer,
+}
+
+/// A follow, sub, cheer, raid or tip arrived.
+pub(crate) fn activity(shell: &Shell, activity: &Activity) {
+    count_towards_goal(shell, activity);
+    let alert = {
+        let settings = shell.settings.borrow();
+        let alerts = &settings.alerts;
+        (alerts.enabled && wanted(alerts, &activity.kind)).then(|| view(alerts, activity))
+    };
+    if let Some(alert) = alert {
+        enqueue(shell, alert);
+    }
+}
+
+/// Shows a sample alert with these settings (Settings → Test alert).
+pub(crate) fn test(shell: &Shell, settings: &AlertSettings) {
+    let sample = Activity {
+        service: onyxcast_services::Service::Twitch,
+        kind: ActivityKind::Follow,
+        user: Some("Onyxcast".into()),
+        message: "This is a test alert".into(),
+        at: std::time::SystemTime::now(),
+    };
+    enqueue(shell, view(settings, &sample));
+}
+
+fn enqueue(shell: &Shell, alert: AlertView) {
+    {
+        let mut queue = shell.alerts.queue.borrow_mut();
+        if queue.len() >= MAX_QUEUED {
+            log::warn!("alert dropped: {MAX_QUEUED} are waiting");
+            return;
+        }
+        queue.push_back(alert);
+    }
+    if !shell.alerts.busy.get() {
+        show_next(shell);
+    }
+}
+
+fn show_next(shell: &Shell) {
+    let Some(alert) = shell.alerts.queue.borrow_mut().pop_front() else {
+        shell.alerts.busy.set(false);
+        return;
+    };
+    shell.alerts.busy.set(true);
+    let seconds = shell.settings.borrow().alerts.duration_secs.clamp(1, 60);
+    shell.commands.send(Command::ShowAlert(Some(alert)));
+    shell.alerts.timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_secs(u64::from(seconds)),
+        || {
+            let Some(shell) = current_shell() else {
+                return;
+            };
+            shell.commands.send(Command::ShowAlert(None));
+            shell
+                .alerts
+                .timer
+                .start(slint::TimerMode::SingleShot, GAP, || {
+                    if let Some(shell) = current_shell() {
+                        show_next(&shell);
+                    }
+                });
+        },
+    );
+}
+
+fn wanted(settings: &AlertSettings, kind: &ActivityKind) -> bool {
+    match kind {
+        ActivityKind::Follow => settings.follows,
+        ActivityKind::Subscription { .. } | ActivityKind::Resubscription { .. } => settings.subs,
+        ActivityKind::GiftSubs { .. } => settings.gifts,
+        ActivityKind::Cheer { .. } => settings.cheers,
+        ActivityKind::Raid { .. } => settings.raids,
+        ActivityKind::Tip { .. } => settings.tips,
+    }
+}
+
+/// The alert's text for an event.
+fn view(settings: &AlertSettings, activity: &Activity) -> AlertView {
+    let who = activity.user.as_deref().unwrap_or("Anonymous");
+    let title = match &activity.kind {
+        ActivityKind::Follow => format!("{who} followed!"),
+        ActivityKind::Subscription { .. } => format!("{who} subscribed!"),
+        ActivityKind::Resubscription { months, .. } => {
+            format!("{who} resubscribed for {months} months!")
+        }
+        ActivityKind::GiftSubs { count: 1, .. } => format!("{who} gifted a sub!"),
+        ActivityKind::GiftSubs { count, .. } => format!("{who} gifted {count} subs!"),
+        ActivityKind::Cheer { bits } => format!("{who} cheered {bits} bits!"),
+        ActivityKind::Raid { viewers } => format!("{who} is raiding with {viewers} viewers!"),
+        ActivityKind::Tip { amount, .. } => format!("{who} tipped {amount}!"),
+    };
+    AlertView {
+        title: clean(&title, MAX_TITLE),
+        message: clean(&activity.message, MAX_MESSAGE),
+        image: settings.image.clone().filter(|p| p.is_file()),
+        sound: settings.sound.clone().filter(|p| p.is_file()),
+        volume: settings.volume,
+        position: settings.position,
+    }
+}
+
+/// One line without control characters, at most `max` characters.
+fn clean(text: &str, max: usize) -> String {
+    let line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = line.trim();
+    if line.chars().count() <= max {
+        line.to_owned()
+    } else {
+        let mut cut: String = line.chars().take(max - 1).collect();
+        cut.push('…');
+        cut
+    }
+}
+
+// --- Goal ---------------------------------------------------------------------
+
+/// How much an event adds to a goal of this kind.
+fn goal_amount(kind: GoalKind, activity: &ActivityKind) -> f64 {
+    match (kind, activity) {
+        (GoalKind::Follows, ActivityKind::Follow) => 1.0,
+        (GoalKind::Subs, ActivityKind::Subscription { .. })
+        | (GoalKind::Subs, ActivityKind::Resubscription { .. }) => 1.0,
+        (GoalKind::Subs, ActivityKind::GiftSubs { count, .. }) => f64::from(*count),
+        (GoalKind::Bits, ActivityKind::Cheer { bits }) => f64::from(*bits),
+        (GoalKind::Tips, ActivityKind::Tip { value, .. }) => *value,
+        _ => 0.0,
+    }
+}
+
+fn count_towards_goal(shell: &Shell, activity: &Activity) {
+    let added = {
+        let mut settings = shell.settings.borrow_mut();
+        let amount = goal_amount(settings.goal.kind, &activity.kind);
+        if amount > 0.0 {
+            settings.goal.current += amount;
+        }
+        amount > 0.0
+    };
+    if added {
+        shell.save_settings();
+        update_goal(shell);
+    }
+}
+
+/// Sends the goal bar as the settings describe it.
+pub(crate) fn update_goal(shell: &Shell) {
+    let view = goal_view(&shell.settings.borrow().goal);
+    shell.commands.send(Command::SetGoal(view));
+}
+
+pub(crate) fn goal_view(goal: &GoalSettings) -> Option<GoalView> {
+    if goal.kind == GoalKind::Off || goal.target <= 0.0 {
+        return None;
+    }
+    let number = |n: f64| {
+        if goal.kind == GoalKind::Tips {
+            format!("{n:.2}")
+        } else {
+            format!("{}", n.floor())
+        }
+    };
+    let title = clean(&goal.title, MAX_TITLE);
+    Some(GoalView {
+        label: format!(
+            "{title}: {} / {}",
+            number(goal.current),
+            number(goal.target)
+        ),
+        fraction: (goal.current / goal.target).clamp(0.0, 1.0) as f32,
+        position: goal.position,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tip() -> ActivityKind {
+        ActivityKind::Tip {
+            amount: "€2.50".into(),
+            value: 2.5,
+            currency: "EUR".into(),
+        }
+    }
+
+    #[test]
+    fn goals_count_the_right_events() {
+        assert_eq!(goal_amount(GoalKind::Follows, &ActivityKind::Follow), 1.0);
+        assert_eq!(goal_amount(GoalKind::Subs, &ActivityKind::Follow), 0.0);
+        let gift = ActivityKind::GiftSubs { tier: 1, count: 5 };
+        assert_eq!(goal_amount(GoalKind::Subs, &gift), 5.0);
+        assert_eq!(goal_amount(GoalKind::Tips, &tip()), 2.5);
+        assert_eq!(goal_amount(GoalKind::Off, &tip()), 0.0);
+
+        let goal = GoalSettings {
+            kind: GoalKind::Tips,
+            title: "Tip goal".into(),
+            target: 50.0,
+            current: 12.5,
+            ..GoalSettings::default()
+        };
+        let view = goal_view(&goal).unwrap();
+        assert_eq!(view.label, "Tip goal: 12.50 / 50.00");
+        assert!((view.fraction - 0.25).abs() < 1e-6);
+        assert!(goal_view(&GoalSettings::default()).is_none());
+    }
+
+    #[test]
+    fn alert_texts() {
+        let settings = AlertSettings::default();
+        let activity = Activity {
+            service: onyxcast_services::Service::Streamlabs,
+            kind: tip(),
+            user: Some("Ada".into()),
+            message: "Great\nstream!".into(),
+            at: std::time::SystemTime::now(),
+        };
+        let alert = view(&settings, &activity);
+        assert_eq!(alert.title, "Ada tipped €2.50!");
+        assert_eq!(alert.message, "Great stream!");
+        assert!(wanted(&settings, &activity.kind));
+        assert_eq!(clean(&"x".repeat(300), 10).chars().count(), 10);
+    }
+}
