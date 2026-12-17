@@ -1,0 +1,17 @@
+# The default theme.
+[theme]
+id      = "onyx-dark"
+name    = "Onyx Dark"
+extends = "base-dark"
+schema  = 1
+
+[color]
+bg.app     = "#0E0F12"
+bg.panel   = "#16181D"
+bg.raised  = "#1E2128"
+fg.primary = "#E8EAF0"
+fg.muted   = "#9097A6"
+accent     = "#7050F5"   # white text on it meets WCAG AA (5:1)
+live       = "#FF3B4E"
+rec        = "#FF8A3D"
+border     = "#2A2E37"

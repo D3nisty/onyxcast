@@ -19,6 +19,7 @@
 #![cfg(windows)]
 
 mod engine;
+mod settings;
 mod sources;
 
 use std::path::PathBuf;
@@ -26,7 +27,8 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-pub use onyxcast_obs::{NativeWindow, PreviewWindow};
+pub use onyxcast_obs::{NativeWindow, PreviewWindow, set_dark_title_bar};
+pub use settings::{SETTINGS_SCHEMA, Settings, app_dir};
 pub use sources::SourceKind;
 
 /// Identifies a scene for as long as the core runs.
@@ -50,6 +52,8 @@ pub enum Command {
         width: u32,
         height: u32,
     },
+    /// The preview's colour around the letterboxed canvas (RGB), from the theme.
+    SetPreviewBackground([u8; 3]),
     /// Turns preview rendering on or off (off while minimised or hidden).
     SetPreviewEnabled(bool),
     /// Stops rendering into the preview window.

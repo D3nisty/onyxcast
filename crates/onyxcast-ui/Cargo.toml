@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 log = "0.4.35"
 onyxcast-core.workspace = true
+onyxcast-themes.workspace = true
 raw-window-handle = "0.6.2"
 # Slint under GPLv3 (docs/concept.md §9). Winit with the software renderer:
 # no GPU context next to libobs' Direct3D device, the smallest footprint,

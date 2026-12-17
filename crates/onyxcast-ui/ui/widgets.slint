@@ -1,0 +1,188 @@
+// Themed building blocks. They read only Theme tokens, so every theme,
+// including light and high-contrast ones, applies to them fully.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    // The main action of its panel: filled with the accent colour.
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: Theme.control-height;
+    min-width: label.preferred-width + 2 * Theme.space-md;
+    border-radius: Theme.radius-sm;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.focus : root.primary ? Theme.accent : Theme.border;
+    background: root.primary ? (touch.pressed ? Theme.accent.darker(0.2) : touch.has-hover ? Theme.accent.brighter(0.1) : Theme.accent) : (touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised : Theme.bg-panel);
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    label := Text {
+        text: root.text;
+        color: root.primary ? Theme.fg-on-accent : Theme.fg-primary;
+        font-size: Theme.size-md;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A check box with an optional label.
+export component Toggle inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        root.checked = !root.checked;
+        root.toggled();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: Theme.size-md + 5px;
+                height: self.width;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : touch.has-hover ? Theme.fg-muted : Theme.border;
+                background: root.checked ? Theme.accent : Theme.bg-app;
+                Text {
+                    text: root.checked ? "✓" : "";
+                    color: Theme.fg-on-accent;
+                    font-size: Theme.size-md;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+// A titled panel. Panels are self-contained, so a layout can put them
+// anywhere (docking comes in phase 4).
+export component Panel inherits Rectangle {
+    in property <string> title;
+    background: Theme.bg-panel;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+        Text {
+            text: root.title;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            font-weight: 600;
+            accessible-role: none;
+        }
+        @children
+    }
+}
+
+export component ListRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> dimmed;
+    // List entries that select something; false for entries that act like buttons.
+    in property <bool> selectable: true;
+    callback clicked();
+
+    height: Theme.row-height;
+    border-radius: Theme.radius-sm;
+    background: root.selected ? Theme.accent.with-alpha(0.3) : touch.has-hover ? Theme.bg-raised : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.accent;
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-item-selectable: root.selectable;
+    accessible-item-selected: root.selectable && root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        spacing: Theme.space-sm;
+        Text {
+            text: root.text;
+            color: root.dimmed ? Theme.fg-muted : Theme.fg-primary;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+        @children
+    }
+}
+
+export component ListFrame inherits Rectangle {
+    background: Theme.bg-app;
+    border-radius: Theme.radius-sm;
+    ScrollView {
+        VerticalLayout {
+            padding: Theme.space-xs;
+            alignment: start;
+            @children
+        }
+    }
+}

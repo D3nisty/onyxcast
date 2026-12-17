@@ -41,7 +41,7 @@ pub use modules::ModuleReport;
 pub use objects::{AsSource, Encoder, ListItem, Output, OutputStopped, Scene, SceneItem, Source};
 pub use runtime::RuntimePaths;
 pub use sys::PINNED_VERSION;
-pub use window::PreviewWindow;
+pub use window::{PreviewWindow, set_dark_title_bar};
 
 /// Errors from the libobs wrapper.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -14,6 +14,7 @@ onyxcast-obs-sys = { path = "crates/onyxcast-obs-sys" }
 onyxcast-obs = { path = "crates/onyxcast-obs" }
 onyxcast-core = { path = "crates/onyxcast-core" }
 onyxcast-ui = { path = "crates/onyxcast-ui" }
+onyxcast-themes = { path = "crates/onyxcast-themes" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

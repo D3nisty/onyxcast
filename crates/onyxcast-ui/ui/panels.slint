@@ -1,0 +1,221 @@
+// The built-in panels (docs/concept.md §5.1). Each one is self-contained:
+// it gets its data through properties and reports user actions through
+// callbacks, so a layout can place, resize or float it anywhere.
+
+import { Theme } from "theme.slint";
+import { Button, ListFrame, ListRow, Panel, Toggle } from "widgets.slint";
+
+export struct SceneRow {
+    id: int,
+    name: string,
+}
+
+export struct SourceRow {
+    id: int,
+    name: string,
+    kind: string,
+    visible: bool,
+}
+
+export struct SourceKindRow {
+    index: int,
+    label: string,
+}
+
+// The preview area. The app places a native window over `area`, and libobs
+// renders into it (§3.3). Nothing may overlap the area: the native window
+// always draws on top.
+export component PreviewPanel inherits Rectangle {
+    in property <bool> engine-ready;
+    in property <string> engine-error;
+
+    // `area` in physical pixels, relative to the window's client area. Being
+    // physical, they also change when only the scale factor changes.
+    out property <int> px-x: round(area.absolute-position.x / 1phx);
+    out property <int> px-y: round(area.absolute-position.y / 1phx);
+    out property <int> px-width: round(area.width / 1phx);
+    out property <int> px-height: round(area.height / 1phx);
+    callback geometry-changed();
+    changed px-x => { root.geometry-changed(); }
+    changed px-y => { root.geometry-changed(); }
+    changed px-width => { root.geometry-changed(); }
+    changed px-height => { root.geometry-changed(); }
+
+    min-height: 120px;
+    border-width: 1px;
+    border-color: Theme.preview-frame;
+    border-radius: 0px;
+    background: Theme.preview-background;
+
+    area := Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        if !root.engine-ready: Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.engine-error != "" ? "libobs could not start:\n" + root.engine-error : "Starting libobs…";
+            color: root.engine-error != "" ? Theme.rec : Theme.fg-muted;
+            font-size: Theme.size-lg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component ScenesPanel inherits Panel {
+    in property <[SceneRow]> scenes;
+    in property <int> current-scene: -1;
+    in property <bool> engine-ready;
+    callback add-scene();
+    callback remove-scene(int);
+    callback select-scene(int);
+
+    title: "SCENES";
+
+    ListFrame {
+        vertical-stretch: 1;
+        for scene in root.scenes: ListRow {
+            text: scene.name;
+            selected: scene.id == root.current-scene;
+            clicked => {
+                root.select-scene(scene.id);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            text: "Add";
+            enabled: root.engine-ready;
+            clicked => {
+                root.add-scene();
+            }
+        }
+        Button {
+            text: "Remove";
+            enabled: root.engine-ready && root.scenes.length > 1;
+            clicked => {
+                root.remove-scene(root.current-scene);
+            }
+        }
+    }
+}
+
+export component SourcesPanel inherits Panel {
+    in property <[SourceRow]> sources;
+    in property <[SourceKindRow]> source-kinds;
+    in property <bool> engine-ready;
+    in-out property <int> selected-source: -1;
+    in-out property <bool> adding-source;
+    callback add-source(int);
+    callback remove-source(int);
+    callback set-source-visible(int, bool);
+
+    title: root.adding-source ? "ADD SOURCE" : "SOURCES";
+
+    // Choosing a kind happens inline, not in a popup: a popup over the
+    // preview would be hidden behind its native window.
+    if root.adding-source: ListFrame {
+        vertical-stretch: 1;
+        for kind in root.source-kinds: ListRow {
+            text: kind.label;
+            selectable: false;
+            clicked => {
+                root.adding-source = false;
+                root.add-source(kind.index);
+            }
+        }
+    }
+    if !root.adding-source: ListFrame {
+        vertical-stretch: 1;
+        for source in root.sources: ListRow {
+            text: source.name;
+            dimmed: !source.visible;
+            selected: source.id == root.selected-source;
+            clicked => {
+                root.selected-source = source.id;
+            }
+            Toggle {
+                text: "Visible";
+                checked: source.visible;
+                toggled => {
+                    root.set-source-visible(source.id, self.checked);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+        if root.adding-source: Button {
+            text: "Cancel";
+            clicked => {
+                root.adding-source = false;
+            }
+        }
+        if !root.adding-source: Button {
+            text: "Add";
+            enabled: root.engine-ready;
+            clicked => {
+                root.adding-source = true;
+            }
+        }
+        if !root.adding-source: Button {
+            text: "Remove";
+            enabled: root.engine-ready && root.selected-source >= 0;
+            clicked => {
+                root.remove-source(root.selected-source);
+                root.selected-source = -1;
+            }
+        }
+    }
+}
+
+export component ControlsPanel inherits Panel {
+    in property <bool> engine-ready;
+    in property <bool> recording;
+    in property <bool> recording-stopping;
+    in property <string> recording-time;
+    in property <string> encoder;
+    in property <string> theme-name;
+    callback start-recording();
+    callback stop-recording();
+    callback next-theme();
+
+    title: "CONTROLS";
+
+    Button {
+        text: root.recording-stopping ? "Stopping…" : root.recording ? "Stop Recording" : "Start Recording";
+        primary: !root.recording;
+        enabled: root.engine-ready && !root.recording-stopping;
+        clicked => {
+            if root.recording {
+                root.stop-recording();
+            } else {
+                root.start-recording();
+            }
+        }
+    }
+    Text {
+        text: root.recording ? "● REC  " + root.recording-time : "Not recording";
+        color: root.recording ? Theme.rec : Theme.fg-muted;
+        font-size: Theme.size-lg;
+    }
+    Text {
+        text: root.encoder != "" ? "Encoder: " + root.encoder : "";
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+    }
+    Rectangle {
+        vertical-stretch: 1;
+    }
+    Button {
+        text: "Theme: " + root.theme-name;
+        clicked => {
+            root.next-theme();
+        }
+    }
+}

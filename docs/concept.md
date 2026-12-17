@@ -109,30 +109,32 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 ## 4. Theme system
 
 ### 4.1 Format
-A theme is a folder with a `theme.toml` and optional assets (fonts, icons).
+A theme is a folder with a `theme.toml` (and later optional assets such as fonts and icons, see §4.3). User themes live in `%APPDATA%\Onyxcast\themes\<folder>\theme.toml`. The built-in ones are compiled in from `crates/onyxcast-themes/themes/`. `base-dark` lists every token with a comment and is the reference.
 
 ```toml
 [theme]
-id      = "onyx-dark"
-name    = "Onyx Dark"
-extends = "base-dark"        # optional; only override what differs
+id      = "my-theme"         # default: the folder name
+name    = "My Theme"         # default: the id
+extends = "onyx-dark"        # optional; only override what differs
 schema  = 1
 
 [color]
+scheme        = "dark"        # dark | light: standard widgets (scroll bars) and the title bar follow it
 bg.app        = "#0E0F12"
 bg.panel      = "#16181D"
 bg.raised     = "#1E2128"
 fg.primary    = "#E8EAF0"
 fg.muted      = "#9097A6"
-accent        = "#7C5CFF"
+fg.on_accent  = "#FFFFFF"     # text on accent surfaces (primary buttons)
+accent        = "#7050F5"
 live          = "#FF3B4E"     # streaming
 rec           = "#FF8A3D"     # recording
 border        = "#2A2E37"
 focus         = "{color.accent}"   # token reference
 
 [type]
-family.ui     = "Inter"
-family.mono   = "JetBrains Mono"
+family.ui     = "Segoe UI"
+family.mono   = "Cascadia Mono"
 size.sm = 12
 size.md = 13
 size.lg = 16
@@ -149,7 +151,7 @@ md = 6
 lg = 10
 
 [shadow]
-popup = "0 8 24 #00000080"
+popup = "0 8 24 #00000080"    # x y blur colour
 
 [meter]
 style      = "segmented"   # segmented | smooth
@@ -160,17 +162,27 @@ peak_hold  = true
 
 [preview]
 frame      = "{color.border}"
+background = "{color.bg.panel}"  # around the letterboxed canvas
 safe_areas = false
 ```
 
+Value types: colours are `#RRGGBB` or `#RRGGBBAA`. Sizes are numbers of logical pixels from 0 to 512. Fonts are family names. A reference is a whole value of the form `{group.token}` and must point to a token of the same type.
+
 ### 4.2 Rules
-- **Tokens, not CSS.** Themes set named design tokens. Components read only tokens and never hard-coded values. That keeps themes safe and makes them easy to validate.
-- **Inheritance:** `extends` chains are resolved at load time, with a maximum depth of 4 and cycle detection. A theme only needs to list the tokens it changes.
-- **References:** `{group.token}` values are resolved after inheritance.
-- **Validation:** unknown tokens produce warnings, invalid values produce errors, and the app falls back to the parent's value. A broken theme never stops the app from starting.
-- **Hot reload:** when a theme file changes, the theme is reloaded within 200 ms and the Slint globals are updated. No restart is needed.
-- **Built-in themes:** `base-dark`, `base-light`, `high-contrast`, plus `onyx-dark` as the default. High contrast must meet WCAG AAA contrast for text.
-- **Mapping to Slint:** the resolved tokens fill one `Theme` Slint global. Changing the theme only changes those global properties.
+- **Tokens, not CSS.** Themes set named design tokens. Components read only tokens and never hard-coded values. That keeps themes safe and makes them easy to validate. The UI's own `Button`, `Toggle`, `Panel` and list rows replace Slint's standard widgets for this reason. Only the scroll bars are standard, and they follow `color.scheme`.
+- **Inheritance:** `extends` chains are resolved at load time, with at most 4 `extends` steps and cycle detection. Every chain implicitly ends at `base-dark`, so every token always has a value. A theme only needs to list the tokens it changes.
+- **References:** `{group.token}` values are resolved after inheritance. If a child changes `color.border`, an inherited `preview.frame = "{color.border}"` follows it. Reference cycles are errors.
+- **Validation:** unknown tokens and sections produce warnings. Invalid values, unknown or mistyped references, unknown parents and cycles produce errors, and the app falls back to the parent's value. A broken theme never stops the app from starting. Problems are logged, and the status line shows how many there are, most severe first.
+- **Hot reload:** when anything in the user's theme folder changes, the themes are reloaded and the `Theme` global is updated, with no restart. Measured: **56 ms** from writing the file to the new theme applied (50 ms debounce; applying takes under 0.2 ms). If the active theme can't be read (e.g. a TOML syntax error while editing), the window keeps its current look and the status line says why.
+- **Built-in themes:** `base-dark` (the root), `base-light`, `high-contrast`, plus `onyx-dark` as the default. A test checks contrast for `fg.primary` and `fg.muted` on all three backgrounds and for `fg.on_accent` on `accent`. High contrast must meet WCAG AAA (7:1) and the others AA (4.5:1). Onyx Dark's accent is `#7050F5` rather than the first draft's `#7C5CFF`, because white text on `#7C5CFF` reaches only 4.35:1.
+- **User themes can't replace built-in ones:** a user theme with a built-in id is ignored with an error. Copy the theme and give it a new id instead.
+- **Choosing a theme:** the Theme button in the Controls panel switches to the next theme. The choice is saved in `settings.toml` (`theme = "<id>"`). A missing theme falls back to `onyx-dark`.
+- **Mapping to Slint:** the resolved tokens fill one `Theme` Slint global (`ui/theme.slint`). Changing the theme only changes those global properties. The preview's background goes to the libobs display (`Command::SetPreviewBackground`), and `color.scheme` also switches the window's title bar between dark and light.
+
+### 4.3 Not done yet
+- **Theme assets:** Slint 1.19 has no public API for loading font files at run time, so themes can only name installed fonts. Icons come with the first icons.
+- **`preview.safe_areas`:** the token is parsed and validated, but the safe-area guides are drawn only once the preview gets overlays (they must be drawn by libobs, because Slint can't draw over the native preview window).
+- **Meter tokens:** these are parsed and in the `Theme` global, ready for the mixer (phase 5).
 
 ## 5. Layouts and customisation
 
@@ -178,7 +190,8 @@ safe_areas = false
 Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, **Stats**, **Transitions**, **Chat** (an embedded web view, phase 5+). Plugins can add their own panels (§7).
 
 ### 5.2 Docking
-- The layout is a tree of splits and tab groups. Floating panels are separate top-level windows.
+- **The whole UI must be movable and adjustable** (owner requirement): every panel, the preview included, can be moved, resized, docked into another place, tabbed or floated. Nothing stays a fixed arrangement.
+- The layout is a tree of splits and tab groups. Floating panels are separate top-level windows. A floating preview takes its native child window along (it simply follows its panel's rect inside whichever window hosts it).
 - Drag-and-drop docking with drop targets, plus "close", "float" and "reset layout" commands.
 - The docking model is plain data in `onyxcast-ui` that we write ourselves (Slint has no docking). That makes it easy to save and test.
 
@@ -274,7 +287,7 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 0 | **Bootstrap** ✅ (2026-12-17; CI not run yet) | The workspace builds and `xtask fetch-obs` works. `onyxcast-obs-sys` links `obs.dll`, and a smoke test calls `obs_startup` / `obs_get_version_string` / `obs_shutdown`. CI is green. |
 | 1 | **Headless PoC** ✅ (2026-12-17: `onyxcast record`) | A CLI loads modules, creates a scene with a monitor or game capture, and records 10 s to an MKV with NVENC. It shuts down cleanly with no leaked references (`bnum_allocs` = 0). |
 | 2 | **Minimal UI** ✅ (2026-12-17: `onyxcast` opens the window) | Slint window with the embedded preview HWND, the scene list and the source list (add, remove, show/hide), and Start/Stop recording. Idle CPU is measured. |
-| 3 | **Themes** | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
+| 3 | **Themes** ✅ (2026-12-17) | `theme.toml` parser with inheritance and validation, hot reload, and the four built-in themes. |
 | 4 | **Docking and mini mode** | Dock tree, floating panels, layout presets, mini mode. |
 | 5 | **Streaming and settings** | RTMP/SRT/WHIP outputs, profiles, encoder settings, hotkeys, the stats panel. |
 | 6 | **Plugins and import** | UI plugin API (§7.2), importing OBS scene collections. |
@@ -307,3 +320,6 @@ The rules for every option: plugins never get raw libobs pointers, and every cal
 | 2026-12-17 | The preview's child window (`PreviewWindow`) lives in `onyxcast-obs`, so `unsafe` Win32 code stays in the engine crates. |
 | 2026-12-17 | Slint on winit with the software renderer and the `fluent-dark` style. Design tokens sit in one `Theme` global that phase 3 fills from `theme.toml`. |
 | 2026-12-17 | DPI awareness, the UTF-8 code page and long path awareness come from an embedded manifest instead of code. |
+| 2026-12-17 | Themes: every inheritance chain ends at `base-dark`; invalid values fall back per token to the next theme down the chain; user themes can't replace built-in ids; the active theme keeps its look while its file is unreadable. |
+| 2026-12-17 | The UI uses its own themed widgets (`Button`, `Toggle`, `Panel`, list rows) instead of Slint's standard ones, so themes reach every pixel. Panels are self-contained components (`ui/panels.slint`) so the dock tree of phase 4 can place them anywhere: **the whole UI must be movable and adjustable** (owner's requirement, 2026-12-17). |
+| 2026-12-17 | Global settings in `%APPDATA%\Onyxcast\settings.toml` (`schema = 1`), owned by `onyxcast-core`, written atomically. |

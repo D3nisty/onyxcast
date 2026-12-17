@@ -1,120 +1,11 @@
-// Onyxcast main window (phase 2): preview, scenes, sources, recording.
-//
-// The preview area is only a placeholder here: the app places a native
-// window over it, into which libobs renders (docs/concept.md §3.3). Nothing
-// may overlap that area, because the native window always draws on top.
+// Onyxcast main window: the built-in panels in a fixed arrangement. Phase 4
+// replaces the arrangement with a dock tree; the panels stay the same.
 
-import { Button, CheckBox, ScrollView } from "std-widgets.slint";
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PreviewPanel, ScenesPanel, SourcesPanel, ControlsPanel, SceneRow, SourceRow, SourceKindRow } from "panels.slint";
 
-// Design tokens. Hard-coded to the onyx-dark values until the theme engine
-// fills them in phase 3; components read colours and sizes only from here.
-export global Theme {
-    in property <color> bg-app: #0E0F12;
-    in property <color> bg-panel: #16181D;
-    in property <color> bg-raised: #1E2128;
-    in property <color> fg-primary: #E8EAF0;
-    in property <color> fg-muted: #9097A6;
-    in property <color> accent: #7C5CFF;
-    in property <color> rec: #FF8A3D;
-    in property <color> border: #2A2E37;
-    in property <length> size-sm: 12px;
-    in property <length> size-md: 13px;
-    in property <length> size-lg: 16px;
-    in property <length> space-xs: 4px;
-    in property <length> space-sm: 8px;
-    in property <length> space-md: 12px;
-    in property <length> radius-md: 6px;
-    in property <length> row-height: 28px;
-}
-
-export struct SceneRow {
-    id: int,
-    name: string,
-}
-
-export struct SourceRow {
-    id: int,
-    name: string,
-    kind: string,
-    visible: bool,
-}
-
-export struct SourceKindRow {
-    index: int,
-    label: string,
-}
-
-component Panel inherits Rectangle {
-    in property <string> title;
-    background: Theme.bg-panel;
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: Theme.border;
-
-    VerticalLayout {
-        padding: Theme.space-sm;
-        spacing: Theme.space-sm;
-        Text {
-            text: root.title;
-            color: Theme.fg-muted;
-            font-size: Theme.size-sm;
-            font-weight: 600;
-        }
-        @children
-    }
-}
-
-component ListRow inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    in property <bool> dimmed;
-    // List entries that select something; false for entries that act like buttons.
-    in property <bool> selectable: true;
-    callback clicked();
-    height: Theme.row-height;
-    border-radius: 4px;
-    background: root.selected ? Theme.accent.with-alpha(0.28) : touch.has-hover ? Theme.bg-raised : transparent;
-    accessible-role: list-item;
-    accessible-label: root.text;
-    accessible-item-selectable: root.selectable;
-    accessible-item-selected: root.selectable && root.selected;
-    accessible-action-default => {
-        root.clicked();
-    }
-
-    touch := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-
-    HorizontalLayout {
-        padding-left: Theme.space-sm;
-        padding-right: Theme.space-sm;
-        spacing: Theme.space-sm;
-        Text {
-            text: root.text;
-            color: root.dimmed ? Theme.fg-muted : Theme.fg-primary;
-            font-size: Theme.size-md;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-        @children
-    }
-}
-
-component ListFrame inherits Rectangle {
-    background: Theme.bg-app;
-    border-radius: 4px;
-    ScrollView {
-        VerticalLayout {
-            padding: Theme.space-xs;
-            alignment: start;
-            @children
-        }
-    }
-}
+export { Theme, SceneRow, SourceRow, SourceKindRow }
 
 export component MainWindow inherits Window {
     title: "Onyxcast";
@@ -123,6 +14,7 @@ export component MainWindow inherits Window {
     min-width: 760px;
     min-height: 520px;
     background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
     default-font-size: Theme.size-md;
 
     // --- Engine state (set by Rust) ------------------------------------------
@@ -137,10 +29,10 @@ export component MainWindow inherits Window {
     in property <bool> recording-stopping;
     in property <string> recording-time: "00:00:00";
     in property <string> notice;
+    in property <string> theme-name;
 
     // --- UI state --------------------------------------------------------------
-    in-out property <int> selected-source: -1;
-    in-out property <bool> adding-source;
+    in-out property <int> selected-source <=> sources-panel.selected-source;
 
     // --- Commands (handled in Rust) ------------------------------------------
     callback add-scene();
@@ -151,39 +43,31 @@ export component MainWindow inherits Window {
     callback set-source-visible(int, bool);
     callback start-recording();
     callback stop-recording();
+    callback next-theme();
 
-    // --- Preview placement ----------------------------------------------------
-    // The preview area in physical pixels, relative to the window's client
-    // area. Rust moves the native preview window there whenever it changes,
-    // including when only the scale factor changes.
-    out property <int> preview-x: round(preview.absolute-position.x / 1phx);
-    out property <int> preview-y: round(preview.absolute-position.y / 1phx);
-    out property <int> preview-width: round(preview.width / 1phx);
-    out property <int> preview-height: round(preview.height / 1phx);
+    // Standard widgets (scroll bars) follow the theme's light/dark scheme.
+    // Rust calls this after applying a theme.
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // --- Preview placement (see PreviewPanel) ---------------------------------
+    out property <int> preview-x: preview.px-x;
+    out property <int> preview-y: preview.px-y;
+    out property <int> preview-width: preview.px-width;
+    out property <int> preview-height: preview.px-height;
     callback preview-geometry-changed();
-    changed preview-x => { root.preview-geometry-changed(); }
-    changed preview-y => { root.preview-geometry-changed(); }
-    changed preview-width => { root.preview-geometry-changed(); }
-    changed preview-height => { root.preview-geometry-changed(); }
 
     VerticalLayout {
         padding: Theme.space-sm;
         spacing: Theme.space-sm;
 
-        // Covered by the native preview window once libobs renders.
-        preview := Rectangle {
+        preview := PreviewPanel {
             vertical-stretch: 1;
-            min-height: 120px;
-            background: Theme.bg-panel;
-            if !root.engine-ready: Text {
-                width: parent.width;
-                height: parent.height;
-                text: root.engine-error != "" ? "libobs could not start:\n" + root.engine-error : "Starting libobs…";
-                color: root.engine-error != "" ? Theme.rec : Theme.fg-muted;
-                font-size: Theme.size-lg;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
+            engine-ready: root.engine-ready;
+            engine-error: root.engine-error;
+            geometry-changed => {
+                root.preview-geometry-changed();
             }
         }
 
@@ -191,127 +75,54 @@ export component MainWindow inherits Window {
             height: 236px;
             spacing: Theme.space-sm;
 
-            Panel {
-                title: "SCENES";
+            ScenesPanel {
                 width: 220px;
-                ListFrame {
-                    vertical-stretch: 1;
-                    for scene in root.scenes: ListRow {
-                        text: scene.name;
-                        selected: scene.id == root.current-scene;
-                        clicked => {
-                            root.select-scene(scene.id);
-                        }
-                    }
+                scenes: root.scenes;
+                current-scene: root.current-scene;
+                engine-ready: root.engine-ready;
+                add-scene => {
+                    root.add-scene();
                 }
-                HorizontalLayout {
-                    spacing: Theme.space-xs;
-                    Button {
-                        text: "Add";
-                        enabled: root.engine-ready;
-                        clicked => {
-                            root.add-scene();
-                        }
-                    }
-                    Button {
-                        text: "Remove";
-                        enabled: root.engine-ready && root.scenes.length > 1;
-                        clicked => {
-                            root.remove-scene(root.current-scene);
-                        }
-                    }
+                remove-scene(id) => {
+                    root.remove-scene(id);
+                }
+                select-scene(id) => {
+                    root.select-scene(id);
                 }
             }
 
-            Panel {
-                title: root.adding-source ? "ADD SOURCE" : "SOURCES";
+            sources-panel := SourcesPanel {
                 horizontal-stretch: 1;
-
-                // Choosing a kind happens inline, not in a popup: a popup
-                // over the preview would be hidden behind the native window.
-                if root.adding-source: ListFrame {
-                    vertical-stretch: 1;
-                    for kind in root.source-kinds: ListRow {
-                        text: kind.label;
-                        selectable: false;
-                        clicked => {
-                            root.adding-source = false;
-                            root.add-source(kind.index);
-                        }
-                    }
+                sources: root.sources;
+                source-kinds: root.source-kinds;
+                engine-ready: root.engine-ready;
+                add-source(index) => {
+                    root.add-source(index);
                 }
-                if !root.adding-source: ListFrame {
-                    vertical-stretch: 1;
-                    for source in root.sources: ListRow {
-                        text: source.name;
-                        dimmed: !source.visible;
-                        selected: source.id == root.selected-source;
-                        clicked => {
-                            root.selected-source = source.id;
-                        }
-                        CheckBox {
-                            text: "Visible";
-                            checked: source.visible;
-                            toggled => {
-                                root.set-source-visible(source.id, self.checked);
-                            }
-                        }
-                    }
+                remove-source(id) => {
+                    root.remove-source(id);
                 }
-                HorizontalLayout {
-                    spacing: Theme.space-xs;
-                    alignment: start;
-                    if root.adding-source: Button {
-                        text: "Cancel";
-                        clicked => {
-                            root.adding-source = false;
-                        }
-                    }
-                    if !root.adding-source: Button {
-                        text: "Add";
-                        enabled: root.engine-ready;
-                        clicked => {
-                            root.adding-source = true;
-                        }
-                    }
-                    if !root.adding-source: Button {
-                        text: "Remove";
-                        enabled: root.engine-ready && root.selected-source >= 0;
-                        clicked => {
-                            root.remove-source(root.selected-source);
-                            root.selected-source = -1;
-                        }
-                    }
+                set-source-visible(id, visible) => {
+                    root.set-source-visible(id, visible);
                 }
             }
 
-            Panel {
-                title: "CONTROLS";
+            ControlsPanel {
                 width: 240px;
-                Button {
-                    text: root.recording-stopping ? "Stopping…" : root.recording ? "Stop Recording" : "Start Recording";
-                    primary: !root.recording;
-                    enabled: root.engine-ready && !root.recording-stopping;
-                    clicked => {
-                        if root.recording {
-                            root.stop-recording();
-                        } else {
-                            root.start-recording();
-                        }
-                    }
+                engine-ready: root.engine-ready;
+                recording: root.recording;
+                recording-stopping: root.recording-stopping;
+                recording-time: root.recording-time;
+                encoder: root.encoder;
+                theme-name: root.theme-name;
+                start-recording => {
+                    root.start-recording();
                 }
-                Text {
-                    text: root.recording ? "● REC  " + root.recording-time : "Not recording";
-                    color: root.recording ? Theme.rec : Theme.fg-muted;
-                    font-size: Theme.size-lg;
+                stop-recording => {
+                    root.stop-recording();
                 }
-                Text {
-                    text: root.encoder != "" ? "Encoder: " + root.encoder : "";
-                    color: Theme.fg-muted;
-                    font-size: Theme.size-sm;
-                }
-                Rectangle {
-                    vertical-stretch: 1;
+                next-theme => {
+                    root.next-theme();
                 }
             }
         }

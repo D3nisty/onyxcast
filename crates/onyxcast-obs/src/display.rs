@@ -74,6 +74,12 @@ impl Display {
         unsafe { sys::obs_display_set_enabled(self.raw.as_ptr(), enabled) };
     }
 
+    /// Changes the colour around the letterboxed canvas (RGB).
+    pub fn set_background(&self, [r, g, b]: [u8; 3]) {
+        // SAFETY: the display is live; libobs stores the value.
+        unsafe { sys::obs_display_set_background_color(self.raw.as_ptr(), display_color(r, g, b)) };
+    }
+
     pub fn is_enabled(&self) -> bool {
         // SAFETY: the display is live.
         unsafe { sys::obs_display_enabled(self.raw.as_ptr()) }

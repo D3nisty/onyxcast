@@ -1,0 +1,55 @@
+// Design tokens (docs/concept.md §4). Rust fills every property from the
+// resolved theme.toml (onyxcast-themes) and refills them on hot reload.
+// Components read colours, fonts and sizes only from here. The defaults
+// below are Onyx Dark and only show until Rust applies the theme.
+
+export global Theme {
+    // Light or dark: standard widgets (scroll bars) follow it.
+    in property <bool> dark: true;
+
+    in property <color> bg-app: #0E0F12;
+    in property <color> bg-panel: #16181D;
+    in property <color> bg-raised: #1E2128;
+    in property <color> fg-primary: #E8EAF0;
+    in property <color> fg-muted: #9097A6;
+    in property <color> fg-on-accent: #FFFFFF;
+    in property <color> accent: #7050F5;
+    in property <color> live: #FF3B4E;
+    in property <color> rec: #FF8A3D;
+    in property <color> border: #2A2E37;
+    in property <color> focus: #7050F5;
+
+    in property <string> family-ui: "Segoe UI";
+    in property <string> family-mono: "Cascadia Mono";
+    in property <length> size-sm: 12px;
+    in property <length> size-md: 13px;
+    in property <length> size-lg: 16px;
+
+    in property <length> space-xs: 4px;
+    in property <length> space-sm: 8px;
+    in property <length> space-md: 12px;
+    in property <length> space-lg: 16px;
+
+    in property <length> radius-sm: 4px;
+    in property <length> radius-md: 6px;
+    in property <length> radius-lg: 10px;
+
+    in property <length> shadow-popup-x: 0px;
+    in property <length> shadow-popup-y: 8px;
+    in property <length> shadow-popup-blur: 24px;
+    in property <color> shadow-popup-color: #00000080;
+
+    in property <bool> meter-segmented: true;
+    in property <color> meter-green: #3DDC84;
+    in property <color> meter-yellow: #FFD23F;
+    in property <color> meter-red: #FF3B4E;
+    in property <bool> meter-peak-hold: true;
+
+    in property <color> preview-frame: #2A2E37;
+    in property <color> preview-background: #16181D;
+    in property <bool> preview-safe-areas: false;
+
+    // Derived: rows and buttons grow with the text size.
+    out property <length> row-height: max(28px, size-md * 2 + 2px);
+    out property <length> control-height: max(30px, size-md * 2 + 4px);
+}

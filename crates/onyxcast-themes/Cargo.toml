@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+log = "0.4.35"
+notify-debouncer-mini = "0.8.0"
+toml = "1.2.3"
 
 [lints]
 workspace = true

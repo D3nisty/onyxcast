@@ -265,3 +265,24 @@ fn parent_proc_addr() -> isize {
     let proc: WindowProc = parent_proc;
     proc as usize as isize
 }
+
+/// Asks Windows to draw `window`'s title bar and frame dark (Windows 10
+/// 20H1 and later; ignored by older versions), so they match a dark theme.
+pub fn set_dark_title_bar(window: NativeWindow, dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+
+    let value: i32 = dark.into();
+    // SAFETY: `value` is a BOOL that outlives the call, and its size is
+    // passed. An invalid handle only makes the call fail.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            window.0 as HWND,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&raw const value).cast(),
+            size_of::<i32>() as u32,
+        )
+    };
+    if result != 0 {
+        log::debug!("DwmSetWindowAttribute(dark mode) failed: {result:#x}");
+    }
+}

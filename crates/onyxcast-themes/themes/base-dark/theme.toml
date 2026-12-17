@@ -1,0 +1,53 @@
+# The root theme. It sets every token; every other theme inherits from it,
+# directly or through its parents, so it only lists what it changes.
+[theme]
+id     = "base-dark"
+name   = "Base Dark"
+schema = 1
+
+[color]
+scheme       = "dark"          # dark | light; standard widgets follow it
+bg.app       = "#141416"
+bg.panel     = "#1C1C1F"
+bg.raised    = "#2A2A2E"
+fg.primary   = "#EDEDEF"
+fg.muted     = "#A6A6AD"
+fg.on_accent = "#FFFFFF"       # text on accent surfaces
+accent       = "#2F6FDB"
+live         = "#E5484D"       # streaming
+rec          = "#F08A3C"       # recording
+border       = "#333338"
+focus        = "{color.accent}"
+
+[type]
+family.ui   = "Segoe UI"
+family.mono = "Cascadia Mono"
+size.sm     = 12
+size.md     = 13
+size.lg     = 16
+
+[space]   # 4-px scale
+xs = 4
+sm = 8
+md = 12
+lg = 16
+
+[radius]
+sm = 4
+md = 6
+lg = 10
+
+[shadow]
+popup = "0 8 24 #00000080"     # x y blur colour
+
+[meter]
+style     = "segmented"        # segmented | smooth
+green     = "#3DDC84"
+yellow    = "#FFD23F"
+red       = "#FF3B4E"
+peak_hold = true
+
+[preview]
+frame      = "{color.border}"
+background = "{color.bg.panel}"  # around the letterboxed canvas
+safe_areas = false

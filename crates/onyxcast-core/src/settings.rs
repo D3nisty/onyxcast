@@ -1,0 +1,111 @@
+//! Global app settings: `%APPDATA%\Onyxcast\settings.toml` (`docs/concept.md` §3.4).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// The settings file format this build writes. Older files are migrated
+/// forward when loaded.
+pub const SETTINGS_SCHEMA: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub schema: u32,
+    /// The id of the active theme; `None` uses the default theme.
+    pub theme: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            schema: SETTINGS_SCHEMA,
+            theme: None,
+        }
+    }
+}
+
+/// `%APPDATA%\Onyxcast`, where settings, themes and layouts live.
+pub fn app_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Onyxcast"))
+}
+
+impl Settings {
+    /// `%APPDATA%\Onyxcast\settings.toml`.
+    pub fn default_path() -> Option<PathBuf> {
+        app_dir().map(|dir| dir.join("settings.toml"))
+    }
+
+    /// Loads the settings. A missing file gives the defaults; a broken one
+    /// is logged and also gives the defaults, so it never stops the app.
+    pub fn load(path: &Path) -> Self {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(err) => {
+                log::warn!("cannot read {}: {err}; using defaults", path.display());
+                return Self::default();
+            }
+        };
+        match toml::from_str::<Self>(&text) {
+            Ok(mut settings) => {
+                if settings.schema > SETTINGS_SCHEMA {
+                    log::warn!(
+                        "{} has schema {}, newer than this Onyxcast ({SETTINGS_SCHEMA})",
+                        path.display(),
+                        settings.schema
+                    );
+                }
+                settings.schema = SETTINGS_SCHEMA;
+                settings
+            }
+            Err(err) => {
+                log::warn!(
+                    "{} is invalid ({}); using defaults",
+                    path.display(),
+                    err.message()
+                );
+                Self::default()
+            }
+        }
+    }
+
+    /// Writes the settings, creating the folder if needed. Writes a
+    /// temporary file first, so a crash never leaves a half-written file.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let temp = path.with_extension("toml.tmp");
+        std::fs::write(&temp, text)?;
+        std::fs::rename(&temp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_and_bad_files() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-settings-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(Settings::load(&path), Settings::default());
+
+        let settings = Settings {
+            theme: Some("base-light".into()),
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
+
+        std::fs::write(&path, "theme = [").unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
+        // Unknown keys and a missing schema are fine.
+        std::fs::write(&path, "theme = \"x\"\nfuture = 1\n").unwrap();
+        assert_eq!(Settings::load(&path).theme.as_deref(), Some("x"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

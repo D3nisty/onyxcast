@@ -17,9 +17,9 @@ use crate::{
 const NVENC: &str = "obs_nvenc_h264_tex";
 const X264: &str = "obs_x264";
 
-/// The preview's background around the letterboxed canvas (theme `bg.panel`),
-/// a shade lighter than an empty, black canvas.
-const PREVIEW_BACKGROUND: [u8; 3] = [0x16, 0x18, 0x1D];
+/// The preview's background around the letterboxed canvas until the UI sends
+/// the theme's `preview.background`.
+const DEFAULT_PREVIEW_BACKGROUND: [u8; 3] = [0x16, 0x18, 0x1D];
 
 /// How often a running recording is checked for failures. The core thread
 /// only wakes up on a timer while recording; otherwise it sleeps until the
@@ -107,6 +107,7 @@ struct Engine<'a> {
     encoder_id: &'static str,
     preview: Option<Display>,
     preview_enabled: bool,
+    preview_background: [u8; 3],
     recording: Option<Recording>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
@@ -178,6 +179,7 @@ impl<'a> Engine<'a> {
             encoder_id,
             preview: None,
             preview_enabled: true,
+            preview_background: DEFAULT_PREVIEW_BACKGROUND,
             recording: None,
             scenes: Vec::new(),
             current: None,
@@ -224,6 +226,12 @@ impl<'a> Engine<'a> {
                 }
             }
             C::DetachPreview => self.preview = None,
+            C::SetPreviewBackground(rgb) => {
+                self.preview_background = rgb;
+                if let Some(preview) = &self.preview {
+                    preview.set_background(rgb);
+                }
+            }
             C::AddScene => self.add_scene(),
             C::RemoveScene(id) => self.remove_scene(id),
             C::SelectScene(id) => self.select_scene(id),
@@ -241,7 +249,7 @@ impl<'a> Engine<'a> {
         self.preview = None;
         match self
             .ctx
-            .create_display(window, width, height, PREVIEW_BACKGROUND)
+            .create_display(window, width, height, self.preview_background)
         {
             Ok(display) => {
                 display.set_enabled(self.preview_enabled);

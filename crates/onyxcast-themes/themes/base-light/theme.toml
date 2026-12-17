@@ -1,0 +1,20 @@
+[theme]
+id      = "base-light"
+name    = "Base Light"
+extends = "base-dark"
+schema  = 1
+
+[color]
+scheme     = "light"
+bg.app     = "#F3F3F5"
+bg.panel   = "#FFFFFF"
+bg.raised  = "#E6E6EA"
+fg.primary = "#1A1A1E"
+fg.muted   = "#5C5C66"
+accent     = "#2F6FDB"
+live       = "#D92D3A"
+rec        = "#C25A12"
+border     = "#D0D0D6"
+
+[shadow]
+popup = "0 8 24 #00000033"

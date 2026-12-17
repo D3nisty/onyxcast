@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 log = "0.4.35"
 onyxcast-obs.workspace = true
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
 
 [lints]
 workspace = true

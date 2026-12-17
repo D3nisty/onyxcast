@@ -1,0 +1,21 @@
+# Text meets WCAG AAA (7:1) on every background; a test checks it.
+[theme]
+id      = "high-contrast"
+name    = "High Contrast"
+extends = "base-dark"
+schema  = 1
+
+[color]
+bg.app       = "#000000"
+bg.panel     = "#000000"
+bg.raised    = "#1A1A1A"
+fg.primary   = "#FFFFFF"
+fg.muted     = "#E0E0E0"
+fg.on_accent = "#000000"
+accent       = "#FFD400"
+live         = "#FF6B6B"
+rec          = "#FFA040"
+border       = "#FFFFFF"
+
+[preview]
+background = "#000000"
