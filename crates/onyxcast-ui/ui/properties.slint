@@ -722,6 +722,14 @@ export component PropertiesWindow inherits Window {
                     App.show-source-filters(App.selected-source);
                 }
             }
+            if App.selected-source >= 0 && App.source-interactive(App.selected-source): Button {
+                text: "Interact";
+                icon: Icons.interact;
+                show-text: true;
+                clicked => {
+                    App.show-interact(App.selected-source);
+                }
+            }
             Button {
                 text: "Close";
                 primary: true;

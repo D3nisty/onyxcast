@@ -12,6 +12,7 @@ export struct SourceRow {
     name: string,
     kind: string,
     visible: bool,
+    interactive: bool,
 }
 
 // One property of the selected source (docs/concept.md §5.2). `kind`:
@@ -336,6 +337,10 @@ export global App {
     // Names by id, for renaming.
     callback scene-name(int) -> string;
     callback source-name(int) -> string;
+    // Whether a source takes mouse and keyboard input (browser sources).
+    pure callback source-interactive(int) -> bool;
+    // Opens the Interact window for a source.
+    callback show-interact(int);
     callback start-recording();
     callback stop-recording();
     callback start-streaming();

@@ -327,7 +327,13 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 ### 5.13 Browser source
 - **Sources → Add → Browser** (web page, widgets, alerts): obs-browser's `browser_source` (CEF 150, offscreen, one `obs-browser-page.exe` process per browser). New ones are as big as the canvas and blank (`about:blank`) until an address is entered in Properties, so adding one fetches nothing.
 - **Properties** are obs-browser's own: address or local file, size, FPS, custom CSS, shut down when hidden, refresh when shown, page permissions, audio through OBS, and the Refresh button. Filters work as for other sources. Collections from OBS keep their browser sources.
-- **Not yet:** interacting with a page (OBS' *Interact* window) and browser docks (panels showing a web page; they need Qt in OBS).
+- **Not yet:** browser docks (panels showing a web page; they need Qt in OBS).
+
+### 5.14 Interacting with a browser source
+- **Interact** (Sources panel and Properties window, only for sources that take input: `OBS_SOURCE_INTERACTION`, i.e. browser sources) opens the **Interact window**, like OBS': the page at its own size, letterboxed, with clicks, drags, the wheel, typing and focus passed on to it (`obs_source_send_mouse_*`, `_key_click`, `_focus`). Log into a widget, click through a setup page, scroll a chat.
+- **Its own view:** a native child window (`PreviewWindow`, one per parent window now) with a libobs display that renders just that source at its own size (`Display::set_source_own_size`). The view keeps the source showing, so a page set to shut down when hidden stays alive while the window is open.
+- **Input:** the view lets the mouse through to the window's TouchArea; the UI turns positions into the view's pixels and the core into the page's (letterbox). Two presses within 500 ms and 4 px are a double click; the wheel is sent as 120 per notch. Keys carry their Windows virtual-key code (letters, digits, Enter, Backspace, Tab, Esc, Delete, arrows, Home/End, Page Up/Down) and the text they type; with Ctrl or Alt they type nothing (shortcuts).
+- Closing the window detaches the display but keeps the native view for later. If the source leaves the scene the window says so.
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.

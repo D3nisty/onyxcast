@@ -13,7 +13,7 @@
 //! This is window plumbing rather than libobs, but it lives here so that
 //! `unsafe` code stays in the engine crates (`docs/concept.md` §8.3).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
 use std::sync::Once;
@@ -65,7 +65,9 @@ struct ParentHook {
 
 thread_local! {
     static PARENT_HOOKS: RefCell<Vec<ParentHook>> = const { RefCell::new(Vec::new()) };
-    static PREVIEW_EXISTS: Cell<bool> = const { Cell::new(false) };
+    /// The parents that have a preview window: one each, since each parent's
+    /// hook reports to one callback.
+    static PREVIEW_PARENTS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A child window for the preview. Lives on the UI thread (it is neither
@@ -84,15 +86,16 @@ impl PreviewWindow {
     /// the calling thread). `on_minimized` is called on this thread whenever
     /// the parent is minimised (`true`) or restored (`false`).
     ///
-    /// Only one preview window can exist per thread.
+    /// A window can have only one preview window (e.g. the main window's
+    /// preview, or the Interact window's view).
     pub fn new(parent: NativeWindow, on_minimized: impl Fn(bool) + 'static) -> io::Result<Self> {
         let parent = parent.0 as HWND;
-        if PREVIEW_EXISTS.get() {
-            return Err(io::Error::other("a preview window already exists"));
+        if PREVIEW_PARENTS.with_borrow(|p| p.contains(&parent)) {
+            return Err(io::Error::other("this window already has a preview window"));
         }
         register_class()?;
         let hwnd = create_child(parent)?;
-        PREVIEW_EXISTS.set(true);
+        PREVIEW_PARENTS.with_borrow_mut(|p| p.push(parent));
         let callback: MinimizedCallback = Rc::new(on_minimized);
         hook_parent(parent, callback.clone());
         Ok(Self {
@@ -122,6 +125,9 @@ impl PreviewWindow {
         if parent == self.parent {
             return Ok(());
         }
+        if PREVIEW_PARENTS.with_borrow(|p| p.contains(&parent)) {
+            return Err(io::Error::other("that window already has a preview window"));
+        }
         // SAFETY: both windows belong to this thread; an invalid `parent`
         // makes SetParent fail, which we report.
         if unsafe { SetParent(self.hwnd, parent) }.is_null() {
@@ -136,6 +142,12 @@ impl PreviewWindow {
         }
         unhook_parent(self.parent);
         hook_parent(parent, self.callback.clone());
+        let old = self.parent;
+        PREVIEW_PARENTS.with_borrow_mut(|p| {
+            if let Some(slot) = p.iter_mut().find(|h| **h == old) {
+                *slot = parent;
+            }
+        });
         self.parent = parent;
         Ok(())
     }
@@ -181,7 +193,8 @@ impl Drop for PreviewWindow {
             }
         }
         unhook_parent(self.parent);
-        PREVIEW_EXISTS.set(false);
+        let parent = self.parent;
+        PREVIEW_PARENTS.with_borrow_mut(|p| p.retain(|h| *h != parent));
     }
 }
 

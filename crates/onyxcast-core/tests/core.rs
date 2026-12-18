@@ -20,7 +20,10 @@ use onyxcast_core::{
     Setting, SettingsView, SourceFilters, SourceInfo, SourceKind, SourceProperties, StreamState,
     VideoEncoder, store_stream_key,
 };
-use onyxcast_core::{TransitionState, VirtualCameraState};
+use onyxcast_core::{
+    InteractInfo, InteractMouse, KeyEvent, Modifiers, MouseButton, TransitionState,
+    VirtualCameraState,
+};
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -985,10 +988,53 @@ fn browser_source(core: &Core, rx: &mpsc::Receiver<Event>) {
         "{:?}",
         props.properties
     );
+    assert!(items[0].interactive);
+
+    // Interact: the window's source, input passed on, gone with the source.
+    core.send(Command::ShowInteract(Some(items[0].id)));
+    let info = interact(rx).expect("the browser to interact with");
+    assert_eq!(info.item, items[0].id);
+    assert_eq!(info.source_name, items[0].name);
+    core.send(Command::InteractFocus(true));
+    core.send(Command::InteractMouse {
+        action: InteractMouse::Down {
+            button: MouseButton::Left,
+            clicks: 1,
+        },
+        x: 10,
+        y: 10,
+        modifiers: Modifiers::default(),
+    });
+    core.send(Command::InteractKey {
+        key: KeyEvent {
+            text: "a".into(),
+            vkey: 0x41,
+            modifiers: Modifiers::default(),
+        },
+        up: false,
+    });
     core.send(Command::RemoveSource(items[0].id));
     assert!(
         sources(rx)
             .iter()
             .all(|s| s.kind != Some(SourceKind::Browser))
     );
+    assert_eq!(interact(rx), None, "the source is gone");
+
+    // Only sources that take input.
+    core.send(Command::AddSource(SourceKind::Color));
+    let items = sources(rx);
+    assert!(!items[0].interactive);
+    core.send(Command::ShowInteract(Some(items[0].id)));
+    assert!(notice(rx).contains("Only browser sources"));
+    assert_eq!(interact(rx), None);
+    core.send(Command::RemoveSource(items[0].id));
+    sources(rx);
+}
+
+fn interact(rx: &mpsc::Receiver<Event>) -> Option<InteractInfo> {
+    wait_for(rx, |e| match e {
+        Event::Interact(info) => Some(info),
+        _ => None,
+    })
 }

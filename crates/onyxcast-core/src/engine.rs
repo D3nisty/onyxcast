@@ -214,6 +214,10 @@ struct Engine<'a> {
     preview_background: [u8; 3],
     /// Studio mode's program view, and whether it should render.
     program_view: Option<Display>,
+    /// The Interact window's view, its size, and the source it works with.
+    interact_view: Option<Display>,
+    interact_size: (u32, u32),
+    interact_item: Option<ItemId>,
     program_enabled: bool,
     /// In studio mode, the scene that is live (`current` is the one being
     /// edited); `None` outside studio mode.
@@ -329,6 +333,9 @@ impl<'a> Engine<'a> {
             preview_enabled: true,
             preview_background: DEFAULT_PREVIEW_BACKGROUND,
             program_view: None,
+            interact_view: None,
+            interact_size: (1, 1),
+            interact_item: None,
             program_enabled: true,
             program: None,
             studio: false,
@@ -431,6 +438,27 @@ impl<'a> Engine<'a> {
             C::DetachProgram => self.program_view = None,
             C::SetStudioMode(on) => self.set_studio_mode(on),
             C::StudioTransition => self.studio_transition(),
+            C::ShowInteract(item) => self.show_interact(item),
+            C::AttachInteract {
+                window,
+                width,
+                height,
+            } => self.attach_interact(window, width, height),
+            C::ResizeInteract { width, height } => {
+                self.interact_size = (width.max(1), height.max(1));
+                if let Some(view) = &self.interact_view {
+                    view.resize(width, height);
+                }
+            }
+            C::DetachInteract => self.interact_view = None,
+            C::InteractMouse {
+                action,
+                x,
+                y,
+                modifiers,
+            } => self.interact_mouse(action, (x, y), modifiers),
+            C::InteractKey { key, up } => self.interact_key(&key, up),
+            C::InteractFocus(focus) => self.interact_focus(focus),
             C::SetPreviewBackground(rgb) => {
                 self.preview_background = rgb;
                 if let Some(preview) = &self.preview {
@@ -1006,11 +1034,13 @@ impl<'a> Engine<'a> {
                         type_name: i.type_name.clone(),
                         missing_plugin: i.missing_plugin,
                         visible: i.visible,
+                        interactive: i.source.is_interactive(),
                     })
                     .collect()
             })
             .unwrap_or_default();
         self.emit(Event::Sources(items));
+        self.check_interact();
         // The selected source may be gone, or in another scene now.
         if self.selected.is_some_and(|id| self.find_item(id).is_none()) {
             self.drag = None;
@@ -1217,6 +1247,9 @@ impl<'a> Engine<'a> {
         // The preview holds the scene it shows.
         if let Some(preview) = &self.preview {
             preview.set_source(None);
+        }
+        if let Some(view) = &self.interact_view {
+            view.set_source(None);
         }
         self.scenes.clear();
         self.ctx.wait_for_destroyed();
@@ -1855,6 +1888,7 @@ impl<'a> Engine<'a> {
         self.ctx.set_output_source(OVERLAY_CHANNEL, None);
         self.overlay = None;
         self.program_view = None;
+        self.interact_view = None;
         self.preview = None;
         self.scenes.clear();
         self.audio.clear();
@@ -2059,6 +2093,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
 }
 
 mod filters;
+mod interact;
 mod replay;
 mod studio;
 mod transitions;

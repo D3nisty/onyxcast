@@ -29,6 +29,7 @@ mod data;
 mod display;
 mod filters;
 mod hotkeys;
+mod interact;
 mod logging;
 mod meter;
 mod modules;
@@ -53,6 +54,7 @@ pub use data::Data;
 pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
 pub use hotkeys::{Accelerator, GlobalHotkeys};
+pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{

@@ -592,6 +592,15 @@ export component SourcesPanel inherits Panel {
                 root.show-filters();
             }
         }
+        // Only for sources that take input (browser sources).
+        if root.selected-source >= 0 && App.source-interactive(root.selected-source): Button {
+            text: "Interact";
+            icon: Icons.interact;
+            enabled: root.engine-ready;
+            clicked => {
+                App.show-interact(root.selected-source);
+            }
+        }
     }
 }
 

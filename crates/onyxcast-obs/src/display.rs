@@ -38,6 +38,8 @@ pub struct Display {
 struct Shared {
     selection: Mutex<*mut sys::obs_sceneitem_t>,
     source: Mutex<*mut sys::obs_source_t>,
+    /// Show the source at its own size (letterboxed) instead of on the canvas.
+    own_size: std::sync::atomic::AtomicBool,
 }
 
 impl Display {
@@ -64,6 +66,7 @@ impl Display {
         let shared = Box::into_raw(Box::new(Shared {
             selection: Mutex::new(std::ptr::null_mut()),
             source: Mutex::new(std::ptr::null_mut()),
+            own_size: std::sync::atomic::AtomicBool::new(false),
         }));
         // SAFETY: per the contract; init is fully initialised and only read.
         // The callback's param is the shared state, which lives until after
@@ -134,6 +137,17 @@ impl Display {
             drop(current);
             release_shown(old);
         }
+    }
+
+    /// Fits the shown source to the display at its own size (e.g. a browser
+    /// page for interacting) instead of where it sits on the canvas.
+    pub fn set_source_own_size(&self, own: bool) {
+        // SAFETY: the shared state lives as long as self.
+        unsafe {
+            (*self.shared)
+                .own_size
+                .store(own, std::sync::atomic::Ordering::Relaxed)
+        };
     }
 
     /// Tells the display the new size of its window, in physical pixels.
@@ -234,33 +248,50 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
     if ovi.base_width == 0 || ovi.base_height == 0 {
         return;
     }
-    let (x, y, w, h) = letterbox((ovi.base_width, ovi.base_height), (cx, cy));
+    // SAFETY: param is the shared state, which outlives the callback.
+    let shared = unsafe { &*param.cast::<Shared>() };
+    // Held until drawing is done, so the source can't be released meanwhile.
+    let Ok(guard) = shared.source.lock() else {
+        return;
+    };
+    let source = *guard;
+    let own = !source.is_null() && shared.own_size.load(std::sync::atomic::Ordering::Relaxed);
+    let (bw, bh) = if own {
+        // SAFETY: the source is live while we hold the lock.
+        unsafe {
+            (
+                sys::obs_source_get_width(source),
+                sys::obs_source_get_height(source),
+            )
+        }
+    } else {
+        (ovi.base_width, ovi.base_height)
+    };
+    if bw == 0 || bh == 0 {
+        return;
+    }
+    let (x, y, w, h) = letterbox((bw, bh), (cx, cy));
     // SAFETY: called by libobs inside the display's render pass, where the
     // graphics context is current and the viewport and projection stacks
-    // may be pushed and popped.
+    // may be pushed and popped. The source stays live: we hold its lock.
     unsafe {
         sys::gs_viewport_push();
         sys::gs_projection_push();
-        sys::gs_ortho(
-            0.0,
-            ovi.base_width as f32,
-            0.0,
-            ovi.base_height as f32,
-            -100.0,
-            100.0,
-        );
+        sys::gs_ortho(0.0, bw as f32, 0.0, bh as f32, -100.0, 100.0);
         sys::gs_set_viewport(x, y, w, h);
-        let shared = &*param.cast::<Shared>();
-        match shared.source.lock() {
-            Ok(source) if !source.is_null() => sys::obs_source_video_render(*source),
-            _ => sys::obs_render_main_texture(),
+        if source.is_null() {
+            sys::obs_render_main_texture();
+        } else {
+            sys::obs_source_video_render(source);
         }
-        // One preview pixel in canvas pixels, for line widths.
-        let pixel = ovi.base_width as f32 / w.max(1) as f32;
-        if let Ok(item) = shared.selection.lock()
-            && !item.is_null()
-        {
-            draw_selection(item_rect(*item), pixel);
+        if !own {
+            // One preview pixel in canvas pixels, for line widths.
+            let pixel = bw as f32 / w.max(1) as f32;
+            if let Ok(item) = shared.selection.lock()
+                && !item.is_null()
+            {
+                draw_selection(item_rect(*item), pixel);
+            }
         }
         sys::gs_projection_pop();
         sys::gs_viewport_pop();

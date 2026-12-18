@@ -1,0 +1,144 @@
+// The Interact window (like OBS's): a browser source at its own size, with
+// clicks, scrolling and typing passed on to the page. The app places a
+// native window over `area` and libobs renders the source into it; it lets
+// the mouse through to the TouchArea below.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button } from "widgets.slint";
+
+export component InteractWindow inherits Window {
+    in property <string> source-name;
+    // Its source left the scene (or was removed).
+    in property <bool> gone;
+    // `area` in physical pixels of the window's client area.
+    out property <int> px-x: round(area.absolute-position.x / 1phx);
+    out property <int> px-y: round(area.absolute-position.y / 1phx);
+    out property <int> px-width: round(area.width / 1phx);
+    out property <int> px-height: round(area.height / 1phx);
+    callback geometry-changed();
+    changed px-x => { root.geometry-changed(); }
+    changed px-y => { root.geometry-changed(); }
+    changed px-width => { root.geometry-changed(); }
+    changed px-height => { root.geometry-changed(); }
+    // "move", "leave", "down" or "up"; button "left", "middle", "right" or
+    // ""; x, y in physical pixels of the area; shift, control, alt.
+    callback mouse(string, string, int, int, bool, bool, bool);
+    // x, y, then the wheel's movement in logical pixels (down positive).
+    callback wheel(int, int, float, float, bool, bool, bool);
+    // A key went down (true) or up: its text, shift, control, alt.
+    callback key(string, bool, bool, bool, bool);
+    callback focus-changed(bool);
+    callback close-window();
+
+    title: root.source-name != "" ? "Interact · " + root.source-name : "Interact";
+    preferred-width: 900px;
+    preferred-height: 600px;
+    min-width: 320px;
+    min-height: 220px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.preview-background;
+            border-width: 1px;
+            border-color: Theme.preview-frame;
+
+            // Nothing may overlap the area: the native view draws on top.
+            area := Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+
+                function button(b: PointerEventButton) -> string {
+                    if b == PointerEventButton.left {
+                        return "left";
+                    }
+                    if b == PointerEventButton.middle {
+                        return "middle";
+                    }
+                    if b == PointerEventButton.right {
+                        return "right";
+                    }
+                    ""
+                }
+
+                touch := TouchArea {
+                    enabled: !root.gone;
+                    mouse-cursor: MouseCursor.default;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down {
+                            keys.focus();
+                            root.mouse("down", area.button(event.button), round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        } else if event.kind == PointerEventKind.up {
+                            root.mouse("up", area.button(event.button), round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        } else if event.kind == PointerEventKind.move {
+                            root.mouse("move", "", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        }
+                    }
+                    scroll-event(event) => {
+                        root.wheel(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.delta-x / 1px, event.delta-y / 1px, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        accept
+                    }
+                    changed has-hover => {
+                        if !self.has-hover {
+                            root.mouse("leave", "", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), false, false, false);
+                        }
+                    }
+                }
+                keys := FocusScope {
+                    focus-on-click: false;
+                    key-pressed(event) => {
+                        root.key(event.text, true, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        accept
+                    }
+                    key-released(event) => {
+                        root.key(event.text, false, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        accept
+                    }
+                    changed has-focus => {
+                        root.focus-changed(self.has-focus);
+                    }
+                }
+                if root.gone: Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "The source is no longer in the scene";
+                    color: Theme.fg-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            Text {
+                horizontal-stretch: 1;
+                text: "Clicks, scrolling and typing go to the page.";
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button {
+                text: "Close";
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+}

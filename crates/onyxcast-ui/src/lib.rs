@@ -19,6 +19,7 @@ mod chat_overlay;
 mod dock;
 mod docking;
 mod filters;
+mod interact;
 mod layouts;
 mod library;
 mod live;
@@ -94,6 +95,8 @@ pub(crate) struct Shell {
     filters: RefCell<Option<onyxcast_core::SourceFilters>>,
     filter_rows: Rc<VecModel<PropRow>>,
     filters_window: RefCell<Option<FiltersWindow>>,
+    interact_window: RefCell<Option<InteractWindow>>,
+    interact: interact::State,
     /// The scene transition as the core last sent it.
     transition: RefCell<Option<onyxcast_core::TransitionState>>,
     transition_rows: Rc<VecModel<PropRow>>,
@@ -255,6 +258,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         filters: RefCell::new(None),
         filter_rows: Rc::new(VecModel::default()),
         filters_window: RefCell::new(None),
+        interact_window: RefCell::new(None),
+        interact: interact::State::default(),
         transition: RefCell::new(None),
         transition_rows: Rc::new(VecModel::default()),
         transition_window: RefCell::new(None),
@@ -333,6 +338,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.filters_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = &*shell.interact_window.borrow() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.properties_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -376,7 +384,8 @@ app_window!(
     SettingsWindow,
     PropertiesWindow,
     FiltersWindow,
-    TransitionWindow
+    TransitionWindow,
+    InteractWindow
 );
 
 impl Shell {
@@ -391,6 +400,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.filters_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.interact_window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.properties_window.borrow() {
@@ -477,6 +489,15 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_source_name({
         let sources = shell.sources.clone();
         move |id| (sources.iter().find(|s| s.id == id)).map_or_else(Default::default, |s| s.name)
+    });
+    app.on_source_interactive({
+        let sources = shell.sources.clone();
+        move |id| sources.iter().any(|s| s.id == id && s.interactive)
+    });
+    app.on_show_interact(|id| {
+        if let Ok(item) = u64::try_from(id) {
+            defer(move |shell| interact::open(shell, item));
+        }
     });
     app.set_plugin_panels(ModelRc::from(shell.plugins.panels.clone()));
     app.on_plugin_click(|slot, id| defer(move |shell| plugins::click(shell, slot, &id)));
@@ -719,6 +740,7 @@ fn apply(shell: &Shell, event: Event) {
                             s.type_name.into()
                         },
                         visible: s.visible,
+                        interactive: s.interactive,
                     })
                     .collect::<Vec<_>>(),
             );
@@ -812,6 +834,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::Properties(props) => properties::show(shell, props),
         Event::Filters(filters) => filters::show(shell, filters),
+        Event::Interact(info) => interact::show(shell, info),
         Event::Transition(state) => transition::show(shell, state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),

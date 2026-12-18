@@ -49,6 +49,7 @@ pub use onyxcast_obs::{
     Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order, Property,
     PropertyKind, PropertyValue, Rect, Setting, SettingsView,
 };
+pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, PROFILE_SCHEMA, Profile, Profiles, RecordingFormat,
@@ -107,6 +108,34 @@ pub enum Command {
     SetStudioMode(bool),
     /// Sends the preview's scene live through the current transition.
     StudioTransition,
+    /// Which source the Interact window works with (a browser source), or
+    /// none. Answered with [`Event::Interact`].
+    ShowInteract(Option<ItemId>),
+    /// The Interact window's view: renders the source at its own size
+    /// (see [`Command::AttachPreview`]).
+    AttachInteract {
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    ResizeInteract {
+        width: u32,
+        height: u32,
+    },
+    DetachInteract,
+    /// The mouse over the Interact view, at `x`,`y` in its physical pixels.
+    InteractMouse {
+        action: InteractMouse,
+        x: i32,
+        y: i32,
+        modifiers: Modifiers,
+    },
+    /// A key while the Interact view has the focus.
+    InteractKey {
+        key: KeyEvent,
+        up: bool,
+    },
+    InteractFocus(bool),
     /// Adds an empty scene and makes it current.
     AddScene,
     RemoveScene(SceneId),
@@ -347,6 +376,9 @@ pub struct SourceInfo {
     /// No loaded plugin provides this source's type, so it shows nothing.
     pub missing_plugin: bool,
     pub visible: bool,
+    /// Takes mouse and keyboard input (browser sources): see
+    /// [`Command::ShowInteract`].
+    pub interactive: bool,
 }
 
 /// The recording output's state.
@@ -359,6 +391,32 @@ pub enum RecordingState {
     },
     /// Asked to stop; waiting for the file to be finished.
     Stopping,
+}
+
+/// What the mouse did over the Interact view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InteractMouse {
+    Move,
+    Leave,
+    Down {
+        button: MouseButton,
+        clicks: u32,
+    },
+    Up {
+        button: MouseButton,
+    },
+    /// 120 per wheel notch; up and right are positive.
+    Wheel {
+        dx: i32,
+        dy: i32,
+    },
+}
+
+/// The source the Interact window works with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InteractInfo {
+    pub item: ItemId,
+    pub source_name: String,
 }
 
 /// The virtual camera: whether Windows knows it, whether it is being
@@ -442,6 +500,9 @@ pub enum Event {
     Recording(RecordingState),
     Replay(ReplayState),
     VirtualCamera(VirtualCameraState),
+    /// The source asked for with [`Command::ShowInteract`]; `None` when it
+    /// is gone or none was asked for.
+    Interact(Option<InteractInfo>),
     Stream(StreamState),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
