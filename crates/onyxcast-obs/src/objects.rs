@@ -935,6 +935,54 @@ impl Output {
         })
     }
 
+    /// Replay buffers: writes what is buffered to a new file. Returns
+    /// whether the output took the request; the file is done when
+    /// [`Output::last_replay`] names it.
+    pub fn save_replay(&self) -> bool {
+        self.call_proc(c"save", |_| ()).is_some()
+    }
+
+    /// Replay buffers: the file the last save wrote, if any.
+    pub fn last_replay(&self) -> Option<String> {
+        self.call_proc(c"get_last_replay", |cd| {
+            let mut path: *const std::ffi::c_char = std::ptr::null();
+            // SAFETY: cd is the calldata the procedure filled; the string
+            // is owned by it and copied before it is freed.
+            unsafe {
+                sys::calldata_get_string(cd, c"path".as_ptr(), &raw mut path);
+                owned_str(path)
+            }
+        })
+        .filter(|p| !p.is_empty())
+    }
+
+    /// Calls the output's procedure `name` with empty calldata and reads
+    /// the result with `read`; `None` if the output has no such procedure.
+    fn call_proc<T>(
+        &self,
+        name: &std::ffi::CStr,
+        read: impl FnOnce(*const sys::calldata_t) -> T,
+    ) -> Option<T> {
+        // An all-zero calldata is an empty one (calldata_init).
+        let mut cd = sys::calldata_t {
+            stack: std::ptr::null_mut(),
+            size: 0,
+            capacity: 0,
+            fixed: false,
+        };
+        // SAFETY: the output is live and its handler lives with it; the
+        // calldata is ours and freed as calldata_free does.
+        unsafe {
+            let handler = sys::obs_output_get_proc_handler(self.as_ptr());
+            let called = sys::proc_handler_call(handler, name.as_ptr(), &raw mut cd);
+            let value = called.then(|| read(&raw const cd));
+            if !cd.fixed && !cd.stack.is_null() {
+                sys::bfree(cd.stack.cast());
+            }
+            value
+        }
+    }
+
     pub fn last_error(&self) -> Option<String> {
         // SAFETY: the output is live; the string is owned by it and copied at once.
         unsafe {

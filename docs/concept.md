@@ -311,6 +311,12 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 - **Edge cases:** removing the live scene puts the edited one live at once; switching collections in studio mode puts its saved live scene live (at startup the edited scene goes live); leaving studio mode keeps what is live and edits it.
 - **Saved:** `current_scene` is the edited scene and `current_program_scene` the live one, as OBS saves them.
 
+### 5.11 Replay buffer
+- **Controls panel:** **Start replay buffer** (a mode button: stays on until clicked again) and **Save replay**. Global hotkeys for both (Settings → Hotkeys).
+- **libobs `replay_buffer` output** with its own encoders, like a recording (the profile's quality and format, AAC 192 kbit/s). It keeps **Settings → Output → Replay buffer** seconds (default 30, 5–21600) in memory, capped at about 128 Mbit/s for that length (256 MB–4 GB).
+- **Save replay** writes the buffer to the recordings folder as `Replay YYYY-MM-DD hh-mm-ss.<ext>`; a notice names the file once it is written (the output's `get_last_replay` changes). Saves wait while one is being written.
+- New video settings wait until the buffer stops, as for recording and streaming. Shutting down stops it without saving.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

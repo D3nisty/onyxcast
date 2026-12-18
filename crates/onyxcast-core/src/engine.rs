@@ -220,6 +220,7 @@ struct Engine<'a> {
     program: Option<SceneId>,
     studio: bool,
     recording: Option<Recording>,
+    replay: Option<replay::Replay>,
     stream: Option<Stream>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
@@ -328,6 +329,7 @@ impl<'a> Engine<'a> {
             program: None,
             studio: false,
             recording: None,
+            replay: None,
             stream: None,
             scenes: Vec::new(),
             current: None,
@@ -444,6 +446,9 @@ impl<'a> Engine<'a> {
             C::SetSourceVisible(id, visible) => self.set_source_visible(id, visible),
             C::StartRecording => self.start_recording(),
             C::StopRecording => self.stop_recording(),
+            C::StartReplayBuffer => self.start_replay(),
+            C::StopReplayBuffer => self.stop_replay(),
+            C::SaveReplay => self.save_replay(),
             C::ApplyProfile { name, profile } => self.apply_profile(name, *profile),
             C::StartStreaming => self.start_stream(),
             C::StopStreaming => self.stop_stream(),
@@ -545,12 +550,14 @@ impl<'a> Engine<'a> {
         // being resized), which moves its handles.
         self.recording.is_some()
             || self.stream.is_some()
+            || self.replay_active()
             || self.stats_wanted
             || self.selected.is_some()
     }
 
     fn poll(&mut self) {
         self.poll_recording();
+        self.poll_replay();
         self.poll_stream();
         self.send_stats();
         self.send_selection();
@@ -654,8 +661,10 @@ impl<'a> Engine<'a> {
         if wanted == self.video {
             return;
         }
-        if self.recording.is_some() || self.stream.is_some() {
-            self.notice("New video settings apply when streaming and recording have stopped");
+        if self.recording.is_some() || self.stream.is_some() || self.replay_active() {
+            self.notice(
+                "New video settings apply when streaming, recording and the replay buffer have stopped",
+            );
             return;
         }
         match self.ctx.reset_video(&wanted) {
@@ -1501,33 +1510,8 @@ impl<'a> Engine<'a> {
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let path = recording_path(&dir, self.profile.recording.format.extension());
-        let quality = i64::from(self.profile.recording.quality);
-        let encoder_id = self.video_encoder_id();
-        let video_settings = if encoder_id == NVENC {
-            Data::new()
-                .set_string("rate_control", "CQP")
-                .set_int("cqp", quality)
-                .set_string("preset", "p5")
-        } else {
-            Data::new()
-                .set_string("rate_control", "CRF")
-                .set_int("crf", quality)
-                .set_string("preset", "veryfast")
-        };
+        let (video, audio) = self.file_encoders("Recording")?;
         let err = |e: onyxcast_obs::Error| e.to_string();
-        let video = self
-            .ctx
-            .create_video_encoder(encoder_id, "Recording Video", &video_settings)
-            .map_err(err)?;
-        let audio = self
-            .ctx
-            .create_audio_encoder(
-                "ffmpeg_aac",
-                "Recording Audio",
-                &Data::new().set_int("bitrate", 192),
-                0,
-            )
-            .map_err(err)?;
         let output = self
             .ctx
             .create_output(
@@ -1546,6 +1530,39 @@ impl<'a> Engine<'a> {
             _video: video,
             _audio: audio,
         })
+    }
+
+    /// Encoders for files (recordings, replays): constant quality from the
+    /// profile, AAC at 192 kbit/s. Named `{what} Video` and `{what} Audio`.
+    fn file_encoders(&self, what: &str) -> Result<(Encoder, Encoder), String> {
+        let quality = i64::from(self.profile.recording.quality);
+        let encoder_id = self.video_encoder_id();
+        let video_settings = if encoder_id == NVENC {
+            Data::new()
+                .set_string("rate_control", "CQP")
+                .set_int("cqp", quality)
+                .set_string("preset", "p5")
+        } else {
+            Data::new()
+                .set_string("rate_control", "CRF")
+                .set_int("crf", quality)
+                .set_string("preset", "veryfast")
+        };
+        let err = |e: onyxcast_obs::Error| e.to_string();
+        let video = self
+            .ctx
+            .create_video_encoder(encoder_id, &format!("{what} Video"), &video_settings)
+            .map_err(err)?;
+        let audio = self
+            .ctx
+            .create_audio_encoder(
+                "ffmpeg_aac",
+                &format!("{what} Audio"),
+                &Data::new().set_int("bitrate", 192),
+                0,
+            )
+            .map_err(err)?;
+        Ok((video, audio))
     }
 
     fn stop_recording(&mut self) {
@@ -1794,6 +1811,7 @@ impl<'a> Engine<'a> {
 
     fn shutdown(mut self) {
         self.save_collection();
+        self.end_replay();
         if let Some(stream) = self.stream.take() {
             log::info!("ending the stream before shutting down");
             if stream.stop_requested.is_none() {
@@ -2023,6 +2041,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
 }
 
 mod filters;
+mod replay;
 mod studio;
 mod transitions;
 

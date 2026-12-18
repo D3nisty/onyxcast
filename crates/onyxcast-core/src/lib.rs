@@ -123,6 +123,11 @@ pub enum Command {
     SetSourceVisible(ItemId, bool),
     StartRecording,
     StopRecording,
+    /// Keeps the last seconds of video in memory (the profile's
+    /// `replay_secs`) until [`Command::SaveReplay`] writes them to a file.
+    StartReplayBuffer,
+    StopReplayBuffer,
+    SaveReplay,
     /// Uses this profile for the next stream and recording. Video changes
     /// apply at once when nothing is streaming or recording, otherwise as
     /// soon as both have stopped.
@@ -349,6 +354,17 @@ pub enum RecordingState {
     Stopping,
 }
 
+/// The replay buffer's state. A saved replay is reported with a notice
+/// naming the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayState {
+    Idle,
+    Active,
+    /// Writing a replay; more saves wait until it is done.
+    Saving,
+    Stopping,
+}
+
 /// The stream output's state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamState {
@@ -406,6 +422,7 @@ pub enum Event {
     /// The sources of the current scene changed, top-most first.
     Sources(Vec<SourceInfo>),
     Recording(RecordingState),
+    Replay(ReplayState),
     Stream(StreamState),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),

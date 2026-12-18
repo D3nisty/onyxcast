@@ -38,8 +38,8 @@ use std::time::{Duration, Instant};
 
 use onyxcast_core::{
     Collections, Command, CommandSender, Core, CoreConfig, DEFAULT_COLLECTION, DEFAULT_PROFILE,
-    Event, GlobalHotkeys, NativeWindow, ObsCollection, Profile, Profiles, RecordingState, Settings,
-    SourceKind, check_collection_name,
+    Event, GlobalHotkeys, NativeWindow, ObsCollection, Profile, Profiles, RecordingState,
+    ReplayState, Settings, SourceKind, check_collection_name,
 };
 use onyxcast_plugins::HostEvent;
 use onyxcast_themes::{Resolved, Scheme, Tokens};
@@ -423,6 +423,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_recording(main.get_recording());
     app.set_recording_stopping(main.get_recording_stopping());
     app.set_recording_time(main.get_recording_time());
+    app.set_replay_state(main.get_replay_state());
     app.set_notice(main.get_notice());
     app.set_theme_name(main.get_theme_name());
     app.set_editing(main.get_editing());
@@ -511,6 +512,17 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_start_recording(send0(Command::StartRecording));
     app.on_stop_recording(send0(Command::StopRecording));
+    app.on_save_replay(send0(Command::SaveReplay));
+    app.on_toggle_replay(|| {
+        defer(|shell| {
+            let app = shell.main.global::<App>();
+            match app.get_replay_state().as_str() {
+                "idle" => shell.commands.send(Command::StartReplayBuffer),
+                "stopping" => {}
+                _ => shell.commands.send(Command::StopReplayBuffer),
+            }
+        });
+    });
     app.on_start_streaming(send0(Command::StartStreaming));
     app.on_stop_streaming(send0(Command::StopStreaming));
     app.on_set_audio_muted({
@@ -721,6 +733,15 @@ fn apply(shell: &Shell, event: Event) {
                 }
                 RecordingState::Idle | RecordingState::Stopping => shell.recording_timer.stop(),
             }
+        }
+        Event::Replay(state) => {
+            let state = match state {
+                ReplayState::Idle => "idle",
+                ReplayState::Active => "active",
+                ReplayState::Saving => "saving",
+                ReplayState::Stopping => "stopping",
+            };
+            shell.each_app(|app| app.set_replay_state(state.into()));
         }
         Event::Encoder(encoder) => shell.each_app(|app| app.set_encoder(encoder.as_str().into())),
         Event::Stream(state) => {

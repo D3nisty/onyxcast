@@ -649,6 +649,31 @@ export component ControlsPanel inherits Panel {
             }
         }
     }
+    // The replay buffer keeps the last seconds; Save replay writes them.
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            horizontal-stretch: 1;
+            icon: Icons.replay;
+            show-text: true;
+            text: App.replay-state == "stopping" ? "Stopping replay buffer…" : App.replay-state == "idle" ? "Start replay buffer" : "Stop replay buffer";
+            checked: App.replay-state == "active" || App.replay-state == "saving";
+            enabled: root.engine-ready && App.replay-state != "stopping";
+            accessible-description: "Keeps the last seconds of the program so you can save them";
+            clicked => {
+                App.toggle-replay();
+            }
+        }
+        Button {
+            icon: Icons.save;
+            show-text: true;
+            text: App.replay-state == "saving" ? "Saving…" : "Save replay";
+            enabled: App.replay-state == "active";
+            clicked => {
+                App.save-replay();
+            }
+        }
+    }
     HorizontalLayout {
         spacing: Theme.space-sm;
         Text {

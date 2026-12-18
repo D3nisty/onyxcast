@@ -163,6 +163,8 @@ pub struct TwitchSettings {
 pub struct HotkeySettings {
     pub toggle_stream: Option<String>,
     pub toggle_recording: Option<String>,
+    pub toggle_replay_buffer: Option<String>,
+    pub save_replay: Option<String>,
     pub toggle_mic_mute: Option<String>,
     pub toggle_desktop_mute: Option<String>,
     pub toggle_mini_mode: Option<String>,
@@ -173,15 +175,19 @@ pub struct HotkeySettings {
 pub enum HotkeyAction {
     ToggleStream,
     ToggleRecording,
+    ToggleReplayBuffer,
+    SaveReplay,
     ToggleMicMute,
     ToggleDesktopMute,
     ToggleMiniMode,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::ToggleStream,
         Self::ToggleRecording,
+        Self::ToggleReplayBuffer,
+        Self::SaveReplay,
         Self::ToggleMicMute,
         Self::ToggleDesktopMute,
         Self::ToggleMiniMode,
@@ -191,6 +197,8 @@ impl HotkeyAction {
         match self {
             Self::ToggleStream => "Start/stop streaming",
             Self::ToggleRecording => "Start/stop recording",
+            Self::ToggleReplayBuffer => "Start/stop the replay buffer",
+            Self::SaveReplay => "Save replay",
             Self::ToggleMicMute => "Mute/unmute mic",
             Self::ToggleDesktopMute => "Mute/unmute desktop audio",
             Self::ToggleMiniMode => "Mini mode on/off",
@@ -211,6 +219,8 @@ impl HotkeySettings {
         match action {
             HotkeyAction::ToggleStream => &self.toggle_stream,
             HotkeyAction::ToggleRecording => &self.toggle_recording,
+            HotkeyAction::ToggleReplayBuffer => &self.toggle_replay_buffer,
+            HotkeyAction::SaveReplay => &self.save_replay,
             HotkeyAction::ToggleMicMute => &self.toggle_mic_mute,
             HotkeyAction::ToggleDesktopMute => &self.toggle_desktop_mute,
             HotkeyAction::ToggleMiniMode => &self.toggle_mini_mode,
@@ -221,6 +231,8 @@ impl HotkeySettings {
         match action {
             HotkeyAction::ToggleStream => &mut self.toggle_stream,
             HotkeyAction::ToggleRecording => &mut self.toggle_recording,
+            HotkeyAction::ToggleReplayBuffer => &mut self.toggle_replay_buffer,
+            HotkeyAction::SaveReplay => &mut self.save_replay,
             HotkeyAction::ToggleMicMute => &mut self.toggle_mic_mute,
             HotkeyAction::ToggleDesktopMute => &mut self.toggle_desktop_mute,
             HotkeyAction::ToggleMiniMode => &mut self.toggle_mini_mode,

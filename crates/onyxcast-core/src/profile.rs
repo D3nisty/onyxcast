@@ -80,6 +80,9 @@ pub struct RecordingSettings {
     pub format: RecordingFormat,
     /// Constant quality, 1 (best) to 51; 18–23 looks good.
     pub quality: u32,
+    /// How many seconds the replay buffer keeps (saved into the same
+    /// folder, as `Replay …`).
+    pub replay_secs: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,12 +130,17 @@ impl Default for EncoderSettings {
     }
 }
 
+/// The replay buffer's default and longest length, in seconds.
+pub const DEFAULT_REPLAY_SECS: u32 = 30;
+pub const MAX_REPLAY_SECS: u32 = 21_600;
+
 impl Default for RecordingSettings {
     fn default() -> Self {
         Self {
             folder: None,
             format: RecordingFormat::Mkv,
             quality: 20,
+            replay_secs: DEFAULT_REPLAY_SECS,
         }
     }
 }
@@ -204,6 +212,11 @@ impl Profile {
         }
         if !(1..=51).contains(&self.recording.quality) {
             return Err("Recording quality must be 1–51".into());
+        }
+        if !(5..=MAX_REPLAY_SECS).contains(&self.recording.replay_secs) {
+            return Err(format!(
+                "Replay buffer length must be 5–{MAX_REPLAY_SECS} s"
+            ));
         }
         let v = &self.video;
         for (w, h, what) in [

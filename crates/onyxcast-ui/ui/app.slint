@@ -213,6 +213,10 @@ export global App {
     in property <bool> recording;
     in property <bool> recording-stopping;
     in property <string> recording-time: "00:00:00";
+    // The replay buffer: "idle", "active", "saving" or "stopping".
+    in property <string> replay-state: "idle";
+    callback toggle-replay();
+    callback save-replay();
     // "idle", "connecting", "live", "reconnecting" or "stopping".
     in property <string> stream-state: "idle";
     in property <string> stream-time: "00:00:00";

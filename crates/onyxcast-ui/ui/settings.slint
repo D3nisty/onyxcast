@@ -85,6 +85,7 @@ export component SettingsWindow inherits Window {
     in property <string> rec-folder-default;
     in-out property <string> rec-format: "mkv";
     in-out property <string> rec-quality;
+    in-out property <string> rec-replay;
 
     // --- Video -------------------------------------------------------------------
     in-out property <string> canvas;
@@ -402,6 +403,17 @@ export component SettingsWindow inherits Window {
                     }
                     Text {
                         text: "1 best … 51 smallest (18–23 is good)";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+                FormRow {
+                    label: "Replay buffer";
+                    TextField {
+                        text <=> root.rec-replay;
+                    }
+                    Text {
+                        text: "seconds kept for Save replay";
                         color: Theme.fg-muted;
                         vertical-alignment: center;
                     }

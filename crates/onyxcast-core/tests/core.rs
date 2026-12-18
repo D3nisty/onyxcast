@@ -17,8 +17,8 @@ use onyxcast_core::TransitionState;
 use onyxcast_core::{
     AlertView, Arrange, AudioChannel, AudioInfo, CHAT_SOURCE, Command, Core, CoreConfig, Crop,
     Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction,
-    Order, OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState, Setting,
-    SettingsView, SourceFilters, SourceInfo, SourceKind, SourceProperties, StreamState,
+    Order, OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState, ReplayState,
+    Setting, SettingsView, SourceFilters, SourceInfo, SourceKind, SourceProperties, StreamState,
     VideoEncoder, store_stream_key,
 };
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
@@ -497,6 +497,7 @@ fn scenes_sources_and_recording() {
 
     transitions(&core, &rx, &scenes_dir);
     studio(&core, &rx, &scenes_dir);
+    replay(&core, &rx, &recordings);
     collections(&core, &rx, &scenes_dir, mic);
 
     core.shutdown();
@@ -895,4 +896,38 @@ fn studio(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path)
     assert_eq!((current, program), (Some(first), None));
     core.send(Command::RemoveScene(second));
     studio_scenes(rx);
+}
+
+fn replay_state(rx: &mpsc::Receiver<Event>) -> ReplayState {
+    wait_for(rx, |e| match e {
+        Event::Replay(state) => Some(state),
+        _ => None,
+    })
+}
+
+/// The replay buffer keeps the last seconds and writes them on request,
+/// into the recordings folder.
+fn replay(core: &Core, rx: &mpsc::Receiver<Event>, recordings: &std::path::Path) {
+    core.send(Command::SaveReplay);
+    assert!(notice(rx).contains("Start the replay buffer"));
+
+    core.send(Command::StartReplayBuffer);
+    assert_eq!(replay_state(rx), ReplayState::Active);
+    std::thread::sleep(Duration::from_secs(2));
+    core.send(Command::SaveReplay);
+    assert_eq!(replay_state(rx), ReplayState::Saving);
+    let saved = notice(rx);
+    assert_eq!(replay_state(rx), ReplayState::Active);
+    let path = saved
+        .strip_prefix("Replay saved to ")
+        .unwrap_or_else(|| panic!("{saved}"));
+    let path = std::path::Path::new(path);
+    assert!(path.starts_with(recordings), "{}", path.display());
+    let name = path.file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with("Replay "), "{name}");
+    assert!(std::fs::metadata(path).unwrap().len() > 0);
+
+    core.send(Command::StopReplayBuffer);
+    assert_eq!(replay_state(rx), ReplayState::Stopping);
+    assert_eq!(replay_state(rx), ReplayState::Idle);
 }

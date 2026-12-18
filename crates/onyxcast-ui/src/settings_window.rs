@@ -522,6 +522,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_rec_folder_default(shell.recordings_dir.display().to_string().into());
     w.set_rec_format(p.recording.format.extension().into());
     w.set_rec_quality(p.recording.quality.to_string().into());
+    w.set_rec_replay(p.recording.replay_secs.to_string().into());
 
     let v = &p.video;
     w.set_canvas(format!("{}x{}", v.base_width, v.base_height).into());
@@ -562,6 +563,7 @@ fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
         RecordingFormat::Mkv
     };
     p.recording.quality = number(&w.get_rec_quality(), "Recording quality")?;
+    p.recording.replay_secs = number(&w.get_rec_replay(), "Replay buffer length")?;
     (p.video.base_width, p.video.base_height) = size(&w.get_canvas(), "Canvas")?;
     (p.video.output_width, p.video.output_height) = size(&w.get_output(), "Output")?;
     p.video.fps = number(&w.get_fps(), "FPS")?;
@@ -823,6 +825,12 @@ fn run_hotkey(shell: &Shell, action: HotkeyAction) {
                 shell.commands.send(Command::StartRecording);
             }
         }
+        HotkeyAction::ToggleReplayBuffer => match app.get_replay_state().as_str() {
+            "idle" => shell.commands.send(Command::StartReplayBuffer),
+            "stopping" => {}
+            _ => shell.commands.send(Command::StopReplayBuffer),
+        },
+        HotkeyAction::SaveReplay => shell.commands.send(Command::SaveReplay),
         HotkeyAction::ToggleMicMute | HotkeyAction::ToggleDesktopMute => {
             let channel = if action == HotkeyAction::ToggleMicMute {
                 AudioChannel::Mic
