@@ -3499,6 +3499,7 @@ dependencies = [
  "log",
  "rhai",
  "serde",
+ "serde_json",
  "toml",
 ]
 
