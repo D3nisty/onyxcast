@@ -148,6 +148,9 @@ struct Recording {
 
 struct Stream {
     output: Output,
+    /// The stream delay it started with; stopping sends the delayed rest
+    /// first, so it takes this much longer.
+    delay: Duration,
     state: StreamState,
     live_since: Option<Instant>,
     stop_requested: Option<Instant>,
@@ -714,6 +717,9 @@ impl<'a> Engine<'a> {
             && !self.nvenc
         {
             self.notice("NVENC is not available on this PC; using x264");
+        }
+        if self.stream.is_some() && delay_changed(&self.profile.stream, &profile.stream) {
+            self.notice("The new stream delay applies the next time the stream starts");
         }
         self.profile_name = name;
         self.profile = profile;
@@ -1783,6 +1789,11 @@ impl<'a> Engine<'a> {
         output.set_audio_encoder(&audio, 0);
         output.set_service(&service);
         output.set_reconnect(settings.reconnect_retries, settings.reconnect_delay_secs);
+        let delay = settings.delay();
+        output.set_delay(delay, settings.delay_preserve);
+        if delay > 0 {
+            log::info!("stream delay: {delay} s");
+        }
         output.start().map_err(|e| match e {
             onyxcast_obs::Error::OutputStart(msg) => stop_reason(-4, msg.as_deref()),
             other => other.to_string(),
@@ -1794,6 +1805,7 @@ impl<'a> Engine<'a> {
         );
         Ok(Stream {
             output,
+            delay: Duration::from_secs(u64::from(delay)),
             state: StreamState::Connecting,
             live_since: None,
             stop_requested: None,
@@ -1811,7 +1823,13 @@ impl<'a> Engine<'a> {
             stream.stop_requested = Some(Instant::now());
             stream.output.stop();
             stream.state = StreamState::Stopping;
+            let delay = stream.delay.as_secs();
             self.emit(Event::Stream(StreamState::Stopping));
+            if delay > 0 {
+                self.notice(format!(
+                    "The stream ends in {delay} s, once the delayed part is sent"
+                ));
+            }
         }
     }
 
@@ -1823,7 +1841,7 @@ impl<'a> Engine<'a> {
         let stop = stream.output.try_stopped();
         let timed_out = stream
             .stop_requested
-            .is_some_and(|t| t.elapsed() > STOP_TIMEOUT);
+            .is_some_and(|t| t.elapsed() > STOP_TIMEOUT + stream.delay);
         if stop.is_some() || timed_out {
             let requested = stream.stop_requested.is_some();
             self.stream = None;
@@ -1893,7 +1911,10 @@ impl<'a> Engine<'a> {
         self.stop_virtual_camera();
         if let Some(stream) = self.stream.take() {
             log::info!("ending the stream before shutting down");
-            if stream.stop_requested.is_none() {
+            if !stream.delay.is_zero() {
+                // Don't keep the app open for the delayed rest.
+                stream.output.force_stop();
+            } else if stream.stop_requested.is_none() {
                 stream.output.stop();
             }
             if stream.output.wait_stopped(STOP_TIMEOUT).is_none() {
@@ -2103,6 +2124,12 @@ fn stop_reason(code: i64, last_error: Option<&str>) -> String {
     }
 }
 
+/// Whether the stream delay settings differ (a delay that stays off doesn't
+/// count, whatever its preserve flag).
+fn delay_changed(old: &profile::StreamSettings, new: &profile::StreamSettings) -> bool {
+    old.delay() != new.delay() || (new.delay() > 0 && old.delay_preserve != new.delay_preserve)
+}
+
 /// `base`, or `base 2`, `base 3`, … if that name is taken.
 pub(crate) fn unique_name<'n>(base: &str, taken: impl Iterator<Item = &'n str> + Clone) -> String {
     if !taken.clone().any(|n| n == base) {
@@ -2131,7 +2158,24 @@ mod virtualcam;
 
 #[cfg(test)]
 mod tests {
-    use super::{Crop, Drag, Rect, cropped, dragged, game_exe, stop_reason, unique_name};
+    use super::{
+        Crop, Drag, Rect, cropped, delay_changed, dragged, game_exe, stop_reason, unique_name,
+    };
+
+    #[test]
+    fn delay_changes() {
+        let off = crate::profile::StreamSettings::default();
+        let mut on = off.clone();
+        on.delay_secs = 20;
+        assert!(delay_changed(&off, &on));
+        assert!(!delay_changed(&on, &on.clone()));
+        let mut off_lossy = off.clone();
+        off_lossy.delay_preserve = false;
+        assert!(!delay_changed(&off, &off_lossy));
+        let mut on_lossy = on.clone();
+        on_lossy.delay_preserve = false;
+        assert!(delay_changed(&on, &on_lossy));
+    }
 
     #[test]
     fn game_capture_targets() {

@@ -61,7 +61,7 @@ pub use objects::{
     AsSource, Crop, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect, Scene,
     SceneItem, Service, Source, align,
 };
-pub use process::is_process_out_of_reach;
+pub use process::{is_process_out_of_reach, is_process_running};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use runtime::RuntimePaths;
 pub use sys::PINNED_VERSION;

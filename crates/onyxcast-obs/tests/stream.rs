@@ -1,6 +1,6 @@
 //! Phase 5 engine test: audio meters, mute and volume, a stream through a
-//! service to a local UDP socket, a failed RTMP connection, render and CPU
-//! stats. Needs a Direct3D 11 GPU, so it is ignored by default:
+//! service to a local UDP socket, a failed RTMP connection, the stream
+//! delay setting, render and CPU stats. Needs a Direct3D 11 GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test stream -- --ignored --nocapture
 //!
@@ -234,6 +234,16 @@ fn meters_stream_and_stats() {
         rtmp.set_audio_encoder(&aenc, 0);
         rtmp.set_service(&rtmp_service);
         rtmp.set_reconnect(0, 0);
+
+        // --- Stream delay: set and read back before starting -----------------
+        assert_eq!(rtmp.delay(), 0);
+        rtmp.set_delay(20, true);
+        assert_eq!(rtmp.delay(), 20);
+        assert_eq!(rtmp.active_delay(), 0, "not running, so not delayed");
+        assert_eq!(rtmp.stats().delay_secs, 0);
+        rtmp.set_delay(0, false);
+        assert_eq!(rtmp.delay(), 0);
+
         rtmp.start().unwrap();
         let failed = rtmp
             .wait_stopped(Duration::from_secs(10))

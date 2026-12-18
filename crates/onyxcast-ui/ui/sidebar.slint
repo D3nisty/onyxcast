@@ -447,6 +447,8 @@ export component Sidebar inherits Rectangle {
     callback edit-browser-dock(int);
     // Adds OBS Studio's custom browser docks.
     callback import-browser-docks();
+    // Adds our browser docks to OBS Studio's.
+    callback export-browser-docks();
 
     width: root.open ? 232px : fold.preferred-width;
     background: Theme.bg-panel;
@@ -567,6 +569,13 @@ export component Sidebar inherits Rectangle {
             text: "Import docks from OBS";
             clicked => {
                 root.import-browser-docks();
+            }
+        }
+        AddRow {
+            icon: Icons.upload;
+            text: "Export docks to OBS";
+            clicked => {
+                root.export-browser-docks();
             }
         }
         AddRow {

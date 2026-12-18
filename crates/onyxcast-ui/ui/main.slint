@@ -4,7 +4,7 @@
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, Lamp } from "widgets.slint";
+import { Button, Icons, Lamp, MeterBar } from "widgets.slint";
 import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
@@ -877,6 +877,9 @@ export component MainWindow inherits Window {
                         import-browser-docks => {
                             App.import-obs-docks();
                         }
+                        export-browser-docks => {
+                            App.export-obs-docks();
+                        }
                     }
 
                     // Dropping here opens the panel in its own window: the
@@ -1084,16 +1087,61 @@ export component FloatWindow inherits Window {
 
 // Mini mode (§5.4): a small always-on-top window while the main window and
 // its preview are hidden.
+// One audio channel in the mini window: a mute button and a thin meter
+// (the louder of left and right). `audio-row` is the channel's row in
+// `App.audio`, or -1 if it has none: then the row is greyed out.
+component MiniAudio inherits HorizontalLayout {
+    in property <int> audio-row: -1;
+    in property <string> label;
+    in property <string> icon;
+
+    property <bool> present: root.audio-row >= 0;
+    property <AudioRow> channel: App.audio[max(0, root.audio-row)];
+    property <bool> muted: root.present && root.channel.muted;
+
+    spacing: Theme.space-sm;
+    Button {
+        text: !root.present ? "No " + root.label : root.muted ? "Unmute " + root.label : "Mute " + root.label;
+        icon: root.muted ? Icons.muted : root.icon;
+        checked: root.muted;
+        enabled: root.present && App.engine-ready;
+        clicked => {
+            App.set-audio-muted(root.channel.id, !root.channel.muted);
+        }
+    }
+    Text {
+        width: 4.5 * Theme.size-sm;
+        text: !root.present ? "No " + root.label : root.muted ? "Muted" : root.label;
+        color: root.muted ? Theme.live : Theme.fg-muted;
+        font-size: Theme.size-sm;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        MeterBar {
+            level: root.present && root.channel.has-meter ? max(App.levels[root.audio-row * 4], App.levels[root.audio-row * 4 + 1]) : 0;
+            peak: root.present && root.channel.has-meter ? max(App.levels[root.audio-row * 4 + 2], App.levels[root.audio-row * 4 + 3]) : 0;
+            dimmed: !root.present || root.muted;
+        }
+    }
+}
+
 export component MiniWindow inherits Window {
     // The first few scenes, as buttons.
     in property <[SceneRow]> scenes;
+    // The rows of desktop audio and the mic in `App.audio`; -1: none.
+    in property <int> desktop-row: -1;
+    in property <int> mic-row: -1;
     callback expand();
 
     title: "Onyxcast Mini";
     preferred-width: 360px;
-    preferred-height: 220px;
+    preferred-height: 280px;
     min-width: 280px;
-    min-height: 170px;
+    min-height: 240px;
     always-on-top: true;
     background: Theme.bg-app;
     default-font-family: Theme.family-ui;
@@ -1160,6 +1208,20 @@ export component MiniWindow inherits Window {
                             App.studio-transition();
                         }
                     }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                MiniAudio {
+                    audio-row: root.desktop-row;
+                    label: "Desktop";
+                    icon: Icons.volume;
+                }
+                MiniAudio {
+                    audio-row: root.mic-row;
+                    label: "Mic";
+                    icon: Icons.mic;
                 }
             }
 

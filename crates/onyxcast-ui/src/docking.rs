@@ -1074,6 +1074,28 @@ pub(crate) fn toggle_mini(shell: &Shell) {
     set_mini(shell, !shell.dock.mini_active.get());
 }
 
+/// Whether mini mode is on.
+pub(crate) fn mini_active(shell: &Shell) -> bool {
+    shell.dock.mini_active.get()
+}
+
+/// Whether the mini window can be seen now: mini mode on and not minimised.
+pub(crate) fn mini_visible(shell: &Shell) -> bool {
+    shell.dock.mini_active.get()
+        && (shell.dock.mini.borrow().as_ref())
+            .and_then(|mini| native_handle(mini.window()))
+            .is_some_and(|handle| !is_minimized(handle))
+}
+
+/// Tells the mini window which mixer rows are desktop audio and the mic.
+pub(crate) fn update_mini_audio(shell: &Shell) {
+    if let Some(mini) = &*shell.dock.mini.borrow() {
+        let (desktop, mic) = shell.live.channel_rows();
+        mini.set_desktop_row(desktop);
+        mini.set_mic_row(mic);
+    }
+}
+
 fn open_mini(shell: &Shell) -> Option<MiniWindow> {
     let mini = match MiniWindow::new() {
         Ok(mini) => mini,
@@ -1084,6 +1106,9 @@ fn open_mini(shell: &Shell) -> Option<MiniWindow> {
     };
     init_window(shell, &mini, Host::Mini);
     mini.set_scenes(ModelRc::from(shell.mini_scenes.clone()));
+    let (desktop, mic) = shell.live.channel_rows();
+    mini.set_desktop_row(desktop);
+    mini.set_mic_row(mic);
     mini.on_expand(|| defer(|shell| set_mini(shell, false)));
     mini.window().on_close_requested(|| {
         // Closing mini mode goes back to the main window.

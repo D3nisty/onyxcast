@@ -409,6 +409,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_edit_browser_dock(|slot| defer(move |shell| open(shell, usize::try_from(slot).ok())));
     app.on_import_obs_docks(|| defer(import_obs));
+    app.on_export_obs_docks(|| defer(export_obs));
 }
 
 // --- The dialog -------------------------------------------------------------------
@@ -610,6 +611,55 @@ fn import_obs(shell: &Shell) {
     shell.notice(&text);
 }
 
+/// Adds our browser docks to OBS Studio's custom browser docks, with our
+/// ids as OBS' uuids so an import back finds them. Docks without an
+/// address are left out.
+fn export_obs(shell: &Shell) {
+    let docks: Vec<onyxcast_core::ObsBrowserDock> = (shell.settings.borrow().browser_docks)
+        .iter()
+        .filter_map(|d| {
+            let url = load_url(&d.id);
+            (!url.is_empty()).then(|| onyxcast_core::ObsBrowserDock {
+                uuid: d.id.clone(),
+                title: d.title.clone(),
+                url,
+            })
+        })
+        .collect();
+    if docks.is_empty() {
+        shell.notice("There are no browser docks with an address to export.");
+        return;
+    }
+    let report = match onyxcast_core::export_obs_browser_docks(&docks) {
+        Ok(report) => report,
+        Err(err) => {
+            log::warn!("cannot export browser docks to OBS: {err}");
+            shell.notice(&err);
+            return;
+        }
+    };
+    log::info!(
+        "exported {} browser docks to OBS ({} already there)",
+        report.added,
+        report.skipped
+    );
+    shell.notice(&export_text(report));
+}
+
+/// The notice after an export to OBS.
+fn export_text(report: onyxcast_core::ExportReport) -> String {
+    let mut text = match report.added {
+        0 => "OBS Studio has these browser docks already".to_owned(),
+        1 => "Exported 1 dock to OBS".to_owned(),
+        n => format!("Exported {n} docks to OBS"),
+    };
+    if report.added > 0 && report.skipped > 0 {
+        text.push_str(&format!(" ({} already there)", report.skipped));
+    }
+    text.push('.');
+    text
+}
+
 /// Delete: takes the dock out of the layouts, the library and the
 /// settings, and closes its page.
 fn delete(shell: &Shell) {
@@ -656,7 +706,15 @@ fn delete(shell: &Shell) {
 mod tests {
     use onyxcast_core::BrowserDockSettings;
 
-    use super::{new_id, normalize_url, page_zoom, step_zoom};
+    use super::{export_text, new_id, normalize_url, page_zoom, step_zoom};
+
+    #[test]
+    fn export_notices() {
+        let text = |added, skipped| export_text(onyxcast_core::ExportReport { added, skipped });
+        assert_eq!(text(2, 1), "Exported 2 docks to OBS (1 already there).");
+        assert_eq!(text(1, 0), "Exported 1 dock to OBS.");
+        assert_eq!(text(0, 3), "OBS Studio has these browser docks already.");
+    }
 
     #[test]
     fn addresses_get_a_scheme() {

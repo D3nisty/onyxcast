@@ -2,8 +2,8 @@
 //! level meters, and the stats panel (`docs/concept.md` §5.1).
 //!
 //! Meters read the core's shared levels directly (no events) at the rate set
-//! in the settings (20 a second by default), and only while the mixer can be
-//! seen. Stats come from the core
+//! in the settings (20 a second by default), and only while the mixer or the
+//! mini window's desktop and mic meters can be seen. Stats come from the core
 //! once a second while the stats panel is visible or an output runs.
 
 use std::cell::{Cell, RefCell};
@@ -11,7 +11,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    AudioInfo, Command, METER_CHANNELS, OutputStats, Stats, StreamState, db_to_meter, fader_to_db,
+    AudioChannel, AudioInfo, Command, METER_CHANNELS, OutputStats, Stats, StreamState, db_to_meter,
+    fader_to_db,
 };
 use slint::{Model, Timer, TimerMode, VecModel};
 
@@ -85,10 +86,19 @@ impl Live {
     }
 
     /// The mixer entry for a global audio channel.
-    pub(crate) fn audio(&self, channel: onyxcast_core::AudioChannel) -> Option<AudioInfo> {
+    pub(crate) fn audio(&self, channel: AudioChannel) -> Option<AudioInfo> {
         (self.audio_info.borrow().iter())
             .find(|a| a.channel == Some(channel))
             .cloned()
+    }
+
+    /// The mixer rows of desktop audio and the mic, for mini mode.
+    pub(crate) fn channel_rows(&self) -> (i32, i32) {
+        let info = self.audio_info.borrow();
+        (
+            channel_row(&info, AudioChannel::Desktop),
+            channel_row(&info, AudioChannel::Mic),
+        )
     }
 
     pub(crate) fn stop(&self) {
@@ -165,7 +175,44 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
     }
     crate::docking::set_rows(&live.audio, rows);
     *live.audio_info.borrow_mut() = entries;
+    crate::docking::update_mini_audio(shell);
     panels_changed(shell);
+}
+
+/// The row of `channel` among the mixer entries, or -1 if it has none (no
+/// mic, say).
+fn channel_row(entries: &[AudioInfo], channel: AudioChannel) -> i32 {
+    (entries.iter())
+        .position(|a| a.channel == Some(channel))
+        .and_then(|i| i32::try_from(i).ok())
+        .unwrap_or(-1)
+}
+
+/// Which meters someone can see now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MeterScope {
+    /// The mixer panel: every row.
+    Mixer,
+    /// The mini window: desktop audio and the mic only.
+    Mini,
+}
+
+impl MeterScope {
+    /// Whether a row with this channel gets its meter moved.
+    fn covers(self, channel: Option<AudioChannel>) -> bool {
+        self == Self::Mixer || channel.is_some()
+    }
+}
+
+/// The meters that can be seen now, if any. Mini mode hides the mixer.
+fn meter_scope(shell: &Shell) -> Option<MeterScope> {
+    if crate::docking::mini_visible(shell) {
+        Some(MeterScope::Mini)
+    } else if panel_visible(shell, PanelId::Mixer) {
+        Some(MeterScope::Mixer)
+    } else {
+        None
+    }
 }
 
 /// A panel opened, closed, moved or the app went into or out of mini mode:
@@ -177,10 +224,12 @@ pub(crate) fn panels_changed(shell: &Shell) {
         live.stats_watched.set(watch);
         shell.commands.send(Command::WatchStats(watch));
     }
-    let mixer_open = crate::docking::panel_shown(shell, PanelId::Mixer)
+    // The mixer panel and mini mode share one timer and one levels model.
+    let meters_open = (crate::docking::panel_shown(shell, PanelId::Mixer)
+        || crate::docking::mini_active(shell))
         && !live.audio_info.borrow().is_empty()
         && live.meter_rate.get() > 0;
-    if !mixer_open {
+    if !meters_open {
         live.meter_timer.stop();
         live.meter_fast.set(false);
     } else if !live.meter_timer.running() {
@@ -188,13 +237,15 @@ pub(crate) fn panels_changed(shell: &Shell) {
     }
 }
 
-/// Moves the meters, then schedules the next tick: fast while the mixer is
-/// visible, slow (just checking) while it is hidden or minimised.
+/// Moves the meters, then schedules the next tick: fast while the mixer or
+/// the mini window is visible, slow (just checking) while hidden or
+/// minimised.
 fn meter_tick(shell: &Shell) {
     let live = &shell.live;
-    let visible = panel_visible(shell, PanelId::Mixer);
-    if visible {
-        update_meters(live);
+    let scope = meter_scope(shell);
+    let visible = scope.is_some();
+    if let Some(scope) = scope {
+        update_meters(live, scope);
     } else {
         live.last_meter_tick.set(None);
     }
@@ -241,7 +292,7 @@ pub(crate) fn nearest_rate(rate: u32) -> u32 {
         .unwrap_or(DEFAULT_METER_RATE)
 }
 
-fn update_meters(live: &Live) {
+fn update_meters(live: &Live, scope: MeterScope) {
     let now = Instant::now();
     let dt = live
         .last_meter_tick
@@ -250,6 +301,9 @@ fn update_meters(live: &Live) {
     let info = live.audio_info.borrow();
     let mut meters = live.meters.borrow_mut();
     for (i, entry) in info.iter().enumerate() {
+        if !scope.covers(entry.channel) {
+            continue;
+        }
         let Some(levels) = entry.meter.as_ref().map(|m| m.get()) else {
             continue;
         };
@@ -303,7 +357,8 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
     let health = stats.stream.as_ref().map(|s| {
         let rate = stream_kbps.map_or(String::new(), |k| format!("{k:.0} kb/s · "));
         format!(
-            "{rate}{} dropped ({})",
+            "{}{rate}{} dropped ({})",
+            delay_label(s.delay_secs),
             s.dropped_frames,
             percent(s.dropped_frames, s.total_frames)
         )
@@ -385,7 +440,24 @@ fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine>
         format!("{:.1} MB", s.total_bytes as f64 / 1e6),
         false,
     ));
+    if s.delay_secs > 0 {
+        lines.push(line(
+            &format!("{name} delay"),
+            format!("{} s", s.delay_secs),
+            false,
+        ));
+    }
     lines
+}
+
+/// `"Delay 20 s · "` while the stream is delayed, so the streamer knows
+/// chat sees them late; empty otherwise.
+fn delay_label(secs: u32) -> String {
+    if secs > 0 {
+        format!("Delay {secs} s · ")
+    } else {
+        String::new()
+    }
 }
 
 fn line(label: &str, value: String, warn: bool) -> StatLine {
@@ -421,6 +493,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delay_labels() {
+        assert_eq!(delay_label(0), "");
+        assert_eq!(delay_label(20), "Delay 20 s · ");
+    }
+
+    #[test]
     fn bitrates_and_shares() {
         let last = Cell::new(None);
         let t = Instant::now();
@@ -431,5 +509,41 @@ mod tests {
         assert_eq!(bitrate(&last, 10, t + Duration::from_secs(2)), None);
         assert_eq!(percent(1, 200), "0.5 %");
         assert_eq!(percent(0, 0), "0.0 %");
+    }
+
+    fn entry(id: u64, channel: Option<AudioChannel>) -> AudioInfo {
+        AudioInfo {
+            id,
+            channel,
+            name: format!("audio {id}"),
+            state: Default::default(),
+            meter: None,
+        }
+    }
+
+    #[test]
+    fn mini_finds_desktop_and_mic() {
+        let entries = [
+            entry(1, Some(AudioChannel::Desktop)),
+            entry(2, Some(AudioChannel::Mic)),
+            entry(3, None),
+        ];
+        assert_eq!(channel_row(&entries, AudioChannel::Desktop), 0);
+        assert_eq!(channel_row(&entries, AudioChannel::Mic), 1);
+        // No mic (the device could not be opened): its row is missing.
+        let entries = [entry(1, None), entry(2, Some(AudioChannel::Desktop))];
+        assert_eq!(channel_row(&entries, AudioChannel::Desktop), 1);
+        assert_eq!(channel_row(&entries, AudioChannel::Mic), -1);
+        assert_eq!(channel_row(&[], AudioChannel::Desktop), -1);
+    }
+
+    #[test]
+    fn mini_moves_only_its_meters() {
+        assert!(MeterScope::Mixer.covers(None));
+        assert!(MeterScope::Mixer.covers(Some(AudioChannel::Mic)));
+        assert!(MeterScope::Mini.covers(Some(AudioChannel::Desktop)));
+        assert!(MeterScope::Mini.covers(Some(AudioChannel::Mic)));
+        // A scene's audio source isn't in the mini window.
+        assert!(!MeterScope::Mini.covers(None));
     }
 }

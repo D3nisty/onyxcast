@@ -7,12 +7,14 @@
 
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use onyxcast_core::{
     Accelerator, AlertSettings, AudioChannel, Command, DEFAULT_COLLECTION, DEFAULT_PROFILE,
-    GlobalHotkeys, GoalKind, GoalSettings, HotkeyAction, OverlayPosition, Profile, RecordingFormat,
-    StreamState, VideoEncoder, check_collection_name, check_name, load_stream_key, obs_collections,
-    store_stream_key,
+    EncoderSettings, GlobalHotkeys, GoalKind, GoalSettings, HotkeyAction, MAX_STREAM_DELAY_SECS,
+    OverlayPosition, Profile, RecordingFormat, StreamService, StreamSettings, StreamState,
+    VideoEncoder, check_collection_name, check_name, load_stream_key, load_stream_services,
+    obs_collections, services_file, store_stream_key,
 };
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
@@ -115,6 +117,116 @@ fn import_obs(shell: &Shell, index: i32) {
         }
         Err(why) => with_window(shell, |w| say(w, &why, true)),
     }
+}
+
+// --- Stream service presets -------------------------------------------------------
+
+/// The services from libobs' `services.json`, read the first time they are
+/// needed. Empty if the file is missing or broken.
+fn stream_services() -> &'static [StreamService] {
+    static SERVICES: OnceLock<Vec<StreamService>> = OnceLock::new();
+    SERVICES.get_or_init(|| match load_stream_services(&services_file()) {
+        Ok(services) => {
+            log::info!("{} stream service presets", services.len());
+            services
+        }
+        Err(why) => {
+            log::warn!("no stream service presets: {why}");
+            Vec::new()
+        }
+    })
+}
+
+/// The service chosen in the form, if it isn't "Custom".
+fn chosen_service(w: &SettingsWindow) -> Option<&'static StreamService> {
+    let index = usize::try_from(w.get_service_index())
+        .ok()?
+        .checked_sub(1)?;
+    stream_services().get(index)
+}
+
+/// Fills the service list and selects `service` (custom if unknown).
+fn fill_services(w: &SettingsWindow, service: Option<&str>) {
+    let services = stream_services();
+    let names: Vec<slint::SharedString> = std::iter::once("Custom".into())
+        .chain(services.iter().map(|s| s.name.as_str().into()))
+        .collect();
+    w.set_services(ModelRc::from(Rc::new(VecModel::from(names))));
+    let index = service.and_then(|name| services.iter().position(|s| s.name == name));
+    select_service(w, index);
+}
+
+/// Shows the servers and the advice of service `index` (`None`: custom).
+fn select_service(w: &SettingsWindow, index: Option<usize>) {
+    let service = index.and_then(|i| stream_services().get(i));
+    let index = index.filter(|_| service.is_some());
+    w.set_service_index(index.map_or(0, |i| i as i32 + 1));
+    let servers: Vec<slint::SharedString> = service
+        .map(|s| s.servers.iter().map(|v| v.name.as_str().into()).collect())
+        .unwrap_or_default();
+    w.set_service_servers(ModelRc::from(Rc::new(VecModel::from(servers))));
+    let server = service.and_then(|s| s.server_index(&w.get_server()));
+    w.set_server_index(server.map_or(-1, |i| i as i32));
+    let advice = service.map(|s| s.recommended).unwrap_or_default();
+    w.set_service_hint(advice.hint().unwrap_or_default().into());
+    let int = |n: Option<u32>| n.map_or(0, |n| n as i32);
+    w.set_max_video_bitrate(int(advice.max_video_kbps));
+    w.set_max_audio_bitrate(int(advice.max_audio_kbps));
+    w.set_recommended_keyframe(int(advice.keyframe_secs));
+}
+
+/// The user picked an entry of the service list (0 is "Custom"). A
+/// service's first server replaces a server that isn't one of its own.
+fn choose_service(w: &SettingsWindow, choice: i32) {
+    let index = usize::try_from(choice).ok().and_then(|i| i.checked_sub(1));
+    select_service(w, index);
+    if let Some(service) = chosen_service(w)
+        && w.get_server_index() < 0
+    {
+        choose_server(w, 0);
+        say(w, &format!("Server set for {}", service.name), false);
+    }
+}
+
+fn choose_server(w: &SettingsWindow, index: i32) {
+    let server = chosen_service(w)
+        .zip(usize::try_from(index).ok())
+        .and_then(|(service, i)| service.servers.get(i));
+    if let Some(server) = server {
+        w.set_server(server.url.as_str().into());
+        w.set_server_index(index);
+    }
+}
+
+/// Clamps the encoder fields to the chosen service's limits.
+fn apply_recommended(w: &SettingsWindow) {
+    let Some(service) = chosen_service(w) else {
+        return;
+    };
+    let read = || -> Result<EncoderSettings, String> {
+        Ok(EncoderSettings {
+            video_bitrate_kbps: number(&w.get_video_bitrate(), "Video bitrate")?,
+            audio_bitrate_kbps: number(&w.get_audio_bitrate(), "Audio bitrate")?,
+            keyframe_secs: number(&w.get_keyframe(), "Keyframe interval")?,
+            ..EncoderSettings::default()
+        })
+    };
+    let mut encoder = match read() {
+        Ok(encoder) => encoder,
+        Err(why) => return say(w, &why, true),
+    };
+    service.recommended.apply(&mut encoder);
+    w.set_video_bitrate(encoder.video_bitrate_kbps.to_string().into());
+    w.set_audio_bitrate(encoder.audio_bitrate_kbps.to_string().into());
+    w.set_keyframe(encoder.keyframe_secs.to_string().into());
+    say(
+        w,
+        &format!(
+            "Applied {}'s recommended settings; Save keeps them",
+            service.name
+        ),
+        false,
+    );
 }
 
 // --- Window -----------------------------------------------------------------------
@@ -231,6 +343,13 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             });
         });
     });
+    window.on_choose_service(|index| {
+        defer(move |shell| with_window(shell, |w| choose_service(w, index)));
+    });
+    window.on_choose_server(|index| {
+        defer(move |shell| with_window(shell, |w| choose_server(w, index)));
+    });
+    window.on_apply_recommended(|| defer(|shell| with_window(shell, apply_recommended)));
     window.on_add_profile(|name| defer(move |shell| add_profile(shell, name.trim())));
     window.on_delete_profile(|| defer(delete_profile));
     window.on_clear_key(|| {
@@ -495,10 +614,12 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_new_profile_name("".into());
 
     w.set_server(p.stream.server.as_str().into());
+    fill_services(w, p.stream.service.as_deref());
     w.set_key("".into());
     w.set_key_stored(matches!(load_stream_key(&name), Ok(Some(_))));
     w.set_reconnect_retries(p.stream.reconnect_retries.to_string().into());
     w.set_reconnect_delay(p.stream.reconnect_delay_secs.to_string().into());
+    fill_delay(w, &p.stream);
 
     w.set_encoder(
         match p.encoder.video {
@@ -545,8 +666,10 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
 fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
     let mut p = Profile::default();
     p.stream.server = w.get_server().trim().to_owned();
+    p.stream.service = chosen_service(w).map(|s| s.name.clone());
     p.stream.reconnect_retries = number(&w.get_reconnect_retries(), "Reconnect tries")?;
     p.stream.reconnect_delay_secs = number(&w.get_reconnect_delay(), "Reconnect delay")?;
+    read_delay(w, &mut p.stream)?;
     p.encoder.video = match w.get_encoder().as_str() {
         "nvenc" => VideoEncoder::Nvenc,
         "x264" => VideoEncoder::X264,
@@ -569,6 +692,35 @@ fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
     p.video.fps = number(&w.get_fps(), "FPS")?;
     p.validate()?;
     Ok(p)
+}
+
+/// The stream delay fields. Off shows the usual 20 s, ready to switch on.
+fn fill_delay(w: &SettingsWindow, s: &StreamSettings) {
+    let secs = s.delay();
+    w.set_delay_enabled(secs > 0);
+    w.set_delay_secs(if secs > 0 { secs } else { 20 }.to_string().into());
+    w.set_delay_preserve(s.delay_preserve);
+}
+
+/// Reads the stream delay fields; switched off, the delay is 0.
+fn read_delay(w: &SettingsWindow, s: &mut StreamSettings) -> Result<(), String> {
+    s.delay_preserve = w.get_delay_preserve();
+    s.delay_secs = if w.get_delay_enabled() {
+        delay_secs(&w.get_delay_secs())?
+    } else {
+        0
+    };
+    Ok(())
+}
+
+/// A switched-on delay: 1 s up to [`MAX_STREAM_DELAY_SECS`].
+fn delay_secs(text: &str) -> Result<u32, String> {
+    let secs = number(text, "Stream delay")?;
+    if (1..=MAX_STREAM_DELAY_SECS).contains(&secs) {
+        Ok(secs)
+    } else {
+        Err(format!("Stream delay must be 1–{MAX_STREAM_DELAY_SECS} s"))
+    }
 }
 
 fn number(text: &str, what: &str) -> Result<u32, String> {
@@ -887,5 +1039,14 @@ mod tests {
         assert_eq!(size("1280X720", "C"), Ok((1280, 720)));
         assert!(size("1280", "C").is_err());
         assert!(number("6k", "Bitrate").unwrap_err().contains("Bitrate"));
+    }
+
+    #[test]
+    fn stream_delays() {
+        assert_eq!(delay_secs(" 20 "), Ok(20));
+        assert_eq!(delay_secs("1800"), Ok(1800));
+        assert!(delay_secs("0").is_err());
+        assert!(delay_secs("1801").is_err());
+        assert!(delay_secs("x").unwrap_err().contains("Stream delay"));
     }
 }

@@ -374,6 +374,165 @@ fn parse_obs_browser_docks(json: &str) -> Vec<ObsBrowserDock> {
         .filter(|d| !d.title.is_empty() && !d.url.is_empty())
         .collect()
 }
+
+/// What [`export_obs_browser_docks`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExportReport {
+    /// Docks added to OBS.
+    pub added: usize,
+    /// Docks OBS has already (or one with the same name).
+    pub skipped: usize,
+}
+
+/// Adds these docks to OBS Studio's custom browser docks, next to the ones
+/// it has. Each dock's `uuid` should be our id for it. Refuses while OBS
+/// runs, as OBS writes its config files again when it quits.
+pub fn export_obs_browser_docks(docks: &[ObsBrowserDock]) -> Result<ExportReport, String> {
+    if crate::is_process_running("obs64.exe") {
+        return Err("Close OBS Studio first.".into());
+    }
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return Err(OBS_MISSING.into());
+    };
+    export_obs_browser_docks_in(&PathBuf::from(appdata).join("obs-studio"), docks)
+}
+
+const OBS_MISSING: &str = "OBS Studio isn't set up on this PC.";
+
+/// Writes the docks into `user.ini` and `global.ini` in `dir`, each that
+/// exists; a file that changes is first copied to `<file>.onyxcast.bak`.
+pub(crate) fn export_obs_browser_docks_in(
+    dir: &Path,
+    docks: &[ObsBrowserDock],
+) -> Result<ExportReport, String> {
+    let files: Vec<PathBuf> = ["user.ini", "global.ini"]
+        .iter()
+        .map(|f| dir.join(f))
+        .filter(|p| p.is_file())
+        .collect();
+    if files.is_empty() {
+        return Err(OBS_MISSING.into());
+    }
+    let mut added = vec![false; docks.len()];
+    for path in files {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Cannot read OBS Studio's {name}: {e}"))?;
+        let old = ini_value(&text, "BasicWindow", "ExtraBrowserDocks");
+        let (list, added_here) = merge_obs_browser_docks(old, docks);
+        if !added_here.contains(&true) {
+            continue;
+        }
+        let json = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+        let new_text = set_ini_value(&text, "BasicWindow", "ExtraBrowserDocks", &json);
+        let mut backup = path.clone().into_os_string();
+        backup.push(".onyxcast.bak");
+        std::fs::copy(&path, &backup)
+            .and_then(|_| write_text_atomically(&path, &new_text))
+            .map_err(|e| format!("Cannot write OBS Studio's {name}: {e}"))?;
+        for (any, here) in added.iter_mut().zip(added_here) {
+            *any |= here;
+        }
+    }
+    let count = added.iter().filter(|&&a| a).count();
+    Ok(ExportReport {
+        added: count,
+        skipped: docks.len() - count,
+    })
+}
+
+/// OBS' JSON dock list with ours appended, and for each of ours whether it
+/// was added. One is left out when OBS has a dock with its id, its name and
+/// address, or its name in any case (OBS wants names unique). OBS' own
+/// entries are kept as they are; keys are sorted, as OBS writes them.
+fn merge_obs_browser_docks(json: Option<&str>, ours: &[ObsBrowserDock]) -> (Vec<Value>, Vec<bool>) {
+    let mut list = match json.map(serde_json::from_str::<Value>) {
+        Some(Ok(Value::Array(items))) => items,
+        _ => Vec::new(),
+    };
+    let field = |item: &Value, key: &str| -> String {
+        (item.get(key).and_then(Value::as_str))
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    let mut added = Vec::with_capacity(ours.len());
+    for dock in ours {
+        let clash = list.iter().any(|item| {
+            let (uuid, title) = (field(item, "uuid"), field(item, "title"));
+            (!dock.uuid.is_empty() && uuid == dock.uuid)
+                || (title == dock.title && field(item, "url") == dock.url)
+                || title.to_lowercase() == dock.title.to_lowercase()
+        });
+        if !clash {
+            list.push(json!({ "title": dock.title, "url": dock.url, "uuid": dock.uuid }));
+        }
+        added.push(!clash);
+    }
+    for item in &mut list {
+        if let Some(object) = item.as_object_mut() {
+            object.sort_keys();
+        }
+    }
+    (list, added)
+}
+
+/// `text` (an ini file) with `key=value` in `[section]`: the key's line is
+/// replaced, or added at the end of the section, or a new section is added
+/// at the end. A byte order mark and the line endings stay as they were.
+fn set_ini_value(text: &str, section: &str, key: &str, value: &str) -> String {
+    let (bom, body) = match text.strip_prefix('\u{feff}') {
+        Some(body) => ("\u{feff}", body),
+        None => ("", text),
+    };
+    let eol = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let entry = format!("{key}={value}");
+    let mut lines: Vec<String> = body.split_inclusive('\n').map(str::to_owned).collect();
+    let mut inside = false;
+    // Just after the section's last line that isn't blank.
+    let mut section_end = None;
+    for (i, line) in lines.iter_mut().enumerate() {
+        let len = line.trim_end_matches(['\r', '\n']).len();
+        let trimmed = line[..len].trim();
+        if let Some(name) = trimmed.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            inside = name.trim() == section;
+            if inside {
+                section_end = Some(i + 1);
+            }
+        } else if inside {
+            if trimmed
+                .split_once('=')
+                .is_some_and(|(k, _)| k.trim() == key)
+            {
+                *line = format!("{entry}{}", &line[len..]);
+                return format!("{bom}{}", lines.concat());
+            }
+            if !trimmed.is_empty() {
+                section_end = Some(i + 1);
+            }
+        }
+    }
+    match section_end {
+        Some(at) => {
+            if !lines[at - 1].ends_with('\n') {
+                lines[at - 1].push_str(eol);
+            }
+            lines.insert(at, format!("{entry}{eol}"));
+            format!("{bom}{}", lines.concat())
+        }
+        None => {
+            let mut out = lines.concat();
+            if !out.is_empty() {
+                if !out.ends_with('\n') {
+                    out.push_str(eol);
+                }
+                out.push_str(eol);
+            }
+            format!("{bom}{out}[{section}]{eol}{entry}{eol}")
+        }
+    }
+}
+
 /// Text without a leading UTF-8 byte order mark, which some editors write.
 fn without_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
@@ -384,7 +543,14 @@ pub(crate) fn write_atomically(path: &Path, value: &Value) -> std::io::Result<()
         std::fs::create_dir_all(dir)?;
     }
     let text = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
-    let temp = path.with_extension("json.tmp");
+    write_text_atomically(path, &text)
+}
+
+/// Writes `text` to a temporary file next to `path` (`<path>.tmp`), then
+/// renames it over `path`, so a crash leaves the old file or the new one.
+fn write_text_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
     std::fs::write(&temp, text)?;
     std::fs::rename(&temp, path)
 }
@@ -460,6 +626,152 @@ mod tests {
         )
         .unwrap();
         assert_eq!(obs_browser_docks_in(&dir).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn dock(uuid: &str, title: &str, url: &str) -> ObsBrowserDock {
+        ObsBrowserDock {
+            uuid: uuid.into(),
+            title: title.into(),
+            url: url.into(),
+        }
+    }
+
+    #[test]
+    fn ini_value_is_replaced() {
+        let text = "[A]\nk=1\n[BasicWindow]\nx=1\nExtraBrowserDocks = old\ny=2\n";
+        assert_eq!(
+            set_ini_value(text, "BasicWindow", "ExtraBrowserDocks", "[]"),
+            "[A]\nk=1\n[BasicWindow]\nx=1\nExtraBrowserDocks=[]\ny=2\n"
+        );
+        // The same key in another section stays.
+        assert_eq!(
+            set_ini_value(text, "A", "x", "5"),
+            "[A]\nk=1\nx=5\n[BasicWindow]\nx=1\nExtraBrowserDocks = old\ny=2\n"
+        );
+    }
+
+    #[test]
+    fn ini_value_is_added_to_its_section() {
+        let text = "[BasicWindow]\nx=1\n\n[Other]\ny=2";
+        assert_eq!(
+            set_ini_value(text, "BasicWindow", "k", "v"),
+            "[BasicWindow]\nx=1\nk=v\n\n[Other]\ny=2"
+        );
+        // The section is the file's last, with no line break at the end.
+        assert_eq!(
+            set_ini_value(text, "Other", "k", "v"),
+            "[BasicWindow]\nx=1\n\n[Other]\ny=2\nk=v\n"
+        );
+    }
+
+    #[test]
+    fn ini_value_gets_a_new_section() {
+        assert_eq!(
+            set_ini_value("[General]\na=1\n", "BasicWindow", "k", "v"),
+            "[General]\na=1\n\n[BasicWindow]\nk=v\n"
+        );
+        assert_eq!(set_ini_value("", "S", "k", "v"), "[S]\nk=v\n");
+    }
+
+    #[test]
+    fn ini_value_keeps_bom_and_crlf() {
+        let text = "\u{feff}[General]\r\na=1\r\n[BasicWindow]\r\nk=old\r\n";
+        assert_eq!(
+            set_ini_value(text, "BasicWindow", "k", "new"),
+            "\u{feff}[General]\r\na=1\r\n[BasicWindow]\r\nk=new\r\n"
+        );
+        assert_eq!(
+            set_ini_value(text, "General", "b", "2"),
+            "\u{feff}[General]\r\na=1\r\nb=2\r\n[BasicWindow]\r\nk=old\r\n"
+        );
+        assert_eq!(
+            set_ini_value(text, "New", "c", "3"),
+            "\u{feff}[General]\r\na=1\r\n[BasicWindow]\r\nk=old\r\n\r\n[New]\r\nc=3\r\n"
+        );
+    }
+
+    #[test]
+    fn merged_docks_skip_what_obs_has() {
+        let obs = r#"[{"title":"Chat","url":"https://chat.example","uuid":"aa11","extra":1}]"#;
+        let ours = [
+            dock("aa11", "Renamed", "https://other.example"), // same id
+            dock("bb22", "Chat", "https://chat.example"),     // same name and address
+            dock("cc33", "CHAT", "https://x.example"),        // name clash
+            dock("dd44", "Feed", "https://feed.example"),
+            dock("ee55", "feed", "https://feed2.example"), // clashes with ours
+        ];
+        let (list, added) = merge_obs_browser_docks(Some(obs), &ours);
+        assert_eq!(added, [false, false, false, true, false]);
+        assert_eq!(
+            serde_json::to_string(&list).unwrap(),
+            r#"[{"extra":1,"title":"Chat","url":"https://chat.example","uuid":"aa11"},{"title":"Feed","url":"https://feed.example","uuid":"dd44"}]"#
+        );
+        // No list, or one that doesn't parse, counts as empty.
+        let (list, added) = merge_obs_browser_docks(None, &ours[3..4]);
+        assert_eq!((list.len(), added), (1, vec![true]));
+        let (list, _) = merge_obs_browser_docks(Some("nope"), &ours[3..4]);
+        assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn export_to_both_config_files() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-obs-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ours = [
+            dock("aa11", "Chat", "https://chat.example/?token=t"),
+            dock("bb22", "Feed", "https://feed.example"),
+        ];
+        let err = export_obs_browser_docks_in(&dir, &ours).unwrap_err();
+        assert_eq!(err, OBS_MISSING);
+
+        // user.ini has the feed already; global.ini has no docks at all.
+        let feed = r#"{"title":"Feed","url":"https://feed.example","uuid":"x9"}"#;
+        let user =
+            format!("\u{feff}[BasicWindow]\r\nExtraBrowserDocks=[{feed}]\r\ngeometry=abc\r\n");
+        std::fs::write(dir.join("user.ini"), &user).unwrap();
+        std::fs::write(dir.join("global.ini"), "[General]\nName=x\n").unwrap();
+        let report = export_obs_browser_docks_in(&dir, &ours).unwrap();
+        assert_eq!(
+            report,
+            ExportReport {
+                added: 2,
+                skipped: 0
+            }
+        );
+
+        let user_now = std::fs::read_to_string(dir.join("user.ini")).unwrap();
+        assert_eq!(
+            user_now,
+            format!(
+                "\u{feff}[BasicWindow]\r\nExtraBrowserDocks=[{feed},\
+                 {{\"title\":\"Chat\",\"url\":\"https://chat.example/?token=t\",\"uuid\":\"aa11\"}}]\r\n\
+                 geometry=abc\r\n"
+            )
+        );
+        let titles = |d: Vec<ObsBrowserDock>| d.into_iter().map(|d| d.title).collect::<Vec<_>>();
+        assert_eq!(titles(obs_browser_docks_in(&dir)), ["Feed", "Chat"]);
+        let global = std::fs::read_to_string(dir.join("global.ini")).unwrap();
+        assert!(global.starts_with("[General]\nName=x\n\n[BasicWindow]\nExtraBrowserDocks=[{"));
+        // The files as they were are kept.
+        let backup =
+            |f: &str| std::fs::read_to_string(dir.join(format!("{f}.onyxcast.bak"))).unwrap();
+        assert_eq!(backup("user.ini"), user);
+        assert_eq!(backup("global.ini"), "[General]\nName=x\n");
+        assert!(!dir.join("user.ini.tmp").exists());
+
+        // Again: nothing to add, and nothing is written.
+        std::fs::remove_file(dir.join("user.ini.onyxcast.bak")).unwrap();
+        let report = export_obs_browser_docks_in(&dir, &ours).unwrap();
+        assert_eq!(
+            report,
+            ExportReport {
+                added: 0,
+                skipped: 2
+            }
+        );
+        assert!(!dir.join("user.ini.onyxcast.bak").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

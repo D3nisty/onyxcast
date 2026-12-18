@@ -1,0 +1,309 @@
+//! Stream service presets (`docs/concept.md` §5.5): the server lists and
+//! recommended settings of Twitch, YouTube and the others, read from the
+//! `services.json` that ships with libobs' rtmp-services plugin.
+//!
+//! Only the shipped file is read, never OBS's updated copy in its config
+//! folder. Services and servers that Onyxcast can't stream to (HLS, URL
+//! templates, API links) are left out.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::profile::{EncoderSettings, StreamProtocol};
+
+/// Services listed first, in this order; the rest follow alphabetically.
+const FIRST: [&str; 4] = ["twitch", "youtube", "kick", "facebook"];
+
+/// One streaming service and where it can be streamed to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamService {
+    pub name: String,
+    /// Never empty.
+    pub servers: Vec<ServiceServer>,
+    pub recommended: Recommended,
+}
+
+/// One ingest server of a service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceServer {
+    pub name: String,
+    pub url: String,
+}
+
+/// The limits a service asks for. Missing values mean "no advice".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Recommended {
+    pub keyframe_secs: Option<u32>,
+    pub max_video_kbps: Option<u32>,
+    pub max_audio_kbps: Option<u32>,
+}
+
+impl Recommended {
+    /// A hint line like "Recommended: max 6000 kbit/s video, keyframe every
+    /// 2 s", or `None` if the service gives no advice.
+    pub fn hint(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(kbps) = self.max_video_kbps {
+            parts.push(format!("max {kbps} kbit/s video"));
+        }
+        if let Some(kbps) = self.max_audio_kbps {
+            parts.push(format!("{kbps} kbit/s audio"));
+        }
+        if let Some(secs) = self.keyframe_secs {
+            parts.push(format!("keyframe every {secs} s"));
+        }
+        (!parts.is_empty()).then(|| format!("Recommended: {}", parts.join(", ")))
+    }
+
+    /// Whether `encoder` goes above a maximum or uses another keyframe
+    /// interval.
+    pub fn is_exceeded_by(&self, encoder: &EncoderSettings) -> bool {
+        let mut fixed = encoder.clone();
+        self.apply(&mut fixed);
+        fixed != *encoder
+    }
+
+    /// Clamps the bitrates to the maximums and sets the keyframe interval.
+    pub fn apply(&self, encoder: &mut EncoderSettings) {
+        if let Some(max) = self.max_video_kbps {
+            encoder.video_bitrate_kbps = encoder.video_bitrate_kbps.min(max);
+        }
+        if let Some(max) = self.max_audio_kbps {
+            encoder.audio_bitrate_kbps = encoder.audio_bitrate_kbps.min(max);
+        }
+        if let Some(secs) = self.keyframe_secs {
+            encoder.keyframe_secs = secs;
+        }
+    }
+}
+
+impl StreamService {
+    /// The index of the server with `url`, ignoring a trailing slash.
+    pub fn server_index(&self, url: &str) -> Option<usize> {
+        let plain = |u: &str| u.trim().trim_end_matches('/').to_owned();
+        let url = plain(url);
+        self.servers.iter().position(|s| plain(&s.url) == url)
+    }
+}
+
+/// The `services.json` of the libobs runtime this process uses.
+pub fn services_file() -> PathBuf {
+    onyxcast_obs::RuntimePaths::detect()
+        .plugins_dir
+        .join("rtmp-services")
+        .join("data")
+        .join("services.json")
+}
+
+/// Reads and parses a `services.json`.
+pub fn load_stream_services(path: &Path) -> Result<Vec<StreamService>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| format!("Cannot read {}: {err}", path.display()))?;
+    parse_stream_services(&text)
+}
+
+/// Parses a `services.json`: the services Onyxcast can stream to, popular
+/// ones first.
+pub fn parse_stream_services(json: &str) -> Result<Vec<StreamService>, String> {
+    let file: RawFile =
+        serde_json::from_str(json).map_err(|err| format!("services.json is invalid: {err}"))?;
+    let mut services: Vec<StreamService> = file.services.into_iter().filter_map(convert).collect();
+    services.sort_by_cached_key(|s| {
+        let lower = s.name.to_lowercase();
+        let rank = FIRST
+            .iter()
+            .position(|first| lower.starts_with(first))
+            .unwrap_or(FIRST.len());
+        (rank, lower)
+    });
+    Ok(services)
+}
+
+#[derive(Deserialize)]
+struct RawFile {
+    #[serde(default)]
+    services: Vec<RawService>,
+}
+
+#[derive(Deserialize)]
+struct RawService {
+    name: String,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    servers: Vec<RawServer>,
+    #[serde(default)]
+    recommended: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct RawServer {
+    name: String,
+    url: String,
+}
+
+/// Keeps the servers that match the service's protocol; `None` if none do.
+fn convert(raw: RawService) -> Option<StreamService> {
+    let wanted = match raw
+        .protocol
+        .as_deref()
+        .unwrap_or("RTMP")
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "RTMP" | "RTMPS" => StreamProtocol::Rtmp,
+        "SRT" | "RIST" => StreamProtocol::MpegTs,
+        "WHIP" => StreamProtocol::Whip,
+        _ => return None,
+    };
+    let servers: Vec<ServiceServer> = raw
+        .servers
+        .into_iter()
+        .filter(|s| !s.url.contains('{'))
+        .filter(|s| StreamProtocol::from_url(&s.url) == Ok(wanted))
+        .map(|s| ServiceServer {
+            name: s.name,
+            url: s.url.trim().to_owned(),
+        })
+        .collect();
+    if servers.is_empty() {
+        return None;
+    }
+    let number = |key: &str| {
+        raw.recommended
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+    };
+    Some(StreamService {
+        recommended: Recommended {
+            keyframe_secs: number("keyint"),
+            max_video_kbps: number("max video bitrate"),
+            max_audio_kbps: number("max audio bitrate"),
+        },
+        name: raw.name,
+        servers,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURE: &str = r#"{
+        "format_version": 5,
+        "services": [
+            { "name": "Zeta", "servers": [{ "name": "Main", "url": "rtmp://zeta/live" }] },
+            { "name": "alpha", "servers": [{ "name": "Main", "url": "rtmps://alpha:443/app" }],
+              "recommended": { "keyint": 2, "max video bitrate": 4000, "x264opts": "scenecut=0" } },
+            { "name": "YouTube - HLS", "protocol": "HLS",
+              "servers": [{ "name": "P", "url": "https://a.youtube/hls?cid={stream_key}" }] },
+            { "name": "Facebook Live", "servers": [{ "name": "Default", "url": "rtmps://fb:443/rtmp/" }] },
+            { "name": "Twitch",
+              "servers": [
+                  { "name": "Europe", "url": "rtmp://eu.twitch/app/" },
+                  { "name": "Broken", "url": "not a url" }
+              ],
+              "recommended": { "keyint": 2, "max video bitrate": 6000, "max audio bitrate": 320 } },
+            { "name": "API link", "protocol": "RTMP",
+              "servers": [{ "name": "Default", "url": "https://example.com/setup" }] },
+            { "name": "Mixed", "servers": [] },
+            { "name": "Kick", "servers": [{ "name": "Default", "url": "rtmps://kick:443/app/" }] },
+            { "name": "Whipper", "protocol": "WHIP",
+              "servers": [{ "name": "Default", "url": "https://whip.example/api" }] }
+        ]
+    }"#;
+
+    #[test]
+    fn parses_filters_and_sorts() {
+        let services = parse_stream_services(FIXTURE).unwrap();
+        let names: Vec<&str> = services.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Twitch",
+                "Kick",
+                "Facebook Live",
+                "alpha",
+                "Whipper",
+                "Zeta"
+            ]
+        );
+        let twitch = &services[0];
+        assert_eq!(twitch.servers.len(), 1);
+        assert_eq!(twitch.servers[0].url, "rtmp://eu.twitch/app/");
+        assert_eq!(
+            twitch.recommended,
+            Recommended {
+                keyframe_secs: Some(2),
+                max_video_kbps: Some(6000),
+                max_audio_kbps: Some(320),
+            }
+        );
+        assert_eq!(services[1].recommended, Recommended::default());
+        assert!(parse_stream_services("{").is_err());
+    }
+
+    #[test]
+    fn hints_and_limits() {
+        let rec = Recommended {
+            keyframe_secs: Some(2),
+            max_video_kbps: Some(6000),
+            max_audio_kbps: None,
+        };
+        assert_eq!(
+            rec.hint().as_deref(),
+            Some("Recommended: max 6000 kbit/s video, keyframe every 2 s")
+        );
+        assert_eq!(Recommended::default().hint(), None);
+
+        let mut encoder = EncoderSettings::default();
+        assert!(!rec.is_exceeded_by(&encoder));
+        encoder.video_bitrate_kbps = 8000;
+        encoder.keyframe_secs = 4;
+        assert!(rec.is_exceeded_by(&encoder));
+        rec.apply(&mut encoder);
+        assert_eq!(encoder.video_bitrate_kbps, 6000);
+        assert_eq!(encoder.keyframe_secs, 2);
+        // Lower bitrates stay as they are.
+        encoder.video_bitrate_kbps = 3000;
+        rec.apply(&mut encoder);
+        assert_eq!(encoder.video_bitrate_kbps, 3000);
+    }
+
+    #[test]
+    fn finds_servers_by_url() {
+        let services = parse_stream_services(FIXTURE).unwrap();
+        assert_eq!(services[0].server_index("rtmp://eu.twitch/app"), Some(0));
+        assert_eq!(services[0].server_index("rtmp://other/app"), None);
+    }
+
+    /// The file shipped with the pinned libobs, if it was fetched.
+    #[test]
+    fn shipped_file() {
+        let path = onyxcast_obs::RuntimePaths::dev()
+            .plugins_dir
+            .join("rtmp-services")
+            .join("data")
+            .join("services.json");
+        if !path.is_file() {
+            eprintln!("skipped: {} is missing", path.display());
+            return;
+        }
+        let services = load_stream_services(&path).unwrap();
+        assert!(services.len() > 20, "{} services", services.len());
+        assert_eq!(services[0].name, "Twitch");
+        assert!(services[1].name.starts_with("YouTube"));
+        assert!(services.iter().all(|s| !s.name.contains("HLS")));
+        for service in &services {
+            for server in &service.servers {
+                assert!(StreamProtocol::from_url(&server.url).is_ok(), "{server:?}");
+            }
+        }
+        let twitch = &services[0];
+        assert_eq!(twitch.recommended.max_video_kbps, Some(6000));
+        assert_eq!(twitch.recommended.keyframe_secs, Some(2));
+    }
+}

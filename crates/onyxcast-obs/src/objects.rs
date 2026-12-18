@@ -797,6 +797,8 @@ pub struct OutputStats {
     pub connect_time_ms: u32,
     /// The connection dropped and the output is trying again.
     pub reconnecting: bool,
+    /// Seconds the output holds its data back (0 = no delay).
+    pub delay_secs: u32,
 }
 
 impl OutputStopped {
@@ -874,6 +876,32 @@ impl Output {
         };
     }
 
+    /// Holds the output's data back by `secs` before sending it; 0 turns
+    /// the delay off. With `preserve`, a reconnect keeps the cut point, so
+    /// viewers miss nothing. Takes effect when the output next starts.
+    pub fn set_delay(&self, secs: u32, preserve: bool) {
+        let flags = if preserve {
+            sys::OBS_OUTPUT_DELAY_PRESERVE
+        } else {
+            0
+        };
+        // SAFETY: the output is live.
+        unsafe { sys::obs_output_set_delay(self.as_ptr(), secs, flags) };
+    }
+
+    /// The delay set with [`Output::set_delay`], in seconds.
+    pub fn delay(&self) -> u32 {
+        // SAFETY: the output is live; this only reads a field.
+        unsafe { sys::obs_output_get_delay(self.as_ptr()) }
+    }
+
+    /// The delay of the running output, in seconds; 0 when it isn't
+    /// delayed or isn't running.
+    pub fn active_delay(&self) -> u32 {
+        // SAFETY: the output is live; this only reads fields.
+        unsafe { sys::obs_output_get_active_delay(self.as_ptr()) }
+    }
+
     /// The output's counters. Cheap; meant to be polled about once a second.
     pub fn stats(&self) -> OutputStats {
         let count = |v: i32| u64::try_from(v).unwrap_or(0);
@@ -889,6 +917,7 @@ impl Output {
                 connect_time_ms: u32::try_from(sys::obs_output_get_connect_time_ms(self.as_ptr()))
                     .unwrap_or(0),
                 reconnecting: sys::obs_output_reconnecting(self.as_ptr()),
+                delay_secs: sys::obs_output_get_active_delay(self.as_ptr()),
             }
         }
     }
@@ -909,6 +938,12 @@ impl Output {
     pub fn stop(&self) {
         // SAFETY: the output is live.
         unsafe { sys::obs_output_stop(self.as_ptr()) };
+    }
+
+    /// Stops the output at once, dropping data a stream delay still holds.
+    pub fn force_stop(&self) {
+        // SAFETY: the output is live.
+        unsafe { sys::obs_output_force_stop(self.as_ptr()) };
     }
 
     pub fn is_active(&self) -> bool {

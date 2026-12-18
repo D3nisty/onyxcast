@@ -8,6 +8,7 @@ import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, FormRow, HotkeyField, TextField, Toggle } from "widgets.slint";
 import { App } from "app.slint";
+import { Choice as DropDown } from "properties.slint";
 
 export struct HotkeyRow {
     label: string,
@@ -43,6 +44,26 @@ component Choice inherits HorizontalLayout {
     }
 }
 
+// A form row whose label stays at the top while an inline list opens below
+// its field.
+component PickerRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: Theme.space-sm;
+    VerticalLayout {
+        width: 150px;
+        alignment: start;
+        Text {
+            height: Theme.control-height;
+            text: root.label;
+            color: Theme.fg-muted;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    @children
+}
+
 export component SettingsWindow inherits Window {
     title: "Onyxcast · Settings";
     preferred-width: 660px;
@@ -67,11 +88,33 @@ export component SettingsWindow inherits Window {
 
     // --- Stream ------------------------------------------------------------------
     in-out property <string> server;
+    // "Custom" and then the service presets; 0 is Custom (a typed server).
+    in property <[string]> services;
+    in property <int> service-index;
+    // The chosen service's servers; -1 when `server` is none of them.
+    in property <[string]> service-servers;
+    in property <int> server-index: -1;
+    // "Recommended: …" for the chosen service, or empty.
+    in property <string> service-hint;
+    // The service's limits; 0 means no advice.
+    in property <int> max-video-bitrate;
+    in property <int> max-audio-bitrate;
+    in property <int> recommended-keyframe;
+    callback choose-service(int);
+    callback choose-server(int);
+    callback apply-recommended();
+    // Whether the encoder fields go beyond what the service recommends.
+    property <bool> beyond-recommended: (root.max-video-bitrate > 0 && root.video-bitrate.is-float() && root.video-bitrate.to-float() > root.max-video-bitrate) || (root.max-audio-bitrate > 0 && root.audio-bitrate.is-float() && root.audio-bitrate.to-float() > root.max-audio-bitrate) || (root.recommended-keyframe > 0 && root.keyframe.is-float() && root.keyframe.to-float() != root.recommended-keyframe);
     // A new key; empty keeps the stored one.
     in-out property <string> key;
     in property <bool> key-stored;
     in-out property <string> reconnect-retries;
     in-out property <string> reconnect-delay;
+
+    // --- Stream delay ---------------------------------------------------------------
+    in-out property <bool> delay-enabled;
+    in-out property <string> delay-secs: "20";
+    in-out property <bool> delay-preserve: true;
 
     // --- Encoder -----------------------------------------------------------------
     in-out property <string> encoder: "auto";
@@ -271,17 +314,91 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
+                // Stream delay (OBS: Advanced → Stream Delay).
+                FormRow {
+                    label: "Stream delay";
+                    Toggle {
+                        text: "Enable stream delay";
+                        checked <=> root.delay-enabled;
+                    }
+                    TextField {
+                        enabled: root.delay-enabled;
+                        text <=> root.delay-secs;
+                    }
+                    Text {
+                        text: "s";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.delay-enabled: FormRow {
+                    label: "";
+                    Toggle {
+                        text: "Preserve cut point when reconnecting";
+                        checked <=> root.delay-preserve;
+                    }
+                }
+                if root.delay-enabled: Hint {
+                    text: "Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent.";
+                }
+
                 Rectangle {
                     height: Theme.space-sm;
                 }
                 Section {
                     text: "STREAM";
                 }
-                FormRow {
+                if root.services.length > 1: PickerRow {
+                    label: "Service";
+                    DropDown {
+                        horizontal-stretch: 1;
+                        label: "Service";
+                        options: root.services;
+                        current: root.service-index;
+                        chosen(i) => {
+                            root.choose-service(i);
+                        }
+                    }
+                }
+                if root.service-index > 0: PickerRow {
+                    label: "Server";
+                    DropDown {
+                        horizontal-stretch: 1;
+                        label: "Server";
+                        options: root.service-servers;
+                        current: root.server-index;
+                        chosen(i) => {
+                            root.choose-server(i);
+                        }
+                    }
+                }
+                if root.service-index > 0: FormRow {
+                    label: "";
+                    Hint {
+                        horizontal-stretch: 1;
+                        text: root.server;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                }
+                if root.service-index == 0: FormRow {
                     label: "Server";
                     TextField {
                         placeholder: "rtmp://…, srt://…, rist://… or a WHIP https://… URL";
                         text <=> root.server;
+                    }
+                }
+                if root.service-hint != "": FormRow {
+                    label: "";
+                    Hint {
+                        horizontal-stretch: 1;
+                        text: root.service-hint;
+                    }
+                    if root.beyond-recommended: Button {
+                        text: "Apply recommended";
+                        clicked => {
+                            root.apply-recommended();
+                        }
                     }
                 }
                 FormRow {

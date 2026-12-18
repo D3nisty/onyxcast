@@ -27,10 +27,30 @@ pub struct StreamSettings {
     /// `rtmp://` / `rtmps://` (RTMP), `srt://` / `rist://` (MPEG-TS), or an
     /// `https://` WHIP endpoint. Empty until the user sets one.
     pub server: String,
+    /// The service preset `server` was picked from (e.g. "Twitch"), or
+    /// `None` for a custom server. Only the settings form uses it; `server`
+    /// is what the stream goes to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     /// How often to reconnect after the connection drops (0 = never).
     pub reconnect_retries: u32,
     /// Seconds between reconnect attempts.
     pub reconnect_delay_secs: u32,
+    /// Seconds the stream is held back before it goes out (0 = off, up to
+    /// [`MAX_STREAM_DELAY_SECS`]).
+    pub delay_secs: u32,
+    /// Keep the cut point when reconnecting, so viewers miss nothing.
+    pub delay_preserve: bool,
+}
+
+/// The longest stream delay, in seconds (30 minutes, like OBS).
+pub const MAX_STREAM_DELAY_SECS: u32 = 1800;
+
+impl StreamSettings {
+    /// The stream delay, clamped to 0–[`MAX_STREAM_DELAY_SECS`].
+    pub fn delay(&self) -> u32 {
+        self.delay_secs.min(MAX_STREAM_DELAY_SECS)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,8 +133,11 @@ impl Default for StreamSettings {
     fn default() -> Self {
         Self {
             server: String::new(),
+            service: None,
             reconnect_retries: 20,
             reconnect_delay_secs: 2,
+            delay_secs: 0,
+            delay_preserve: true,
         }
     }
 }
@@ -233,6 +256,9 @@ impl Profile {
         if !(1..=240).contains(&v.fps) {
             return Err("FPS must be 1–240".into());
         }
+        if self.stream.delay_secs > MAX_STREAM_DELAY_SECS {
+            return Err(format!("Stream delay must be 0–{MAX_STREAM_DELAY_SECS} s"));
+        }
         if !self.stream.server.trim().is_empty() {
             StreamProtocol::from_url(&self.stream.server)?;
         }
@@ -284,6 +310,7 @@ impl Profiles {
             Ok(text) => match toml::from_str::<Profile>(&text) {
                 Ok(mut profile) => {
                     profile.schema = PROFILE_SCHEMA;
+                    profile.stream.delay_secs = profile.stream.delay();
                     match profile.validate() {
                         Ok(()) => (profile, None),
                         Err(why) => (profile, Some(format!("Profile {name}: {why}"))),
@@ -428,6 +455,45 @@ mod tests {
     }
 
     #[test]
+    fn stream_delay() {
+        let s = StreamSettings::default();
+        assert_eq!((s.delay_secs, s.delay_preserve), (0, true));
+        let mut p = Profile::default();
+        p.stream.delay_secs = MAX_STREAM_DELAY_SECS;
+        assert_eq!(p.validate(), Ok(()));
+        p.stream.delay_secs = 5000;
+        assert_eq!(p.stream.delay(), MAX_STREAM_DELAY_SECS);
+        assert!(p.validate().unwrap_err().contains("delay"));
+    }
+
+    #[test]
+    fn stream_delay_files() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-delay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = Profiles::new(&dir);
+        let mut p = Profile::default();
+        p.stream.delay_secs = 20;
+        p.stream.delay_preserve = false;
+        profiles.save("Delay", &p).unwrap();
+        assert_eq!(profiles.load("Delay"), (p, None));
+        // A file without the keys keeps the defaults.
+        let file = dir.join("Delay").join("profile.toml");
+        std::fs::write(&file, "[stream]\nreconnect_retries = 3\n").unwrap();
+        let (loaded, problem) = profiles.load("Delay");
+        assert_eq!(problem, None);
+        assert_eq!(
+            (loaded.stream.delay_secs, loaded.stream.delay_preserve),
+            (0, true)
+        );
+        // A delay that is too long is clamped on load.
+        std::fs::write(&file, "[stream]\ndelay_secs = 99999\n").unwrap();
+        let (loaded, problem) = profiles.load("Delay");
+        assert_eq!(problem, None);
+        assert_eq!(loaded.stream.delay_secs, MAX_STREAM_DELAY_SECS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn names() {
         assert!(check_name("Twitch 1080p").is_ok());
         assert!(check_name("YouTube_test-2.0").is_ok());
@@ -473,6 +539,13 @@ mod tests {
         assert_eq!(problem, None);
         assert_eq!(loaded.encoder.video_bitrate_kbps, 3000);
         assert_eq!(loaded.video, VideoProfile::default());
+        assert_eq!(loaded.stream.service, None);
+        // The service preset round-trips; old files without it still load.
+        let mut p = Profile::default();
+        p.stream.server = "rtmp://eu.twitch/app/".into();
+        p.stream.service = Some("Twitch".into());
+        profiles.save("Test", &p).unwrap();
+        assert_eq!(profiles.load("Test"), (p, None));
         // Broken files fall back with a problem.
         std::fs::write(dir.join("Test").join("profile.toml"), "[encoder\n").unwrap();
         assert!(profiles.load("Test").1.is_some());

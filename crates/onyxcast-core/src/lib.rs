@@ -26,6 +26,7 @@ mod overlay;
 mod profile;
 mod settings;
 mod sources;
+mod stream_services;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -34,8 +35,8 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 pub use collections::{
-    Collections, DEFAULT_COLLECTION, ObsBrowserDock, ObsCollection, check_collection_name,
-    obs_browser_docks, obs_collections,
+    Collections, DEFAULT_COLLECTION, ExportReport, ObsBrowserDock, ObsCollection,
+    check_collection_name, export_obs_browser_docks, obs_browser_docks, obs_collections,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,
@@ -43,8 +44,8 @@ pub use mixer::{
 };
 pub use onyxcast_obs::{
     Accelerator, GlobalHotkeys, NativeView, NativeWindow, OutputStats, PreviewWindow,
-    client_origin, cursor_position, delete_secret, is_minimized, is_on_a_monitor, load_secret,
-    local_clock, restored_rect, set_dark_title_bar, store_secret,
+    client_origin, cursor_position, delete_secret, is_minimized, is_on_a_monitor,
+    is_process_running, load_secret, local_clock, restored_rect, set_dark_title_bar, store_secret,
 };
 pub use onyxcast_obs::{
     Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order, Property,
@@ -53,9 +54,9 @@ pub use onyxcast_obs::{
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
-    DEFAULT_PROFILE, EncoderSettings, PROFILE_SCHEMA, Profile, Profiles, RecordingFormat,
-    RecordingSettings, StreamProtocol, StreamSettings, VideoEncoder, VideoProfile, check_name,
-    delete_stream_key, load_stream_key, store_stream_key,
+    DEFAULT_PROFILE, EncoderSettings, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile, Profiles,
+    RecordingFormat, RecordingSettings, StreamProtocol, StreamSettings, VideoEncoder, VideoProfile,
+    check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
     AlertSettings, BrowserDockSettings, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind,
@@ -63,6 +64,10 @@ pub use settings::{
     Settings, TwitchSettings, app_dir,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
+pub use stream_services::{
+    Recommended, ServiceServer, StreamService, load_stream_services, parse_stream_services,
+    services_file,
+};
 
 /// Identifies a scene for as long as the core runs.
 pub type SceneId = u64;
