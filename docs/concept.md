@@ -327,13 +327,19 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 ### 5.13 Browser source
 - **Sources → Add → Browser** (web page, widgets, alerts): obs-browser's `browser_source` (CEF 150, offscreen, one `obs-browser-page.exe` process per browser). New ones are as big as the canvas and blank (`about:blank`) until an address is entered in Properties, so adding one fetches nothing.
 - **Properties** are obs-browser's own: address or local file, size, FPS, custom CSS, shut down when hidden, refresh when shown, page permissions, audio through OBS, and the Refresh button. Filters work as for other sources. Collections from OBS keep their browser sources.
-- **Not yet:** browser docks (panels showing a web page; they need Qt in OBS).
+- **Browser docks** (§5.15) show a web page as a panel; in OBS they need Qt, here they are browser sources of their own.
 
 ### 5.14 Interacting with a browser source
 - **Interact** (Sources panel and Properties window, only for sources that take input: `OBS_SOURCE_INTERACTION`, i.e. browser sources) opens the **Interact window**, like OBS': the page at its own size, letterboxed, with clicks, drags, the wheel, typing and focus passed on to it (`obs_source_send_mouse_*`, `_key_click`, `_focus`). Log into a widget, click through a setup page, scroll a chat.
-- **Its own view:** a native child window (`PreviewWindow`, one per parent window now) with a libobs display that renders just that source at its own size (`Display::set_source_own_size`). The view keeps the source showing, so a page set to shut down when hidden stays alive while the window is open.
+- **Its own view:** a native child window (`PreviewWindow`, one per parent window) with a libobs display that renders just that source at its own size (`Display::set_source_own_size`). The view keeps the source showing, so a page set to shut down when hidden stays alive while the window is open.
 - **Input:** the view lets the mouse through to the window's TouchArea; the UI turns positions into the view's pixels and the core into the page's (letterbox). Two presses within 500 ms and 4 px are a double click; the wheel is sent as 120 per notch. Keys carry their Windows virtual-key code (letters, digits, Enter, Backspace, Tab, Esc, Delete, arrows, Home/End, Page Up/Down) and the text they type; with Ctrl or Alt they type nothing (shortcuts).
 - Closing the window detaches the display but keeps the native view for later. If the source leaves the scene the window says so.
+
+### 5.15 Browser docks
+- **A web page as a panel**, e.g. a chat popout, an activity feed or a stream manager: in edit mode, **New browser dock** in the panel library asks for a name and an address (OK opens the new panel). The pencil on its library row changes the name or address, or deletes the dock. Browser docks have their own library category and dock, tab and float like every panel (layout key `browser:<id>`); they are kept in `settings.toml` (`[[browser_docks]]`: id, title, url). Addresses are never logged, since some carry a token.
+- **The page** is a private obs-browser `browser_source` per dock, in no scene and no output: it fills the panel at the panel's size in physical pixels, zoomed (CSS `zoom`) by the UI's scale in quarter steps so text is as big as the app's. It keeps its own background and scroll bars, has no access to the app (page permissions: none), and plays sound itself. It keeps running while its tab is hidden or the app is in mini mode; resizing the panel resizes the page without reloading it.
+- **The view** is a native child window per dock (`NativeView`: any number per window, unlike the preview's) placed over the panel's page area in whichever window shows it, moved with `SetParent` when the panel floats or docks, and out of a floating window before it closes. Like the preview, it steps aside in edit mode, during a drag and in mini mode (the panel then shows the dock's name and address), and renders only while it can be seen.
+- **Input** works as in the Interact window (§5.14): the view lets the mouse through to the panel's TouchArea, which passes clicks, drags, the wheel, keys and focus on to the page.
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.

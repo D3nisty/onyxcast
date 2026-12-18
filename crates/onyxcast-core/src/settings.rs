@@ -45,6 +45,9 @@ pub struct Settings {
     /// the built-in ones. Panels are named as in layout files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub library: Vec<LibraryCategory>,
+    /// Browser docks: web pages shown as panels (`docs/concept.md` §5.15).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub browser_docks: Vec<BrowserDockSettings>,
 }
 
 /// A heading of the panel library and the panels under it.
@@ -53,6 +56,16 @@ pub struct Settings {
 pub struct LibraryCategory {
     pub name: String,
     pub panels: Vec<String>,
+}
+
+/// A browser dock. Layout files name its panel `browser:<id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowserDockSettings {
+    /// Unique and fixed for the dock's life.
+    pub id: String,
+    pub title: String,
+    pub url: String,
 }
 
 /// Where an overlay appears on the canvas.
@@ -262,6 +275,7 @@ impl Default for Settings {
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
             library: Vec::new(),
+            browser_docks: Vec::new(),
         }
     }
 }

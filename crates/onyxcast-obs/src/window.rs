@@ -198,6 +198,82 @@ impl Drop for PreviewWindow {
     }
 }
 
+/// A plain child view for a libobs display, e.g. a browser dock's page. A
+/// window can have any number of them; unlike [`PreviewWindow`] it doesn't
+/// watch its parent. Mouse input goes through to the parent, like the
+/// preview's. Lives on the UI thread and is destroyed on drop.
+pub struct NativeView {
+    hwnd: HWND,
+    parent: HWND,
+}
+
+impl NativeView {
+    /// Creates a hidden child window of `parent` (a window of this thread).
+    pub fn new(parent: NativeWindow) -> io::Result<Self> {
+        let parent = parent.0 as HWND;
+        register_class()?;
+        let hwnd = create_child(parent)?;
+        clip_children(parent);
+        Ok(Self { hwnd, parent })
+    }
+
+    /// The handle to give to [`crate::Context::create_display`].
+    pub fn handle(&self) -> NativeWindow {
+        NativeWindow(self.hwnd as isize)
+    }
+
+    /// The window the view is in now.
+    pub fn parent(&self) -> NativeWindow {
+        NativeWindow(self.parent as isize)
+    }
+
+    /// Moves the view into another window of this thread; libobs keeps
+    /// rendering into it.
+    pub fn set_parent(&mut self, parent: NativeWindow) -> io::Result<()> {
+        let parent = parent.0 as HWND;
+        if parent == self.parent {
+            return Ok(());
+        }
+        // SAFETY: both windows belong to this thread; an invalid `parent`
+        // makes SetParent fail, which we report.
+        if unsafe { SetParent(self.hwnd, parent) }.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        clip_children(parent);
+        self.parent = parent;
+        Ok(())
+    }
+
+    /// Like [`PreviewWindow::set_rect`].
+    pub fn set_rect(&self, x: i32, y: i32, width: i32, height: i32) {
+        place(self.hwnd, x, y, width, height);
+    }
+
+    /// Shows or hides the view without activating it.
+    pub fn set_visible(&self, visible: bool) {
+        show(self.hwnd, visible);
+    }
+}
+
+impl Drop for NativeView {
+    fn drop(&mut self) {
+        // SAFETY: the window is ours and lives on this thread.
+        unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+/// Makes `parent` clip its children, so its own drawing stays out of them.
+fn clip_children(parent: HWND) {
+    // SAFETY: `parent` is a live window of this thread (we just made or
+    // moved a child into it).
+    unsafe {
+        let style = GetWindowLongPtrW(parent, GWL_STYLE);
+        if style & WS_CLIPCHILDREN as isize == 0 {
+            SetWindowLongPtrW(parent, GWL_STYLE, style | WS_CLIPCHILDREN as isize);
+        }
+    }
+}
+
 /// Creates a hidden child window of `parent` with the preview's class.
 fn create_child(parent: HWND) -> io::Result<HWND> {
     // SAFETY: plain Win32 calls. The class is registered, all strings are

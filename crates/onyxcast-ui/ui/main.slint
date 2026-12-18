@@ -5,16 +5,17 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Lamp } from "widgets.slint";
-import { App, AudioRow, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
+import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
 import { HotkeyRow, SettingsWindow } from "settings.slint";
 import { PropertiesWindow } from "properties.slint";
 import { FilterChoiceRow, FilterRow, FiltersWindow } from "filters.slint";
 import { InteractWindow } from "interact.slint";
+import { BrowserDockWindow } from "browser_dock.slint";
 import { TransitionWindow } from "transition.slint";
 
-export { Theme, App, AudioRow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow }
+export { Theme, App, AudioRow, BrowserDockData, BrowserDockWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow }
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {
@@ -864,6 +865,9 @@ export component MainWindow inherits Window {
                         }
                         delete-category(name) => {
                             root.library-delete(name);
+                        }
+                        edit-browser-dock(slot) => {
+                            App.edit-browser-dock(slot);
                         }
                     }
 

@@ -97,8 +97,8 @@ pub struct GridGroup {
     pub cells: Cells,
 }
 
-/// Layout files name them `"preview"`, `"scenes"`, … and `"plugin:<id>"` or
-/// `"plugin:<id>/<panel>"`.
+/// Layout files name them `"preview"`, `"scenes"`, …, `"plugin:<id>"` or
+/// `"plugin:<id>/<panel>"`, and `"browser:<id>"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PanelId {
     Preview,
@@ -114,28 +114,82 @@ pub enum PanelId {
     /// The channel's title and category.
     StreamInfo,
     /// A UI plugin's panel; see [`PanelId::plugin`].
-    Plugin(PluginSlot),
+    Plugin(Slot),
+    /// A browser dock (§5.15); see [`PanelId::browser`].
+    Browser(Slot),
 }
 
-/// A UI plugin's panel, as an index into the plugin panel registry, so
+/// A plugin panel or browser dock, as an index into its registry, so
 /// [`PanelId`] stays `Copy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PluginSlot(u16);
+pub struct Slot(u16);
 
-struct PluginPanel {
+struct Extra {
     id: String,
     title: String,
-    /// Whether the plugin loaded. Layouts drop panels of plugins that
-    /// didn't (removed or broken), like any unknown panel.
+    /// Whether the plugin loaded, or the browser dock exists. Layouts drop
+    /// the others (removed or broken), like any unknown panel.
     loaded: bool,
 }
 
-/// Plugin panels by slot. Only grows; a process has a handful of plugins.
-static PLUGIN_PANELS: std::sync::Mutex<Vec<PluginPanel>> = std::sync::Mutex::new(Vec::new());
+/// Plugin panels or browser docks by slot. Only grows; a process has a
+/// handful of them.
+struct Registry(std::sync::Mutex<Vec<Extra>>);
 
-fn plugin_panels() -> std::sync::MutexGuard<'static, Vec<PluginPanel>> {
-    PLUGIN_PANELS.lock().unwrap_or_else(|e| e.into_inner())
+impl Registry {
+    const fn new() -> Self {
+        Self(std::sync::Mutex::new(Vec::new()))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Extra>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The slot for `id`, made (not loaded) if it is new.
+    fn slot(&self, id: &str) -> Slot {
+        let mut entries = self.lock();
+        let slot = match entries.iter().position(|e| e.id == id) {
+            Some(slot) => slot,
+            None => {
+                entries.push(Extra {
+                    id: id.to_owned(),
+                    title: id.to_owned(),
+                    loaded: false,
+                });
+                entries.len() - 1
+            }
+        };
+        Slot(u16::try_from(slot).expect("fewer than 65536 panels"))
+    }
+
+    fn set(&self, Slot(slot): Slot, title: Option<&str>, loaded: bool) {
+        if let Some(entry) = self.lock().get_mut(usize::from(slot)) {
+            if let Some(title) = title {
+                title.clone_into(&mut entry.title);
+            }
+            entry.loaded = loaded;
+        }
+    }
+
+    fn get<T>(&self, Slot(slot): Slot, f: impl FnOnce(&Extra) -> T) -> Option<T> {
+        self.lock().get(usize::from(slot)).map(f)
+    }
+
+    fn at(&self, slot: usize) -> Option<Slot> {
+        let slot = u16::try_from(slot).ok()?;
+        (usize::from(slot) < self.lock().len()).then_some(Slot(slot))
+    }
+
+    fn loaded(&self) -> Vec<Slot> {
+        (self.lock().iter().enumerate())
+            .filter(|(_, e)| e.loaded)
+            .filter_map(|(i, _)| u16::try_from(i).ok().map(Slot))
+            .collect()
+    }
 }
+
+static PLUGIN_PANELS: Registry = Registry::new();
+static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
@@ -166,79 +220,80 @@ impl PanelId {
     /// The plugin panel with this key, loaded or not: the plugin's id (a
     /// folder name), or `<id>/<panel>` for one of several panels.
     pub fn plugin(id: &str) -> Self {
-        let mut panels = plugin_panels();
-        let slot = match panels.iter().position(|p| p.id == id) {
-            Some(slot) => slot,
-            None => {
-                panels.push(PluginPanel {
-                    id: id.to_owned(),
-                    title: id.to_owned(),
-                    loaded: false,
-                });
-                panels.len() - 1
-            }
-        };
-        Self::Plugin(PluginSlot(
-            u16::try_from(slot).expect("fewer than 65536 plugins"),
-        ))
+        Self::Plugin(PLUGIN_PANELS.slot(id))
     }
 
     /// Makes a loaded plugin's panel (see [`PanelId::plugin`]) available
     /// under `title`.
     pub fn register_plugin(id: &str, title: &str) -> Self {
-        let panel = Self::plugin(id);
-        if let Self::Plugin(PluginSlot(slot)) = panel {
-            let mut panels = plugin_panels();
-            let entry = &mut panels[usize::from(slot)];
-            entry.title = title.to_owned();
-            entry.loaded = true;
-        }
-        panel
+        let slot = PLUGIN_PANELS.slot(id);
+        PLUGIN_PANELS.set(slot, Some(title), true);
+        Self::Plugin(slot)
     }
 
-    /// The plugin panel's key (see [`PanelId::plugin`]).
-    pub fn plugin_id(self) -> Option<String> {
+    /// The browser dock with this id, existing or not.
+    pub fn browser(id: &str) -> Self {
+        Self::Browser(BROWSER_DOCKS.slot(id))
+    }
+
+    /// Makes a browser dock available under `title` (or renames it).
+    pub fn register_browser(id: &str, title: &str) -> Self {
+        let slot = BROWSER_DOCKS.slot(id);
+        BROWSER_DOCKS.set(slot, Some(title), true);
+        Self::Browser(slot)
+    }
+
+    /// The browser dock was deleted: layouts drop it from now on.
+    pub fn unregister_browser(self) {
+        if let Self::Browser(slot) = self {
+            BROWSER_DOCKS.set(slot, None, false);
+        }
+    }
+
+    /// The plugin panel's key (see [`PanelId::plugin`]) or the browser
+    /// dock's id.
+    pub fn extra_id(self) -> Option<String> {
         match self {
-            Self::Plugin(PluginSlot(slot)) => {
-                plugin_panels().get(usize::from(slot)).map(|p| p.id.clone())
-            }
+            Self::Plugin(slot) => PLUGIN_PANELS.get(slot, |e| e.id.clone()),
+            Self::Browser(slot) => BROWSER_DOCKS.get(slot, |e| e.id.clone()),
             _ => None,
         }
     }
 
-    /// The registry index of a plugin panel.
-    pub fn plugin_slot(self) -> Option<usize> {
+    /// The registry index of a plugin panel or browser dock.
+    pub fn extra_slot(self) -> Option<usize> {
         match self {
-            Self::Plugin(PluginSlot(slot)) => Some(usize::from(slot)),
+            Self::Plugin(Slot(slot)) | Self::Browser(Slot(slot)) => Some(usize::from(slot)),
             _ => None,
         }
     }
 
     /// The plugin panel at a registry index.
     pub fn from_plugin_slot(slot: usize) -> Option<Self> {
-        let slot = u16::try_from(slot).ok()?;
-        (usize::from(slot) < plugin_panels().len()).then_some(Self::Plugin(PluginSlot(slot)))
+        PLUGIN_PANELS.at(slot).map(Self::Plugin)
     }
 
-    /// Built-in panels always are; plugin panels once their plugin loaded.
+    /// The browser dock at a registry index.
+    pub fn from_browser_slot(slot: usize) -> Option<Self> {
+        BROWSER_DOCKS.at(slot).map(Self::Browser)
+    }
+
+    /// Built-in panels always are; plugin panels once their plugin loaded,
+    /// browser docks while they exist.
     pub fn is_available(self) -> bool {
         match self {
-            Self::Plugin(PluginSlot(slot)) => plugin_panels()
-                .get(usize::from(slot))
-                .is_some_and(|p| p.loaded),
+            Self::Plugin(slot) => PLUGIN_PANELS.get(slot, |e| e.loaded).unwrap_or(false),
+            Self::Browser(slot) => BROWSER_DOCKS.get(slot, |e| e.loaded).unwrap_or(false),
             _ => true,
         }
     }
 
     /// Every panel that can be opened: the built-in ones, then the loaded
-    /// plugins' panels.
+    /// plugins' panels, then the browser docks.
     pub fn all() -> Vec<Self> {
-        let loaded: Vec<usize> = (plugin_panels().iter().enumerate())
-            .filter(|(_, p)| p.loaded)
-            .map(|(i, _)| i)
-            .collect();
         (Self::ALL.into_iter())
-            .chain(loaded.into_iter().filter_map(Self::from_plugin_slot))
+            .chain(PLUGIN_PANELS.loaded().into_iter().map(Self::Plugin))
+            .chain(BROWSER_DOCKS.loaded().into_iter().map(Self::Browser))
             .collect()
     }
 
@@ -253,17 +308,21 @@ impl PanelId {
             Self::Chat => "Chat".into(),
             Self::Activity => "Activity".into(),
             Self::StreamInfo => "Stream Info".into(),
-            Self::Plugin(PluginSlot(slot)) => plugin_panels()
-                .get(usize::from(slot))
-                .map(|p| p.title.clone())
+            Self::Plugin(slot) => PLUGIN_PANELS
+                .get(slot, |e| e.title.clone())
+                .unwrap_or_default(),
+            Self::Browser(slot) => BROWSER_DOCKS
+                .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
         }
     }
 
     /// The name in layout files.
     pub(crate) fn key(self) -> String {
+        let id = || self.extra_id().unwrap_or_default();
         match self {
-            Self::Plugin(_) => format!("plugin:{}", self.plugin_id().unwrap_or_default()),
+            Self::Plugin(_) => format!("plugin:{}", id()),
+            Self::Browser(_) => format!("browser:{}", id()),
             builtin => {
                 let index = Self::ALL.iter().position(|&p| p == builtin).unwrap_or(0);
                 Self::NAMES[index].to_owned()
@@ -274,6 +333,9 @@ impl PanelId {
     pub(crate) fn from_key(key: &str) -> Option<Self> {
         if let Some(id) = key.strip_prefix("plugin:") {
             return (!id.is_empty()).then(|| Self::plugin(id));
+        }
+        if let Some(id) = key.strip_prefix("browser:") {
+            return (!id.is_empty()).then(|| Self::browser(id));
         }
         let index = Self::NAMES.iter().position(|&n| n == key)?;
         Some(Self::ALL[index])
@@ -287,6 +349,7 @@ impl PanelId {
             Self::Controls | Self::Stats => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo => "Community",
             Self::Plugin(_) => "Plugins",
+            Self::Browser(_) => "Browser docks",
         }
     }
 
@@ -2194,5 +2257,33 @@ mod tests {
         all_open(&back);
 
         assert!(Layout::from_toml(&text.replace("plugin:test-loaded", "nonsense")).is_err());
+    }
+
+    /// Browser docks save as `browser:<id>`, keep their slot when renamed,
+    /// and leave every layout once deleted.
+    #[test]
+    fn browser_docks_in_layout_files() {
+        let mut layout = streaming();
+        let dock = PanelId::register_browser("test-dock", "Chat popout");
+        assert_eq!(dock.category(), "Browser docks");
+        assert!(PanelId::all().contains(&dock));
+        layout.open(dock);
+        let text = layout.to_toml();
+        assert!(text.contains("\"browser:test-dock\""), "{text}");
+        assert!(Layout::from_toml(&text).unwrap().is_open(dock));
+
+        assert_eq!(PanelId::register_browser("test-dock", "Feed"), dock);
+        assert_eq!(dock.title(), "Feed");
+        assert_eq!(
+            PanelId::from_browser_slot(dock.extra_slot().unwrap()),
+            Some(dock)
+        );
+
+        dock.unregister_browser();
+        layout.normalize();
+        assert!(!layout.is_open(dock));
+        assert!(!PanelId::all().contains(&dock));
+        assert!(!Layout::from_toml(&text).unwrap().is_open(dock));
+        all_open(&Layout::from_toml(&text).unwrap());
     }
 }

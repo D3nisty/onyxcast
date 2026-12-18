@@ -1,0 +1,505 @@
+//! Browser docks (`docs/concept.md` §5.15): web pages as panels, e.g. a
+//! chat popout or an activity feed. Each is a [`PanelId::Browser`] that
+//! docks, tabs and floats like any panel. The core runs its page (a private
+//! browser source) and renders it into a native view placed over the
+//! panel's page area, in whichever window shows the panel; the mouse and
+//! keyboard reach the area's TouchArea through the view and are passed on
+//! as in the Interact window.
+//!
+//! The docks themselves (name and address) are kept in `settings.toml`;
+//! addresses are never logged, since they may carry a token.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use onyxcast_core::{BrowserDockSettings, Command, NativeView};
+use slint::{CloseRequestResponse, ComponentHandle, Model, Timer, VecModel};
+
+use crate::dock::PanelId;
+use crate::docking::{self, Host, place_near_main};
+use crate::interact::{self, Pointer};
+use crate::{
+    App, BrowserDockData, BrowserDockWindow, Shell, current_shell, defer, init_window,
+    native_handle,
+};
+
+/// A rect in a window's client area, in physical pixels.
+type PixelRect = (i32, i32, i32, i32);
+
+/// A dock's page view.
+struct View {
+    view: NativeView,
+    host: Host,
+    size: (i32, i32),
+    /// Whether the core renders it, as last sent.
+    enabled: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct BrowserDocks {
+    /// `App.browser-docks`, by slot. A deleted dock's row stays (empty).
+    pub(crate) rows: Rc<VecModel<BrowserDockData>>,
+    views: RefCell<HashMap<usize, View>>,
+    /// The page area each dock's panel last reported, and in which window.
+    rects: RefCell<HashMap<usize, (Host, PixelRect)>>,
+    /// Views of deleted docks, kept until the core has shut down: it may
+    /// still render into them for a moment.
+    retired: RefCell<Vec<NativeView>>,
+    /// Attempts to find a window's native handle (it comes a moment after
+    /// the window opens).
+    retries: Cell<u32>,
+    pointers: RefCell<HashMap<usize, Rc<Pointer>>>,
+    pub(crate) window: RefCell<Option<BrowserDockWindow>>,
+    /// The dock the dialog changes, or `None` for a new one.
+    editing: Cell<Option<usize>>,
+}
+
+impl BrowserDocks {
+    /// Registers the saved docks as panels. Must run before any layout is
+    /// loaded, so layouts find them.
+    pub(crate) fn load(saved: &[BrowserDockSettings]) -> Self {
+        let docks = Self::default();
+        for dock in saved {
+            if !dock.id.is_empty() {
+                docks.set_row(PanelId::register_browser(&dock.id, &dock.title), dock);
+            }
+        }
+        docks
+    }
+
+    fn set_row(&self, panel: PanelId, dock: &BrowserDockSettings) {
+        let Some(slot) = panel.extra_slot() else {
+            return;
+        };
+        while self.rows.row_count() <= slot {
+            self.rows.push(BrowserDockData::default());
+        }
+        self.rows.set_row_data(
+            slot,
+            BrowserDockData {
+                title: dock.title.as_str().into(),
+                url: dock.url.as_str().into(),
+            },
+        );
+    }
+}
+
+/// The saved dock behind a slot.
+fn settings_of(shell: &Shell, slot: usize) -> Option<BrowserDockSettings> {
+    let id = PanelId::from_browser_slot(slot)?.extra_id()?;
+    (shell.settings.borrow().browser_docks.iter())
+        .find(|d| d.id == id)
+        .cloned()
+}
+
+/// The page's CSS zoom: the UI's scale, in quarter steps, so pages are as
+/// big as the rest of the app.
+fn zoom(shell: &Shell) -> f64 {
+    let scale = f64::from(shell.main.window().scale_factor());
+    ((scale * 4.0).round() / 4.0).max(0.25)
+}
+
+/// An address as typed, made loadable: a scheme is added if there is none.
+fn normalize_url(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() || url.contains("://") || url.starts_with("about:") {
+        url.to_owned()
+    } else {
+        format!("https://{url}")
+    }
+}
+
+/// A new dock id, unique among `taken`.
+fn new_id(taken: &[BrowserDockSettings]) -> String {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    (0..)
+        .map(|n| format!("{:x}", stamp + n))
+        .find(|id| !taken.iter().any(|d| &d.id == id))
+        .expect("an unused id")
+}
+
+// --- Views ------------------------------------------------------------------------
+
+/// Puts every dock's view where its panel is, makes the page the first
+/// time a dock is seen, and renders only what can be seen.
+pub(crate) fn update(shell: &Shell) {
+    let docks = &shell.browser_docks;
+    let Ok(mut views) = docks.views.try_borrow_mut() else {
+        defer(update);
+        return;
+    };
+    let mut waiting = false;
+    for panel in PanelId::all() {
+        let PanelId::Browser(_) = panel else {
+            continue;
+        };
+        let Some(slot) = panel.extra_slot() else {
+            continue;
+        };
+        let rect = docking::native_view_host(shell, panel).and_then(|host| {
+            let (at, rect) = docks.rects.borrow().get(&slot).copied()?;
+            (at == host && rect.2 > 0 && rect.3 > 0).then_some((host, rect))
+        });
+        let Some((host, (x, y, width, height))) = rect else {
+            if let Some(view) = views.get_mut(&slot) {
+                hide(shell, slot, view);
+            }
+            continue;
+        };
+        let Some(handle) = docking::host_handle(shell, host) else {
+            waiting = true;
+            continue;
+        };
+        if let std::collections::hash_map::Entry::Vacant(entry) = views.entry(slot) {
+            let Some(dock) = settings_of(shell, slot) else {
+                continue;
+            };
+            let view = match NativeView::new(handle) {
+                Ok(view) => view,
+                Err(err) => {
+                    log::error!("cannot create a browser dock view: {err}");
+                    continue;
+                }
+            };
+            shell.commands.send(Command::AttachBrowserDock {
+                id: dock.id,
+                url: dock.url,
+                zoom: zoom(shell),
+                window: view.handle(),
+                width: width as u32,
+                height: height as u32,
+            });
+            entry.insert(View {
+                view,
+                host,
+                size: (width, height),
+                enabled: true,
+            });
+        }
+        let Some(view) = views.get_mut(&slot) else {
+            continue;
+        };
+        if view.host != host {
+            match view.view.set_parent(handle) {
+                Ok(()) => view.host = host,
+                Err(err) => {
+                    log::error!("cannot move a browser dock: {err}");
+                    continue;
+                }
+            }
+        }
+        view.view.set_rect(x, y, width, height);
+        if view.size != (width, height) {
+            view.size = (width, height);
+            send_to(shell, slot, |id| Command::ResizeBrowserDock {
+                id,
+                width: width as u32,
+                height: height as u32,
+            });
+        }
+        view.view.set_visible(true);
+        set_enabled(shell, slot, view, !onyxcast_core::is_minimized(handle));
+    }
+    drop(views);
+    if waiting && docks.retries.replace(docks.retries.get() + 1) < 50 {
+        Timer::single_shot(Duration::from_millis(20), || {
+            if let Some(shell) = current_shell() {
+                update(&shell);
+            }
+        });
+    } else if !waiting {
+        docks.retries.set(0);
+    }
+}
+
+fn hide(shell: &Shell, slot: usize, view: &mut View) {
+    view.view.set_visible(false);
+    set_enabled(shell, slot, view, false);
+}
+
+fn set_enabled(shell: &Shell, slot: usize, view: &mut View, enabled: bool) {
+    if view.enabled != enabled {
+        view.enabled = enabled;
+        send_to(shell, slot, |id| Command::SetBrowserDockEnabled {
+            id,
+            enabled,
+        });
+    }
+}
+
+/// Sends a command about the dock in `slot`, if it exists.
+fn send_to(shell: &Shell, slot: usize, command: impl FnOnce(String) -> Command) {
+    if let Some(id) = PanelId::from_browser_slot(slot).and_then(PanelId::extra_id) {
+        shell.commands.send(command(id));
+    }
+}
+
+/// Moves the views out of a window that is about to close, into the main
+/// window (hidden), so they outlive it.
+pub(crate) fn move_home(shell: &Shell, host: Host) {
+    let Some(main) = native_handle(shell.main.window()) else {
+        return;
+    };
+    let docks = &shell.browser_docks;
+    for (&slot, view) in docks.views.borrow_mut().iter_mut() {
+        if view.host == host {
+            hide(shell, slot, view);
+            match view.view.set_parent(main) {
+                Ok(()) => view.host = Host::Main,
+                Err(err) => log::error!("cannot move a browser dock back: {err}"),
+            }
+        }
+    }
+}
+
+/// Destroys the views; the core must have shut down.
+pub(crate) fn drop_views(shell: &Shell) {
+    let docks = &shell.browser_docks;
+    docks.views.borrow_mut().clear();
+    docks.retired.borrow_mut().clear();
+}
+
+// --- Input ------------------------------------------------------------------------
+
+fn pointer(shell: &Shell, slot: usize) -> Rc<Pointer> {
+    (shell.browser_docks.pointers.borrow_mut())
+        .entry(slot)
+        .or_default()
+        .clone()
+}
+
+/// A window's browser dock callbacks.
+pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
+    app.set_browser_docks(slint::ModelRc::from(shell.browser_docks.rows.clone()));
+    app.on_browser_geometry(move |slot, x, y, width, height| {
+        if let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) {
+            (shell.browser_docks.rects.borrow_mut()).insert(slot, (host, (x, y, width, height)));
+            update(&shell);
+        }
+    });
+    app.on_browser_mouse(|slot, kind, name, x, y, shift, control, alt| {
+        let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) else {
+            return;
+        };
+        let event = pointer(&shell, slot).event(&kind, &name, x, y, shift, control, alt);
+        if let Some((action, modifiers)) = event {
+            send_to(&shell, slot, |id| Command::BrowserDockMouse {
+                id,
+                action,
+                x,
+                y,
+                modifiers,
+            });
+        }
+    });
+    app.on_browser_wheel(|slot, x, y, dx, dy, shift, control, alt| {
+        let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) else {
+            return;
+        };
+        let (action, modifiers) = interact::wheel(dx, dy, shift, control, alt);
+        send_to(&shell, slot, |id| Command::BrowserDockMouse {
+            id,
+            action,
+            x,
+            y,
+            modifiers,
+        });
+    });
+    app.on_browser_key(|slot, text, down, shift, control, alt| {
+        let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) else {
+            return;
+        };
+        let key = interact::key(&text, down, shift, control, alt);
+        send_to(&shell, slot, |id| Command::BrowserDockKey {
+            id,
+            key,
+            up: !down,
+        });
+    });
+    app.on_browser_focus(|slot, focus| {
+        if let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) {
+            send_to(&shell, slot, |id| Command::BrowserDockFocus { id, focus });
+        }
+    });
+    app.on_edit_browser_dock(|slot| defer(move |shell| open(shell, usize::try_from(slot).ok())));
+}
+
+// --- The dialog -------------------------------------------------------------------
+
+/// Opens the Browser Dock dialog for the dock in `slot`, or for a new one.
+fn open(shell: &Shell, slot: Option<usize>) {
+    let docks = &shell.browser_docks;
+    let existing = slot.and_then(|slot| settings_of(shell, slot));
+    if slot.is_some() && existing.is_none() {
+        return;
+    }
+    if docks.window.borrow().is_none() {
+        let window = match BrowserDockWindow::new() {
+            Ok(window) => window,
+            Err(err) => {
+                log::error!("cannot open the browser dock window: {err}");
+                return;
+            }
+        };
+        init_window(shell, &window, Host::Main);
+        window.on_ok(|| defer(save));
+        window.on_delete(|| defer(delete));
+        window.on_close_window(|| defer(close));
+        window.window().on_close_requested(|| {
+            defer(close);
+            CloseRequestResponse::HideWindow
+        });
+        place_near_main(shell, window.window(), |(x, y, _, _), scale| {
+            (x + (120.0 * scale) as i32, y + (120.0 * scale) as i32)
+        });
+        *docks.window.borrow_mut() = Some(window);
+    }
+    docks.editing.set(slot);
+    if let Some(window) = &*docks.window.borrow() {
+        let dock = existing.unwrap_or_default();
+        window.set_existing(slot.is_some());
+        window.set_dock_title(dock.title.as_str().into());
+        window.set_dock_url(dock.url.as_str().into());
+        window.set_problem("".into());
+        docking::show(shell, window);
+        window.invoke_focus_name();
+    }
+}
+
+fn close(shell: &Shell) {
+    if let Some(window) = &*shell.browser_docks.window.borrow() {
+        let _ = window.hide();
+    }
+}
+
+/// OK: adds the dock (and opens its panel) or changes it.
+fn save(shell: &Shell) {
+    let docks = &shell.browser_docks;
+    let (title, url) = {
+        let window = docks.window.borrow();
+        let Some(window) = window.as_ref() else {
+            return;
+        };
+        let title = window.get_dock_title().trim().to_owned();
+        if title.is_empty() {
+            window.set_problem("Give the dock a name.".into());
+            return;
+        }
+        (title, normalize_url(&window.get_dock_url()))
+    };
+    let slot = docks.editing.get();
+    let dock = match slot.and_then(|slot| settings_of(shell, slot)) {
+        Some(mut dock) => {
+            let url_changed = dock.url != url;
+            dock.title = title;
+            dock.url = url;
+            if url_changed {
+                let zoom = zoom(shell);
+                shell.commands.send(Command::SetBrowserDockUrl {
+                    id: dock.id.clone(),
+                    url: dock.url.clone(),
+                    zoom,
+                });
+            }
+            let mut settings = shell.settings.borrow_mut();
+            if let Some(saved) = settings.browser_docks.iter_mut().find(|d| d.id == dock.id) {
+                *saved = dock.clone();
+            }
+            dock
+        }
+        None => {
+            let dock = BrowserDockSettings {
+                id: new_id(&shell.settings.borrow().browser_docks),
+                title,
+                url,
+            };
+            shell.settings.borrow_mut().browser_docks.push(dock.clone());
+            dock
+        }
+    };
+    shell.save_settings();
+    let panel = PanelId::register_browser(&dock.id, &dock.title);
+    docks.set_row(panel, &dock);
+    log::info!("browser dock {} saved", dock.id);
+    close(shell);
+    if slot.is_none() {
+        docking::change(shell, |l| l.open(panel));
+    } else {
+        docking::change(shell, |_| {});
+    }
+}
+
+/// Delete: takes the dock out of the layouts, the library and the
+/// settings, and closes its page.
+fn delete(shell: &Shell) {
+    let docks = &shell.browser_docks;
+    let Some(slot) = docks.editing.get() else {
+        return;
+    };
+    let Some(panel) = PanelId::from_browser_slot(slot) else {
+        return;
+    };
+    let Some(id) = panel.extra_id() else {
+        return;
+    };
+    close(shell);
+    if let Some(view) = docks.views.borrow_mut().remove(&slot) {
+        view.view.set_visible(false);
+        docks.retired.borrow_mut().push(view.view);
+    }
+    docks.rects.borrow_mut().remove(&slot);
+    docks.pointers.borrow_mut().remove(&slot);
+    shell.commands.send(Command::CloseBrowserDock(id.clone()));
+    {
+        let mut settings = shell.settings.borrow_mut();
+        settings.browser_docks.retain(|d| d.id != id);
+        let key = panel.key();
+        for category in &mut settings.library {
+            category.panels.retain(|p| *p != key);
+        }
+    }
+    shell.save_settings();
+    docking::change(shell, |l| {
+        l.close(panel);
+        panel.unregister_browser();
+        l.normalize();
+    });
+    docks.rows.set_row_data(slot, BrowserDockData::default());
+    log::info!("browser dock {id} deleted");
+}
+
+#[cfg(test)]
+mod tests {
+    use onyxcast_core::BrowserDockSettings;
+
+    use super::{new_id, normalize_url};
+
+    #[test]
+    fn addresses_get_a_scheme() {
+        assert_eq!(
+            normalize_url(" twitch.tv/popout "),
+            "https://twitch.tv/popout"
+        );
+        assert_eq!(
+            normalize_url("http://localhost:8080"),
+            "http://localhost:8080"
+        );
+        assert_eq!(normalize_url("about:blank"), "about:blank");
+        assert_eq!(normalize_url(""), "");
+    }
+
+    #[test]
+    fn ids_are_unique() {
+        let first = new_id(&[]);
+        let taken = [BrowserDockSettings {
+            id: first.clone(),
+            ..BrowserDockSettings::default()
+        }];
+        let second = new_id(&taken);
+        assert_ne!(first, second);
+    }
+}

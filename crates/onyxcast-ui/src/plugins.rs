@@ -64,7 +64,7 @@ impl Plugins {
                     format!("{}/{panel}", plugin.id())
                 };
                 let id = PanelId::register_plugin(&key, &title);
-                debug_assert_eq!(id.plugin_slot(), Some(plugins.slots.len()));
+                debug_assert_eq!(id.extra_slot(), Some(plugins.slots.len()));
                 let widgets = Rc::new(VecModel::default());
                 plugins.panels.push(PluginPanelData {
                     widgets: ModelRc::from(widgets.clone()),

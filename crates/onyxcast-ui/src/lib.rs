@@ -15,6 +15,7 @@
 slint::include_modules!();
 
 mod alerts;
+mod browser_docks;
 mod chat_overlay;
 mod dock;
 mod docking;
@@ -84,6 +85,7 @@ pub(crate) struct Shell {
     /// OBS collections found when the settings window last opened.
     obs_collections: RefCell<Vec<ObsCollection>>,
     plugins: plugins::Plugins,
+    browser_docks: browser_docks::BrowserDocks,
     services: services::Services,
     alerts: alerts::Alerts,
     /// The selected source's properties, as the core last sent them, and
@@ -211,6 +213,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let theme = themes.resolve();
     // Plugin panels need their slots before a layout names them.
     let (plugins, plugin_problems) = plugins::Plugins::load();
+    let browser_docks = browser_docks::BrowserDocks::load(&settings.browser_docks);
     let dock = Dock::new(settings.layout.as_deref());
 
     let shell = Rc::new(Shell {
@@ -250,6 +253,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         collection: RefCell::new(collection),
         obs_collections: RefCell::new(Vec::new()),
         plugins,
+        browser_docks,
         services: services::Services::new(chat_feed),
         alerts: alerts::Alerts::default(),
         properties: RefCell::new(None),
@@ -341,6 +345,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = &*shell.interact_window.borrow() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.browser_docks.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.properties_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -385,7 +392,8 @@ app_window!(
     PropertiesWindow,
     FiltersWindow,
     TransitionWindow,
-    InteractWindow
+    InteractWindow,
+    BrowserDockWindow
 );
 
 impl Shell {
@@ -403,6 +411,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.interact_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.browser_docks.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.properties_window.borrow() {
@@ -509,6 +520,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         defer(move |shell| plugins::input(shell, slot, &id, &text));
     });
     services::bind_app(shell, app);
+    browser_docks::bind_app(shell, app, host);
     properties::bind_app(shell, app);
 
     let commands = &shell.commands;

@@ -37,6 +37,9 @@ export global PanelIcons {
         if kind == PanelKind.stream-info {
             return Icons.info;
         }
+        if kind == PanelKind.browser {
+            return Icons.globe;
+        }
         return Icons.plugin;
     }
 }
@@ -85,13 +88,16 @@ component PanelRow inherits Rectangle {
     callback open();
     callback toggle();
     callback move-to(string);
+    // Browser docks: change the name or address.
+    callback edit();
     // x, y: the pointer in window coordinates.
     callback drag(length, length);
     callback drop(length, length);
     callback drag-cancel();
 
     property <bool> dragging;
-    property <bool> hot: touch.has-hover || eye.has-hover || move.has-hover;
+    property <bool> hot: touch.has-hover || eye.has-hover || move.has-hover || pencil.has-hover;
+    property <bool> browser: root.entry.panel.kind == PanelKind.browser;
 
     height: Theme.row-height + 4px;
     border-radius: Theme.radius-md;
@@ -157,6 +163,19 @@ component PanelRow inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             accessible-role: none;
+        }
+        VerticalLayout {
+            alignment: center;
+            pencil := RowButton {
+                // Only browser docks have it.
+                width: root.browser ? Theme.row-height - 4px : 0px;
+                icon: Icons.edit;
+                label: "Change " + root.entry.title;
+                shown: root.browser && root.hot;
+                clicked => {
+                    root.edit();
+                }
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -301,6 +320,45 @@ component CategoryRow inherits Rectangle {
     }
 }
 
+// A row under the list that adds something.
+component AddRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    callback clicked();
+    height: Theme.row-height;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        padding-left: Theme.space-sm;
+        spacing: Theme.space-sm;
+        Text {
+            text: root.icon;
+            font-family: Theme.family-icon;
+            color: Theme.accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        Text {
+            text: root.text;
+            color: Theme.fg-primary;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
 // The library itself. It floats over the layout's left side, so the layout
 // keeps the size it will have after Done; it folds into a small button.
 export component Sidebar inherits Rectangle {
@@ -316,6 +374,8 @@ export component Sidebar inherits Rectangle {
     callback rename-category(string, string);
     callback add-category();
     callback delete-category(string);
+    // Change a browser dock (its slot), or add one (-1).
+    callback edit-browser-dock(int);
 
     width: root.open ? 232px : fold.preferred-width;
     background: Theme.bg-panel;
@@ -403,6 +463,9 @@ export component Sidebar inherits Rectangle {
                     toggle => {
                         root.toggle(entry.panel);
                     }
+                    edit => {
+                        root.edit-browser-dock(entry.panel.plugin);
+                    }
                     move-to(name) => {
                         root.move-panel(entry.panel, name);
                     }
@@ -418,36 +481,18 @@ export component Sidebar inherits Rectangle {
                 }
             }
         }
-        Rectangle {
-            height: Theme.row-height;
-            border-radius: Theme.radius-md;
-            background: add.has-hover ? Theme.bg-raised : transparent;
-            accessible-role: button;
-            accessible-label: "New category";
-            accessible-action-default => {
+        AddRow {
+            icon: Icons.globe;
+            text: "New browser dock";
+            clicked => {
+                root.edit-browser-dock(-1);
+            }
+        }
+        AddRow {
+            icon: Icons.add;
+            text: "New category";
+            clicked => {
                 root.add-category();
-            }
-            add := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    root.add-category();
-                }
-            }
-            HorizontalLayout {
-                alignment: start;
-                padding-left: Theme.space-sm;
-                spacing: Theme.space-sm;
-                Text {
-                    text: Icons.add;
-                    font-family: Theme.family-icon;
-                    color: Theme.accent;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: "New category";
-                    color: Theme.fg-primary;
-                    vertical-alignment: center;
-                }
             }
         }
         Text {

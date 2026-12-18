@@ -29,10 +29,7 @@ pub(crate) struct State {
     size: Cell<(i32, i32)>,
     /// The source shown, as the core last reported it.
     info: RefCell<Option<InteractInfo>>,
-    /// Buttons held, for drag events.
-    held: Cell<Modifiers>,
-    /// The last press: when, where and which button, for double clicks.
-    last_press: Cell<Option<Press>>,
+    pointer: Pointer,
 }
 
 /// Opens the Interact window (or brings it up) for `item`.
@@ -238,84 +235,133 @@ fn key_event(text: &str, control: bool, alt: bool) -> (String, u32) {
     (text, vkey)
 }
 
-fn bind_window(window: &InteractWindow) {
-    window.on_geometry_changed(|| defer(place));
-    window.on_mouse(|kind, name, x, y, shift, control, alt| {
-        let Some(shell) = current_shell() else {
-            return;
-        };
-        let state = &shell.interact;
+/// Turns the pointer as a page view reports it into what the page gets:
+/// held buttons for drags, and double clicks.
+#[derive(Default)]
+pub(crate) struct Pointer {
+    /// Buttons held, for drag events.
+    held: Cell<Modifiers>,
+    /// The last press: when, where and which button, for double clicks.
+    last_press: Cell<Option<Press>>,
+}
+
+impl Pointer {
+    /// A pointer event (`kind`: "move", "leave", "down" or "up"; `name`:
+    /// the button) at view pixel `x`,`y`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn event(
+        &self,
+        kind: &str,
+        name: &str,
+        x: i32,
+        y: i32,
+        shift: bool,
+        control: bool,
+        alt: bool,
+    ) -> Option<(InteractMouse, Modifiers)> {
         let keys = Modifiers {
             shift,
             control,
             alt,
-            ..state.held.get()
+            ..self.held.get()
         };
-        let action = match (kind.as_str(), button(&name)) {
+        let action = match (kind, button(name)) {
             ("move", _) => InteractMouse::Move,
             ("leave", _) => InteractMouse::Leave,
             ("down", Some(button)) => {
                 let now = Instant::now();
-                let double = state.last_press.get().is_some_and(|(at, (px, py), b)| {
+                let double = self.last_press.get().is_some_and(|(at, (px, py), b)| {
                     b == button
                         && now.duration_since(at) < DOUBLE_CLICK
                         && (px - x).abs() <= 4
                         && (py - y).abs() <= 4
                 });
-                state
-                    .last_press
+                self.last_press
                     .set((!double).then_some((now, (x, y), button)));
-                state.held.set(hold(state.held.get(), button, true));
+                self.held.set(hold(self.held.get(), button, true));
                 InteractMouse::Down {
                     button,
                     clicks: if double { 2 } else { 1 },
                 }
             }
             ("up", Some(button)) => {
-                state.held.set(hold(state.held.get(), button, false));
+                self.held.set(hold(self.held.get(), button, false));
                 InteractMouse::Up { button }
             }
-            _ => return,
+            _ => return None,
         };
-        shell.commands.send(Command::InteractMouse {
+        Some((action, keys))
+    }
+}
+
+/// The wheel as a page gets it.
+pub(crate) fn wheel(
+    dx: f32,
+    dy: f32,
+    shift: bool,
+    control: bool,
+    alt: bool,
+) -> (InteractMouse, Modifiers) {
+    // Slint reports about 60 logical pixels a notch; pages expect 120.
+    let notch = |d: f32| (d * 2.0).round() as i32;
+    (
+        InteractMouse::Wheel {
+            dx: notch(dx),
+            dy: notch(dy),
+        },
+        Modifiers {
+            shift,
+            control,
+            alt,
+            ..Modifiers::default()
+        },
+    )
+}
+
+/// A key as a page gets it.
+pub(crate) fn key(text: &str, down: bool, shift: bool, control: bool, alt: bool) -> KeyEvent {
+    let (typed, vkey) = key_event(text, control, alt);
+    KeyEvent {
+        // Text is typed once, on the way down.
+        text: if down { typed } else { String::new() },
+        vkey,
+        modifiers: Modifiers {
+            shift,
+            control,
+            alt,
+            ..Modifiers::default()
+        },
+    }
+}
+
+fn bind_window(window: &InteractWindow) {
+    window.on_geometry_changed(|| defer(place));
+    window.on_mouse(|kind, name, x, y, shift, control, alt| {
+        let Some(shell) = current_shell() else {
+            return;
+        };
+        let event = (shell.interact.pointer).event(&kind, &name, x, y, shift, control, alt);
+        if let Some((action, modifiers)) = event {
+            shell.commands.send(Command::InteractMouse {
+                action,
+                x,
+                y,
+                modifiers,
+            });
+        }
+    });
+    window.on_wheel(|x, y, dx, dy, shift, control, alt| {
+        let (action, modifiers) = wheel(dx, dy, shift, control, alt);
+        send(Command::InteractMouse {
             action,
             x,
             y,
-            modifiers: keys,
-        });
-    });
-    window.on_wheel(|x, y, dx, dy, shift, control, alt| {
-        // Slint reports about 60 logical pixels a notch; pages expect 120.
-        let notch = |d: f32| (d * 2.0).round() as i32;
-        send(Command::InteractMouse {
-            action: InteractMouse::Wheel {
-                dx: notch(dx),
-                dy: notch(dy),
-            },
-            x,
-            y,
-            modifiers: Modifiers {
-                shift,
-                control,
-                alt,
-                ..Modifiers::default()
-            },
+            modifiers,
         });
     });
     window.on_key(|text, down, shift, control, alt| {
-        let (typed, vkey) = key_event(&text, control, alt);
         send(Command::InteractKey {
-            key: KeyEvent {
-                // Text is typed once, on the way down.
-                text: if down { typed } else { String::new() },
-                vkey,
-                modifiers: Modifiers {
-                    shift,
-                    control,
-                    alt,
-                    ..Modifiers::default()
-                },
-            },
+            key: key(&text, down, shift, control, alt),
             up: !down,
         });
     });

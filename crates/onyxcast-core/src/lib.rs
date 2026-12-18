@@ -41,9 +41,9 @@ pub use mixer::{
     db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_obs::{
-    Accelerator, GlobalHotkeys, NativeWindow, OutputStats, PreviewWindow, client_origin,
-    cursor_position, delete_secret, is_minimized, is_on_a_monitor, load_secret, local_clock,
-    restored_rect, set_dark_title_bar, store_secret,
+    Accelerator, GlobalHotkeys, NativeView, NativeWindow, OutputStats, PreviewWindow,
+    client_origin, cursor_position, delete_secret, is_minimized, is_on_a_monitor, load_secret,
+    local_clock, restored_rect, set_dark_title_bar, store_secret,
 };
 pub use onyxcast_obs::{
     Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order, Property,
@@ -57,8 +57,9 @@ pub use profile::{
     delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
-    AlertSettings, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeySettings,
-    LibraryCategory, OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
+    AlertSettings, BrowserDockSettings, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction,
+    HotkeySettings, LibraryCategory, OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings,
+    app_dir,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 
@@ -136,6 +137,55 @@ pub enum Command {
         up: bool,
     },
     InteractFocus(bool),
+    /// Shows browser dock `id` (`docs/concept.md` §5.15) in a view: makes
+    /// its page the first time (a private browser source, `zoom` its CSS
+    /// zoom), and replaces an earlier view.
+    AttachBrowserDock {
+        id: String,
+        url: String,
+        zoom: f64,
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    /// The dock's view changed size; the page is laid out anew at that size.
+    ResizeBrowserDock {
+        id: String,
+        width: u32,
+        height: u32,
+    },
+    /// Renders the dock's view only while it can be seen. The page keeps
+    /// running either way.
+    SetBrowserDockEnabled {
+        id: String,
+        enabled: bool,
+    },
+    /// Loads another address (and zoom) in the dock's page.
+    SetBrowserDockUrl {
+        id: String,
+        url: String,
+        zoom: f64,
+    },
+    /// Closes the dock's page and view (the dock was deleted).
+    CloseBrowserDock(String),
+    /// The mouse over a dock, at `x`,`y` in its view's physical pixels.
+    BrowserDockMouse {
+        id: String,
+        action: InteractMouse,
+        x: i32,
+        y: i32,
+        modifiers: Modifiers,
+    },
+    /// A key while a dock has the focus.
+    BrowserDockKey {
+        id: String,
+        key: KeyEvent,
+        up: bool,
+    },
+    BrowserDockFocus {
+        id: String,
+        focus: bool,
+    },
     /// Adds an empty scene and makes it current.
     AddScene,
     RemoveScene(SceneId),

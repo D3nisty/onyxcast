@@ -218,6 +218,8 @@ struct Engine<'a> {
     interact_view: Option<Display>,
     interact_size: (u32, u32),
     interact_item: Option<ItemId>,
+    /// Browser docks by id: their pages and views.
+    browser_docks: std::collections::HashMap<String, browser_docks::BrowserDock>,
     program_enabled: bool,
     /// In studio mode, the scene that is live (`current` is the one being
     /// edited); `None` outside studio mode.
@@ -336,6 +338,7 @@ impl<'a> Engine<'a> {
             interact_view: None,
             interact_size: (1, 1),
             interact_item: None,
+            browser_docks: std::collections::HashMap::new(),
             program_enabled: true,
             program: None,
             studio: false,
@@ -459,6 +462,31 @@ impl<'a> Engine<'a> {
             } => self.interact_mouse(action, (x, y), modifiers),
             C::InteractKey { key, up } => self.interact_key(&key, up),
             C::InteractFocus(focus) => self.interact_focus(focus),
+            C::AttachBrowserDock {
+                id,
+                url,
+                zoom,
+                window,
+                width,
+                height,
+            } => self.attach_browser_dock(id, url, zoom, window, width, height),
+            C::ResizeBrowserDock { id, width, height } => {
+                self.resize_browser_dock(&id, width, height);
+            }
+            C::SetBrowserDockEnabled { id, enabled } => {
+                self.set_browser_dock_enabled(&id, enabled);
+            }
+            C::SetBrowserDockUrl { id, url, zoom } => self.set_browser_dock_url(&id, url, zoom),
+            C::CloseBrowserDock(id) => self.close_browser_dock(&id),
+            C::BrowserDockMouse {
+                id,
+                action,
+                x,
+                y,
+                modifiers,
+            } => self.browser_dock_mouse(&id, action, (x, y), modifiers),
+            C::BrowserDockKey { id, key, up } => self.browser_dock_key(&id, &key, up),
+            C::BrowserDockFocus { id, focus } => self.browser_dock_focus(&id, focus),
             C::SetPreviewBackground(rgb) => {
                 self.preview_background = rgb;
                 if let Some(preview) = &self.preview {
@@ -1889,6 +1917,7 @@ impl<'a> Engine<'a> {
         self.overlay = None;
         self.program_view = None;
         self.interact_view = None;
+        self.browser_docks.clear();
         self.preview = None;
         self.scenes.clear();
         self.audio.clear();
@@ -2092,6 +2121,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
     dir.join(format!("onyxcast-{secs}.{extension}"))
 }
 
+mod browser_docks;
 mod filters;
 mod interact;
 mod replay;

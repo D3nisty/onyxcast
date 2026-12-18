@@ -7,8 +7,14 @@ use onyxcast_core::LibraryCategory;
 use crate::dock::PanelId;
 
 /// The built-in headings, in order.
-pub(crate) const DEFAULT_CATEGORIES: [&str; 5] =
-    ["Production", "Audio", "Live", "Community", "Plugins"];
+pub(crate) const DEFAULT_CATEGORIES: [&str; 6] = [
+    "Production",
+    "Audio",
+    "Live",
+    "Community",
+    "Plugins",
+    "Browser docks",
+];
 
 /// A heading and its panels, as the library shows them.
 #[derive(Debug, Clone, PartialEq, Eq)]

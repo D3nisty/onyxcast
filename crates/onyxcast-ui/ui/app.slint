@@ -59,13 +59,20 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, plugin }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, plugin, browser }
 
-// A panel in the dock: a built-in kind, or `plugin` with the plugin panel's
-// index into `App.plugin-panels`.
+// A panel in the dock: a built-in kind, `plugin` with the plugin panel's
+// index into `App.plugin-panels`, or `browser` with the browser dock's
+// index into `App.browser-docks`.
 export struct PanelRef {
     kind: PanelKind,
     plugin: int,
+}
+
+// A browser dock: its name and address.
+export struct BrowserDockData {
+    title: string,
+    url: string,
 }
 
 // One row of a plugin panel (see onyxcast-plugins). `kind`: "heading",
@@ -243,6 +250,19 @@ export global App {
     in property <string> theme-name;
     // UI plugin panels, by plugin slot (`PanelRef.plugin`).
     in property <[PluginPanelData]> plugin-panels;
+    // Browser docks, by slot (`PanelRef.plugin` of a `browser` panel).
+    in property <[BrowserDockData]> browser-docks;
+    // A browser dock's page area moved or changed size: slot, then x, y,
+    // width, height in physical pixels of this window's client area.
+    callback browser-geometry(int, int, int, int, int);
+    // The mouse, wheel, keys and focus over a browser dock, by slot; as in
+    // the Interact window (ui/interact.slint).
+    callback browser-mouse(int, string, string, int, int, bool, bool, bool);
+    callback browser-wheel(int, int, int, float, float, bool, bool, bool);
+    callback browser-key(int, string, bool, bool, bool, bool);
+    callback browser-focus(int, bool);
+    // Opens the dialog to change a browser dock (slot), or to add one (-1).
+    callback edit-browser-dock(int);
 
     // --- Platform services (docs/concept.md §5.6) --------------------------------
     // Twitch is connected: chat can be sent, the channel changed.

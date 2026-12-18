@@ -323,6 +323,7 @@ pub(crate) fn close_windows(shell: &Shell) {
     let dock = &shell.dock;
     dock.save_timer.stop();
     drop(dock.preview.borrow_mut().take());
+    crate::browser_docks::drop_views(shell);
     let floats = std::mem::take(&mut *dock.floats.borrow_mut());
     for entry in floats {
         let _ = entry.window.hide();
@@ -335,7 +336,7 @@ pub(crate) fn close_windows(shell: &Shell) {
 // --- Layout changes ---------------------------------------------------------------
 
 /// Changes the layout and brings every window up to date.
-fn change(shell: &Shell, f: impl FnOnce(&mut Layout)) {
+pub(crate) fn change(shell: &Shell, f: impl FnOnce(&mut Layout)) {
     capture_floats(shell);
     f(&mut shell.dock.layout.borrow_mut());
     if editing(shell) {
@@ -492,6 +493,8 @@ fn sync_floats(shell: &Shell) {
         close
     };
     for entry in closing {
+        // Browser docks leave a window before it closes.
+        crate::browser_docks::move_home(shell, Host::Float(entry.id));
         let _ = entry.window.hide();
     }
 
@@ -1163,6 +1166,28 @@ pub(crate) fn panel_visible(shell: &Shell, panel: PanelId) -> bool {
     host_handle(shell, host).is_some_and(|handle| !is_minimized(handle))
 }
 
+/// Where a panel's native view (a browser dock's page) should be now: the
+/// window that shows the panel, unless the view must step aside (edit
+/// mode, a drag, mini mode) or the core isn't running.
+pub(crate) fn native_view_host(shell: &Shell, panel: PanelId) -> Option<Host> {
+    let dock = &shell.dock;
+    if !shell.engine_ready.get()
+        || dock.mini_active.get()
+        || dock.dragging.get().is_some()
+        || editing(shell)
+    {
+        return None;
+    }
+    let layout = dock.layout.borrow();
+    if !layout.is_shown(panel) {
+        return None;
+    }
+    Some(match layout.find(panel) {
+        Some(GroupRef::Floating(i)) => Host::Float(layout.floating[i].id),
+        _ => Host::Main,
+    })
+}
+
 /// Where the layout wants the preview.
 fn preview_host(layout: &Layout) -> Host {
     match layout.find(PanelId::Preview) {
@@ -1171,7 +1196,7 @@ fn preview_host(layout: &Layout) -> Host {
     }
 }
 
-fn host_handle(shell: &Shell, host: Host) -> Option<onyxcast_core::NativeWindow> {
+pub(crate) fn host_handle(shell: &Shell, host: Host) -> Option<onyxcast_core::NativeWindow> {
     match host {
         Host::Main => native_handle(shell.main.window()),
         Host::Float(id) => (shell.dock.floats.borrow().iter())
@@ -1185,10 +1210,15 @@ fn host_handle(shell: &Shell, host: Host) -> Option<onyxcast_core::NativeWindow>
 /// shows or hides it, and turns the libobs display on only while it can be
 /// seen.
 pub(crate) fn update_preview(shell: &Shell) {
+    update_preview_view(shell);
+    crate::browser_docks::update(shell);
+}
+
+fn update_preview_view(shell: &Shell) {
     let dock = &shell.dock;
     // Re-entered from a callback while already updating: try again later.
     let Ok(mut slot) = dock.preview.try_borrow_mut() else {
-        defer(update_preview);
+        defer(update_preview_view);
         return;
     };
     let Some(preview) = slot.as_mut() else {
@@ -1323,8 +1353,9 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::Activity => PanelKind::Activity,
         PanelId::StreamInfo => PanelKind::StreamInfo,
         PanelId::Plugin(_) => PanelKind::Plugin,
+        PanelId::Browser(_) => PanelKind::Browser,
     };
-    let plugin = panel.plugin_slot().map_or(-1, |slot| slot as i32);
+    let plugin = panel.extra_slot().map_or(-1, |slot| slot as i32);
     PanelRef { kind, plugin }
 }
 
@@ -1342,6 +1373,10 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)
+            .unwrap_or(PanelId::Preview),
+        PanelKind::Browser => usize::try_from(panel.plugin)
+            .ok()
+            .and_then(PanelId::from_browser_slot)
             .unwrap_or(PanelId::Preview),
     }
 }
@@ -1362,6 +1397,13 @@ fn tabs_model(tabs: &Tabs, old: Option<ModelRc<TabItem>>) -> ModelRc<TabItem> {
             .map(|t| t.panel)
             .eq(tabs.tabs.iter().map(|&p| panel_kind(p)))
     {
+        // A renamed panel (a browser dock) keeps its tab.
+        for (i, &panel) in tabs.tabs.iter().enumerate() {
+            let item = tab_item(panel);
+            if old.row_data(i).is_some_and(|t| t.title != item.title) {
+                old.set_row_data(i, item);
+            }
+        }
         return old;
     }
     ModelRc::new(VecModel::from(

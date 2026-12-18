@@ -20,6 +20,27 @@ fn to_source(view: (u32, u32), source: (u32, u32), (x, y): (i32, i32)) -> (i32, 
     )
 }
 
+/// Passes the mouse at view pixel `at` on to a source shown at its own size
+/// in a `view`-sized area.
+pub(super) fn send_mouse(
+    source: &Source,
+    view: (u32, u32),
+    action: InteractMouse,
+    at: (i32, i32),
+    modifiers: Modifiers,
+) {
+    let (x, y) = to_source(view, source.size(), at);
+    match action {
+        InteractMouse::Move => source.send_mouse_move(x, y, modifiers, false),
+        InteractMouse::Leave => source.send_mouse_move(x, y, modifiers, true),
+        InteractMouse::Down { button, clicks } => {
+            source.send_mouse_click(x, y, modifiers, button, false, clicks);
+        }
+        InteractMouse::Up { button } => source.send_mouse_click(x, y, modifiers, button, true, 1),
+        InteractMouse::Wheel { dx, dy } => source.send_mouse_wheel(x, y, modifiers, dx, dy),
+    }
+}
+
 impl Engine<'_> {
     /// The source the Interact window works with, if it still exists.
     fn interact_source(&self) -> Option<&Source> {
@@ -91,20 +112,8 @@ impl Engine<'_> {
         at: (i32, i32),
         modifiers: Modifiers,
     ) {
-        let Some(source) = self.interact_source() else {
-            return;
-        };
-        let (x, y) = to_source(self.interact_size, source.size(), at);
-        match action {
-            InteractMouse::Move => source.send_mouse_move(x, y, modifiers, false),
-            InteractMouse::Leave => source.send_mouse_move(x, y, modifiers, true),
-            InteractMouse::Down { button, clicks } => {
-                source.send_mouse_click(x, y, modifiers, button, false, clicks);
-            }
-            InteractMouse::Up { button } => {
-                source.send_mouse_click(x, y, modifiers, button, true, 1)
-            }
-            InteractMouse::Wheel { dx, dy } => source.send_mouse_wheel(x, y, modifiers, dx, dy),
+        if let Some(source) = self.interact_source() {
+            send_mouse(source, self.interact_size, action, at, modifiers);
         }
     }
 

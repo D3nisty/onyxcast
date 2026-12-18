@@ -1,0 +1,107 @@
+// The Browser Dock dialog (docs/concept.md §5.15): the name and address of
+// a new or existing browser dock, opened from the panel library. OK saves,
+// Delete removes the dock.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, TextField } from "widgets.slint";
+
+export component BrowserDockWindow inherits Window {
+    // Changing an existing dock (Delete is offered), or adding one.
+    in property <bool> existing;
+    in-out property <string> dock-title;
+    in-out property <string> dock-url;
+    // Why OK did nothing, e.g. an empty name.
+    in property <string> problem;
+    callback ok();
+    callback delete();
+    callback close-window();
+
+    title: root.existing ? "Browser Dock · " + root.dock-title : "New Browser Dock";
+    preferred-width: 480px;
+    min-width: 300px;
+    min-height: 200px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function focus-name() {
+        name.focus-input();
+    }
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: Theme.space-sm;
+        alignment: start;
+
+        Text {
+            text: "A web page as a panel, e.g. a chat popout or an activity feed. It docks, tabs and floats like the others.";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Name";
+            color: Theme.fg-primary;
+        }
+        name := TextField {
+            text <=> root.dock-title;
+            placeholder: "Chat";
+            invalid: root.problem != "" && root.dock-title == "";
+            accepted => {
+                url.focus-input();
+            }
+        }
+        Text {
+            text: "Address";
+            color: Theme.fg-primary;
+        }
+        url := TextField {
+            text <=> root.dock-url;
+            placeholder: "https://…";
+            accepted => {
+                root.ok();
+            }
+        }
+        if root.problem != "": Text {
+            text: root.problem;
+            color: Theme.live;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: Theme.space-sm;
+        }
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            if root.existing: Button {
+                icon: Icons.remove;
+                text: "Delete";
+                show-text: true;
+                clicked => {
+                    root.delete();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Cancel";
+                clicked => {
+                    root.close-window();
+                }
+            }
+            Button {
+                text: "OK";
+                primary: true;
+                clicked => {
+                    root.ok();
+                }
+            }
+        }
+    }
+}
