@@ -106,14 +106,25 @@ export struct StatLine {
     warn: bool,
 }
 
-// A chat message (docs/concept.md §5.6). `badges`: e.g. "MOD SUB", may be
-// empty. `has-color`: the user chose a name colour.
+// A word, emote or badge of a chat message. `frames`: the picture (several
+// for an animation, `frame-ms` apart); empty for text. `aspect`: width /
+// height. `badge`: a badge shown as text (e.g. "MOD").
+export struct ChatToken {
+    text: string,
+    frames: [image],
+    frame-ms: int,
+    aspect: float,
+    badge: bool,
+}
+
+// A chat message (docs/concept.md §5.6). `has-color`: the user chose a
+// name colour.
 export struct ChatLine {
     user: string,
     color: color,
     has-color: bool,
-    badges: string,
-    text: string,
+    badges: [ChatToken],
+    words: [ChatToken],
 }
 
 // One entry of the activity feed. `kind`: "follow", "subscription",
@@ -205,6 +216,8 @@ export global App {
     in property <string> streamelements-status;
     // Oldest first.
     in property <[ChatLine]> chat;
+    // Milliseconds, counting while animated emotes are in the chat.
+    in property <int> chat-ms;
     // Newest first.
     in property <[ActivityLine]> activity;
     in property <string> channel-title;

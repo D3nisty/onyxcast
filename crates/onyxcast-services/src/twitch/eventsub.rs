@@ -6,18 +6,25 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 
 use super::api::{ApiError, Session, User};
+use super::catalog::{Catalog, SharedCatalog};
 use crate::net::{self, Backoff, Read, StopFlag};
 use crate::{Activity, ActivityKind, ChatMessage, Connection, EventSink, Service, ServiceEvent};
 
 const URL: &str = "wss://eventsub.wss.twitch.tv/ws";
 
 /// Runs until stopped or the login is refused.
-pub(crate) fn run(session: &Arc<Session>, user: &User, events: &EventSink, stop: &StopFlag) {
+pub(crate) fn run(
+    session: &Arc<Session>,
+    user: &User,
+    catalog: &SharedCatalog,
+    events: &EventSink,
+    stop: &StopFlag,
+) {
     let mut backoff = Backoff::new();
     let mut url = URL.to_owned();
     loop {
         let started = Instant::now();
-        match connection(session, user, events, stop, &url) {
+        match connection(session, user, catalog, events, stop, &url) {
             Ended::Stopped => return,
             Ended::Unauthorized => {
                 events(ServiceEvent::Connection(
@@ -61,6 +68,7 @@ enum Ended {
 fn connection(
     session: &Session,
     user: &User,
+    catalog: &SharedCatalog,
     events: &EventSink,
     stop: &StopFlag,
     url: &str,
@@ -121,7 +129,11 @@ fn connection(
                 let kind = message["metadata"]["subscription_type"]
                     .as_str()
                     .unwrap_or_default();
-                match parse(kind, &payload["event"]) {
+                let parsed = match catalog.read() {
+                    Ok(catalog) => parse(kind, &payload["event"], &catalog),
+                    Err(_) => parse(kind, &payload["event"], &Catalog::default()),
+                };
+                match parsed {
                     Some(Parsed::Chat(chat)) => events(ServiceEvent::Chat(chat)),
                     Some(Parsed::Activity(activity)) => {
                         log::info!("Twitch: {}", activity.kind.name());
@@ -179,7 +191,7 @@ enum Parsed {
     Activity(Activity),
 }
 
-fn parse(kind: &str, e: &Value) -> Option<Parsed> {
+fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let name = |key: &str| e[key].as_str().map(str::to_owned);
     let anonymous = e["is_anonymous"] == true;
@@ -201,15 +213,9 @@ fn parse(kind: &str, e: &Value) -> Option<Parsed> {
                 .as_str()
                 .filter(|c| !c.is_empty())
                 .map(str::to_owned),
-            badges: e["badges"]
-                .as_array()
-                .map(|b| {
-                    b.iter()
-                        .filter_map(|b| b["set_id"].as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            badges: catalog.badges(&e["badges"]),
             text: text(&e["message"]["text"]),
+            parts: catalog.parts(&e["message"]["fragments"], &text(&e["message"]["text"])),
             at: SystemTime::now(),
         })),
         "channel.follow" => activity(ActivityKind::Follow, name("user_name"), String::new()),
@@ -274,7 +280,7 @@ mod tests {
     use super::*;
 
     fn activity(kind: &str, event: Value) -> Activity {
-        match parse(kind, &event) {
+        match parse(kind, &event, &Catalog::default()) {
             Some(Parsed::Activity(a)) => a,
             _ => panic!("no activity for {kind}"),
         }
@@ -292,7 +298,8 @@ mod tests {
                        { "set_id": "subscriber", "id": "12", "info": "12" }],
             "message_type": "text"
         });
-        let Some(Parsed::Chat(chat)) = parse("channel.chat.message", &event) else {
+        let Some(Parsed::Chat(chat)) = parse("channel.chat.message", &event, &Catalog::default())
+        else {
             panic!("no chat");
         };
         assert_eq!(
@@ -300,10 +307,14 @@ mod tests {
             ("Ada", "hello chat")
         );
         assert_eq!(chat.color.as_deref(), Some("#FF0000"));
-        assert_eq!(chat.badges, ["moderator", "subscriber"]);
+        let names: Vec<&str> = chat.badges.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["moderator", "subscriber"]);
+        assert_eq!(chat.parts, [crate::ChatPart::Text("hello chat".into())]);
         let no_color =
             json!({ "chatter_user_name": "Bo", "color": "", "message": { "text": "x" } });
-        let Some(Parsed::Chat(chat)) = parse("channel.chat.message", &no_color) else {
+        let Some(Parsed::Chat(chat)) =
+            parse("channel.chat.message", &no_color, &Catalog::default())
+        else {
             panic!("no chat");
         };
         assert_eq!(chat.color, None);
@@ -326,7 +337,8 @@ mod tests {
         assert!(
             parse(
                 "channel.subscribe",
-                &json!({ "user_name": "Gift", "is_gift": true })
+                &json!({ "user_name": "Gift", "is_gift": true }),
+                &Catalog::default(),
             )
             .is_none()
         );
@@ -360,6 +372,6 @@ mod tests {
             .summary(),
             "Ed raided with 23 viewers"
         );
-        assert!(parse("channel.update", &json!({})).is_none());
+        assert!(parse("channel.update", &json!({}), &Catalog::default()).is_none());
     }
 }

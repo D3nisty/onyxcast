@@ -1,0 +1,379 @@
+//! Source types written in Rust that show pictures Rust code draws, e.g.
+//! the chat overlay.
+//!
+//! A [`FrameSourceType`] describes the type: its id and name, its settings
+//! and how to make an instance. Each instance gets a [`FrameSink`] to hand
+//! finished frames to, from any thread; the graphics thread uploads the
+//! newest one to a texture and draws it.
+
+use std::ffi::{CString, c_char, c_void};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use onyxcast_obs_sys as sys;
+
+/// A straight-alpha RGBA picture, rows top to bottom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    /// `width * height * 4` bytes.
+    pub rgba: Vec<u8>,
+}
+
+/// Where an instance puts its frames. Cheap to clone; any thread.
+#[derive(Clone, Default)]
+pub struct FrameSink(Arc<SinkInner>);
+
+#[derive(Default)]
+struct SinkInner {
+    next: Mutex<Option<Frame>>,
+    /// The size of the newest frame, width in the high half.
+    size: AtomicU64,
+}
+
+impl FrameSink {
+    /// Shows `frame` from the next video frame on. Frames of the wrong
+    /// length are ignored.
+    pub fn show(&self, frame: Frame) {
+        let expected = frame.width as usize * frame.height as usize * 4;
+        if frame.rgba.len() != expected {
+            return;
+        }
+        let size = (u64::from(frame.width) << 32) | u64::from(frame.height);
+        self.0.size.store(size, Ordering::Relaxed);
+        if let Ok(mut next) = self.0.next.lock() {
+            *next = Some(frame);
+        }
+    }
+
+    fn size(&self) -> (u32, u32) {
+        let size = self.0.size.load(Ordering::Relaxed);
+        ((size >> 32) as u32, size as u32)
+    }
+
+    fn take(&self) -> Option<Frame> {
+        self.0.next.lock().ok()?.take()
+    }
+}
+
+/// A source's settings, read-only, while libobs passes them in.
+pub struct SettingsView<'a> {
+    raw: *mut sys::obs_data_t,
+    _life: std::marker::PhantomData<&'a ()>,
+}
+
+impl SettingsView<'_> {
+    pub fn int(&self, name: &str) -> i64 {
+        let name = cstring(name);
+        // SAFETY: raw is the live settings object libobs passed to the
+        // callback this view was made in; name is valid for the call.
+        unsafe { sys::obs_data_get_int(self.raw, name.as_ptr()) }
+    }
+
+    pub fn bool(&self, name: &str) -> bool {
+        let name = cstring(name);
+        // SAFETY: as in `int`.
+        unsafe { sys::obs_data_get_bool(self.raw, name.as_ptr()) }
+    }
+}
+
+/// One setting of a frame source type, as shown in Properties.
+#[derive(Debug, Clone)]
+pub enum Setting {
+    /// A whole number with a slider.
+    Int {
+        name: &'static str,
+        label: &'static str,
+        min: i32,
+        max: i32,
+        step: i32,
+        suffix: &'static str,
+        default: i64,
+    },
+    Bool {
+        name: &'static str,
+        label: &'static str,
+        default: bool,
+    },
+    /// A colour with opacity, stored like OBS: 0xAABBGGRR.
+    Color {
+        name: &'static str,
+        label: &'static str,
+        default: u32,
+    },
+}
+
+/// An instance of a frame source type.
+pub trait FrameSource: Send {
+    /// The settings changed; also called once right after creation.
+    fn update(&mut self, settings: &SettingsView<'_>);
+}
+
+type Create = dyn Fn(FrameSink) -> Box<dyn FrameSource> + Send + Sync;
+
+/// A source type whose instances draw their own pictures.
+#[derive(Clone)]
+pub struct FrameSourceType {
+    /// The libobs type id, e.g. `"onyxcast_chat"`.
+    pub id: &'static str,
+    /// The name shown to the user.
+    pub name: &'static str,
+    pub settings: Vec<Setting>,
+    pub create: Arc<Create>,
+}
+
+impl std::fmt::Debug for FrameSourceType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameSourceType")
+            .field("id", &self.id)
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What libobs keeps for a registered type (`type_data`); lives until
+/// libobs frees it at shutdown.
+struct TypeData {
+    name: CString,
+    settings: Vec<(Setting, CString, CString, CString)>,
+    create: Arc<Create>,
+}
+
+/// One instance (`data` in the callbacks). libobs may update it on one
+/// thread while the graphics thread renders it, so it is only used shared.
+struct Instance {
+    source: Mutex<Box<dyn FrameSource>>,
+    sink: FrameSink,
+    texture: Mutex<Texture>,
+}
+
+/// The instance's texture; made, used and destroyed in the graphics context.
+struct Texture {
+    raw: *mut sys::gs_texture_t,
+    size: (u32, u32),
+}
+
+// SAFETY: the texture pointer is only used inside the graphics context,
+// which libobs lets one thread hold at a time; the Mutex orders access.
+unsafe impl Send for Texture {}
+
+/// Registers `kind` with libobs. Call after startup, before sources of the
+/// type are created or loaded.
+pub(crate) fn register(kind: &FrameSourceType) {
+    let settings = (kind.settings.iter())
+        .map(|s| {
+            let (name, label, suffix) = match s {
+                Setting::Int {
+                    name,
+                    label,
+                    suffix,
+                    ..
+                } => (*name, *label, *suffix),
+                Setting::Bool { name, label, .. } | Setting::Color { name, label, .. } => {
+                    (*name, *label, "")
+                }
+            };
+            (s.clone(), cstring(name), cstring(label), cstring(suffix))
+        })
+        .collect();
+    let type_data = Box::into_raw(Box::new(TypeData {
+        name: cstring(kind.name),
+        settings,
+        create: kind.create.clone(),
+    }));
+    // libobs keeps a pointer to the id: it lives as long as the program.
+    let id = Box::leak(cstring(kind.id).into_boxed_c_str());
+    let info = sys::obs_source_info {
+        id: id.as_ptr(),
+        type_: sys::OBS_SOURCE_TYPE_INPUT,
+        output_flags: sys::OBS_SOURCE_VIDEO,
+        get_name: Some(get_name),
+        create: Some(create),
+        destroy: Some(destroy),
+        get_width: Some(get_width),
+        get_height: Some(get_height),
+        get_properties2: Some(get_properties),
+        get_defaults2: Some(get_defaults),
+        update: Some(update),
+        video_render: Some(video_render),
+        type_data: type_data.cast(),
+        free_type_data: Some(free_type_data),
+        icon_type: sys::OBS_ICON_TYPE_TEXT,
+        ..Default::default()
+    };
+    // SAFETY: libobs is running (the caller's contract); info is valid for
+    // the call and libobs copies it. The id string and type_data stay
+    // alive: the id is leaked, type_data is freed by free_type_data.
+    unsafe { sys::obs_register_source_s(&info, std::mem::size_of::<sys::obs_source_info>()) };
+}
+
+unsafe extern "C" fn get_name(type_data: *mut c_void) -> *const c_char {
+    // SAFETY: type_data is the TypeData registered with this type.
+    unsafe { (*type_data.cast::<TypeData>()).name.as_ptr() }
+}
+
+unsafe extern "C" fn free_type_data(type_data: *mut c_void) {
+    // SAFETY: made by Box::into_raw in `register`; libobs frees it once.
+    drop(unsafe { Box::from_raw(type_data.cast::<TypeData>()) });
+}
+
+unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::obs_data_t) {
+    // SAFETY: type_data is our TypeData; settings is live for the call.
+    unsafe {
+        let kind = &*type_data.cast::<TypeData>();
+        for (setting, name, _, _) in &kind.settings {
+            match setting {
+                Setting::Int { default, .. } => {
+                    sys::obs_data_set_default_int(settings, name.as_ptr(), *default);
+                }
+                Setting::Bool { default, .. } => {
+                    sys::obs_data_set_default_bool(settings, name.as_ptr(), *default);
+                }
+                Setting::Color { default, .. } => {
+                    sys::obs_data_set_default_int(settings, name.as_ptr(), i64::from(*default));
+                }
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn get_properties(
+    _data: *mut c_void,
+    type_data: *mut c_void,
+) -> *mut sys::obs_properties_t {
+    // SAFETY: type_data is our TypeData; libobs takes the new properties.
+    unsafe {
+        let kind = &*type_data.cast::<TypeData>();
+        let props = sys::obs_properties_create();
+        for (setting, name, label, suffix) in &kind.settings {
+            match setting {
+                Setting::Int { min, max, step, .. } => {
+                    let p = sys::obs_properties_add_int_slider(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        *min,
+                        *max,
+                        *step,
+                    );
+                    if !suffix.is_empty() {
+                        sys::obs_property_int_set_suffix(p, suffix.as_ptr());
+                    }
+                }
+                Setting::Bool { .. } => {
+                    sys::obs_properties_add_bool(props, name.as_ptr(), label.as_ptr());
+                }
+                Setting::Color { .. } => {
+                    sys::obs_properties_add_color_alpha(props, name.as_ptr(), label.as_ptr());
+                }
+            }
+        }
+        props
+    }
+}
+
+unsafe extern "C" fn create(
+    settings: *mut sys::obs_data_t,
+    source: *mut sys::obs_source_t,
+) -> *mut c_void {
+    // SAFETY: source is the new source; its type's type_data is ours.
+    let kind = unsafe { &*sys::obs_source_get_type_data(source).cast::<TypeData>() };
+    let sink = FrameSink::default();
+    let instance = Box::new(Instance {
+        source: Mutex::new((kind.create)(sink.clone())),
+        sink,
+        texture: Mutex::new(Texture {
+            raw: std::ptr::null_mut(),
+            size: (0, 0),
+        }),
+    });
+    let view = SettingsView {
+        raw: settings,
+        _life: std::marker::PhantomData,
+    };
+    if let Ok(mut source) = instance.source.lock() {
+        source.update(&view);
+    }
+    Box::into_raw(instance).cast()
+}
+
+unsafe extern "C" fn destroy(data: *mut c_void) {
+    // SAFETY: made by Box::into_raw in `create`; libobs destroys it once,
+    // after its last render.
+    let instance = unsafe { Box::from_raw(data.cast::<Instance>()) };
+    let raw = instance
+        .texture
+        .lock()
+        .map_or(std::ptr::null_mut(), |t| t.raw);
+    if !raw.is_null() {
+        // SAFETY: the texture was made in the graphics context; destroying
+        // it needs the context, which obs_enter_graphics takes.
+        unsafe {
+            sys::obs_enter_graphics();
+            sys::gs_texture_destroy(raw);
+            sys::obs_leave_graphics();
+        }
+    }
+}
+
+unsafe extern "C" fn update(data: *mut c_void, settings: *mut sys::obs_data_t) {
+    // SAFETY: data is our Instance, used shared; settings is live for the call.
+    let instance = unsafe { &*data.cast::<Instance>() };
+    let view = SettingsView {
+        raw: settings,
+        _life: std::marker::PhantomData,
+    };
+    if let Ok(mut source) = instance.source.lock() {
+        source.update(&view);
+    }
+}
+
+unsafe extern "C" fn get_width(data: *mut c_void) -> u32 {
+    // SAFETY: data is our Instance; size is atomic.
+    unsafe { (*data.cast::<Instance>()).sink.size().0 }
+}
+
+unsafe extern "C" fn get_height(data: *mut c_void) -> u32 {
+    // SAFETY: as in get_width.
+    unsafe { (*data.cast::<Instance>()).sink.size().1 }
+}
+
+unsafe extern "C" fn video_render(data: *mut c_void, _effect: *mut sys::gs_effect_t) {
+    // SAFETY: data is our Instance, used shared.
+    let instance = unsafe { &*data.cast::<Instance>() };
+    let Ok(mut texture) = instance.texture.lock() else {
+        return;
+    };
+    // SAFETY: video_render runs on the graphics thread inside the graphics
+    // context; the texture is only made, changed and drawn there.
+    unsafe {
+        if let Some(frame) = instance.sink.take() {
+            let size = (frame.width, frame.height);
+            if texture.raw.is_null() || texture.size != size {
+                if !texture.raw.is_null() {
+                    sys::gs_texture_destroy(texture.raw);
+                }
+                let mut planes = [frame.rgba.as_ptr()];
+                texture.raw = sys::gs_texture_create(
+                    frame.width,
+                    frame.height,
+                    sys::GS_RGBA,
+                    1,
+                    planes.as_mut_ptr(),
+                    sys::GS_DYNAMIC,
+                );
+                texture.size = size;
+            } else {
+                sys::gs_texture_set_image(texture.raw, frame.rgba.as_ptr(), frame.width * 4, false);
+            }
+        }
+        if !texture.raw.is_null() {
+            sys::obs_source_draw(texture.raw, 0, 0, 0, 0, false);
+        }
+    }
+}
+
+fn cstring(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}

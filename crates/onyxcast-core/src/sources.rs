@@ -2,6 +2,10 @@
 
 use onyxcast_obs::{Context, Data, Source};
 
+/// The libobs type id of the chat source; the UI registers the type
+/// (see [`crate::CoreConfig::frame_sources`]).
+pub const CHAT_SOURCE: &str = "onyxcast_chat";
+
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,11 +30,13 @@ pub enum SourceKind {
     AudioInput,
     /// What a playback device plays (e.g. one app's headset).
     AudioOutput,
+    /// The Twitch chat, drawn by Onyxcast (no browser).
+    Chat,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 10] = [
+    pub const ALL: [SourceKind; 11] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -41,6 +47,7 @@ impl SourceKind {
         SourceKind::Text,
         SourceKind::AudioInput,
         SourceKind::AudioOutput,
+        SourceKind::Chat,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -56,6 +63,7 @@ impl SourceKind {
             SourceKind::Text => "Text",
             SourceKind::AudioInput => "Audio Input Capture",
             SourceKind::AudioOutput => "Audio Output Capture",
+            SourceKind::Chat => "Chat",
         }
     }
 
@@ -72,6 +80,7 @@ impl SourceKind {
             SourceKind::Text => "caption",
             SourceKind::AudioInput => "microphone",
             SourceKind::AudioOutput => "desktop sound",
+            SourceKind::Chat => "Twitch chat on stream",
         }
     }
 
@@ -80,7 +89,11 @@ impl SourceKind {
     pub(crate) fn fills_canvas(self) -> bool {
         !matches!(
             self,
-            SourceKind::Text | SourceKind::Image | SourceKind::AudioInput | SourceKind::AudioOutput
+            SourceKind::Text
+                | SourceKind::Image
+                | SourceKind::AudioInput
+                | SourceKind::AudioOutput
+                | SourceKind::Chat
         )
     }
 
@@ -109,6 +122,7 @@ impl SourceKind {
             SourceKind::Text => "text_gdiplus_v3",
             SourceKind::AudioInput => "wasapi_input_capture",
             SourceKind::AudioOutput => "wasapi_output_capture",
+            SourceKind::Chat => CHAT_SOURCE,
         }
     }
 
@@ -135,9 +149,11 @@ impl SourceKind {
             SourceKind::AudioInput | SourceKind::AudioOutput => {
                 Data::new().set_string("device_id", "default")
             }
-            SourceKind::Display | SourceKind::Window | SourceKind::Camera | SourceKind::Image => {
-                Data::new()
-            }
+            SourceKind::Display
+            | SourceKind::Window
+            | SourceKind::Camera
+            | SourceKind::Image
+            | SourceKind::Chat => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

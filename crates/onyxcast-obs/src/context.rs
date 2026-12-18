@@ -303,6 +303,13 @@ impl Context {
         report
     }
 
+    /// Registers a source type written in Rust (see [`crate::FrameSourceType`]).
+    /// Do it before sources of the type are created or loaded.
+    pub fn register_frame_source(&self, kind: &crate::FrameSourceType) {
+        // libobs is running while `self` lives.
+        crate::custom::register(kind);
+    }
+
     /// Registered encoder ids, e.g. `obs_nvenc_h264_tex`, `obs_x264`.
     pub fn encoder_types(&self) -> Vec<String> {
         enum_ids(|i, id| {

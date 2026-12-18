@@ -7,6 +7,7 @@
 //! [`SecretStore`] the app provides; they never reach a log, and the
 //! `Debug` output of anything holding one hides it.
 
+mod images;
 mod net;
 mod tips;
 mod twitch;
@@ -14,6 +15,7 @@ mod twitch;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+pub use images::{Frames, ImageStore, RemoteImage, decode as decode_image, loaded as loaded_image};
 pub use twitch::Twitch;
 
 /// Where the secrets live (the Windows Credential Manager in the app).
@@ -94,10 +96,32 @@ pub struct ChatMessage {
     pub user: String,
     /// The name's colour as `#rrggbb`, if the user chose one.
     pub color: Option<String>,
-    /// Badges as short words, e.g. `"broadcaster"`, `"moderator"`, `"subscriber"`.
-    pub badges: Vec<String>,
+    pub badges: Vec<Badge>,
+    /// The whole message as plain text (emotes by name).
     pub text: String,
+    /// The message split into text and emotes, in order.
+    pub parts: Vec<ChatPart>,
     pub at: SystemTime,
+}
+
+/// A chat badge, e.g. moderator or subscriber.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Badge {
+    /// The badge set, e.g. `"broadcaster"`, `"moderator"`, `"subscriber"`.
+    pub name: String,
+    /// The badge picture (https), once the badge list is loaded.
+    pub image: Option<String>,
+}
+
+/// A piece of a chat message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatPart {
+    Text(String),
+    /// An emote: its name (the text it stands for) and its picture (https).
+    Emote {
+        name: String,
+        image: String,
+    },
 }
 
 /// Something that happened on the channel.

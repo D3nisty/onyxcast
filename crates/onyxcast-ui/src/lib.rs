@@ -15,6 +15,7 @@
 slint::include_modules!();
 
 mod alerts;
+mod chat_overlay;
 mod dock;
 mod docking;
 mod layouts;
@@ -29,6 +30,7 @@ mod zoom;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
@@ -147,6 +149,11 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     config.scenes_dir = Some(collections.dir().to_path_buf());
     config.collection = collection.clone();
     let recordings_dir = config.recordings_dir.clone();
+    // The chat on stream; the Chat source type needs it before libobs loads scenes.
+    let chat_feed = Arc::new(chat_overlay::ChatFeed::default());
+    config
+        .frame_sources
+        .push(chat_overlay::source_type(chat_feed.clone()));
 
     let core = Core::spawn(config, move |event| {
         // Fails only once the event loop has quit; then nobody is listening.
@@ -200,7 +207,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         collection: RefCell::new(collection),
         obs_collections: RefCell::new(Vec::new()),
         plugins,
-        services: services::Services::new(),
+        services: services::Services::new(chat_feed),
         alerts: alerts::Alerts::default(),
         properties: RefCell::new(None),
         property_rows: Rc::new(VecModel::default()),

@@ -46,7 +46,8 @@ pub use onyxcast_obs::{
     restored_rect, set_dark_title_bar, store_secret,
 };
 pub use onyxcast_obs::{
-    Crop, ListFormat, ListItem, Order, Property, PropertyKind, PropertyValue, Rect,
+    Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order, Property,
+    PropertyKind, PropertyValue, Rect, Setting, SettingsView,
 };
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
@@ -58,7 +59,7 @@ pub use settings::{
     AlertSettings, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeySettings,
     OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
 };
-pub use sources::SourceKind;
+pub use sources::{CHAT_SOURCE, SourceKind};
 
 /// Identifies a scene for as long as the core runs.
 pub type SceneId = u64;
@@ -330,6 +331,9 @@ pub struct CoreConfig {
     pub collection: String,
     /// Folders with engine plugins the user installed (OBS layout).
     pub user_plugin_dirs: Vec<PathBuf>,
+    /// Source types written in Rust to register at start, e.g. the chat
+    /// ([`CHAT_SOURCE`]).
+    pub frame_sources: Vec<FrameSourceType>,
 }
 
 impl Default for CoreConfig {
@@ -350,6 +354,7 @@ impl Default for CoreConfig {
             user_plugin_dirs: std::env::var_os("ProgramData")
                 .map(|d| vec![PathBuf::from(d).join("onyxcast").join("plugins")])
                 .unwrap_or_default(),
+            frame_sources: Vec::new(),
         }
     }
 }

@@ -252,6 +252,9 @@ impl<'a> Engine<'a> {
         }
 
         let report = ctx.load_modules(&runtime, &config.user_plugin_dirs);
+        for kind in &config.frame_sources {
+            ctx.register_frame_source(kind);
+        }
         log::info!(
             "plugins: {} loaded, {} skipped (need the OBS frontend), {} failed",
             report.loaded.len(),

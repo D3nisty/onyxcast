@@ -5,7 +5,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
-import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
+import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -611,6 +611,29 @@ component StatusLine inherits Text {
     wrap: word-wrap;
 }
 
+// A word, emote or badge of a chat line. Animated emotes step through
+// their frames with `App.chat-ms`.
+component ChatPiece inherits HorizontalLayout {
+    in property <ChatToken> token;
+    in property <length> picture-height;
+
+    if root.token.frames.length > 0: Image {
+        height: root.picture-height;
+        width: root.picture-height * root.token.aspect;
+        image-rendering: smooth;
+        source: root.token.frame-ms > 0
+            ? root.token.frames[Math.mod(Math.floor(App.chat-ms / root.token.frame-ms), root.token.frames.length)]
+            : root.token.frames[0];
+    }
+    if root.token.frames.length == 0: Text {
+        text: root.token.text;
+        color: root.token.badge ? Theme.accent : Theme.fg-primary;
+        font-size: root.token.badge ? Theme.size-sm : Theme.size-md;
+        font-weight: root.token.badge ? 600 : 400;
+        overflow: elide;
+    }
+}
+
 // Twitch chat, newest at the bottom (docs/concept.md §5.6). Follows new
 // messages unless the user scrolled up to read.
 export component ChatPanel inherits Panel {
@@ -639,34 +662,30 @@ export component ChatPanel inherits Panel {
                     self.content-y = min(0px, self.visible-height - self.content-height);
                 }
             }
-            for line in root.chat: HorizontalLayout {
+            // Badges, the name and the words wrap like text; emotes sit
+            // between the words.
+            for line in root.chat: FlexboxLayout {
                 padding-left: Theme.space-sm;
                 padding-right: Theme.space-sm;
                 padding-top: 2px;
                 padding-bottom: 2px;
-                spacing: Theme.space-xs;
+                spacing-horizontal: 4px;
+                spacing-vertical: 1px;
                 alignment: start;
-                if line.badges != "": Text {
-                    text: line.badges;
-                    color: Theme.accent;
-                    font-size: Theme.size-sm;
-                    font-weight: 600;
-                    vertical-alignment: top;
+                cross-axis-alignment: center;
+                for token in line.badges: ChatPiece {
+                    token: token;
+                    picture-height: Theme.size-md + 5px;
                 }
                 Text {
                     text: line.user + ":";
                     color: line.has-color ? line.color : Theme.fg-primary;
                     font-size: Theme.size-md;
                     font-weight: 600;
-                    vertical-alignment: top;
                 }
-                Text {
-                    horizontal-stretch: 1;
-                    text: line.text;
-                    color: Theme.fg-primary;
-                    font-size: Theme.size-md;
-                    wrap: word-wrap;
-                    vertical-alignment: top;
+                for token in line.words: ChatPiece {
+                    token: token;
+                    picture-height: Theme.size-md * 2;
                 }
             }
         }

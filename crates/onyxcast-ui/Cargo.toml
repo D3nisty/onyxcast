@@ -28,6 +28,8 @@ slint = { version = "1.19.1", default-features = false, features = [
 ] }
 # Native file and folder pickers for "Browse…" in source properties.
 rfd = "0.18.0"
+# Draws the chat on stream: glyphs from the Windows fonts (no browser).
+fontdue = "0.9"
 
 [build-dependencies]
 slint-build = "1.19.1"

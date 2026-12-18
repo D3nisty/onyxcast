@@ -4,6 +4,7 @@
 //! logged in, an EventSub thread delivers chat and channel events.
 
 mod api;
+mod catalog;
 mod eventsub;
 
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use api::{ApiError, Poll, Session};
+use catalog::{Catalog, SharedCatalog};
 
 use crate::net::StopFlag;
 use crate::{Connection, EventSink, SecretStore, Service, ServiceEvent};
@@ -108,6 +110,8 @@ struct Manager {
     events: EventSink,
     enabled: bool,
     listener: Option<Listener>,
+    /// Badge pictures and 7TV emotes for chat, loaded after login.
+    catalog: SharedCatalog,
 }
 
 impl Manager {
@@ -117,6 +121,7 @@ impl Manager {
             session: Arc::new(Session::new(client_id, secrets)),
             events,
             listener: None,
+            catalog: SharedCatalog::default(),
         }
     }
 
@@ -272,7 +277,28 @@ impl Manager {
         let events = self.events.clone();
         let thread = std::thread::Builder::new()
             .name("Twitch EventSub".into())
-            .spawn(move || eventsub::run(&session, &user, &events, &flag));
+            .spawn({
+                let catalog = self.catalog.clone();
+                move || {
+                    // Chat works at once; badges and emotes show once loaded.
+                    let loader = {
+                        let (session, user, catalog) =
+                            (session.clone(), user.clone(), catalog.clone());
+                        std::thread::Builder::new()
+                            .name("Chat catalog".into())
+                            .spawn(move || {
+                                let loaded = Catalog::load(&session, &user);
+                                if let Ok(mut slot) = catalog.write() {
+                                    *slot = loaded;
+                                }
+                            })
+                    };
+                    eventsub::run(&session, &user, &catalog, &events, &flag);
+                    if let Ok(loader) = loader {
+                        let _ = loader.join();
+                    }
+                }
+            });
         if let Ok(thread) = thread {
             self.listener = Some(Listener { stop, thread });
         }

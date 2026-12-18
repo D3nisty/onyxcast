@@ -6,18 +6,27 @@
 //! go to the Windows Credential Manager as `Onyxcast/<name>`.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
-    Activity, ChatMessage, Connection, EventSink, SecretKey, SecretStore, Service, ServiceEvent,
-    Tips, Twitch,
+    Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, RemoteImage, SecretKey,
+    SecretStore, Service, ServiceEvent, Tips, Twitch,
 };
-use slint::{Color, Model, ModelRc, VecModel};
+use slint::{
+    Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
+};
 
-use crate::{ActivityLine, App, CategoryRow, ChatLine, Shell, current_shell};
+use crate::chat_overlay::{ChatFeed, OverlayMessage, Piece};
+use crate::{ActivityLine, App, CategoryRow, ChatLine, ChatToken, Shell, current_shell};
+
+/// How often animated emotes in the chat panel step.
+const ANIMATION_TICK: Duration = Duration::from_millis(50);
+/// Pictures that finished loading within this time update the chat together.
+const REFRESH_DELAY: Duration = Duration::from_millis(100);
 
 /// Chat messages kept; older ones scroll away.
 const MAX_CHAT: usize = 500;
@@ -62,6 +71,35 @@ pub(crate) struct Services {
     pub categories: Rc<VecModel<CategoryRow>>,
     state: RefCell<State>,
     last_plugin_chat: Cell<Option<Instant>>,
+    /// Emote and badge pictures, shared with the chat on stream.
+    images: Arc<ImageStore>,
+    /// The chat on stream.
+    feed: Arc<ChatFeed>,
+    /// What each `chat` row was made from, to remake it once its pictures load.
+    chat_sources: RefCell<VecDeque<ChatSource>>,
+    /// Pictures as Slint images, by URL.
+    pictures: RefCell<HashMap<String, Picture>>,
+    refresh_timer: Timer,
+    animation_timer: Timer,
+    started: Instant,
+}
+
+/// A chat row's message.
+struct ChatSource {
+    message: Arc<OverlayMessage>,
+    /// Badges without a picture, as text.
+    labels: Vec<&'static str>,
+    /// A picture was still loading when the row was made.
+    waiting: bool,
+}
+
+/// A loaded picture.
+#[derive(Clone)]
+struct Picture {
+    frames: ModelRc<Image>,
+    /// 0 for a still picture.
+    frame_ms: i32,
+    aspect: f32,
 }
 
 /// The last state of each connection and the channel, for windows opened later.
@@ -75,8 +113,23 @@ struct State {
 }
 
 impl Services {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(feed: Arc<ChatFeed>) -> Self {
+        let images = ImageStore::new();
+        images.on_loaded(|_| {
+            let _ = slint::invoke_from_event_loop(|| {
+                if let Some(shell) = current_shell() {
+                    schedule_refresh(&shell);
+                }
+            });
+        });
         Self {
+            images,
+            feed,
+            chat_sources: RefCell::default(),
+            pictures: RefCell::default(),
+            refresh_timer: Timer::default(),
+            animation_timer: Timer::default(),
+            started: Instant::now(),
             twitch: RefCell::new(None),
             tips: RefCell::new(None),
             secrets: Arc::new(Credentials),
@@ -313,9 +366,22 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                     text: message.text.clone(),
                 },
             );
-            services.chat.push(chat_line(&message));
+            let overlay = Arc::new(overlay_message(&services.images, &message));
+            services.feed.push(overlay.clone());
+            let mut source = ChatSource {
+                message: overlay,
+                labels: (message.badges.iter())
+                    .filter(|b| b.image.is_none())
+                    .filter_map(|b| badge_label(&b.name))
+                    .collect(),
+                waiting: false,
+            };
+            services.chat.push(chat_line(shell, &mut source));
+            let mut sources = services.chat_sources.borrow_mut();
+            sources.push_back(source);
             if services.chat.row_count() > MAX_CHAT {
                 services.chat.remove(0);
+                sources.pop_front();
             }
         }
         ServiceEvent::Activity(activity) => {
@@ -421,17 +487,144 @@ fn fill_channel(app: &App, state: &State) {
     app.set_channel_category_id(state.category_id.as_str().into());
 }
 
-fn chat_line(message: &ChatMessage) -> ChatLine {
-    let color = message.color.as_deref().and_then(parse_color);
-    let badges: Vec<&str> = (message.badges.iter())
-        .filter_map(|b| badge_label(b))
+/// A chat message for the chat on stream; starts loading its pictures.
+fn overlay_message(images: &ImageStore, message: &ChatMessage) -> OverlayMessage {
+    OverlayMessage {
+        user: message.user.clone(),
+        color: message.color.as_deref().and_then(parse_rgb),
+        badges: (message.badges.iter())
+            .filter_map(|b| b.image.as_deref())
+            .map(|url| images.get(url))
+            .collect(),
+        pieces: (message.parts.iter())
+            .map(|part| match part {
+                ChatPart::Text(text) => Piece::Text(text.clone()),
+                ChatPart::Emote { name, image } => Piece::Image(name.clone(), images.get(image)),
+            })
+            .collect(),
+        at: Instant::now(),
+    }
+}
+
+/// A chat row. Pictures still loading show as text (emotes) or not at all
+/// (badges) and set `source.waiting`.
+fn chat_line(shell: &Shell, source: &mut ChatSource) -> ChatLine {
+    let message = &source.message;
+    let mut waiting = false;
+    let mut load = |image: &Arc<RemoteImage>| {
+        let picture = picture(shell, image);
+        waiting |= !image.is_done();
+        picture
+    };
+    let mut badges: Vec<ChatToken> = (message.badges.iter())
+        .filter_map(&mut load)
+        .map(picture_token)
         .collect();
+    badges.extend(source.labels.iter().map(|label| ChatToken {
+        text: (*label).into(),
+        badge: true,
+        ..ChatToken::default()
+    }));
+    let mut words = Vec::new();
+    for piece in &message.pieces {
+        match piece {
+            Piece::Text(text) => words.extend(text.split_whitespace().map(text_token)),
+            Piece::Image(name, image) => {
+                words.push(load(image).map_or_else(|| text_token(name), picture_token));
+            }
+        }
+    }
+    source.waiting = waiting;
+    let color = message.color.map(|[r, g, b]| readable(r, g, b));
     ChatLine {
         user: message.user.as_str().into(),
         color: color.unwrap_or_default(),
         has_color: color.is_some(),
-        badges: badges.join(" ").into(),
-        text: message.text.as_str().into(),
+        badges: ModelRc::new(VecModel::from(badges)),
+        words: ModelRc::new(VecModel::from(words)),
+    }
+}
+
+fn text_token(text: &str) -> ChatToken {
+    ChatToken {
+        text: text.into(),
+        ..ChatToken::default()
+    }
+}
+
+fn picture_token(picture: Picture) -> ChatToken {
+    ChatToken {
+        frames: picture.frames,
+        frame_ms: picture.frame_ms,
+        aspect: picture.aspect,
+        ..ChatToken::default()
+    }
+}
+
+/// A loaded picture as Slint images (made once per URL).
+fn picture(shell: &Shell, image: &RemoteImage) -> Option<Picture> {
+    let services = &shell.services;
+    if let Some(picture) = services.pictures.borrow().get(image.url()) {
+        return Some(picture.clone());
+    }
+    let frames = image.frames()?;
+    let images: Vec<Image> = (frames.frames.iter())
+        .map(|rgba| {
+            Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                rgba,
+                frames.width,
+                frames.height,
+            ))
+        })
+        .collect();
+    let frame_ms = if frames.is_animated() {
+        let average = frames.loop_ms() / frames.frames.len() as u64;
+        i32::try_from(average.max(20)).unwrap_or(100)
+    } else {
+        0
+    };
+    let picture = Picture {
+        frames: ModelRc::new(VecModel::from(images)),
+        frame_ms,
+        aspect: frames.width as f32 / frames.height.max(1) as f32,
+    };
+    if frame_ms > 0 && !services.animation_timer.running() {
+        services
+            .animation_timer
+            .start(TimerMode::Repeated, ANIMATION_TICK, || {
+                if let Some(shell) = current_shell() {
+                    let ms = shell.services.started.elapsed().as_millis();
+                    // Wraps after ~24 days; the animations just jump once.
+                    let ms = (ms % i32::MAX as u128) as i32;
+                    shell.each_app(|app| app.set_chat_ms(ms));
+                }
+            });
+    }
+    (services.pictures.borrow_mut()).insert(image.url().to_owned(), picture.clone());
+    Some(picture)
+}
+
+/// Remakes the chat rows waiting for pictures, shortly after one loaded.
+fn schedule_refresh(shell: &Shell) {
+    let timer = &shell.services.refresh_timer;
+    if timer.running() {
+        return;
+    }
+    timer.start(TimerMode::SingleShot, REFRESH_DELAY, || {
+        if let Some(shell) = current_shell() {
+            refresh_chat(&shell);
+        }
+    });
+}
+
+fn refresh_chat(shell: &Shell) {
+    let services = &shell.services;
+    let mut sources = services.chat_sources.borrow_mut();
+    for (row, source) in sources.iter_mut().enumerate() {
+        if source.waiting {
+            let line = chat_line(shell, source);
+            services.chat.set_row_data(row, line);
+        }
     }
 }
 
@@ -446,18 +639,29 @@ fn badge_label(badge: &str) -> Option<&'static str> {
     })
 }
 
-/// `#rrggbb`. Very dark names get lighter, so they stay readable on dark themes.
-fn parse_color(text: &str) -> Option<Color> {
+/// `#rrggbb`.
+fn parse_rgb(text: &str) -> Option<[u8; 3]> {
     let hex = text.strip_prefix('#')?;
     if hex.len() != 6 {
         return None;
     }
     let value = u32::from_str_radix(hex, 16).ok()?;
     let [_, r, g, b] = value.to_be_bytes();
+    Some([r, g, b])
+}
+
+/// A name colour for the panel. Very dark names get lighter, so they stay
+/// readable on dark themes.
+fn readable(r: u8, g: u8, b: u8) -> Color {
     let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
     // Halfway to white.
     let lift = |c: u8| if luma < 40.0 { c / 2 + 128 } else { c };
-    Some(Color::from_rgb_u8(lift(r), lift(g), lift(b)))
+    Color::from_rgb_u8(lift(r), lift(g), lift(b))
+}
+
+#[cfg(test)]
+fn parse_color(text: &str) -> Option<Color> {
+    parse_rgb(text).map(|[r, g, b]| readable(r, g, b))
 }
 
 fn activity_line(activity: &Activity) -> ActivityLine {

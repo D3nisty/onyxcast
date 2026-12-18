@@ -14,9 +14,11 @@ use std::time::{Duration, Instant};
 use std::net::{TcpListener, UdpSocket};
 
 use onyxcast_core::{
-    AlertView, Arrange, AudioChannel, AudioInfo, Command, Core, CoreConfig, Crop, Event, GoalView,
-    MouseAction, Order, OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState,
-    SourceInfo, SourceKind, SourceProperties, StreamState, VideoEncoder, store_stream_key,
+    AlertView, Arrange, AudioChannel, AudioInfo, CHAT_SOURCE, Command, Core, CoreConfig, Crop,
+    Event, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction, Order,
+    OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState, Setting,
+    SettingsView, SourceInfo, SourceKind, SourceProperties, StreamState, VideoEncoder,
+    store_stream_key,
 };
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
@@ -143,6 +145,7 @@ fn scenes_sources_and_recording() {
             recordings_dir: recordings.clone(),
             profile_name: PROFILE.into(),
             scenes_dir: Some(scenes_dir.clone()),
+            frame_sources: vec![test_frame_source()],
             ..CoreConfig::default()
         },
         move |event| {
@@ -481,6 +484,8 @@ fn scenes_sources_and_recording() {
     assert_eq!(stream(&rx), StreamState::Idle);
     store_stream_key(PROFILE, "").unwrap();
 
+    frame_source(&core, &rx);
+
     collections(&core, &rx, &scenes_dir);
 
     core.shutdown();
@@ -605,4 +610,56 @@ fn saved_with(path: &std::path::Path, needle: &str) -> String {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The width the test frame source was last given (its setting).
+static FRAME_WIDTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// A frame source like the chat on stream: shows a red frame as wide as
+/// its `width` setting.
+fn test_frame_source() -> FrameSourceType {
+    struct Red(FrameSink);
+    impl FrameSource for Red {
+        fn update(&mut self, settings: &SettingsView<'_>) {
+            let width = settings.int("width");
+            FRAME_WIDTH.store(width, std::sync::atomic::Ordering::SeqCst);
+            let width = u32::try_from(width).unwrap();
+            self.0.show(Frame {
+                width,
+                height: 8,
+                rgba: [255, 0, 0, 255].repeat(width as usize * 8),
+            });
+        }
+    }
+    FrameSourceType {
+        id: CHAT_SOURCE,
+        name: "Chat",
+        settings: vec![Setting::Int {
+            name: "width",
+            label: "Width",
+            min: 1,
+            max: 100,
+            step: 1,
+            suffix: " px",
+            default: 48,
+        }],
+        create: std::sync::Arc::new(|sink| Box::new(Red(sink))),
+    }
+}
+
+/// A source type registered from Rust can be added, gets its settings and
+/// shows its frames.
+fn frame_source(core: &Core, rx: &mpsc::Receiver<Event>) {
+    core.send(Command::AddSource(SourceKind::Chat));
+    let items = sources(rx);
+    assert_eq!(items[0].kind, Some(SourceKind::Chat));
+    assert_eq!(
+        FRAME_WIDTH.load(std::sync::atomic::Ordering::SeqCst),
+        48,
+        "created with the default settings"
+    );
+    let props = properties(rx).expect("the chat's properties");
+    assert_eq!(props.item, items[0].id);
+    core.send(Command::RemoveSource(items[0].id));
+    assert!(sources(rx).iter().all(|s| s.kind != Some(SourceKind::Chat)));
 }
