@@ -221,6 +221,9 @@ struct Engine<'a> {
     studio: bool,
     recording: Option<Recording>,
     replay: Option<replay::Replay>,
+    virtual_camera: Option<Output>,
+    /// The registration running on its own thread, if any.
+    camera_install: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     stream: Option<Stream>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
@@ -250,6 +253,7 @@ struct Engine<'a> {
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
     overlay: Option<Overlay>,
+    runtime: RuntimePaths,
     ctx: Context,
 }
 
@@ -330,6 +334,9 @@ impl<'a> Engine<'a> {
             studio: false,
             recording: None,
             replay: None,
+            virtual_camera: None,
+            camera_install: None,
+            runtime: runtime.clone(),
             stream: None,
             scenes: Vec::new(),
             current: None,
@@ -371,6 +378,7 @@ impl<'a> Engine<'a> {
         engine.publish_mixer();
         engine.emit(Event::Recording(RecordingState::Idle));
         engine.emit(Event::Stream(StreamState::Idle));
+        engine.publish_virtual_camera();
         Ok(engine)
     }
 
@@ -449,6 +457,9 @@ impl<'a> Engine<'a> {
             C::StartReplayBuffer => self.start_replay(),
             C::StopReplayBuffer => self.stop_replay(),
             C::SaveReplay => self.save_replay(),
+            C::StartVirtualCamera => self.start_virtual_camera(),
+            C::StopVirtualCamera => self.stop_virtual_camera(),
+            C::InstallVirtualCamera => self.install_virtual_camera(),
             C::ApplyProfile { name, profile } => self.apply_profile(name, *profile),
             C::StartStreaming => self.start_stream(),
             C::StopStreaming => self.stop_stream(),
@@ -551,6 +562,7 @@ impl<'a> Engine<'a> {
         self.recording.is_some()
             || self.stream.is_some()
             || self.replay_active()
+            || self.camera_install.is_some()
             || self.stats_wanted
             || self.selected.is_some()
     }
@@ -558,6 +570,7 @@ impl<'a> Engine<'a> {
     fn poll(&mut self) {
         self.poll_recording();
         self.poll_replay();
+        self.poll_camera_install();
         self.poll_stream();
         self.send_stats();
         self.send_selection();
@@ -661,9 +674,13 @@ impl<'a> Engine<'a> {
         if wanted == self.video {
             return;
         }
-        if self.recording.is_some() || self.stream.is_some() || self.replay_active() {
+        if self.recording.is_some()
+            || self.stream.is_some()
+            || self.replay_active()
+            || self.virtual_camera.is_some()
+        {
             self.notice(
-                "New video settings apply when streaming, recording and the replay buffer have stopped",
+                "New video settings apply when streaming, recording, the replay buffer and the virtual camera have stopped",
             );
             return;
         }
@@ -1812,6 +1829,7 @@ impl<'a> Engine<'a> {
     fn shutdown(mut self) {
         self.save_collection();
         self.end_replay();
+        self.stop_virtual_camera();
         if let Some(stream) = self.stream.take() {
             log::info!("ending the stream before shutting down");
             if stream.stop_requested.is_none() {
@@ -2044,6 +2062,7 @@ mod filters;
 mod replay;
 mod studio;
 mod transitions;
+mod virtualcam;
 
 #[cfg(test)]
 mod tests {

@@ -674,6 +674,19 @@ export component ControlsPanel inherits Panel {
             }
         }
     }
+    // The program as a webcam for other apps. Installing it once needs
+    // administrator rights, which Windows asks for.
+    Button {
+        icon: Icons.camera;
+        show-text: true;
+        text: App.vcam-installing ? "Installing virtual camera…" : !App.vcam-installed ? "Install virtual camera" : App.vcam-restart-needed ? "Restart to use the virtual camera" : App.vcam-active ? "Stop virtual camera" : "Start virtual camera";
+        checked: App.vcam-active;
+        enabled: root.engine-ready && !App.vcam-installing && !App.vcam-restart-needed;
+        accessible-description: App.vcam-installed ? "Shows the program as a webcam (OBS Virtual Camera) in other apps" : "Windows asks for administrator rights once";
+        clicked => {
+            App.toggle-virtual-camera();
+        }
+    }
     HorizontalLayout {
         spacing: Theme.space-sm;
         Text {

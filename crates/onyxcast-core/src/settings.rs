@@ -165,6 +165,7 @@ pub struct HotkeySettings {
     pub toggle_recording: Option<String>,
     pub toggle_replay_buffer: Option<String>,
     pub save_replay: Option<String>,
+    pub toggle_virtual_camera: Option<String>,
     pub toggle_mic_mute: Option<String>,
     pub toggle_desktop_mute: Option<String>,
     pub toggle_mini_mode: Option<String>,
@@ -177,17 +178,19 @@ pub enum HotkeyAction {
     ToggleRecording,
     ToggleReplayBuffer,
     SaveReplay,
+    ToggleVirtualCamera,
     ToggleMicMute,
     ToggleDesktopMute,
     ToggleMiniMode,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleReplayBuffer,
         Self::SaveReplay,
+        Self::ToggleVirtualCamera,
         Self::ToggleMicMute,
         Self::ToggleDesktopMute,
         Self::ToggleMiniMode,
@@ -199,6 +202,7 @@ impl HotkeyAction {
             Self::ToggleRecording => "Start/stop recording",
             Self::ToggleReplayBuffer => "Start/stop the replay buffer",
             Self::SaveReplay => "Save replay",
+            Self::ToggleVirtualCamera => "Start/stop the virtual camera",
             Self::ToggleMicMute => "Mute/unmute mic",
             Self::ToggleDesktopMute => "Mute/unmute desktop audio",
             Self::ToggleMiniMode => "Mini mode on/off",
@@ -221,6 +225,7 @@ impl HotkeySettings {
             HotkeyAction::ToggleRecording => &self.toggle_recording,
             HotkeyAction::ToggleReplayBuffer => &self.toggle_replay_buffer,
             HotkeyAction::SaveReplay => &self.save_replay,
+            HotkeyAction::ToggleVirtualCamera => &self.toggle_virtual_camera,
             HotkeyAction::ToggleMicMute => &self.toggle_mic_mute,
             HotkeyAction::ToggleDesktopMute => &self.toggle_desktop_mute,
             HotkeyAction::ToggleMiniMode => &self.toggle_mini_mode,
@@ -233,6 +238,7 @@ impl HotkeySettings {
             HotkeyAction::ToggleRecording => &mut self.toggle_recording,
             HotkeyAction::ToggleReplayBuffer => &mut self.toggle_replay_buffer,
             HotkeyAction::SaveReplay => &mut self.save_replay,
+            HotkeyAction::ToggleVirtualCamera => &mut self.toggle_virtual_camera,
             HotkeyAction::ToggleMicMute => &mut self.toggle_mic_mute,
             HotkeyAction::ToggleDesktopMute => &mut self.toggle_desktop_mute,
             HotkeyAction::ToggleMiniMode => &mut self.toggle_mini_mode,

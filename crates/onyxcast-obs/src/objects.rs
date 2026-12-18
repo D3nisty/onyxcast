@@ -935,6 +935,15 @@ impl Output {
         })
     }
 
+    /// Raw outputs (no encoders, e.g. the virtual camera): takes frames
+    /// from the main video and audio mix.
+    pub fn use_main_media(&self) {
+        // SAFETY: the output is live; the main mixes live as long as libobs.
+        unsafe {
+            sys::obs_output_set_media(self.as_ptr(), sys::obs_get_video(), sys::obs_get_audio())
+        };
+    }
+
     /// Replay buffers: writes what is buffered to a new file. Returns
     /// whether the output took the request; the file is done when
     /// [`Output::last_replay`] names it.

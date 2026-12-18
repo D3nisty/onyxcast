@@ -34,6 +34,10 @@ fn stage_helpers(runtime: &RuntimePaths) {
 #[test]
 #[ignore = "needs a Direct3D 11 GPU"]
 fn record_color_source_to_mkv() {
+    if std::env::var_os("DEBUG_LOG").is_some() {
+        let _ = log::set_logger(&Stderr);
+        log::set_max_level(log::LevelFilter::Debug);
+    }
     let runtime = RuntimePaths::dev();
     stage_helpers(&runtime);
     let file = std::env::temp_dir().join(format!("onyxcast-test-{}.mkv", std::process::id()));
@@ -59,7 +63,7 @@ fn record_color_source_to_mkv() {
 
     let report = ctx.load_modules(&runtime, &[]);
     println!("{report}");
-    for needed in ["image-source", "obs-ffmpeg", "obs-x264"] {
+    for needed in ["image-source", "obs-ffmpeg", "obs-x264", "win-dshow"] {
         assert!(
             report.loaded.iter().any(|m| m == needed),
             "{needed} not loaded"
@@ -113,6 +117,27 @@ fn record_color_source_to_mkv() {
             .wait_stopped(Duration::from_secs(15))
             .expect("stop signal");
         assert!(stopped.is_success(), "{stopped:?}");
+
+        // The virtual camera output (win-dshow) runs without encoders. The
+        // plugin only offers it once the camera is installed.
+        assert_eq!(
+            ctx.has_output_type("virtualcam_output"),
+            onyxcast_obs::is_virtual_camera_installed()
+        );
+        assert!(ctx.has_output_type("ffmpeg_muxer"));
+    }
+    if ctx.has_output_type("virtualcam_output") {
+        let camera = ctx
+            .create_output("virtualcam_output", "Virtual Camera", &Data::new())
+            .unwrap();
+        camera.use_main_media();
+        camera.start().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(camera.is_active());
+        camera.stop();
+        camera
+            .wait_stopped(Duration::from_secs(5))
+            .expect("virtual camera stop signal");
     }
     drop(ctx);
     assert_eq!(
@@ -131,4 +156,16 @@ fn record_color_source_to_mkv() {
     let late_scene = ctx.create_scene("Outlives the core").unwrap();
     drop(ctx);
     drop(late_scene);
+}
+
+/// Prints libobs' log while debugging this test (`DEBUG_LOG=1`).
+struct Stderr;
+impl log::Log for Stderr {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        eprintln!("[{}] {}", record.level(), record.args());
+    }
+    fn flush(&self) {}
 }

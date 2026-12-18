@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use std::net::{TcpListener, UdpSocket};
 
-use onyxcast_core::TransitionState;
+use onyxcast_core::{TransitionState, VirtualCameraState};
 use onyxcast_core::{
     AlertView, Arrange, AudioChannel, AudioInfo, CHAT_SOURCE, Command, Core, CoreConfig, Crop,
     Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction,
@@ -498,6 +498,7 @@ fn scenes_sources_and_recording() {
     transitions(&core, &rx, &scenes_dir);
     studio(&core, &rx, &scenes_dir);
     replay(&core, &rx, &recordings);
+    virtual_camera(&core, &rx);
     collections(&core, &rx, &scenes_dir, mic);
 
     core.shutdown();
@@ -930,4 +931,29 @@ fn replay(core: &Core, rx: &mpsc::Receiver<Event>, recordings: &std::path::Path)
     core.send(Command::StopReplayBuffer);
     assert_eq!(replay_state(rx), ReplayState::Stopping);
     assert_eq!(replay_state(rx), ReplayState::Idle);
+}
+
+fn camera(rx: &mpsc::Receiver<Event>) -> VirtualCameraState {
+    wait_for(rx, |e| match e {
+        Event::VirtualCamera(state) => Some(state),
+        _ => None,
+    })
+}
+
+/// The virtual camera starts only if it was installed when Onyxcast
+/// started. Installing it needs administrator rights, so the test never
+/// does that.
+fn virtual_camera(core: &Core, rx: &mpsc::Receiver<Event>) {
+    let installed = onyxcast_obs::is_virtual_camera_installed();
+    core.send(Command::StartVirtualCamera);
+    if !installed {
+        assert!(notice(rx).contains("Install the virtual camera first"));
+        let state = camera(rx);
+        assert!(!state.installed && !state.active && !state.installing);
+        return;
+    }
+    let state = camera(rx);
+    assert!(state.installed && state.active, "{state:?}");
+    core.send(Command::StopVirtualCamera);
+    assert!(!camera(rx).active);
 }

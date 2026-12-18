@@ -119,6 +119,23 @@ pub(crate) fn current_shell() -> Option<Rc<Shell>> {
 
 /// Runs `f` on the next turn of the event loop, outside any Slint callback
 /// (e.g. after a tab's own handler, since `f` may remove that tab).
+/// Starts or stops the virtual camera, installing it first if needed
+/// (Windows then asks for administrator rights).
+pub(crate) fn toggle_virtual_camera(shell: &Shell) {
+    let app = shell.main.global::<App>();
+    if app.get_vcam_installing() || app.get_vcam_restart_needed() {
+        return;
+    }
+    let command = if !app.get_vcam_installed() {
+        Command::InstallVirtualCamera
+    } else if app.get_vcam_active() {
+        Command::StopVirtualCamera
+    } else {
+        Command::StartVirtualCamera
+    };
+    shell.commands.send(command);
+}
+
 /// Turns studio mode on or off (remembered for the next start).
 fn set_studio_mode(shell: &Shell, on: bool) {
     shell.dock.studio.set(on);
@@ -424,6 +441,10 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_recording_stopping(main.get_recording_stopping());
     app.set_recording_time(main.get_recording_time());
     app.set_replay_state(main.get_replay_state());
+    app.set_vcam_installed(main.get_vcam_installed());
+    app.set_vcam_installing(main.get_vcam_installing());
+    app.set_vcam_restart_needed(main.get_vcam_restart_needed());
+    app.set_vcam_active(main.get_vcam_active());
     app.set_notice(main.get_notice());
     app.set_theme_name(main.get_theme_name());
     app.set_editing(main.get_editing());
@@ -513,6 +534,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_start_recording(send0(Command::StartRecording));
     app.on_stop_recording(send0(Command::StopRecording));
     app.on_save_replay(send0(Command::SaveReplay));
+    app.on_toggle_virtual_camera(|| defer(toggle_virtual_camera));
     app.on_toggle_replay(|| {
         defer(|shell| {
             let app = shell.main.global::<App>();
@@ -743,6 +765,12 @@ fn apply(shell: &Shell, event: Event) {
             };
             shell.each_app(|app| app.set_replay_state(state.into()));
         }
+        Event::VirtualCamera(state) => shell.each_app(|app| {
+            app.set_vcam_installed(state.installed);
+            app.set_vcam_installing(state.installing);
+            app.set_vcam_restart_needed(state.installed && state.restart_needed);
+            app.set_vcam_active(state.active);
+        }),
         Event::Encoder(encoder) => shell.each_app(|app| app.set_encoder(encoder.as_str().into())),
         Event::Stream(state) => {
             plugins::event(shell, plugins::stream_state(&state));

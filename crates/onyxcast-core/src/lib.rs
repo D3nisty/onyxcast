@@ -128,6 +128,13 @@ pub enum Command {
     StartReplayBuffer,
     StopReplayBuffer,
     SaveReplay,
+    /// Shows the program as a webcam other apps can pick ("OBS Virtual
+    /// Camera"). Needs [`Command::InstallVirtualCamera`] once.
+    StartVirtualCamera,
+    StopVirtualCamera,
+    /// Registers the virtual camera with Windows, which asks the user for
+    /// administrator rights.
+    InstallVirtualCamera,
     /// Uses this profile for the next stream and recording. Video changes
     /// apply at once when nothing is streaming or recording, otherwise as
     /// soon as both have stopped.
@@ -354,6 +361,17 @@ pub enum RecordingState {
     Stopping,
 }
 
+/// The virtual camera: whether Windows knows it, whether it is being
+/// registered now, and whether it shows the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VirtualCameraState {
+    pub installed: bool,
+    /// Installed after libobs loaded its plugins: usable after a restart.
+    pub restart_needed: bool,
+    pub installing: bool,
+    pub active: bool,
+}
+
 /// The replay buffer's state. A saved replay is reported with a notice
 /// naming the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,6 +441,7 @@ pub enum Event {
     Sources(Vec<SourceInfo>),
     Recording(RecordingState),
     Replay(ReplayState),
+    VirtualCamera(VirtualCameraState),
     Stream(StreamState),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),

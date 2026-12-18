@@ -317,6 +317,13 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 - **Save replay** writes the buffer to the recordings folder as `Replay YYYY-MM-DD hh-mm-ss.<ext>`; a notice names the file once it is written (the output's `get_last_replay` changes). Saves wait while one is being written.
 - New video settings wait until the buffer stops, as for recording and streaming. Shutting down stops it without saving.
 
+### 5.12 Virtual camera
+- **Controls panel:** one button that reads **Install virtual camera**, then **Start / Stop virtual camera** (a mode button). A global hotkey starts and stops it.
+- **OBS' camera:** libobs' `virtualcam_output` (win-dshow) shows the program (the live scene, also in studio mode) through OBS' DirectShow filter; apps list it as **OBS Virtual Camera**. An OBS install already registers the same filter, so either works.
+- **Installing** registers `obs-virtualcam-module32/64.dll` from the runtime (`corewin-dshowdata`) with `regsvr32` through one elevated `cmd` (Windows asks for administrator rights; only on that click). It runs on a thread of its own; a notice reports the result.
+- **A restart after installing:** win-dshow only offers `virtualcam_output` if the camera was installed when it loaded, so until Onyxcast restarts the button reads **Restart to use the virtual camera** and is greyed out.
+- New video settings wait until the camera stops; shutting down stops it.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

@@ -217,6 +217,14 @@ export global App {
     in property <string> replay-state: "idle";
     callback toggle-replay();
     callback save-replay();
+    // The virtual camera: registered with Windows, being registered, on.
+    in property <bool> vcam-installed;
+    in property <bool> vcam-installing;
+    // Installed while running: usable after a restart.
+    in property <bool> vcam-restart-needed;
+    in property <bool> vcam-active;
+    // Installs it first if Windows doesn't know it yet.
+    callback toggle-virtual-camera();
     // "idle", "connecting", "live", "reconnecting" or "stopping".
     in property <string> stream-state: "idle";
     in property <string> stream-time: "00:00:00";

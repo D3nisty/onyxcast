@@ -831,6 +831,7 @@ fn run_hotkey(shell: &Shell, action: HotkeyAction) {
             _ => shell.commands.send(Command::StopReplayBuffer),
         },
         HotkeyAction::SaveReplay => shell.commands.send(Command::SaveReplay),
+        HotkeyAction::ToggleVirtualCamera => crate::toggle_virtual_camera(shell),
         HotkeyAction::ToggleMicMute | HotkeyAction::ToggleDesktopMute => {
             let channel = if action == HotkeyAction::ToggleMicMute {
                 AudioChannel::Mic
