@@ -146,6 +146,14 @@ impl Engine<'_> {
         }
     }
 
+    /// Reloads the dock's page, skipping the cache (obs-browser's own
+    /// "Refresh cache of current page" button).
+    pub(super) fn reload_browser_dock(&self, id: &str) {
+        if let Some(dock) = self.browser_docks.get(id) {
+            dock.source.press_button("refreshnocache");
+        }
+    }
+
     pub(super) fn close_browser_dock(&mut self, id: &str) {
         if let Some(dock) = self.browser_docks.remove(id) {
             dock.source.send_focus(false);

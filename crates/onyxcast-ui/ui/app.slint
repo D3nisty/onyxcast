@@ -261,6 +261,8 @@ export global App {
     callback browser-wheel(int, int, int, float, float, bool, bool, bool);
     callback browser-key(int, string, bool, bool, bool, bool);
     callback browser-focus(int, bool);
+    // Reloads a browser dock's page (slot), from the group header.
+    callback reload-browser-dock(int);
     // Opens the dialog to change a browser dock (slot), or to add one (-1).
     callback edit-browser-dock(int);
 

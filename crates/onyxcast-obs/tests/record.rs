@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use onyxcast_obs::{
-    AudioSettings, Context, Data, RuntimePaths, StartupOptions, VideoSettings,
+    AudioSettings, Context, Data, PropertyKind, RuntimePaths, StartupOptions, VideoSettings,
     outstanding_allocations,
 };
 
@@ -142,6 +142,15 @@ fn record_color_source_to_mkv() {
             .unwrap();
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(browser.size(), (320, 180));
+        // Browser docks reload with this button.
+        assert!(
+            browser
+                .properties()
+                .iter()
+                .any(|p| p.name == "refreshnocache" && matches!(p.kind, PropertyKind::Button)),
+            "obs-browser has no refreshnocache button"
+        );
+        browser.press_button("refreshnocache");
     }
     if ctx.has_output_type("virtualcam_output") {
         let camera = ctx

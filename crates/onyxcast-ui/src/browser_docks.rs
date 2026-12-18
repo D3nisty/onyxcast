@@ -359,6 +359,11 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
             send_to(&shell, slot, |id| Command::BrowserDockFocus { id, focus });
         }
     });
+    app.on_reload_browser_dock(|slot| {
+        if let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) {
+            send_to(&shell, slot, Command::ReloadBrowserDock);
+        }
+    });
     app.on_edit_browser_dock(|slot| defer(move |shell| open(shell, usize::try_from(slot).ok())));
 }
 

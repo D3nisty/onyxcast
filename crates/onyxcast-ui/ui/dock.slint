@@ -4,7 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "widgets.slint";
-import { App, PanelRef, TabItem } from "app.slint";
+import { App, PanelKind, PanelRef, TabItem } from "app.slint";
 import { PanelContent } from "panels.slint";
 
 // A small icon button for group headers.
@@ -204,6 +204,18 @@ export component DockGroup inherits Rectangle {
             }
             Rectangle {
                 horizontal-stretch: 1;
+            }
+            // A browser dock's page can be loaded again (outside edit mode,
+            // where the page is showing).
+            if !App.editing && root.active-panel.kind == PanelKind.browser: VerticalLayout {
+                alignment: center;
+                HeaderButton {
+                    icon: Icons.reload;
+                    label: "Reload " + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
+                    clicked => {
+                        App.reload-browser-dock(root.active-panel.plugin);
+                    }
+                }
             }
             if App.editing && !root.boxed: VerticalLayout {
                 alignment: center;

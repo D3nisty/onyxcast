@@ -477,6 +477,7 @@ impl<'a> Engine<'a> {
                 self.set_browser_dock_enabled(&id, enabled);
             }
             C::SetBrowserDockUrl { id, url, zoom } => self.set_browser_dock_url(&id, url, zoom),
+            C::ReloadBrowserDock(id) => self.reload_browser_dock(&id),
             C::CloseBrowserDock(id) => self.close_browser_dock(&id),
             C::BrowserDockMouse {
                 id,

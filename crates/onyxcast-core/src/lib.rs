@@ -166,6 +166,8 @@ pub enum Command {
         url: String,
         zoom: f64,
     },
+    /// Reloads the dock's page, skipping the cache.
+    ReloadBrowserDock(String),
     /// Closes the dock's page and view (the dock was deleted).
     CloseBrowserDock(String),
     /// The mouse over a dock, at `x`,`y` in its view's physical pixels.
