@@ -268,6 +268,8 @@ export global App {
     callback reload-browser-dock(int);
     // Opens the dialog to change a browser dock (slot), or to add one (-1).
     callback edit-browser-dock(int);
+    // Adds the custom browser docks of OBS Studio on this PC.
+    callback import-obs-docks();
 
     // --- Platform services (docs/concept.md §5.6) --------------------------------
     // Twitch is connected: chat can be sent, the channel changed.

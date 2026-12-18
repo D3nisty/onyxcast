@@ -408,6 +408,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
         }
     });
     app.on_edit_browser_dock(|slot| defer(move |shell| open(shell, usize::try_from(slot).ok())));
+    app.on_import_obs_docks(|| defer(import_obs));
 }
 
 // --- The dialog -------------------------------------------------------------------
@@ -542,6 +543,71 @@ fn save(shell: &Shell) {
     } else {
         docking::change(shell, |_| {});
     }
+}
+
+/// Adds OBS Studio's custom browser docks that aren't here yet (same OBS
+/// id, or same name and address). They land in the panel library, ready to
+/// be dragged onto the layout; their addresses go to the Credential
+/// Manager like any dock's.
+fn import_obs(shell: &Shell) {
+    let found = onyxcast_core::obs_browser_docks();
+    if found.is_empty() {
+        shell.notice("No custom browser docks found in OBS Studio on this PC.");
+        return;
+    }
+    let (mut added, mut failed) = (0, 0);
+    for obs in found {
+        let url = normalize_url(&obs.url);
+        let id = {
+            let settings = shell.settings.borrow();
+            let docks = &settings.browser_docks;
+            let known = docks.iter().any(|d| {
+                (!obs.uuid.is_empty() && d.id == obs.uuid) || (d.title == obs.title && d.url == url)
+            });
+            if known {
+                continue;
+            }
+            // OBS' id is kept when it is a plain one, so a second import
+            // finds the dock.
+            let plain = !obs.uuid.is_empty() && obs.uuid.chars().all(|c| c.is_ascii_alphanumeric());
+            if plain {
+                obs.uuid.clone()
+            } else {
+                new_id(docks)
+            }
+        };
+        if !store_url(&id, &url) {
+            failed += 1;
+            continue;
+        }
+        let dock = BrowserDockSettings {
+            id,
+            title: obs.title,
+            url,
+            ..BrowserDockSettings::default()
+        };
+        shell.settings.borrow_mut().browser_docks.push(dock.clone());
+        let panel = PanelId::register_browser(&dock.id, &dock.title);
+        shell.browser_docks.set_row(panel, &dock);
+        added += 1;
+    }
+    if added > 0 {
+        shell.save_settings();
+        // The library lists them now.
+        docking::change(shell, |_| {});
+    }
+    log::info!("imported {added} browser docks from OBS ({failed} failed)");
+    let mut text = match added {
+        0 => "OBS Studio's browser docks are all here already.".to_owned(),
+        1 => "Imported 1 browser dock from OBS; it's in the panel library.".to_owned(),
+        n => format!("Imported {n} browser docks from OBS; they're in the panel library."),
+    };
+    if failed > 0 {
+        text.push_str(&format!(
+            " {failed} couldn't be stored in the Windows Credential Manager."
+        ));
+    }
+    shell.notice(&text);
 }
 
 /// Delete: takes the dock out of the layouts, the library and the

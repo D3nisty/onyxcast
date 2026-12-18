@@ -445,6 +445,8 @@ export component Sidebar inherits Rectangle {
     callback delete-category(string);
     // Change a browser dock (its slot), or add one (-1).
     callback edit-browser-dock(int);
+    // Adds OBS Studio's custom browser docks.
+    callback import-browser-docks();
 
     width: root.open ? 232px : fold.preferred-width;
     background: Theme.bg-panel;
@@ -558,6 +560,13 @@ export component Sidebar inherits Rectangle {
             text: "New browser dock";
             clicked => {
                 root.edit-browser-dock(-1);
+            }
+        }
+        AddRow {
+            icon: Icons.download;
+            text: "Import docks from OBS";
+            clicked => {
+                root.import-browser-docks();
             }
         }
         AddRow {

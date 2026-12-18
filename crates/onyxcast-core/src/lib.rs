@@ -34,7 +34,8 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 pub use collections::{
-    Collections, DEFAULT_COLLECTION, ObsCollection, check_collection_name, obs_collections,
+    Collections, DEFAULT_COLLECTION, ObsBrowserDock, ObsCollection, check_collection_name,
+    obs_browser_docks, obs_collections,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,

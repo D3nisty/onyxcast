@@ -874,6 +874,9 @@ export component MainWindow inherits Window {
                         edit-browser-dock(slot) => {
                             App.edit-browser-dock(slot);
                         }
+                        import-browser-docks => {
+                            App.import-obs-docks();
+                        }
                     }
 
                     // Dropping here opens the panel in its own window: the

@@ -283,6 +283,97 @@ impl CollectionFile {
     }
 }
 
+/// A custom browser dock of OBS Studio (Docks → Custom Browser Docks).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ObsBrowserDock {
+    /// OBS' id for it (hex, no braces); may be empty.
+    pub uuid: String,
+    pub title: String,
+    pub url: String,
+}
+
+/// Leaves the address out: it may carry a token.
+impl std::fmt::Debug for ObsBrowserDock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ObsBrowserDock")
+            .field("uuid", &self.uuid)
+            .field("title", &self.title)
+            .finish_non_exhaustive()
+    }
+}
+
+/// OBS Studio's custom browser docks for this user. OBS keeps them in
+/// `global.ini` (`[BasicWindow]` `ExtraBrowserDocks`, a JSON list); OBS 31
+/// copied that file to `user.ini`, so both are read, `user.ini` first, and
+/// each dock is listed once.
+pub fn obs_browser_docks() -> Vec<ObsBrowserDock> {
+    match std::env::var_os("APPDATA") {
+        Some(dir) => obs_browser_docks_in(&PathBuf::from(dir).join("obs-studio")),
+        None => Vec::new(),
+    }
+}
+
+pub(crate) fn obs_browser_docks_in(dir: &Path) -> Vec<ObsBrowserDock> {
+    let mut found: Vec<ObsBrowserDock> = Vec::new();
+    for file in ["user.ini", "global.ini"] {
+        let Ok(text) = std::fs::read_to_string(dir.join(file)) else {
+            continue;
+        };
+        let Some(json) = ini_value(&text, "BasicWindow", "ExtraBrowserDocks") else {
+            continue;
+        };
+        for dock in parse_obs_browser_docks(json) {
+            let known = found.iter().any(|d| {
+                (!dock.uuid.is_empty() && d.uuid == dock.uuid)
+                    || (d.title == dock.title && d.url == dock.url)
+            });
+            if !known {
+                found.push(dock);
+            }
+        }
+    }
+    found
+}
+
+/// The value of `key` in `[section]` of an OBS config file.
+fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let mut inside = false;
+    for line in without_bom(text).lines() {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            inside = name.trim() == section;
+        } else if inside
+            && let Some((k, value)) = line.split_once('=')
+            && k.trim() == key
+        {
+            return Some(value.trim());
+        }
+    }
+    None
+}
+
+/// The docks in OBS' JSON list; entries without a title or address are
+/// skipped, as is a list that doesn't parse.
+fn parse_obs_browser_docks(json: &str) -> Vec<ObsBrowserDock> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    let text = |item: &Value, key: &str| {
+        (item.get(key).and_then(Value::as_str))
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    items
+        .iter()
+        .map(|item| ObsBrowserDock {
+            uuid: text(item, "uuid"),
+            title: text(item, "title"),
+            url: text(item, "url"),
+        })
+        .filter(|d| !d.title.is_empty() && !d.url.is_empty())
+        .collect()
+}
 /// Text without a leading UTF-8 byte order mark, which some editors write.
 fn without_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
@@ -329,6 +420,48 @@ fn prefer_wgc(sources: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn obs_browser_docks_from_both_config_files() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-obs-docks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(obs_browser_docks_in(&dir).is_empty());
+
+        // user.ini (OBS 31) has the chat; global.ini has it too, plus a
+        // feed, one without an address, and another section's key.
+        let chat = r#"{"title":"Chat","url":"https://chat.example/popout","uuid":"aa11"}"#;
+        std::fs::write(
+            dir.join("user.ini"),
+            format!("\u{feff}[General]\nPre31Migrated=true\n\n[BasicWindow]\nExtraBrowserDocks=[{chat}]\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("global.ini"),
+            format!(
+                "[Other]\nExtraBrowserDocks=[{{\"title\":\"Wrong\",\"url\":\"x\",\"uuid\":\"zz\"}}]\n\
+                 [BasicWindow]\ngeometry=abc\nExtraBrowserDocks = [{chat},\
+                 {{\"title\":\"Feed\",\"url\":\"https://feed.example/?token=t\",\"uuid\":\"bb22\"}},\
+                 {{\"title\":\"Empty\",\"url\":\"\",\"uuid\":\"cc33\"}}]\n"
+            ),
+        )
+        .unwrap();
+        let docks = obs_browser_docks_in(&dir);
+        let titles: Vec<&str> = docks.iter().map(|d| d.title.as_str()).collect();
+        assert_eq!(titles, ["Chat", "Feed"]);
+        assert_eq!(docks[1].uuid, "bb22");
+        assert_eq!(docks[1].url, "https://feed.example/?token=t");
+        // The address stays out of debug output.
+        assert!(!format!("{:?}", docks[1]).contains("token"));
+
+        std::fs::write(
+            dir.join("user.ini"),
+            "[BasicWindow]\nExtraBrowserDocks=not json\n",
+        )
+        .unwrap();
+        assert_eq!(obs_browser_docks_in(&dir).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn window_captures_default_to_wgc() {
