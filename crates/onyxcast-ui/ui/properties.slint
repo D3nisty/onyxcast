@@ -87,7 +87,7 @@ component MultiLineField inherits Rectangle {
 }
 
 // A drop-down list that opens inline, below itself.
-component Choice inherits VerticalLayout {
+export component Choice inherits VerticalLayout {
     in property <[string]> options;
     in property <int> current: -1;
     in property <bool> enabled: true;

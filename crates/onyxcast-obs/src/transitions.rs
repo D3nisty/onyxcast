@@ -1,0 +1,150 @@
+//! Scene transitions (Cut, Fade, Swipe, Slide, Stinger, …). A transition is
+//! a private source on the program channel that shows one scene and moves
+//! to the next; its settings use [`Source::properties`].
+
+use onyxcast_obs_sys as sys;
+
+use crate::data::cstring;
+use crate::objects::{AsSource, Source, owned_str};
+use crate::{Context, Data, Error};
+
+/// A transition type a loaded plugin provides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransitionType {
+    /// The type id, e.g. `fade_transition`.
+    pub id: String,
+    /// What the plugin calls it, e.g. "Fade".
+    pub name: String,
+}
+
+impl Context {
+    /// The transition types of the loaded plugins, without old versions and
+    /// disabled ones, Cut and Fade first, then by name.
+    pub fn transition_types(&self) -> Vec<TransitionType> {
+        let mut types = Vec::new();
+        let mut id: *const std::ffi::c_char = std::ptr::null();
+        let mut i = 0;
+        // SAFETY: libobs is running; `id` is a valid out-pointer and the ids
+        // it returns are static strings.
+        while unsafe { sys::obs_enum_transition_types(i, &mut id) } {
+            i += 1;
+            if id.is_null() {
+                continue;
+            }
+            // SAFETY: `id` is a registered transition type.
+            let (flags, name, id) = unsafe {
+                (
+                    sys::obs_get_source_output_flags(id),
+                    owned_str(sys::obs_source_get_display_name(id)),
+                    owned_str(id),
+                )
+            };
+            if flags & (sys::OBS_SOURCE_DEPRECATED | sys::OBS_SOURCE_CAP_DISABLED) == 0
+                && !name.is_empty()
+            {
+                types.push(TransitionType { id, name });
+            }
+        }
+        let rank = |t: &TransitionType| match t.id.as_str() {
+            "cut_transition" => 0,
+            "fade_transition" => 1,
+            _ => 2,
+        };
+        types.sort_by_key(|t| (rank(t), t.name.to_lowercase()));
+        types
+    }
+
+    /// Creates a transition of type `id`, sized to the canvas.
+    pub fn create_transition(
+        &self,
+        id: &str,
+        name: &str,
+        size: (u32, u32),
+    ) -> Result<Source, Error> {
+        let transition = self.create_private_source(id, name, &Data::new())?;
+        transition.set_transition_size(size);
+        Ok(transition)
+    }
+
+    /// Creates a transition saved with [`Source::save_json`] (also OBS's
+    /// `transitions` entries), sized to the canvas.
+    pub fn load_transition(&self, json: &str, size: (u32, u32)) -> Option<Source> {
+        let text = cstring(&json.replace('\0', ""));
+        // SAFETY: libobs is running; the data is a new reference released
+        // here, and obs_load_private_source returns a new reference or null.
+        let transition = unsafe {
+            let data = sys::obs_data_create_from_json(text.as_ptr());
+            if data.is_null() {
+                return None;
+            }
+            let raw = sys::obs_load_private_source(data);
+            sys::obs_data_release(data);
+            Source::from_owned(raw)?
+        };
+        // Only transitions: a file could name any source type here.
+        // SAFETY: the source is live.
+        let kind = unsafe { sys::obs_source_get_type(transition.as_ptr()) };
+        (kind == sys::OBS_SOURCE_TYPE_TRANSITION).then(|| {
+            transition.set_transition_size(size);
+            transition
+        })
+    }
+}
+
+impl Source {
+    /// The source with its settings (and filters) as JSON, as libobs saves
+    /// it into scene collections.
+    pub fn save_json(&self) -> String {
+        // SAFETY: the source is live; the data is a new reference.
+        let raw = unsafe { sys::obs_save_source(self.as_ptr()) };
+        std::ptr::NonNull::new(raw).map_or_else(String::new, |raw| Data::from_owned(raw).to_json())
+    }
+
+    /// The transition's size: the canvas.
+    pub fn set_transition_size(&self, (width, height): (u32, u32)) {
+        // SAFETY: the source is live (calls on a non-transition do nothing).
+        unsafe {
+            sys::obs_transition_set_size(self.as_ptr(), width, height);
+            sys::obs_transition_set_scale_type(self.as_ptr(), sys::OBS_TRANSITION_SCALE_ASPECT);
+        }
+    }
+
+    /// Shows `scene` at once (or nothing), without a transition.
+    pub fn transition_set(&self, scene: Option<&dyn AsSource>) {
+        let raw = scene.map_or(std::ptr::null_mut(), |s| s.source_ptr());
+        // SAFETY: both are live or null; libobs takes its own reference.
+        unsafe { sys::obs_transition_set(self.as_ptr(), raw) };
+    }
+
+    /// Moves to `scene` over `duration_ms` (ignored by fixed transitions
+    /// like Stinger). False if it could not start.
+    pub fn transition_start(&self, duration_ms: u32, scene: &dyn AsSource) -> bool {
+        // SAFETY: both are live; libobs takes its own reference.
+        unsafe {
+            sys::obs_transition_start(
+                self.as_ptr(),
+                sys::OBS_TRANSITION_MODE_AUTO,
+                duration_ms,
+                scene.source_ptr(),
+            )
+        }
+    }
+
+    /// Whether the transition sets its own length (Cut, Stinger).
+    pub fn transition_fixed(&self) -> bool {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_transition_fixed(self.as_ptr()) }
+    }
+
+    /// The scene the transition shows, or moves to.
+    pub fn transition_target(&self) -> Option<Source> {
+        // SAFETY: the source is live; the result is a new reference or null.
+        Source::from_owned(unsafe { sys::obs_transition_get_active_source(self.as_ptr()) })
+    }
+
+    /// Lets go of the scenes it shows.
+    pub fn transition_clear(&self) {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_transition_clear(self.as_ptr()) };
+    }
+}

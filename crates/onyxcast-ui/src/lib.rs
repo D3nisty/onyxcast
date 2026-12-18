@@ -27,6 +27,7 @@ mod properties;
 mod services;
 mod settings_window;
 mod theming;
+mod transition;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -93,6 +94,10 @@ pub(crate) struct Shell {
     filters: RefCell<Option<onyxcast_core::SourceFilters>>,
     filter_rows: Rc<VecModel<PropRow>>,
     filters_window: RefCell<Option<FiltersWindow>>,
+    /// The scene transition as the core last sent it.
+    transition: RefCell<Option<onyxcast_core::TransitionState>>,
+    transition_rows: Rc<VecModel<PropRow>>,
+    transition_window: RefCell<Option<TransitionWindow>>,
     /// The selected source, as the core last reported it.
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
@@ -221,6 +226,9 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         filters: RefCell::new(None),
         filter_rows: Rc::new(VecModel::default()),
         filters_window: RefCell::new(None),
+        transition: RefCell::new(None),
+        transition_rows: Rc::new(VecModel::default()),
+        transition_window: RefCell::new(None),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
@@ -290,6 +298,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.settings_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.transition_window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.filters_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -335,7 +346,8 @@ app_window!(
     MiniWindow,
     SettingsWindow,
     PropertiesWindow,
-    FiltersWindow
+    FiltersWindow,
+    TransitionWindow
 );
 
 impl Shell {
@@ -344,6 +356,9 @@ impl Shell {
         f(&self.main);
         self.dock.each_window(&f);
         if let Some(window) = &*self.settings_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.transition_window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.filters_window.borrow() {
@@ -720,6 +735,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::Properties(props) => properties::show(shell, props),
         Event::Filters(filters) => filters::show(shell, filters),
+        Event::Transition(state) => transition::show(shell, state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
     }

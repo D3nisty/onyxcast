@@ -275,6 +275,17 @@ export global App {
     // mixer channel (by its audio id).
     callback show-source-filters(int);
     callback show-audio-filters(int);
+    // The scene transition (Scenes panel): the types by name, the current
+    // one, its length, whether it sets its own length, and its settings.
+    in property <[string]> transition-names;
+    in property <int> transition-current: -1;
+    in property <string> transition-name;
+    in property <int> transition-ms;
+    in property <bool> transition-fixed;
+    in property <[PropRow]> transition-props;
+    callback set-transition(int);
+    callback set-transition-ms(float);
+    callback show-transition-settings();
     // "up", "down", "top" or "bottom".
     callback move-source(int, string);
     // "fit", "stretch", "center" or "reset".

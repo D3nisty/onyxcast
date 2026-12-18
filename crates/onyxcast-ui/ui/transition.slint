@@ -1,0 +1,100 @@
+// The Transition window: the current scene transition's settings (a
+// Stinger's video and cut point, a Swipe's direction, …), opened from the
+// Scenes panel. Changes apply at once.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button } from "widgets.slint";
+import { App } from "app.slint";
+import { PropEditor } from "properties.slint";
+
+export component TransitionWindow inherits Window {
+    callback checked(int, bool);
+    callback number(int, float);
+    callback fraction(int, float);
+    callback text(int, string);
+    callback option(int, int);
+    callback color-text(int, string);
+    callback font(int, string, int);
+    callback browse(int);
+    callback press(int);
+    callback close-window();
+
+    title: App.transition-name != "" ? "Transition · " + App.transition-name : "Transition";
+    preferred-width: 440px;
+    preferred-height: 360px;
+    min-width: 320px;
+    min-height: 220px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+        Text {
+            text: App.transition-fixed ? "It sets its own length." : "Length: " + App.transition-ms + " ms (set it in Scenes).";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+        }
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+                width: scroll.visible-width;
+                padding-right: Theme.space-md;
+                spacing: Theme.space-md;
+                alignment: start;
+                for row[i] in App.transition-props: PropEditor {
+                    data: row;
+                    checked(on) => {
+                        root.checked(i, on);
+                    }
+                    number(value) => {
+                        root.number(i, value);
+                    }
+                    fraction(value) => {
+                        root.fraction(i, value);
+                    }
+                    text(value) => {
+                        root.text(i, value);
+                    }
+                    option(index) => {
+                        root.option(i, index);
+                    }
+                    color-text(value) => {
+                        root.color-text(i, value);
+                    }
+                    font(face, size) => {
+                        root.font(i, face, size);
+                    }
+                    browse => {
+                        root.browse(i);
+                    }
+                    press => {
+                        root.press(i);
+                    }
+                }
+                if App.transition-props.length == 0: Text {
+                    text: "This transition has no settings.";
+                    color: Theme.fg-muted;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: "Close";
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+}

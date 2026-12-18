@@ -161,6 +161,14 @@ fn plain_name(name: &str) -> String {
     out.trim().trim_start_matches('.').trim().to_owned()
 }
 
+/// The scene transitions of a collection, as OBS saves them: each one as
+/// `obs_save_source` wrote it (JSON), the current one's name, the duration.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct SavedTransitions {
+    pub list: Vec<String>,
+    pub current: Option<String>,
+    pub duration_ms: Option<u32>,
+}
 /// A collection file as the core reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CollectionFile {
@@ -170,6 +178,7 @@ pub(crate) struct CollectionFile {
     pub scene_order: Vec<String>,
     /// A JSON object with the `sources` and `groups` arrays, for libobs.
     pub sources: String,
+    pub transitions: SavedTransitions,
 }
 
 impl CollectionFile {
@@ -202,6 +211,19 @@ impl CollectionFile {
                     .collect()
             })
             .unwrap_or_default();
+        let transitions = SavedTransitions {
+            list: (object.get("transitions").and_then(Value::as_array))
+                .map(|list| {
+                    list.iter()
+                        .filter(|t| t.is_object())
+                        .map(Value::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            current: (object.get("current_transition").and_then(Value::as_str)).map(str::to_owned),
+            duration_ms: (object.get("transition_duration").and_then(Value::as_u64))
+                .and_then(|ms| u32::try_from(ms).ok()),
+        };
         Ok(Self {
             current_scene: object
                 .get("current_scene")
@@ -209,6 +231,7 @@ impl CollectionFile {
                 .map(str::to_owned),
             scene_order,
             sources: json!({ "sources": sources, "groups": groups }).to_string(),
+            transitions,
         })
     }
 
@@ -220,6 +243,7 @@ impl CollectionFile {
         current_scene: Option<&str>,
         scene_order: &[String],
         sources: &str,
+        transitions: &SavedTransitions,
     ) -> Result<(), String> {
         let saved: Value = serde_json::from_str(sources).map_err(|e| e.to_string())?;
         let list = |key: &str| saved.get(key).cloned().unwrap_or_else(|| json!([]));
@@ -235,7 +259,16 @@ impl CollectionFile {
         );
         root.insert("sources".into(), list("sources"));
         root.insert("groups".into(), list("groups"));
-        root.insert("transitions".into(), json!([]));
+        let saved_transitions: Vec<Value> = (transitions.list.iter())
+            .filter_map(|t| serde_json::from_str(t).ok())
+            .collect();
+        root.insert("transitions".into(), Value::Array(saved_transitions));
+        if let Some(current) = &transitions.current {
+            root.insert("current_transition".into(), json!(current));
+        }
+        if let Some(ms) = transitions.duration_ms {
+            root.insert("transition_duration".into(), json!(ms));
+        }
         root.insert("onyxcast".into(), json!({ "schema": 1 }));
         write_atomically(path, &Value::Object(root)).map_err(|e| e.to_string())
     }
@@ -320,10 +353,24 @@ mod tests {
         let dir = temp_dir("rw");
         let path = dir.join("Test.json");
         let sources = r#"{"sources":[{"name":"Scene","id":"scene"}],"groups":[]}"#;
-        CollectionFile::write(&path, "Test", Some("Scene"), &["Scene".into()], sources).unwrap();
+        let transitions = SavedTransitions {
+            list: vec![r#"{"id":"fade_transition","name":"Fade"}"#.into()],
+            current: Some("Fade".into()),
+            duration_ms: Some(450),
+        };
+        CollectionFile::write(
+            &path,
+            "Test",
+            Some("Scene"),
+            &["Scene".into()],
+            sources,
+            &transitions,
+        )
+        .unwrap();
         let file = CollectionFile::read(&path).unwrap();
         assert_eq!(file.current_scene.as_deref(), Some("Scene"));
         assert_eq!(file.scene_order, ["Scene"]);
+        assert_eq!(file.transitions, transitions);
         let back: Value = serde_json::from_str(&file.sources).unwrap();
         assert_eq!(back["sources"][0]["id"], "scene");
         assert_eq!(Collections::new(&dir).list(), ["Test"]);

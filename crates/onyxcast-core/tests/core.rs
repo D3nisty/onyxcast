@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use std::net::{TcpListener, UdpSocket};
 
+use onyxcast_core::TransitionState;
 use onyxcast_core::{
     AlertView, Arrange, AudioChannel, AudioInfo, CHAT_SOURCE, Command, Core, CoreConfig, Crop,
     Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction,
@@ -492,6 +493,7 @@ fn scenes_sources_and_recording() {
 
     frame_source(&core, &rx);
 
+    transitions(&core, &rx, &scenes_dir);
     collections(&core, &rx, &scenes_dir, mic);
 
     core.shutdown();
@@ -777,4 +779,56 @@ fn frame_source(core: &Core, rx: &mpsc::Receiver<Event>) {
     assert_eq!(props.item, items[0].id);
     core.send(Command::RemoveSource(items[0].id));
     assert!(sources(rx).iter().all(|s| s.kind != Some(SourceKind::Chat)));
+}
+
+fn transition(rx: &mpsc::Receiver<Event>) -> TransitionState {
+    wait_for(rx, |e| match e {
+        Event::Transition(state) => Some(state),
+        _ => None,
+    })
+}
+
+/// Choosing a transition and its length; both are saved with the collection.
+fn transitions(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path) {
+    core.send(Command::SetTransitionDuration(450));
+    let state = transition(rx);
+    assert_eq!(state.current, "fade_transition", "new collections fade");
+    assert_eq!(state.duration_ms, 450);
+    assert!(!state.fixed);
+    let ids: Vec<&str> = state.choices.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(&ids[..2], ["cut_transition", "fade_transition"], "{ids:?}");
+    assert!(ids.contains(&"obs_stinger_transition"), "{ids:?}");
+
+    core.send(Command::SetTransition("swipe_transition".into()));
+    let state = transition(rx);
+    assert_eq!(state.current, "swipe_transition");
+    assert!(
+        state.properties.iter().any(|p| p.name == "direction"),
+        "{:?}",
+        state.properties
+    );
+    core.send(Command::SetTransitionProperty {
+        name: "direction".into(),
+        value: PropertyValue::Text("right".into()),
+    });
+    transition(rx);
+    let saved = saved_with(&scenes_dir.join("Default.json"), "\"direction\": \"right\"");
+    assert!(
+        saved.contains("\"current_transition\": \"Swipe\""),
+        "{saved}"
+    );
+    assert!(saved.contains("\"transition_duration\": 450"), "{saved}");
+
+    // Switching scenes runs it.
+    core.send(Command::AddScene);
+    let (all, _) = scenes(rx);
+    core.send(Command::SelectScene(all[0]));
+    assert_eq!(scenes(rx).1, Some(all[0]));
+    core.send(Command::RemoveScene(all[1]));
+    scenes(rx);
+
+    core.send(Command::SetTransition("cut_transition".into()));
+    let state = transition(rx);
+    assert_eq!(state.current, "cut_transition");
+    assert!(state.fixed);
 }

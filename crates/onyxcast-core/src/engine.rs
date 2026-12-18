@@ -233,6 +233,11 @@ struct Engine<'a> {
     filter_shown: Option<String>,
     /// Where the mixer channels' filters are saved.
     mixer_filters: Option<PathBuf>,
+    /// The scene transitions (one per type the user chose), the current
+    /// one, and how long it takes. Dropped before `ctx`.
+    transitions: Vec<Source>,
+    transition: usize,
+    transition_ms: u32,
     cpu: Option<CpuUsage>,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -327,6 +332,9 @@ impl<'a> Engine<'a> {
             filters: None,
             filter_shown: None,
             mixer_filters: config.mixer_filters.clone(),
+            transitions: Vec::new(),
+            transition: 0,
+            transition_ms: transitions::DEFAULT_DURATION_MS,
             cpu: CpuUsage::start(),
             overlay,
             ctx,
@@ -391,7 +399,11 @@ impl<'a> Engine<'a> {
             }
             C::AddScene => self.add_scene(),
             C::RemoveScene(id) => self.remove_scene(id),
-            C::SelectScene(id) => self.select_scene(id),
+            C::SelectScene(id) => self.switch_scene(id, true),
+            C::SetTransition(id) => self.set_transition(&id),
+            C::SetTransitionDuration(ms) => self.set_transition_duration(ms),
+            C::SetTransitionProperty { name, value } => self.set_transition_property(&name, &value),
+            C::PressTransitionButton(name) => self.press_transition_button(&name),
             C::RenameScene(id, name) => self.rename_scene(id, &name),
             C::RenameSource(id, name) => self.rename_source(id, &name),
             C::AddSource(kind) => self.add_source(kind),
@@ -633,6 +645,7 @@ impl<'a> Engine<'a> {
                     if let Some(overlay) = &mut self.overlay {
                         overlay.set_canvas((wanted.base_width, wanted.base_height));
                     }
+                    self.resize_transitions();
                     // Items that filled the old canvas fill the new one;
                     // anything placed otherwise stays where it is.
                     for item in self.scenes.iter().flat_map(|s| &s.items) {
@@ -716,10 +729,15 @@ impl<'a> Engine<'a> {
     }
 
     fn select_scene(&mut self, id: SceneId) {
+        self.switch_scene(id, false);
+    }
+
+    /// Makes `id` the current scene, through the transition when `animate`.
+    fn switch_scene(&mut self, id: SceneId, animate: bool) {
         let Some(entry) = self.scenes.iter().find(|s| s.id == id) else {
             return;
         };
-        self.ctx.set_output_source(0, Some(&entry.scene));
+        self.show_scene(&entry.scene, animate);
         self.current = Some(id);
         self.publish_scenes();
         self.publish_sources();
@@ -1116,7 +1134,7 @@ impl<'a> Engine<'a> {
         // holds the selected item, so unselect first.
         self.drag = None;
         self.select(None);
-        self.ctx.set_output_source(0, None);
+        self.drop_transitions();
         self.current = None;
         self.scenes.clear();
         self.ctx.wait_for_destroyed();
@@ -1142,6 +1160,7 @@ impl<'a> Engine<'a> {
             None => false,
         };
         if !loaded {
+            self.load_transitions(&crate::collections::SavedTransitions::default());
             self.add_scene();
             self.add_source(SourceKind::Display);
         }
@@ -1160,6 +1179,7 @@ impl<'a> Engine<'a> {
         if scenes.is_empty() {
             return Err("it has no scenes".into());
         }
+        self.load_transitions(&file.transitions);
         // The saved order first, then any scene it doesn't list.
         let rank = |scene: &Scene| {
             let name = scene.name();
@@ -1253,8 +1273,15 @@ impl<'a> Engine<'a> {
         let order: Vec<String> = self.scenes.iter().map(|s| s.name.clone()).collect();
         let current = self.current_scene().map(|s| s.name.as_str());
         let path = collections.file(&self.collection);
-        if let Err(err) = CollectionFile::write(&path, &self.collection, current, &order, &sources)
-        {
+        let transitions = self.saved_transitions();
+        if let Err(err) = CollectionFile::write(
+            &path,
+            &self.collection,
+            current,
+            &order,
+            &sources,
+            &transitions,
+        ) {
             log::warn!("could not save {}: {err}", path.display());
         }
     }
@@ -1925,6 +1952,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
 }
 
 mod filters;
+mod transitions;
 
 #[cfg(test)]
 mod tests {

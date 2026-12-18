@@ -298,6 +298,8 @@ pub(crate) enum Rows {
     Source,
     /// The Filters window: its chosen filter.
     Filter,
+    /// The Transition window: the current scene transition.
+    Transition,
 }
 
 /// What a settings row belongs to.
@@ -306,6 +308,8 @@ enum Target {
     Item(ItemId),
     /// A filter of the source the Filters window shows.
     Filter(String),
+    /// The current scene transition.
+    Transition,
 }
 
 /// The property behind row `index` of `rows`, and what it belongs to.
@@ -318,6 +322,10 @@ fn property(shell: &Shell, rows: Rows, index: i32) -> Option<(Target, Property)>
             let p = props.properties.get(index)?;
             Some((Target::Item(props.item), p.clone()))
         }
+        Rows::Transition => Some((
+            Target::Transition,
+            crate::transition::property(shell, index)?,
+        )),
         Rows::Filter => {
             let (filter, p) = crate::filters::property(shell, index)?;
             Some((Target::Filter(filter), p))
@@ -334,6 +342,10 @@ fn set(shell: &Shell, target: &Target, p: &Property, value: PropertyValue) {
         },
         Target::Filter(filter) => Command::SetFilterProperty {
             filter: filter.clone(),
+            name: p.name.clone(),
+            value,
+        },
+        Target::Transition => Command::SetTransitionProperty {
             name: p.name.clone(),
             value,
         },
@@ -405,6 +417,7 @@ pub(crate) fn prop_button(rows: Rows, index: i32) {
                 filter,
                 name: p.name,
             },
+            Target::Transition => Command::PressTransitionButton(p.name),
         });
     }
 }
@@ -462,6 +475,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.on_prop_button(|i| prop_button(Rows::Source, i));
     app.on_prop_browse(|i| prop_browse(Rows::Source, i));
     crate::filters::bind_app(app);
+    crate::transition::bind_app(shell, app);
 
     app.on_preview_mouse(|action, x, y, width, height, free, crop| {
         if let Some(shell) = current_shell() {

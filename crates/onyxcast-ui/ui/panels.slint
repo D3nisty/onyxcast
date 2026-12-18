@@ -5,6 +5,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Chip, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Choice, SyncedField } from "properties.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
@@ -287,6 +288,53 @@ export component ScenesPanel inherits Panel {
             enabled: root.engine-ready && root.scenes.length > 1;
             clicked => {
                 root.remove-scene(root.current-scene);
+            }
+        }
+    }
+    // The scene transition: its type, its length, and its settings.
+    if root.renaming < 0: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: "Transition";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+        }
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Choice {
+                horizontal-stretch: 1;
+                min-width: 60px;
+                label: "Scene transition";
+                options: App.transition-names;
+                current: App.transition-current;
+                enabled: root.engine-ready;
+                chosen(i) => {
+                    App.set-transition(i);
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                SyncedField {
+                    width: 72px;
+                    value: App.transition-fixed ? "" : App.transition-ms + " ms";
+                    placeholder: App.transition-fixed ? "fixed" : "ms";
+                    enabled: root.engine-ready && !App.transition-fixed;
+                    accessible-label: "Transition length in milliseconds";
+                    accepted(text) => {
+                        App.set-transition-ms(text.to-float());
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                Button {
+                    text: "Transition settings";
+                    icon: Icons.settings;
+                    enabled: root.engine-ready;
+                    clicked => {
+                        App.show-transition-settings();
+                    }
+                }
             }
         }
     }

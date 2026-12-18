@@ -299,6 +299,12 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 - **Saving:** filters are sources too, and `obs_save_source` writes a source's filters, so scene collections keep them (OBS's own collections bring theirs along). The mixer's Mic/Aux and Desktop Audio are not in collections; their filters go to `%APPDATA%\Onyxcast\mixer-filters.json` (`obs_source_backup_filters`, restored when the channel is created).
 
 
+### 5.9 Scene transitions
+- **One transition on the program channel.** Channel 0 shows a private transition source, which shows the current scene. Picking a scene (Scenes panel, mini mode, a hotkey) runs it (`obs_transition_start`, auto mode, the chosen length); loading a collection, removing the current scene or adding one switch at once.
+- **Types:** whatever the loaded plugins offer (obs-transitions: Cut, Fade, Swipe, Slide, Fade to Color, Luma Wipe, Stinger; others such as Move if installed), Cut and Fade first. Each type is created the first time it is chosen and keeps its settings; switching types hands the current scene to the new one at once.
+- **Scenes panel:** a transition row under the buttons: the type (an inline list), the length in ms (greyed out for fixed ones such as Cut and Stinger), and a gear for the **Transition window** with the type's settings (a Stinger's video and cut point, a Swipe's direction, …), using the Properties editors.
+- **Saved in the collection as OBS saves them:** `transitions` (each `obs_save_source`), `current_transition` (a name) and `transition_duration`. A new collection starts with Fade, 300 ms. OBS doesn't list its built-in Cut and Fade in `transitions`; a `current_transition` that names a type is created from that type, so imported collections keep their transition.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

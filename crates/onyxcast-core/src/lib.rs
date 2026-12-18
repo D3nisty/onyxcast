@@ -191,6 +191,18 @@ pub enum Command {
         filter: String,
         name: String,
     },
+    /// Uses this transition type (an id from [`TransitionState::choices`])
+    /// for scene switches; its settings are kept per type.
+    SetTransition(String),
+    /// How long a transition takes, in milliseconds (not for fixed ones
+    /// like Cut or Stinger).
+    SetTransitionDuration(u32),
+    /// Changes one setting of the current transition.
+    SetTransitionProperty {
+        name: String,
+        value: PropertyValue,
+    },
+    PressTransitionButton(String),
 }
 
 /// What the mouse did in the preview.
@@ -251,6 +263,25 @@ pub struct SourceFilters {
     /// The shown filter's settings.
     pub properties: Vec<Property>,
     pub choices: Vec<FilterChoice>,
+}
+
+/// A transition type that can be chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransitionChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The scene transition ([`Event::Transition`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransitionState {
+    pub choices: Vec<TransitionChoice>,
+    /// The current type's id.
+    pub current: String,
+    pub duration_ms: u32,
+    /// The transition sets its own length (Cut, Stinger).
+    pub fixed: bool,
+    pub properties: Vec<Property>,
 }
 /// A source's editable properties ([`Event::Properties`]).
 #[derive(Debug, Clone, PartialEq)]
@@ -367,6 +398,8 @@ pub enum Event {
     /// The filters asked for with [`Command::ShowFilters`], sent again when
     /// they change; `None` when their source is gone.
     Filters(Option<SourceFilters>),
+    /// The scene transition, at start and when it changes.
+    Transition(TransitionState),
     /// The canvas size in pixels, at start and when it changes.
     Canvas {
         width: u32,

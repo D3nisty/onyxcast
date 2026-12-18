@@ -36,6 +36,7 @@ mod objects;
 mod process;
 mod properties;
 mod runtime;
+mod transitions;
 mod window;
 
 use std::ffi::CStr;
@@ -61,6 +62,7 @@ pub use process::is_process_out_of_reach;
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use runtime::RuntimePaths;
 pub use sys::PINNED_VERSION;
+pub use transitions::TransitionType;
 pub use window::{
     PreviewWindow, client_origin, cursor_position, is_minimized, is_on_a_monitor, restored_rect,
     set_dark_title_bar,
