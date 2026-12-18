@@ -77,6 +77,11 @@ impl Data {
         }
     }
 
+    /// Takes over one reference to `raw`.
+    pub(crate) fn from_owned(raw: NonNull<sys::obs_data_t>) -> Self {
+        Self { raw }
+    }
+
     pub(crate) fn as_ptr(&self) -> *mut sys::obs_data_t {
         self.raw.as_ptr()
     }

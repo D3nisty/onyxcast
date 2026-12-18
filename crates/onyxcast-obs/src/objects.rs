@@ -152,6 +152,16 @@ impl Source {
         }
     }
 
+    /// The current settings as JSON.
+    pub fn settings_json(&self) -> String {
+        // SAFETY: the source is live; obs_source_get_settings returns a new
+        // reference, which the Data wrapper releases.
+        let raw = unsafe { sys::obs_source_get_settings(self.as_ptr()) };
+        std::ptr::NonNull::new(raw).map_or_else(String::new, |raw| {
+            crate::data::Data::from_owned(raw).to_json()
+        })
+    }
+
     /// Applies new settings (merged into the current ones).
     pub fn update(&self, settings: &Data) {
         // SAFETY: source and settings are live; libobs copies the settings.

@@ -320,7 +320,33 @@ pub(crate) fn close_windows(shell: &Shell) {
 fn change(shell: &Shell, f: impl FnOnce(&mut Layout)) {
     capture_floats(shell);
     f(&mut shell.dock.layout.borrow_mut());
+    if editing(shell) {
+        remember_arranged_size(shell);
+    }
     apply_layout(shell);
+}
+
+/// What the dock area looks like now is how the layout is meant to look: a
+/// smaller window later zooms out to keep it so (src/zoom.rs).
+fn remember_arranged_size(shell: &Shell) {
+    let area = dock_area(shell);
+    if area.width > 0.0 && area.height > 0.0 {
+        shell.dock.layout.borrow_mut().designed = Some([area.width, area.height]);
+    }
+}
+
+/// The logical window size the layout was arranged at: its dock area then,
+/// plus everything around the dock area now (bars, borders), which keeps
+/// its size whatever the zoom.
+pub(crate) fn arranged_window_size(shell: &Shell) -> Option<(f32, f32)> {
+    let [width, height] = shell.dock.layout.borrow().designed?;
+    let window = shell.main.window();
+    let size = window.size().to_logical(window.scale_factor());
+    let area = dock_area(shell);
+    Some((
+        width + (size.width - area.width).max(0.0),
+        height + (size.height - area.height).max(0.0),
+    ))
 }
 
 fn apply_layout(shell: &Shell) {
@@ -330,6 +356,7 @@ fn apply_layout(shell: &Shell) {
     update_preview(shell);
     crate::live::panels_changed(shell);
     save_soon(shell);
+    crate::zoom::refit();
 }
 
 /// Lays the docked groups out in the main window's dock area.
@@ -862,8 +889,11 @@ fn editing(shell: &Shell) -> bool {
 
 /// Edit mode on or off, in every window.
 fn set_editing(shell: &Shell, on: bool) {
-    if !on {
+    if !on && editing(shell) {
         cancel_drag(shell);
+        remember_arranged_size(shell);
+        save_soon(shell);
+        crate::zoom::refit();
     }
     shell.each_app(|app| app.set_editing(on));
     // Native windows draw over everything: the preview steps aside while

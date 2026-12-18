@@ -51,6 +51,104 @@ component Grip inherits TouchArea {
     }
 }
 
+// A panel in a grid edit box: drag it onto another box to join that box's
+// tabs, or onto free cells for a box of its own; × hides it (back to the
+// library).
+component EditChip inherits Rectangle {
+    in property <PanelRef> panel;
+    in property <string> text;
+
+    property <bool> dragging;
+
+    min-width: 0;
+    max-width: label.preferred-width + Theme.size-md + 8px + Theme.space-sm + 2px + 2 * Theme.space-xs + 16px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.dragging || touch.has-hover ? Theme.accent : Theme.border;
+    background: root.dragging ? Theme.accent.with-alpha(0.3) : touch.has-hover ? Theme.bg-raised : Theme.bg-panel;
+    accessible-role: button;
+    accessible-label: "Move " + root.text;
+
+    touch := TouchArea {
+        mouse-cursor: root.dragging || self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    root.dragging = false;
+                } else if event.kind == PointerEventKind.up && root.dragging {
+                    root.dragging = false;
+                    App.tab-drop(root.panel, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                } else if event.kind == PointerEventKind.cancel && root.dragging {
+                    root.dragging = false;
+                    App.tab-drag-cancel();
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                if !root.dragging && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                    root.dragging = true;
+                }
+                if root.dragging {
+                    App.tab-drag(root.panel, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-xs;
+        padding-right: 2px;
+        spacing: Theme.space-xs;
+        Text {
+            text: PanelIcons.of(root.panel.kind);
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm;
+            color: Theme.accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        label := Text {
+            text: root.text;
+            color: Theme.fg-primary;
+            font-size: Theme.size-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+        Rectangle {
+            width: Theme.size-md + 8px;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-sm;
+            background: hide-touch.has-hover ? Theme.bg-app : transparent;
+            accessible-role: button;
+            accessible-label: "Hide " + root.text;
+            accessible-action-default => {
+                App.close-panel(root.panel);
+            }
+            hide-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    App.close-panel(root.panel);
+                }
+            }
+            Text {
+                text: Icons.close;
+                font-family: Theme.family-icon;
+                font-size: Theme.size-sm - 2px;
+                color: hide-touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
 // A grid group in edit mode, as in a game's UI editor: grab it anywhere to
 // move it, pull an edge or a corner to resize it. It follows the mouse,
 // snapped to the cells, red where it would not fit; letting go places it.
@@ -68,7 +166,7 @@ component GridEditBox inherits Rectangle {
     // 0: blocked, 1: fits, 2: swaps places with a box of the same size.
     pure callback check(int, int, int, int) -> int;
     callback place(int, int, int, int);
-    callback hide();
+    in property <[TabItem]> tabs;
 
     property <bool> held;
     // What is held: the box, or which edges.
@@ -171,32 +269,18 @@ component GridEditBox inherits Rectangle {
         }
     }
 
-    // Hide (the panel goes back to the library).
-    Rectangle {
-        x: parent.width - self.width - 6px;
-        y: 6px;
-        width: Theme.row-height;
-        height: self.width;
-        border-radius: Theme.radius-sm;
-        background: hide-touch.has-hover ? Theme.bg-app : transparent;
-        accessible-role: button;
-        accessible-label: "Hide " + root.title;
-        accessible-action-default => {
-            root.hide();
-        }
-        hide-touch := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => {
-                root.hide();
-            }
-        }
-        Text {
-            text: Icons.close;
-            font-family: Theme.family-icon;
-            font-size: Theme.size-sm;
-            color: hide-touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+    // Its panels as chips: drag one onto another box to move it there,
+    // or onto free cells to give it a box of its own.
+    HorizontalLayout {
+        x: root.edge + 2px;
+        y: root.edge + 2px;
+        width: parent.width - 2 * (root.edge + 2px);
+        height: Theme.row-height;
+        alignment: start;
+        spacing: Theme.space-xs;
+        for tab in root.tabs: EditChip {
+            panel: tab.panel;
+            text: tab.title;
         }
     }
 
@@ -226,7 +310,7 @@ component GridEditBox inherits Rectangle {
     Grip {
         x: root.corner;
         y: 0;
-        width: parent.width - 2 * root.corner - Theme.row-height - 6px;
+        width: parent.width - 2 * root.corner;
         height: root.edge;
         mouse-cursor: MouseCursor.ns-resize;
         start(x, y) => { root.begin(x, y, false, false, false, true, false); }
@@ -701,7 +785,8 @@ export component MainWindow inherits Window {
                     // resize; the panels underneath wait until Done.
                     for group[index] in root.groups: GridEditBox {
                         visible: App.editing && root.grid-mode && group.cells-w > 0;
-                        title: group.tabs.length == 0 ? "" : group.active < group.tabs.length ? group.tabs[group.active].title + (group.tabs.length > 1 ? "  +" + (group.tabs.length - 1) : "") : "";
+                        title: group.tabs.length == 0 ? "" : group.active < group.tabs.length ? group.tabs[group.active].title : "";
+                        tabs: group.tabs;
                         icon: PanelIcons.of(group.active-panel.kind);
                         cx: group.cells-x;
                         cy: group.cells-y;
@@ -716,9 +801,6 @@ export component MainWindow inherits Window {
                         }
                         place(x, y, w, h) => {
                             root.grid-place(index, x, y, w, h);
-                        }
-                        hide => {
-                            App.close-panel(group.active-panel);
                         }
                     }
 

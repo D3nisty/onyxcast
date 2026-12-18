@@ -1,5 +1,7 @@
 //! Zooms the main window's UI out when the window is smaller than the size
-//! the layout is designed for, so every panel and button still fits.
+//! the layout was arranged at (or, for a layout never arranged, the size it
+//! is designed for), so every panel keeps its look and just gets smaller
+//! instead of being squeezed.
 //!
 //! Slint lays the UI out in logical pixels: physical pixels divided by the
 //! window's scale factor. Lowering that factor below the monitor's (Windows'
@@ -7,7 +9,8 @@
 //! shrinks evenly. Mouse input and the preview's native window use the same
 //! factor, so they stay aligned.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
 use slint::platform::WindowEvent;
@@ -17,6 +20,8 @@ use crate::MainWindow;
 
 /// The logical size the main window's layout is designed for (its preferred size).
 const DESIGN: (f32, f32) = (1280.0, 820.0);
+/// The main window's smallest logical size (ui/main.slint).
+const SMALLEST: (f32, f32) = (640.0, 420.0);
 /// The smallest zoom: below it text gets hard to read, so panels clip instead.
 const MIN_ZOOM: f32 = 0.6;
 
@@ -29,24 +34,38 @@ pub(crate) struct Zoom {
     applied: f32,
 }
 
-/// Refits the main window's zoom whenever its size changes.
-pub(crate) fn connect(main: &MainWindow) {
-    let state = std::rc::Rc::new(Cell::new(Zoom::default()));
+thread_local! {
+    static REFIT: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+}
+
+/// Refits the main window's zoom whenever its size changes. `need` gives the
+/// logical window size the layout was arranged at, if it was.
+pub(crate) fn connect(main: &MainWindow, need: impl Fn() -> Option<(f32, f32)> + 'static) {
+    let state = Rc::new(Cell::new(Zoom::default()));
+    let need = Rc::new(need);
     let weak = main.as_weak();
-    main.on_size_changed(move || {
-        let weak = weak.clone();
-        let state = state.clone();
+    let refit: Rc<dyn Fn()> = Rc::new(move || {
+        let (weak, state, need) = (weak.clone(), state.clone(), need.clone());
         // Not from inside the property change that called this: fitting
         // resizes the window item again.
         Timer::single_shot(Duration::ZERO, move || {
             if let Some(main) = weak.upgrade() {
-                fit(main.window(), &state);
+                fit(main.window(), &state, need());
             }
         });
     });
+    REFIT.with_borrow_mut(|r| *r = Some(refit.clone()));
+    main.on_size_changed(move || refit());
 }
 
-fn fit(window: &slint::Window, state: &Cell<Zoom>) {
+/// Refits after the layout (or the size it was arranged at) changed.
+pub(crate) fn refit() {
+    if let Some(refit) = REFIT.with_borrow(Clone::clone) {
+        refit();
+    }
+}
+
+fn fit(window: &slint::Window, state: &Cell<Zoom>, need: Option<(f32, f32)>) {
     let size = window.size();
     if size.width == 0 || size.height == 0 || window.is_minimized() {
         return;
@@ -58,7 +77,8 @@ fn fit(window: &slint::Window, state: &Cell<Zoom>) {
     if zoom.applied == 0.0 || (current - zoom.applied).abs() > 1e-3 {
         zoom.native = current;
     }
-    let target = zoom.native * zoom_for((size.width, size.height), zoom.native);
+    let design = need.map_or(DESIGN, |(w, h)| (w.max(SMALLEST.0), h.max(SMALLEST.1)));
+    let target = zoom.native * zoom_for((size.width, size.height), zoom.native, design);
     if (target - current).abs() > 1e-3 {
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: target,
@@ -71,27 +91,37 @@ fn fit(window: &slint::Window, state: &Cell<Zoom>) {
     state.set(zoom);
 }
 
-/// How much of its designed size the UI gets in a window of `physical`
-/// pixels on a monitor scaled by `native`: 1 when it fits, down to `MIN_ZOOM`.
-fn zoom_for((width, height): (u32, u32), native: f32) -> f32 {
-    let fit_width = width as f32 / (DESIGN.0 * native);
-    let fit_height = height as f32 / (DESIGN.1 * native);
+/// How much of `design` (logical pixels) the UI gets in a window of
+/// `physical` pixels on a monitor scaled by `native`: 1 when it fits, down
+/// to `MIN_ZOOM`.
+fn zoom_for((width, height): (u32, u32), native: f32, design: (f32, f32)) -> f32 {
+    let fit_width = width as f32 / (design.0 * native);
+    let fit_height = height as f32 / (design.1 * native);
     fit_width.min(fit_height).clamp(MIN_ZOOM, 1.0)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::zoom_for;
+    use super::{DESIGN, zoom_for};
 
     #[test]
     fn zooms_only_small_windows() {
-        assert_eq!(zoom_for((2560, 1440), 1.0), 1.0);
-        assert_eq!(zoom_for((1280, 820), 1.0), 1.0);
-        assert!((zoom_for((960, 820), 1.0) - 0.75).abs() < 1e-6);
+        let z = |w, h, native| zoom_for((w, h), native, DESIGN);
+        assert_eq!(z(2560, 1440, 1.0), 1.0);
+        assert_eq!(z(1280, 820, 1.0), 1.0);
+        assert!((z(960, 820, 1.0) - 0.75).abs() < 1e-6);
         // Height limits too.
-        assert!((zoom_for((1280, 615), 1.0) - 0.75).abs() < 1e-6);
+        assert!((z(1280, 615, 1.0) - 0.75).abs() < 1e-6);
         // At 150 % display scaling the design size is 1920×1230 pixels.
-        assert!((zoom_for((1440, 1230), 1.5) - 0.75).abs() < 1e-6);
-        assert_eq!(zoom_for((300, 200), 1.0), 0.6);
+        assert!((z(1440, 1230, 1.5) - 0.75).abs() < 1e-6);
+        assert_eq!(z(300, 200, 1.0), 0.6);
+    }
+
+    #[test]
+    fn zooms_to_the_arranged_size() {
+        // Arranged in a big window: half as wide shrinks the UI to fit.
+        let design = (2400.0, 1300.0);
+        assert!((zoom_for((1600, 1300), 1.0, design) - 2.0 / 3.0).abs() < 1e-6);
+        assert_eq!(zoom_for((2560, 1440), 1.0, design), 1.0);
     }
 }

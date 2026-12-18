@@ -417,6 +417,11 @@ pub struct Layout {
     pub grid: Vec<GridGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub floating: Vec<Floating>,
+    /// The dock area's size (logical pixels) when the layout was last
+    /// arranged. A smaller window zooms the UI out to keep it looking like
+    /// that (src/zoom.rs) rather than squeezing the panels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub designed: Option<[f32; 2]>,
 }
 
 fn schema() -> u32 {
@@ -522,6 +527,7 @@ impl Layout {
             root: None,
             grid: Vec::new(),
             floating: Vec::new(),
+            designed: None,
         }
     }
 
@@ -1385,7 +1391,7 @@ impl Drop {
             Zone::Center => "centre",
         };
         match self.target {
-            Target::Tab { anchor, .. } => format!("Tab next to {}", anchor.title()),
+            Target::Tab { anchor, .. } => format!("Add as a tab to {}", anchor.title()),
             Target::Group {
                 anchor,
                 zone: Zone::Center,
@@ -1434,16 +1440,32 @@ fn tab_width(panel: PanelId) -> f32 {
 }
 
 impl Frame {
-    /// [`Self::drop_at`] in the grid arrangement: as a tab over another
-    /// group's tab strip, else onto the free cells nearest the pointer, the
-    /// panel's group size if it is alone in one.
+    /// [`Self::drop_at`] in the grid arrangement: anywhere over another
+    /// group as its last tab, on its own group's tab strip to reorder, else
+    /// onto the free cells nearest the pointer, the panel's group size if it
+    /// is alone in one.
     fn grid_drop(&self, panel: PanelId, x: f32, y: f32) -> Option<Drop> {
         let area = self.area;
-        if let Some(group) = self.groups.iter().find(|g| g.rect.contains(x, y))
-            && y - group.rect.y < TAB_STRIP
-            && let Some(anchor) = group.tabs.tabs.iter().copied().find(|&p| p != panel)
-        {
-            return Some(tab_drop(group, anchor, x));
+        if let Some(group) = self.groups.iter().find(|g| g.rect.contains(x, y)) {
+            let own = group.tabs.tabs.contains(&panel);
+            let anchor = group.tabs.tabs.iter().copied().find(|&p| p != panel);
+            match anchor {
+                // Its own tab strip: reorder.
+                Some(anchor) if own && y - group.rect.y < TAB_STRIP => {
+                    return Some(tab_drop(group, anchor, x));
+                }
+                // Anywhere over another box: join it as the last tab.
+                Some(anchor) if !own => {
+                    return Some(Drop {
+                        target: Target::Tab {
+                            anchor,
+                            index: group.tabs.tabs.len(),
+                        },
+                        hint: group.rect,
+                    });
+                }
+                _ => {}
+            }
         }
         let own = self.groups.iter().position(|g| g.tabs.tabs == [panel]);
         let (w, h) = (own.and_then(|i| self.groups[i].cells)).map_or(GRID_NEW, |c| (c.w, c.h));
@@ -1451,33 +1473,50 @@ impl Frame {
             area.width / f32::from(GRID_COLS),
             area.height / f32::from(GRID_ROWS),
         );
-        // The group centred on the pointer, snapped to the raster.
-        let start = |v: f32, cell: f32, size: u16, max: u16| -> i32 {
-            ((v / cell - f32::from(size) / 2.0).round() as i32).clamp(0, i32::from(max - size))
-        };
-        let (sx, sy) = (
-            start(x - area.x, cw, w, GRID_COLS),
-            start(y - area.y, ch, h, GRID_ROWS),
+        // The cell under the pointer, and the pointer in cells.
+        let (fx, fy) = ((x - area.x) / cw, (y - area.y) / ch);
+        let (px, py) = (
+            (fx.floor() as i32).clamp(0, i32::from(GRID_COLS) - 1),
+            (fy.floor() as i32).clamp(0, i32::from(GRID_ROWS) - 1),
         );
         let fits = |c: &Cells| {
             (self.groups.iter().enumerate())
                 .all(|(i, g)| Some(i) == own || g.cells.is_none_or(|o| !o.overlaps(c)))
         };
-        // There, or the nearest free spot up to three cells away.
-        let cells = (0..=3i32).find_map(|d| {
-            (-d..=d)
-                .flat_map(|dy| (-d..=d).map(move |dx| (dx, dy)))
-                .filter(|(dx, dy)| dx.abs().max(dy.abs()) == d)
-                .filter_map(|(dx, dy)| {
-                    let (cx, cy) = (sx + dx, sy + dy);
-                    let fits_grid = cx >= 0
-                        && cy >= 0
-                        && cx + i32::from(w) <= i32::from(GRID_COLS)
-                        && cy + i32::from(h) <= i32::from(GRID_ROWS);
-                    fits_grid.then(|| Cells::new(cx as u16, cy as u16, w, h))
-                })
-                .find(|c| fits(c))
-        })?;
+        // Every free spot from the minimum up to the wanted size. Best: one
+        // under the pointer, as big as possible, centred on it; else the
+        // nearest one up to three cells away. So any gap the pointer is in
+        // gets a box, as big as the gap allows.
+        let mut best: Option<((i32, i32, f32), Cells)> = None;
+        for cw_ in (GRID_MIN..=w).rev() {
+            for ch_ in (GRID_MIN..=h).rev() {
+                for cx in 0..=(GRID_COLS - cw_) {
+                    for cy in 0..=(GRID_ROWS - ch_) {
+                        let c = Cells::new(cx, cy, cw_, ch_);
+                        let (x0, y0) = (i32::from(cx), i32::from(cy));
+                        let (x1, y1) = (x0 + i32::from(cw_) - 1, y0 + i32::from(ch_) - 1);
+                        let away = (x0 - px)
+                            .max(px - x1)
+                            .max(0)
+                            .max((y0 - py).max(py - y1).max(0));
+                        if away > 3 || !fits(&c) {
+                            continue;
+                        }
+                        let centre = (f32::from(cx) + f32::from(cw_) / 2.0 - fx).abs()
+                            + (f32::from(cy) + f32::from(ch_) / 2.0 - fy).abs();
+                        let score = (away, -i32::from(cw_ * ch_), centre);
+                        if best.as_ref().is_none_or(|(b, _)| {
+                            score.0 < b.0
+                                || score.0 == b.0
+                                    && (score.1 < b.1 || score.1 == b.1 && score.2 < b.2)
+                        }) {
+                            best = Some((score, c));
+                        }
+                    }
+                }
+            }
+        }
+        let cells = best?.1;
         Some(Drop {
             target: Target::Cells(cells),
             hint: cells_rect(area, &cells),
@@ -1967,22 +2006,82 @@ mod tests {
             cells: Cells::new(0, 0, 12, 16),
         });
         let frame = layout.frame(area);
-        // Over the preview, a new panel is pushed to the free half.
-        let drop = frame.drop_at(Chat, 590.0, 400.0).unwrap();
+        // Next to the preview, a new panel snaps to free cells.
+        let drop = frame.drop_at(Chat, 700.0, 400.0).unwrap();
         let Target::Cells(cells) = drop.target else {
             panic!("{drop:?}")
         };
         assert!(cells.x >= 12, "{cells:?}");
         assert_eq!((cells.w, cells.h), GRID_NEW);
         assert_eq!(drop.hint, cells_rect(area, &cells));
-        // On the preview's tab strip: as a tab.
-        assert!(matches!(
-            frame.drop_at(Chat, 20.0, 10.0).unwrap().target,
-            Target::Tab {
-                anchor: Preview,
-                ..
-            }
-        ));
+        // Anywhere over the preview: its last tab, the whole box lit up.
+        for (x, y) in [(20.0, 10.0), (300.0, 400.0)] {
+            let drop = frame.drop_at(Chat, x, y).unwrap();
+            assert_eq!(
+                drop.target,
+                Target::Tab {
+                    anchor: Preview,
+                    index: 1
+                }
+            );
+            assert_eq!(drop.hint, frame.groups[0].rect);
+            assert_eq!(drop.label(), "Add as a tab to Preview");
+        }
+    }
+
+    #[test]
+    fn grid_drops_fill_small_gaps() {
+        let area = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let mut layout = Layout::empty("g");
+        layout.arrange = Arrange::Grid;
+        layout.grid.push(GridGroup {
+            group: Tabs::new([Preview]),
+            cells: Cells::new(0, 0, 10, 16),
+        });
+        layout.grid.push(GridGroup {
+            group: Tabs::new([Controls]),
+            cells: Cells::new(12, 0, 12, 16),
+        });
+        let frame = layout.frame(area);
+        // Only two columns are free: the new box takes them, under the pointer.
+        let drop = frame.drop_at(Chat, 525.0, 425.0).unwrap();
+        let Target::Cells(cells) = drop.target else {
+            panic!("{drop:?}")
+        };
+        assert_eq!(
+            (cells.x, cells.w, cells.h),
+            (10, 2, GRID_NEW.1),
+            "{cells:?}"
+        );
+        assert!(cells.y <= 8 && 8 < cells.y + cells.h, "{cells:?}");
+    }
+
+    #[test]
+    fn grid_tabs_move_between_boxes() {
+        let area = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let mut layout = Layout::empty("g");
+        layout.arrange = Arrange::Grid;
+        layout.grid.push(GridGroup {
+            group: Tabs::new([Sources, Activity]),
+            cells: Cells::new(0, 0, 12, 8),
+        });
+        layout.grid.push(GridGroup {
+            group: Tabs::new([Controls]),
+            cells: Cells::new(12, 0, 12, 8),
+        });
+        let frame = layout.frame(area);
+        // Activity dropped on the Controls box joins it.
+        let drop = frame.drop_at(Activity, 900.0, 200.0).unwrap();
+        layout.move_panel(Activity, drop.target);
+        let group = layout.find(Controls).unwrap();
+        assert_eq!(layout.group(&group).unwrap().tabs, vec![Controls, Activity]);
+        assert_eq!(layout.grid[0].group.tabs, vec![Sources]);
+        // Pulled out of its box onto free cells: a box of its own.
+        let frame = layout.frame(area);
+        let drop = frame.drop_at(Activity, 600.0, 700.0).unwrap();
+        assert!(matches!(drop.target, Target::Cells(_)), "{drop:?}");
+        layout.move_panel(Activity, drop.target);
+        assert_eq!(layout.grid.len(), 3);
     }
 
     #[test]
@@ -2020,7 +2119,7 @@ mod tests {
             }
         );
         assert!(drop.hint.width < 5.0, "{:?}", drop.hint);
-        assert_eq!(drop.label(), "Tab next to Controls");
+        assert_eq!(drop.label(), "Add as a tab to Controls");
 
         // Reorder: Sources to the front, then Controls to the end.
         layout.move_panel(

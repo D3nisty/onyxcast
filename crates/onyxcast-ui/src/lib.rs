@@ -221,7 +221,9 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
 
     bind_app(&shell, &shell.main.global::<App>(), Host::Main);
     docking::connect_main(&shell);
-    zoom::connect(&shell.main);
+    zoom::connect(&shell.main, || {
+        current_shell().and_then(|shell| docking::arranged_window_size(&shell))
+    });
     apply_theme(&shell, theme);
     watch_themes(&shell);
     shell.each_app(|app| app.set_profile_name(profile_name.as_str().into()));

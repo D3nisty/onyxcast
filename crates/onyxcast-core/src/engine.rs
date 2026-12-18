@@ -36,6 +36,21 @@ const POLL: Duration = Duration::from_millis(250);
 /// How often stats are sent.
 const STATS_EVERY: Duration = Duration::from_secs(1);
 
+/// How often Game Capture targets are checked for being out of reach.
+const GAME_CHECK_EVERY: Duration = Duration::from_secs(5);
+
+/// The executable a Game Capture source aims at, if it targets a window.
+/// The `window` setting reads `title:class:exe`.
+fn game_exe(settings: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(settings).ok()?;
+    if value.get("capture_mode").and_then(|m| m.as_str()) != Some("window") {
+        return None;
+    }
+    let window = value.get("window")?.as_str()?;
+    let exe = window.rsplit(':').next()?.trim();
+    (!exe.is_empty()).then(|| exe.to_owned())
+}
+
 /// How long stopping an output may take before it is dropped anyway.
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest scene or source name, in characters.
@@ -210,6 +225,9 @@ struct Engine<'a> {
     /// The selected source's rectangle as last sent to the UI.
     sent_selection: Option<Rect>,
     last_stats: Option<Instant>,
+    /// Games already reported as out of Game Capture's reach.
+    unreachable_games: std::collections::HashSet<String>,
+    last_game_check: Option<Instant>,
     cpu: Option<CpuUsage>,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -299,6 +317,8 @@ impl<'a> Engine<'a> {
             stats_wanted: false,
             sent_selection: None,
             last_stats: None,
+            unreachable_games: std::collections::HashSet::new(),
+            last_game_check: None,
             cpu: CpuUsage::start(),
             overlay,
             ctx,
@@ -457,6 +477,39 @@ impl<'a> Engine<'a> {
         self.poll_stream();
         self.send_stats();
         self.send_selection();
+        if self
+            .last_game_check
+            .is_none_or(|t| t.elapsed() >= GAME_CHECK_EVERY)
+        {
+            self.check_game_capture();
+        }
+    }
+
+    /// Warns once per game when Game Capture cannot reach it, which happens
+    /// when the game runs as administrator and Onyxcast does not.
+    fn check_game_capture(&mut self) {
+        self.last_game_check = Some(Instant::now());
+        let games: Vec<String> = self
+            .current_scene()
+            .map(|scene| {
+                (scene.items.iter())
+                    .filter(|i| i.visible && i.kind == Some(SourceKind::Game))
+                    .filter_map(|i| game_exe(&i.source.settings_json()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for exe in games {
+            if self.unreachable_games.contains(&exe) || !onyxcast_obs::is_process_out_of_reach(&exe)
+            {
+                continue;
+            }
+            self.notice(format!(
+                "{exe} runs as administrator, so Game Capture can't reach it. \
+                 Start Onyxcast as administrator too (right-click, Run as administrator), \
+                 or use Window Capture instead."
+            ));
+            self.unreachable_games.insert(exe);
+        }
     }
 
     /// Tells the UI where the selected source is, if that changed.
@@ -810,6 +863,7 @@ impl<'a> Engine<'a> {
 
     fn publish_sources(&mut self) {
         self.sync_scene_audio();
+        self.check_game_capture();
         let items = self
             .current_scene()
             .map(|scene| {
@@ -881,6 +935,7 @@ impl<'a> Engine<'a> {
             self.publish_properties();
         }
         self.save_collection();
+        self.check_game_capture();
     }
 
     fn canvas(&self) -> (f32, f32) {
@@ -1837,7 +1892,16 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Crop, Drag, Rect, cropped, dragged, stop_reason, unique_name};
+    use super::{Crop, Drag, Rect, cropped, dragged, game_exe, stop_reason, unique_name};
+
+    #[test]
+    fn game_capture_targets() {
+        let window = r#"{"capture_mode":"window","window":"Silver Palace  :UnrealWindow:Game-Win64-Shipping.exe"}"#;
+        assert_eq!(game_exe(window).as_deref(), Some("Game-Win64-Shipping.exe"));
+        assert_eq!(game_exe(r#"{"capture_mode":"any_fullscreen"}"#), None);
+        assert_eq!(game_exe(r#"{"capture_mode":"window","window":""}"#), None);
+        assert_eq!(game_exe("not json"), None);
+    }
 
     #[test]
     fn unique_names() {
