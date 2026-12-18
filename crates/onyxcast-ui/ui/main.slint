@@ -449,6 +449,8 @@ export component MainWindow inherits Window {
     in property <[string]> library-categories;
     in-out property <bool> library-open: true;
     callback library-move(PanelRef, string);
+    // One place up (-1) or down (1) in its category.
+    callback library-shift(PanelRef, int);
     callback library-rename(string, string);
     callback library-add();
     callback library-delete(string);
@@ -856,6 +858,9 @@ export component MainWindow inherits Window {
                         }
                         move-panel(panel, name) => {
                             root.library-move(panel, name);
+                        }
+                        shift-panel(panel, by) => {
+                            root.library-shift(panel, by);
                         }
                         rename-category(from, to) => {
                             root.library-rename(from, to);

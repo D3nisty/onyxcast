@@ -199,6 +199,13 @@ pub(crate) fn connect_main(shell: &Shell) {
             change_library(shell, |c| library::move_panel(c, panel_id(kind), &to));
         });
     });
+    main.on_library_shift(|kind, by| {
+        defer(move |shell| {
+            change_library(shell, |c| {
+                library::shift(c, panel_id(kind), by);
+            });
+        });
+    });
     main.on_library_rename(|from, to| {
         defer(move |shell| {
             change_library(shell, |c| {
@@ -445,6 +452,8 @@ fn refresh_lists(shell: &Shell) {
                 header: true,
                 open: false,
                 shown: false,
+                first: false,
+                last: false,
             });
             rows.extend(category.panels.iter().map(|&p| PanelEntry {
                 panel: panel_kind(p),
@@ -453,6 +462,8 @@ fn refresh_lists(shell: &Shell) {
                 header: false,
                 open: layout.is_open(p),
                 shown: layout.is_shown(p),
+                first: category.panels.first() == Some(&p),
+                last: category.panels.last() == Some(&p),
             }));
         }
         rows

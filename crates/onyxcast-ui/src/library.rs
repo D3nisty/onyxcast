@@ -92,6 +92,26 @@ pub(crate) fn move_panel(categories: &mut [Category], panel: PanelId, to: &str) 
     }
 }
 
+/// Moves `panel` one place up (`by` < 0) or down (`by` > 0) in its
+/// category, e.g. to order the browser docks. Returns whether it moved.
+pub(crate) fn shift(categories: &mut [Category], panel: PanelId, by: i32) -> bool {
+    for category in categories.iter_mut() {
+        if let Some(from) = category.panels.iter().position(|&p| p == panel) {
+            let to = if by < 0 {
+                from.checked_sub(1)
+            } else {
+                Some(from + 1).filter(|&to| to < category.panels.len())
+            };
+            let Some(to) = to.filter(|_| by != 0) else {
+                return false;
+            };
+            category.panels.swap(from, to);
+            return true;
+        }
+    }
+    false
+}
+
 /// Renames a category. An empty or taken name changes nothing; returns
 /// whether it was renamed.
 pub(crate) fn rename(categories: &mut [Category], from: &str, to: &str) -> bool {
@@ -183,6 +203,21 @@ mod tests {
         assert!(categories[0].panels.ends_with(&[Chat, Mixer]));
     }
 
+    #[test]
+    fn panels_shift_within_their_category() {
+        let all = PanelId::ALL.to_vec();
+        let mut categories = arrange(&[], &all);
+        assert!(shift(&mut categories, Sources, -1));
+        assert_eq!(categories[0].panels, [Preview, Sources, Scenes]);
+        // Not past either end.
+        assert!(!shift(&mut categories, Preview, -1));
+        assert!(!shift(&mut categories, Scenes, 1));
+        assert!(shift(&mut categories, Preview, 1));
+        assert_eq!(categories[0].panels, [Sources, Preview, Scenes]);
+        // The order is kept when saved.
+        let back = arrange(&to_saved(&categories), &all);
+        assert_eq!(back[0].panels, [Sources, Preview, Scenes]);
+    }
     #[test]
     fn unplaced_panels_go_to_their_category() {
         let saved = vec![LibraryCategory {

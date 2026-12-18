@@ -167,6 +167,9 @@ export struct PanelEntry {
     header: bool,
     open: bool,
     shown: bool,
+    // First or last in its category, so it can't move further that way.
+    first: bool,
+    last: bool,
 }
 
 // A docked tab group, placed by Rust's dock layout (src/dock.rs).
