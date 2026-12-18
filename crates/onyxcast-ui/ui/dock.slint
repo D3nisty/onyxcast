@@ -3,17 +3,18 @@
 // (src/dock.rs); these only draw and report what the user does.
 
 import { Theme } from "theme.slint";
+import { Icons } from "widgets.slint";
 import { PanelRef, TabItem } from "app.slint";
 import { PanelContent } from "panels.slint";
 
-// A small text button for group headers.
+// A small icon button for group headers.
 component HeaderButton inherits Rectangle {
-    in property <string> text;
+    in property <string> icon;
     in property <string> label;
     callback clicked();
 
-    height: Theme.row-height - 6px;
-    width: caption.preferred-width + 2 * Theme.space-sm;
+    height: Theme.row-height - 4px;
+    width: self.height;
     border-radius: Theme.radius-sm;
     background: touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised : transparent;
     accessible-role: button;
@@ -23,13 +24,15 @@ component HeaderButton inherits Rectangle {
     }
 
     touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
         clicked => {
             root.clicked();
         }
     }
 
-    caption := Text {
-        text: root.text;
+    Text {
+        text: root.icon;
+        font-family: Theme.family-icon;
         color: touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
         font-size: Theme.size-sm;
         horizontal-alignment: center;
@@ -52,11 +55,9 @@ component DockTab inherits Rectangle {
 
     property <bool> dragging;
 
-    height: Theme.row-height - 4px;
+    height: Theme.row-height;
     border-radius: Theme.radius-sm;
-    background: root.active ? Theme.bg-raised : touch.has-hover ? Theme.bg-app : transparent;
-    border-width: root.active ? 1px : 0px;
-    border-color: Theme.border;
+    background: root.dragging ? Theme.accent.with-alpha(0.25) : touch.has-hover && !root.active ? Theme.bg-raised : transparent;
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selectable: true;
@@ -66,7 +67,8 @@ component DockTab inherits Rectangle {
     }
 
     touch := TouchArea {
-        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.default;
+        // A tab can be dragged: the hand says so.
+        mouse-cursor: root.dragging || self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
         pointer-event(event) => {
             if event.button == PointerEventButton.left {
                 if event.kind == PointerEventKind.down {
@@ -95,39 +97,54 @@ component DockTab inherits Rectangle {
 
     HorizontalLayout {
         padding-left: Theme.space-sm;
-        padding-right: Theme.space-xs;
-        spacing: Theme.space-xs;
+        padding-right: 2px;
+        spacing: 2px;
         Text {
             text: root.text;
             color: root.active ? Theme.fg-primary : Theme.fg-muted;
-            font-size: Theme.size-sm;
-            font-weight: 600;
+            font-size: Theme.size-md;
+            font-weight: root.active ? 600 : 500;
             vertical-alignment: center;
             accessible-role: none;
         }
         close := Rectangle {
-            width: Theme.size-sm + 8px;
+            width: Theme.size-md + 8px;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
             border-radius: Theme.radius-sm;
-            background: close-touch.has-hover ? Theme.bg-panel : transparent;
+            background: close-touch.has-hover ? Theme.bg-raised : transparent;
+            // Only on the shown tab or under the mouse, so the bar stays calm.
+            opacity: root.active || touch.has-hover || close-touch.has-hover ? 1 : 0;
             accessible-role: button;
             accessible-label: "Close " + root.text;
             accessible-action-default => {
                 root.close();
             }
             close-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
                 clicked => {
                     root.close();
                 }
             }
             Text {
-                text: "×";
+                text: Icons.close;
+                font-family: Theme.family-icon;
                 color: close-touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
-                font-size: Theme.size-md;
+                font-size: Theme.size-sm - 3px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 accessible-role: none;
             }
         }
+    }
+    // The shown tab is underlined in the accent colour.
+    Rectangle {
+        x: Theme.space-sm;
+        y: parent.height - 2px;
+        width: parent.width - 2 * Theme.space-sm;
+        height: 2px;
+        border-radius: 1px;
+        background: root.active ? Theme.accent : transparent;
     }
 }
 
@@ -146,15 +163,17 @@ export component DockGroup inherits Rectangle {
     callback drag-cancel();
 
     background: Theme.bg-panel;
-    border-radius: Theme.radius-md;
+    border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.border;
+    clip: true;
 
     VerticalLayout {
         padding: 1px;
         HorizontalLayout {
-            padding: Theme.space-xs;
-            padding-bottom: 2px;
+            padding-left: Theme.space-xs;
+            padding-right: Theme.space-xs;
+            padding-top: 2px;
             spacing: 2px;
             for tab[i] in root.tabs: DockTab {
                 text: tab.title;
@@ -178,11 +197,14 @@ export component DockGroup inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            HeaderButton {
-                text: root.floating ? "Dock" : "Float";
-                label: (root.floating ? "Dock " : "Float ") + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
-                clicked => {
-                    root.float-or-dock();
+            VerticalLayout {
+                alignment: center;
+                HeaderButton {
+                    icon: root.floating ? Icons.dock : Icons.float;
+                    label: (root.floating ? "Dock " : "Float ") + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
+                    clicked => {
+                        root.float-or-dock();
+                    }
                 }
             }
         }
@@ -211,6 +233,7 @@ export component Splitter inherits Rectangle {
         }
     }
 
+    // A line while hovered or dragged, with a grip in the middle.
     Rectangle {
         x: root.horizontal ? (parent.width - self.width) / 2 : 0;
         y: root.horizontal ? 0 : (parent.height - self.height) / 2;
@@ -218,5 +241,13 @@ export component Splitter inherits Rectangle {
         height: root.horizontal ? parent.height : 2px;
         border-radius: 1px;
         background: touch.pressed ? Theme.accent : touch.has-hover ? Theme.border : transparent;
+    }
+    Rectangle {
+        width: root.horizontal ? 4px : 32px;
+        height: root.horizontal ? 32px : 4px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 2px;
+        background: touch.pressed ? Theme.accent : touch.has-hover ? Theme.fg-muted : transparent;
     }
 }

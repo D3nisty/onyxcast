@@ -4,13 +4,28 @@
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button } from "widgets.slint";
-import { App, AudioRow, GroupItem, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
+import { Button, Icons, Lamp } from "widgets.slint";
+import { App, AudioRow, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
+import { PanelIcons, Sidebar } from "sidebar.slint";
 import { HotkeyRow, SettingsWindow } from "settings.slint";
 import { PropertiesWindow } from "properties.slint";
 
-export { Theme, App, AudioRow, GroupItem, HotkeyRow, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem }
+export { Theme, App, AudioRow, GroupItem, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem }
+
+// The thin line between the parts of the stream path in the top bar.
+component PathLine inherits VerticalLayout {
+    in property <color> ink;
+    alignment: center;
+    min-width: 12px;
+    max-width: 64px;
+    horizontal-stretch: 1;
+    Rectangle {
+        height: 2px;
+        border-radius: 1px;
+        background: root.ink;
+    }
+}
 
 export component MainWindow inherits Window {
     title: "Onyxcast";
@@ -26,14 +41,27 @@ export component MainWindow inherits Window {
     in property <[GroupItem]> groups;
     in property <[SplitterItem]> splitters;
     in property <[PresetItem]> presets;
-    // Closed panels, offered in the toolbar for reopening.
-    in property <[TabItem]> closed-panels;
+    // Every panel, for the sidebar.
+    in property <[PanelEntry]> panel-list;
     // Where a dragged panel would dock.
     in property <bool> drop-visible;
     in property <length> drop-x;
     in property <length> drop-y;
     in property <length> drop-width;
     in property <length> drop-height;
+    // A tab or sidebar row is being dragged: the ghost under the cursor
+    // (drag-x/y in the window, while it is over it) and what a drop does.
+    in property <bool> dragging;
+    in property <bool> drag-inside;
+    in property <PanelRef> drag-panel;
+    in property <string> drag-title;
+    in property <length> drag-x;
+    in property <length> drag-y;
+    in property <string> drop-label;
+    // The pointer is on the "Open in its own window" target.
+    in property <bool> float-hot;
+    // The sidebar: full, or a rail of icons.
+    in-out property <bool> sidebar-open: true;
 
     // The dock area in the window, in logical pixels.
     out property <length> dock-x: dock.absolute-position.x;
@@ -55,7 +83,12 @@ export component MainWindow inherits Window {
     // Ctrl+1…9: the nth preset.
     callback preset-hotkey(int);
     callback reset-layout();
+    // Shows a panel, adding it to the layout if it isn't there.
     callback open-panel(PanelRef);
+    // Adds a panel to the layout or takes it out.
+    callback toggle-panel(PanelRef);
+    // Esc while dragging.
+    callback cancel-drag();
     callback mini-mode();
 
     // Standard widgets (scroll bars) follow the theme's light/dark scheme.
@@ -64,15 +97,26 @@ export component MainWindow inherits Window {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
     }
 
+    property <bool> live: App.stream-state == "live";
+    property <bool> streaming: App.stream-state != "idle";
+
     init => {
         keys.focus();
     }
 
     keys := FocusScope {
         key-pressed(event) => {
+            if root.dragging && event.text == Key.Escape {
+                root.cancel-drag();
+                return accept;
+            }
             if event.modifiers.control {
                 if event.text == "m" || event.text == "M" {
                     root.mini-mode();
+                    return accept;
+                }
+                if event.text == "b" || event.text == "B" {
+                    root.sidebar-open = !root.sidebar-open;
                     return accept;
                 }
                 if event.text.character-count == 1 && event.text.is-float() && event.text != "0" {
@@ -85,89 +129,152 @@ export component MainWindow inherits Window {
 
         VerticalLayout {
             padding: Theme.space-sm;
+            padding-top: Theme.space-xs;
             spacing: Theme.space-sm;
 
-            // --- Toolbar ---------------------------------------------------------------
+            // --- Top bar: the sidebar switch, the stream's path, layouts and
+            // the app's own buttons.
             HorizontalLayout {
-                spacing: Theme.space-xs;
+                spacing: Theme.space-sm;
+                height: Theme.control-height + 2 * Theme.space-xs;
+                padding-top: Theme.space-xs;
+                padding-bottom: Theme.space-xs;
+
+                Button {
+                    icon: Icons.menu;
+                    text: root.sidebar-open ? "Collapse the panel list (Ctrl+B)" : "Expand the panel list (Ctrl+B)";
+                    flat: true;
+                    clicked => {
+                        root.sidebar-open = !root.sidebar-open;
+                    }
+                }
                 Text {
-                    text: "LAYOUT";
-                    color: Theme.fg-muted;
-                    font-size: Theme.size-sm;
-                    font-weight: 600;
+                    text: "Onyxcast";
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-lg;
+                    font-weight: 700;
                     vertical-alignment: center;
                 }
-                for preset in root.presets: Button {
-                    text: preset.name;
-                    checked: preset.active;
-                    clicked => {
-                        root.choose-preset(preset.id);
-                    }
-                }
-                Button {
-                    text: "Reset";
-                    clicked => {
-                        root.reset-layout();
-                    }
-                }
-                if root.closed-panels.length > 0: Rectangle {
-                    width: Theme.space-md;
-                }
-                for panel in root.closed-panels: Button {
-                    text: "+ " + panel.title;
-                    clicked => {
-                        root.open-panel(panel.panel);
-                    }
-                }
-                Rectangle {
+                // The stream's path: scene → encoder → Twitch. It lights up
+                // in the live colour while the stream is on.
+                stream-line := HorizontalLayout {
                     horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: Theme.space-xs;
+                    padding-left: Theme.space-md;
+                    padding-right: Theme.space-md;
+                    property <color> ink: root.live ? Theme.live : Theme.border;
+                    for scene in App.scenes: Text {
+                        visible: scene.id == App.current-scene;
+                        width: scene.id == App.current-scene ? min(self.preferred-width, 160px) : 0px;
+                        text: scene.name;
+                        color: Theme.fg-primary;
+                        font-size: Theme.size-sm;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    PathLine {
+                        ink: stream-line.ink;
+                    }
+                    Text {
+                        text: App.encoder != "" ? App.encoder : "Encoder";
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    PathLine {
+                        ink: stream-line.ink;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: root.live ? Theme.live : App.twitch-connected ? Theme.fg-muted : transparent;
+                            border-width: 2px;
+                            border-color: root.live ? Theme.live : Theme.fg-muted;
+                        }
+                    }
+                    Text {
+                        text: App.twitch-connected ? "Twitch" : "Twitch (not connected)";
+                        color: root.live ? Theme.fg-primary : Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
                 }
-                Button {
-                    text: "Settings";
-                    clicked => {
-                        App.open-settings();
+
+                // Layout presets as one segmented control.
+                Rectangle {
+                    background: Theme.bg-panel;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    width: presets-row.preferred-width;
+                    presets-row := HorizontalLayout {
+                        padding: 2px;
+                        spacing: 2px;
+                        for preset in root.presets: Button {
+                            height: Theme.control-height - 4px;
+                            text: preset.name;
+                            checked: preset.active;
+                            flat: true;
+                            clicked => {
+                                root.choose-preset(preset.id);
+                            }
+                        }
+                        Button {
+                            height: Theme.control-height - 4px;
+                            text: "Reset layout";
+                            icon: Icons.reset;
+                            flat: true;
+                            clicked => {
+                                root.reset-layout();
+                            }
+                        }
                     }
                 }
                 Button {
-                    text: "Theme: " + App.theme-name;
+                    text: "Theme: " + App.theme-name + " (click for the next one)";
+                    icon: Icons.theme;
+                    flat: true;
                     clicked => {
                         App.next-theme();
                     }
                 }
                 Button {
                     text: "Mini mode";
+                    flat: true;
                     clicked => {
                         root.mini-mode();
                     }
                 }
+                Button {
+                    text: "Settings";
+                    icon: Icons.settings;
+                    show-text: true;
+                    clicked => {
+                        App.open-settings();
+                    }
+                }
             }
 
-            // --- Dock area -------------------------------------------------------------
-            dock := Rectangle {
+            HorizontalLayout {
                 vertical-stretch: 1;
-                changed width => {
-                    root.dock-resized();
-                }
-                changed height => {
-                    root.dock-resized();
-                }
+                spacing: Theme.space-sm;
 
-                for group[index] in root.groups: DockGroup {
-                    x: group.x;
-                    y: group.y;
-                    width: group.width;
-                    height: group.height;
-                    tabs: group.tabs;
-                    active: group.active;
-                    active-panel: group.active-panel;
-                    activate(tab) => {
-                        App.activate-tab(index, tab);
+                Sidebar {
+                    panels: root.panel-list;
+                    compact: !root.sidebar-open;
+                    open(panel) => {
+                        root.open-panel(panel);
                     }
-                    close(panel) => {
-                        App.close-panel(panel);
-                    }
-                    float-or-dock => {
-                        App.float-or-dock(index);
+                    toggle(panel) => {
+                        root.toggle-panel(panel);
                     }
                     drag(panel, x, y) => {
                         App.tab-drag(panel, x, y);
@@ -180,43 +287,226 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                for splitter[index] in root.splitters: Splitter {
-                    x: splitter.x;
-                    y: splitter.y;
-                    width: splitter.width;
-                    height: splitter.height;
-                    horizontal: splitter.horizontal;
-                    moved(delta) => {
-                        root.splitter-moved(index, delta);
+                // --- Dock area -------------------------------------------------------------
+                dock := Rectangle {
+                    horizontal-stretch: 1;
+                    changed width => {
+                        root.dock-resized();
                     }
-                }
+                    changed height => {
+                        root.dock-resized();
+                    }
 
-                if root.groups.length == 0: Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: "All panels are closed. Open one from the toolbar.";
-                    color: Theme.fg-muted;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+                    for group[index] in root.groups: DockGroup {
+                        x: group.x;
+                        y: group.y;
+                        width: group.width;
+                        height: group.height;
+                        tabs: group.tabs;
+                        active: group.active;
+                        active-panel: group.active-panel;
+                        activate(tab) => {
+                            App.activate-tab(index, tab);
+                        }
+                        close(panel) => {
+                            App.close-panel(panel);
+                        }
+                        float-or-dock => {
+                            App.float-or-dock(index);
+                        }
+                        drag(panel, x, y) => {
+                            App.tab-drag(panel, x, y);
+                        }
+                        drop(panel, x, y) => {
+                            App.tab-drop(panel, x, y);
+                        }
+                        drag-cancel => {
+                            App.tab-drag-cancel();
+                        }
+                    }
 
-                if root.drop-visible: Rectangle {
-                    x: root.drop-x;
-                    y: root.drop-y;
-                    width: root.drop-width;
-                    height: root.drop-height;
-                    border-radius: Theme.radius-md;
-                    border-width: 2px;
-                    border-color: Theme.accent;
-                    background: Theme.accent.with-alpha(0.25);
+                    for splitter[index] in root.splitters: Splitter {
+                        x: splitter.x;
+                        y: splitter.y;
+                        width: splitter.width;
+                        height: splitter.height;
+                        horizontal: splitter.horizontal;
+                        moved(delta) => {
+                            root.splitter-moved(index, delta);
+                        }
+                    }
+
+                    if root.groups.length == 0: Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Every panel is hidden. Click one in the panel list to show it.";
+                        color: Theme.fg-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    // Where the panel would go: an area, or a line between tabs.
+                    if root.drop-visible: Rectangle {
+                        x: root.drop-x;
+                        y: root.drop-y;
+                        width: root.drop-width;
+                        height: root.drop-height;
+                        property <bool> line: self.width < 8px;
+                        border-radius: self.line ? 2px : Theme.radius-lg;
+                        border-width: self.line ? 0px : 2px;
+                        border-color: Theme.accent;
+                        background: self.line ? Theme.accent : Theme.accent.with-alpha(0.2);
+                    }
+
+                    // Dropping here opens the panel in its own window: the
+                    // only way a drag floats a panel.
+                    if root.dragging: Rectangle {
+                        // ui size must match FLOAT_TARGET in src/docking.rs.
+                        width: 230px;
+                        height: 40px;
+                        x: (parent.width - self.width) / 2;
+                        y: 10px;
+                        border-radius: self.height / 2;
+                        background: root.float-hot ? Theme.accent : Theme.bg-raised;
+                        border-width: 1px;
+                        border-color: root.float-hot ? Theme.accent : Theme.border;
+                        drop-shadow-blur: 18px;
+                        drop-shadow-offset-y: 6px;
+                        drop-shadow-color: #00000080;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: Theme.space-sm;
+                            Text {
+                                text: Icons.float;
+                                font-family: Theme.family-icon;
+                                font-size: Theme.size-md;
+                                color: root.float-hot ? Theme.fg-on-accent : Theme.fg-muted;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: "Open in its own window";
+                                font-weight: 600;
+                                color: root.float-hot ? Theme.fg-on-accent : Theme.fg-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
             }
 
-            Text {
-                text: App.notice;
-                color: Theme.fg-muted;
-                font-size: Theme.size-sm;
-                overflow: elide;
+            // --- Stream bar: the two switches and how they are doing, always
+            // in the same place.
+            Rectangle {
+                height: Theme.control-height + 2 * Theme.space-sm;
+                background: Theme.bg-panel;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: root.live ? Theme.live.with-alpha(0.55) : Theme.border;
+                HorizontalLayout {
+                    padding: Theme.space-sm;
+                    spacing: Theme.space-sm;
+                    Button {
+                        icon: root.streaming ? Icons.stop : Icons.stream;
+                        show-text: true;
+                        text: App.stream-state == "stopping" ? "Ending…" : App.stream-state == "connecting" ? "Cancel" : root.streaming ? "End stream" : "Go live";
+                        primary: !root.streaming;
+                        tone: root.streaming ? "live" : "";
+                        enabled: App.engine-ready && App.stream-state != "stopping";
+                        clicked => {
+                            if root.streaming {
+                                App.stop-streaming();
+                            } else {
+                                App.start-streaming();
+                            }
+                        }
+                    }
+                    Button {
+                        icon: App.recording ? Icons.stop : Icons.record;
+                        show-text: true;
+                        text: App.recording-stopping ? "Saving…" : App.recording ? "Stop rec" : "Record";
+                        tone: App.recording && !App.recording-stopping ? "rec" : "";
+                        enabled: App.engine-ready && !App.recording-stopping;
+                        clicked => {
+                            if App.recording {
+                                App.stop-recording();
+                            } else {
+                                App.start-recording();
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: 1px;
+                        background: Theme.border;
+                    }
+                    Lamp {
+                        icon: Icons.stream;
+                        text: App.stream-state == "live" ? "LIVE" : App.stream-state == "connecting" ? "CONNECTING" : App.stream-state == "reconnecting" ? "RECONNECTING" : App.stream-state == "stopping" ? "ENDING" : "OFFLINE";
+                        detail: root.live ? App.stream-time : "";
+                        on: root.live;
+                        pending: root.streaming && !root.live;
+                    }
+                    Lamp {
+                        icon: Icons.record;
+                        tone: "rec";
+                        text: App.recording-stopping ? "SAVING" : "REC";
+                        detail: App.recording ? App.recording-time : "";
+                        on: App.recording && !App.recording-stopping;
+                        pending: App.recording-stopping;
+                    }
+                    // Bitrate, dropped frames: only while streaming. Else the
+                    // latest notice.
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.streaming && App.stream-health != "" ? App.stream-health : App.notice;
+                        color: Theme.fg-muted;
+                        font-family: root.streaming && App.stream-health != "" ? Theme.family-mono : Theme.family-ui;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // The panel being dragged, under the cursor, saying what a drop does.
+        if root.dragging && root.drag-inside: Rectangle {
+            x: min(root.drag-x + 16px, root.width - self.width - 4px);
+            y: min(root.drag-y + 16px, root.height - self.height - 4px);
+            width: ghost.preferred-width;
+            height: ghost.preferred-height;
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: root.drop-visible || root.float-hot ? Theme.accent : Theme.border;
+            drop-shadow-blur: 20px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000099;
+            ghost := VerticalLayout {
+                padding: Theme.space-sm;
+                padding-left: Theme.space-md;
+                padding-right: Theme.space-md;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    Text {
+                        text: PanelIcons.of(root.drag-panel.kind);
+                        font-family: Theme.family-icon;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.drag-title;
+                        color: Theme.fg-primary;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: root.drop-label;
+                    color: root.drop-visible || root.float-hot ? Theme.fg-primary : Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                }
             }
         }
     }

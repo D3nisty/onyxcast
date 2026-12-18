@@ -148,6 +148,15 @@ export struct TabItem {
     title: string,
 }
 
+// A panel in the sidebar's list: whether it is in the layout, and whether
+// it is the shown tab of its group.
+export struct PanelEntry {
+    panel: PanelRef,
+    title: string,
+    open: bool,
+    shown: bool,
+}
+
 // A docked tab group, placed by Rust's dock layout (src/dock.rs).
 export struct GroupItem {
     x: length,

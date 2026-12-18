@@ -4,7 +4,7 @@
 
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Button, Chip, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
@@ -65,21 +65,35 @@ export component PreviewPanel inherits Rectangle {
 
         HorizontalLayout {
             padding: Theme.space-xs;
-            spacing: Theme.space-xs;
-            Button {
-                text: "Resize";
-                checked: !root.crop-mode;
-                accessible-description: "Dragging a corner or edge resizes the source";
-                clicked => {
-                    root.crop-mode = false;
-                }
-            }
-            Button {
-                text: "Crop";
-                checked: root.crop-mode;
-                accessible-description: "Dragging a corner or edge cuts that side off";
-                clicked => {
-                    root.crop-mode = true;
+            spacing: Theme.space-sm;
+            // What dragging a handle does, as one switch.
+            Rectangle {
+                background: Theme.bg-app;
+                border-radius: Theme.radius-md;
+                width: modes.preferred-width;
+                modes := HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+                    Button {
+                        height: Theme.control-height - 4px;
+                        flat: true;
+                        text: "Resize";
+                        checked: !root.crop-mode;
+                        accessible-description: "Dragging a corner or edge resizes the source";
+                        clicked => {
+                            root.crop-mode = false;
+                        }
+                    }
+                    Button {
+                        height: Theme.control-height - 4px;
+                        flat: true;
+                        text: "Crop";
+                        checked: root.crop-mode;
+                        accessible-description: "Dragging a corner or edge cuts that side off";
+                        clicked => {
+                            root.crop-mode = true;
+                        }
+                    }
                 }
             }
             Toggle {
@@ -228,6 +242,13 @@ export component ScenesPanel inherits Panel {
             }
             double-clicked => {
                 root.start-rename(scene.id);
+            }
+            // The scene the audience sees right now.
+            if scene.id == root.current-scene && App.stream-state == "live": VerticalLayout {
+                alignment: center;
+                Chip {
+                    text: "LIVE";
+                }
             }
         }
     }
@@ -441,48 +462,64 @@ export component ControlsPanel inherits Panel {
 
     title: "CONTROLS";
 
-    HorizontalLayout {
-        spacing: Theme.space-xs;
-        Button {
-            horizontal-stretch: 1;
-            text: root.stream-state == "stopping" ? "Stopping…" : root.streaming ? "Stop Streaming" : "Start Streaming";
-            primary: !root.streaming;
-            enabled: root.engine-ready && root.stream-state != "stopping";
-            clicked => {
-                if root.streaming {
-                    root.stop-streaming();
-                } else {
-                    root.start-streaming();
-                }
-            }
-        }
-        Button {
-            horizontal-stretch: 1;
-            text: root.recording-stopping ? "Stopping…" : root.recording ? "Stop Recording" : "Start Recording";
-            enabled: root.engine-ready && !root.recording-stopping;
-            clicked => {
-                if root.recording {
-                    root.stop-recording();
-                } else {
-                    root.start-recording();
-                }
+    // The two big switches. While on they take the live or recording colour,
+    // so the state reads from across the room.
+    Button {
+        height: Theme.control-height + 10px;
+        icon: root.streaming ? Icons.stop : Icons.stream;
+        show-text: true;
+        text: root.stream-state == "stopping" ? "Ending stream…" : root.stream-state == "connecting" ? "Connecting… (click to cancel)" : root.streaming ? "End stream" : "Go live";
+        primary: !root.streaming;
+        tone: root.streaming ? "live" : "";
+        enabled: root.engine-ready && root.stream-state != "stopping";
+        clicked => {
+            if root.streaming {
+                root.stop-streaming();
+            } else {
+                root.start-streaming();
             }
         }
     }
-    Text {
-        text: root.stream-state == "live" ? "● LIVE  " + root.stream-time : root.stream-state == "connecting" ? "Connecting…" : root.stream-state == "reconnecting" ? "Reconnecting…" : root.stream-state == "stopping" ? "Ending stream…" : "Not streaming";
-        color: root.stream-state == "live" ? Theme.live : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
-        font-size: Theme.size-lg;
+    Button {
+        height: Theme.control-height + 4px;
+        icon: root.recording ? Icons.stop : Icons.record;
+        show-text: true;
+        text: root.recording-stopping ? "Saving recording…" : root.recording ? "Stop recording" : "Start recording";
+        tone: root.recording && !root.recording-stopping ? "rec" : "";
+        enabled: root.engine-ready && !root.recording-stopping;
+        clicked => {
+            if root.recording {
+                root.stop-recording();
+            } else {
+                root.start-recording();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            text: root.stream-state == "live" ? "Live " + root.stream-time : root.stream-state == "connecting" ? "Connecting…" : root.stream-state == "reconnecting" ? "Reconnecting…" : root.stream-state == "stopping" ? "Ending stream…" : "Offline";
+            color: root.stream-state == "live" ? Theme.live : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
+            font-size: Theme.size-md;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.recording ? "Rec " + root.recording-time : "";
+            color: Theme.rec;
+            font-size: Theme.size-md;
+            font-weight: 600;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
     }
     if root.streaming && root.stream-health != "": Text {
         text: root.stream-health;
         color: Theme.fg-muted;
+        font-family: Theme.family-mono;
         font-size: Theme.size-sm;
-    }
-    Text {
-        text: root.recording ? "● REC  " + root.recording-time : "Not recording";
-        color: root.recording ? Theme.rec : Theme.fg-muted;
-        font-size: Theme.size-lg;
+        overflow: elide;
     }
     Rectangle {
         vertical-stretch: 1;
@@ -491,14 +528,16 @@ export component ControlsPanel inherits Panel {
         spacing: Theme.space-sm;
         Text {
             horizontal-stretch: 1;
-            text: "Profile: " + root.profile-name + (root.encoder != "" ? " · " + root.encoder : "");
+            text: root.profile-name + (root.encoder != "" ? " · " + root.encoder : "");
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             vertical-alignment: center;
             overflow: elide;
         }
         Button {
-            text: "Settings";
+            text: "Output settings";
+            icon: Icons.settings;
+            flat: true;
             clicked => {
                 root.open-settings();
             }
@@ -716,44 +755,59 @@ export component ActivityPanel inherits Panel {
     }
     Rectangle {
         vertical-stretch: 1;
-        background: Theme.bg-app;
-        border-radius: Theme.radius-sm;
         ListView {
             for item in root.activity: VerticalLayout {
-                padding-left: Theme.space-sm;
-                padding-right: Theme.space-sm;
-                padding-top: Theme.space-xs;
                 padding-bottom: Theme.space-xs;
-                HorizontalLayout {
-                    spacing: Theme.space-sm;
-                    Text {
-                        text: item.time;
-                        color: Theme.fg-muted;
-                        font-family: Theme.family-mono;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
+                property <color> tint: item.kind == "tip" || item.kind == "cheer" ? Theme.rec : item.kind == "raid" ? Theme.live : item.kind == "follow" ? Theme.fg-muted : Theme.accent;
+                Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: tint.with-alpha(0.12);
+                    HorizontalLayout {
+                        padding: Theme.space-sm;
+                        spacing: Theme.space-sm;
+                        Rectangle {
+                            width: Theme.control-height - 4px;
+                            height: self.width;
+                            border-radius: Theme.radius-sm;
+                            background: tint.with-alpha(0.22);
+                            Text {
+                                text: item.kind == "follow" ? Icons.heart : item.kind == "raid" ? Icons.people : item.kind == "tip" ? Icons.money : item.kind == "cheer" ? Icons.star : item.kind == "gift" ? Icons.gift : Icons.star;
+                                font-family: Theme.family-icon;
+                                color: item.kind == "follow" ? Theme.fg-primary : tint;
+                                font-size: Theme.size-md;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: item.summary;
+                                    color: Theme.fg-primary;
+                                    font-size: Theme.size-md;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: item.time + " · " + item.service;
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.size-sm;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if item.message != "": Text {
+                                text: item.message;
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-sm;
+                                wrap: word-wrap;
+                            }
+                        }
                     }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: item.summary;
-                        color: item.kind == "tip" || item.kind == "cheer" ? Theme.rec : item.kind == "raid" ? Theme.live : item.kind == "follow" ? Theme.fg-primary : Theme.accent;
-                        font-size: Theme.size-md;
-                        font-weight: 600;
-                        overflow: elide;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: item.service;
-                        color: Theme.fg-muted;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
-                    }
-                }
-                if item.message != "": Text {
-                    text: item.message;
-                    color: Theme.fg-muted;
-                    font-size: Theme.size-sm;
-                    wrap: word-wrap;
                 }
             }
         }

@@ -1,17 +1,41 @@
-# The default theme.
+# The default theme: Onyx Night. Midnight blue and calm; colour appears
+# only where something is on (live, recording, the selection). The id stays
+# "onyx-dark" so saved settings and user themes that extend it keep working.
 [theme]
 id      = "onyx-dark"
-name    = "Onyx Dark"
+name    = "Onyx Night"
 extends = "base-dark"
 schema  = 1
 
 [color]
-bg.app     = "#0E0F12"
-bg.panel   = "#16181D"
-bg.raised  = "#1E2128"
-fg.primary = "#E8EAF0"
-fg.muted   = "#9097A6"
-accent     = "#7050F5"   # white text on it meets WCAG AA (5:1)
-live       = "#FF3B4E"
-rec        = "#FF8A3D"
-border     = "#2A2E37"
+bg.app     = "#0A1020"
+bg.panel   = "#111A2E"
+bg.raised  = "#1A2640"
+fg.primary = "#EDF1FA"
+fg.muted   = "#93A0BE"
+accent     = "#3B67E6"   # cobalt; white text on it meets WCAG AA
+live       = "#FF4A5C"
+rec        = "#FFA53D"
+border     = "#22304E"
+
+[type]
+size.sm = 12
+size.md = 13
+size.lg = 17
+
+[radius]
+sm = 6
+md = 8
+lg = 12
+
+[shadow]
+popup = "0 10 28 #00000099"
+
+[meter]
+style  = "segmented"
+green  = "#2FD58A"
+yellow = "#FFD34A"
+red    = "#FF4A5C"
+
+[preview]
+background = "#0D1528"

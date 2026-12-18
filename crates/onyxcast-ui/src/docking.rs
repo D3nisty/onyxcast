@@ -21,8 +21,9 @@ use slint::{
 use crate::dock::{Drop, Frame, GroupRef, Layout, PanelId, Rect, Tabs, Target};
 use crate::layouts::{DEFAULT_PRESET, Presets};
 use crate::{
-    App, AppWindow, FloatWindow, GroupItem, MiniWindow, PanelKind, PanelRef, PresetItem, Shell,
-    SplitterItem, TabItem, current_shell, dark_theme, defer, init_window, native_handle,
+    App, AppWindow, FloatWindow, GroupItem, MiniWindow, PanelEntry, PanelKind, PanelRef,
+    PresetItem, Shell, SplitterItem, TabItem, current_shell, dark_theme, defer, init_window,
+    native_handle,
 };
 
 /// The window a callback came from, or the preview is in.
@@ -58,12 +59,14 @@ pub(crate) struct Dock {
     groups: Rc<VecModel<GroupItem>>,
     splitters: Rc<VecModel<SplitterItem>>,
     preset_items: Rc<VecModel<PresetItem>>,
-    closed: Rc<VecModel<TabItem>>,
+    panel_list: Rc<VecModel<PanelEntry>>,
     floats: RefCell<Vec<FloatEntry>>,
     mini: RefCell<Option<MiniWindow>>,
     mini_active: Cell<bool>,
     /// The panel whose tab is being dragged.
     dragging: Cell<Option<PanelId>>,
+    /// Esc ended the drag; the drop that follows does nothing.
+    drag_cancelled: Cell<bool>,
     save_timer: Timer,
     /// Shown once the window is up: a problem loading the layout.
     startup_notice: RefCell<Option<String>>,
@@ -98,7 +101,8 @@ impl Dock {
             groups: Rc::new(VecModel::default()),
             splitters: Rc::new(VecModel::default()),
             preset_items: Rc::new(VecModel::default()),
-            closed: Rc::new(VecModel::default()),
+            panel_list: Rc::new(VecModel::default()),
+            drag_cancelled: Cell::new(false),
             floats: RefCell::new(Vec::new()),
             mini: RefCell::new(None),
             mini_active: Cell::new(false),
@@ -135,7 +139,7 @@ pub(crate) fn connect_main(shell: &Shell) {
     main.set_groups(ModelRc::from(dock.groups.clone()));
     main.set_splitters(ModelRc::from(dock.splitters.clone()));
     main.set_presets(ModelRc::from(dock.preset_items.clone()));
-    main.set_closed_panels(ModelRc::from(dock.closed.clone()));
+    main.set_panel_list(ModelRc::from(dock.panel_list.clone()));
 
     main.on_dock_resized(|| {
         if let Some(shell) = current_shell() {
@@ -158,6 +162,20 @@ pub(crate) fn connect_main(shell: &Shell) {
     });
     main.on_reset_layout(|| defer(reset_layout));
     main.on_open_panel(|kind| defer(move |shell| change(shell, |l| l.open(panel_id(kind)))));
+    // The sidebar's eye: in the layout or out of it.
+    main.on_toggle_panel(|kind| {
+        defer(move |shell| {
+            let panel = panel_id(kind);
+            change(shell, |l| {
+                if l.is_open(panel) {
+                    l.close(panel);
+                } else {
+                    l.open(panel);
+                }
+            });
+        });
+    });
+    main.on_cancel_drag(|| defer(cancel_drag));
     main.on_mini_mode(|| defer(|shell| set_mini(shell, true)));
 }
 
@@ -197,7 +215,12 @@ pub(crate) fn bind_app(app: &App, host: Host) {
             drop_panel(shell, panel_id(kind), point);
         });
     });
-    app.on_tab_drag_cancel(|| defer(end_drag));
+    app.on_tab_drag_cancel(|| {
+        defer(|shell| {
+            shell.dock.drag_cancelled.set(false);
+            end_drag(shell);
+        });
+    });
 }
 
 /// Lays out the main window, opens the floating windows and attaches the
@@ -286,7 +309,7 @@ fn refresh_frame(shell: &Shell) {
     set_rows(&dock.splitters, splitters);
 }
 
-/// The toolbar: presets and closed panels.
+/// The toolbar's presets and the sidebar's panel list.
 fn refresh_lists(shell: &Shell) {
     let dock = &shell.dock;
     let current = dock.preset.borrow().clone();
@@ -298,14 +321,18 @@ fn refresh_lists(shell: &Shell) {
         })
         .collect();
     set_rows(&dock.preset_items, presets);
-    let closed: Vec<TabItem> = {
+    let entries: Vec<PanelEntry> = {
         let layout = dock.layout.borrow();
         (PanelId::all().into_iter())
-            .filter(|&p| !layout.is_open(p))
-            .map(tab_item)
+            .map(|p| PanelEntry {
+                panel: panel_kind(p),
+                title: p.title().into(),
+                open: layout.is_open(p),
+                shown: layout.is_shown(p),
+            })
             .collect()
     };
-    set_rows(&dock.closed, closed);
+    set_rows(&dock.panel_list, entries);
 }
 
 /// Opens, updates and closes floating windows to match the layout.
@@ -617,13 +644,20 @@ fn screen_point(shell: &Shell, host: Host, x: f32, y: f32) -> Option<((i32, i32)
     }
 }
 
+/// The "Open in its own window" target at the top centre of the dock area
+/// while a tab is dragged (ui/main.slint draws it the same size).
+const FLOAT_TARGET: (f32, f32) = (230.0, 40.0);
+const FLOAT_TARGET_TOP: f32 = 10.0;
+
 /// The pointer during a tab drag.
 struct Pointer {
     /// Physical screen position.
     screen: (i32, i32),
     scale: f32,
-    /// Whether it is over the main window's client area.
-    in_main: bool,
+    /// Logical position in the main window, if it is over it.
+    local: Option<(f32, f32)>,
+    /// Over the float target.
+    float: bool,
     drop: Option<Drop>,
 }
 
@@ -642,34 +676,53 @@ fn pointer(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) -> O
         && x < size.width as f32 / scale
         && y < size.height as f32 / scale;
     let (dock_x, dock_y) = (main.get_dock_x(), main.get_dock_y());
-    let drop = in_main
-        .then(|| {
-            shell
-                .dock
-                .frame
-                .borrow()
-                .drop_at(panel, x - dock_x, y - dock_y)
-        })
+    let (dx, dy) = (x - dock_x, y - dock_y);
+    let (fw, fh) = FLOAT_TARGET;
+    let float_rect = Rect::new((main.get_dock_width() - fw) / 2.0, FLOAT_TARGET_TOP, fw, fh);
+    let float = in_main && float_rect.contains(dx, dy);
+    let drop = (in_main && !float)
+        .then(|| shell.dock.frame.borrow().drop_at(panel, dx, dy))
         .flatten();
     Some(Pointer {
         screen,
         scale,
-        in_main,
+        local: in_main.then_some((x, y)),
+        float,
         drop,
     })
 }
 
 fn drag(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
-    if shell.dock.dragging.replace(Some(panel)).is_none() {
-        // The drop hint must be visible over the preview's native window.
-        update_preview(shell);
+    let dock = &shell.dock;
+    if dock.drag_cancelled.get() {
+        return;
     }
-    let hint = pointer(shell, panel, point)
-        .and_then(|p| p.drop)
-        .map(|d| d.hint);
     let main = &shell.main;
-    main.set_drop_visible(hint.is_some());
-    if let Some(hint) = hint {
+    if dock.dragging.replace(Some(panel)).is_none() {
+        // The drop hints must be visible over the preview's native window.
+        update_preview(shell);
+        main.set_drag_panel(panel_kind(panel));
+        main.set_drag_title(panel.title().into());
+        main.set_dragging(true);
+    }
+    let pointer = pointer(shell, panel, point);
+    let (local, float, drop) = pointer.map_or((None, false, None), |p| (p.local, p.float, p.drop));
+    main.set_drag_inside(local.is_some());
+    if let Some((x, y)) = local {
+        main.set_drag_x(x);
+        main.set_drag_y(y);
+    }
+    main.set_float_hot(float);
+    main.set_drop_label(
+        match (float, &drop) {
+            (true, _) => "Open in its own window".to_string(),
+            (false, Some(drop)) => drop.label(),
+            (false, None) => "Not a drop spot · release to cancel".to_string(),
+        }
+        .into(),
+    );
+    main.set_drop_visible(drop.is_some());
+    if let Some(Drop { hint, .. }) = drop {
         main.set_drop_x(hint.x);
         main.set_drop_y(hint.y);
         main.set_drop_width(hint.width);
@@ -679,54 +732,59 @@ fn drag(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
 
 fn end_drag(shell: &Shell) {
     shell.dock.dragging.set(None);
-    shell.main.set_drop_visible(false);
+    let main = &shell.main;
+    main.set_dragging(false);
+    main.set_float_hot(false);
+    main.set_drop_visible(false);
     update_preview(shell);
 }
 
-/// Docks the panel where it was dropped, or floats it there when that is
-/// outside the main window.
+/// Esc during a drag: the drop that follows does nothing.
+fn cancel_drag(shell: &Shell) {
+    if shell.dock.dragging.get().is_some() {
+        shell.dock.drag_cancelled.set(true);
+        end_drag(shell);
+    }
+}
+
+/// Docks the panel where it was dropped, or opens it in its own window on
+/// the float target. Anywhere else (outside the main window too) the drag
+/// is cancelled, so nothing moves by accident.
 fn drop_panel(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
+    let dock = &shell.dock;
+    let cancelled = dock.drag_cancelled.replace(false);
+    let was_dragging = dock.dragging.get() == Some(panel);
     let pointer = pointer(shell, panel, point);
     end_drag(shell);
     let Some(pointer) = pointer else {
         return;
     };
+    if cancelled || !was_dragging {
+        return;
+    }
     if let Some(drop) = pointer.drop {
         change(shell, |l| l.move_panel(panel, drop.target));
         return;
     }
-    if pointer.in_main {
-        // Over its own group, a splitter or the toolbar: nothing to do.
+    if !pointer.float {
+        return;
+    }
+    let lone_float = {
+        let layout = dock.layout.borrow();
+        matches!(layout.find(panel),
+            Some(GroupRef::Floating(i)) if layout.floating[i].group.tabs.len() == 1)
+    };
+    if lone_float {
+        // Already alone in its own window.
         return;
     }
     capture_floats(shell);
     // The window's title bar ends up under the cursor.
     let x = pointer.screen.0 - (60.0 * pointer.scale) as i32;
     let y = pointer.screen.1 - (16.0 * pointer.scale) as i32;
-    let dock = &shell.dock;
-    let lone_float = {
-        let layout = dock.layout.borrow();
-        match layout.find(panel) {
-            Some(GroupRef::Floating(i)) if layout.floating[i].group.tabs.len() == 1 => {
-                Some(layout.floating[i].id)
-            }
-            _ => None,
-        }
-    };
-    match lone_float {
-        // Alone in its window already: just move the window.
-        Some(id) => {
-            if let Some(entry) = dock.floats.borrow().iter().find(|e| e.id == id) {
-                (entry.window.window()).set_position(PhysicalPosition::new(x, y));
-            }
-            save_soon(shell);
-        }
-        None => {
-            let (width, height) = panel_size(shell, panel);
-            let rect = Rect::new(x as f32, y as f32, width, height);
-            change(shell, |l| l.move_panel(panel, Target::Float(rect)));
-        }
-    }
+    let (width, height) = panel_size(shell, panel);
+    let rect = Rect::new(x as f32, y as f32, width, height);
+    change(shell, |l| l.move_panel(panel, Target::Float(rect)));
 }
 
 /// The panel's size now, in logical pixels, for floating it at that size.

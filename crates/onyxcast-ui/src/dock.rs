@@ -374,6 +374,9 @@ pub enum Target {
     Group { anchor: PanelId, zone: Zone },
     /// Along a whole edge of the dock area.
     Edge(Zone),
+    /// Into the docked group that holds `anchor`, as its tab number `index`
+    /// (also reorders the tabs of one group).
+    Tab { anchor: PanelId, index: usize },
     /// Into a new floating window.
     Float(Rect),
 }
@@ -524,12 +527,17 @@ impl Layout {
     /// Moves `panel` to `target`. Moving a panel onto its own group, or
     /// next to itself when it is alone there, changes nothing.
     pub fn move_panel(&mut self, panel: PanelId, target: Target) {
+        if let Target::Tab { anchor, index } = target {
+            return self.move_tab(panel, anchor, index);
+        }
         if let Target::Group { anchor, .. } = target {
-            let (Some(from), Some(to)) = (self.find(panel), self.find(anchor)) else {
+            // A closed panel (dragged from the panel list) has no group yet.
+            let Some(to) = self.find(anchor) else {
                 return;
             };
+            let from = self.find(panel);
             if anchor == panel
-                || from == to
+                || from.as_ref() == Some(&to)
                     && matches!(
                         target,
                         Target::Group {
@@ -546,6 +554,48 @@ impl Layout {
             self.close(panel);
         }
         self.insert(Tabs::new([panel]), target);
+    }
+
+    /// Puts `panel` into `anchor`'s docked group as tab number `index`
+    /// (counted before the move) and shows it.
+    fn move_tab(&mut self, panel: PanelId, anchor: PanelId, index: usize) {
+        let Some(to @ GroupRef::Docked(_)) = self.find(anchor) else {
+            return;
+        };
+        if anchor == panel {
+            return;
+        }
+        let mut index = index;
+        if self.find(panel).as_ref() == Some(&to) {
+            // Reordering within the group: no tree change.
+            let Some(tabs) = self.group_mut(&to) else {
+                return;
+            };
+            let Some(old) = tabs.tabs.iter().position(|&p| p == panel) else {
+                return;
+            };
+            tabs.tabs.remove(old);
+            if old < index {
+                index -= 1;
+            }
+            let index = index.min(tabs.tabs.len());
+            tabs.tabs.insert(index, panel);
+            tabs.active = index;
+            return;
+        }
+        if self.find(panel).is_some() {
+            // Closing may reshape the tree, so the anchor is found again.
+            self.close(panel);
+        }
+        let Some(to) = self.find(anchor) else {
+            return;
+        };
+        if let Some(tabs) = self.group_mut(&to) {
+            let index = index.min(tabs.tabs.len());
+            tabs.tabs.insert(index, panel);
+            tabs.active = index;
+        }
+        self.normalize();
     }
 
     /// Moves a whole docked group into a floating window.
@@ -615,6 +665,16 @@ impl Layout {
                         Some(_) => beside(root, Node::Tabs(tabs), zone, share),
                     },
                 });
+            }
+            // Not reached through move_panel; as a tab at the end.
+            Target::Tab { anchor, .. } => {
+                return self.insert(
+                    tabs,
+                    Target::Group {
+                        anchor,
+                        zone: Zone::Center,
+                    },
+                );
             }
             Target::Group { anchor, zone } => {
                 let Some(path) = self.root.as_ref().and_then(|r| find_in(r, anchor)) else {
@@ -931,6 +991,44 @@ pub struct Drop {
     pub hint: Rect,
 }
 
+impl Drop {
+    /// What dropping does, in words, for the pill under the cursor.
+    pub fn label(&self) -> String {
+        let side = |zone: Zone| match zone {
+            Zone::Left => "left",
+            Zone::Right => "right",
+            Zone::Top => "top",
+            Zone::Bottom => "bottom",
+            Zone::Center => "centre",
+        };
+        match self.target {
+            Target::Tab { anchor, .. } => format!("Tab next to {}", anchor.title()),
+            Target::Group {
+                anchor,
+                zone: Zone::Center,
+            } => format!("Add as a tab to {}", anchor.title()),
+            Target::Group { anchor, zone } => {
+                format!("Dock {} of {}", side(zone), anchor.title())
+            }
+            Target::Edge(Zone::Center) => "Dock here".to_string(),
+            Target::Edge(zone) => format!("Dock along the {} edge", side(zone)),
+            Target::Float(_) => "Open in its own window".to_string(),
+        }
+    }
+}
+
+/// The height of a group's tab strip, where a drop inserts a tab.
+const TAB_STRIP: f32 = 32.0;
+/// Where the first tab starts, from the group's left edge.
+const TAB_INSET: f32 = 5.0;
+const TAB_SPACING: f32 = 2.0;
+
+/// About how wide a tab is drawn (ui/dock.slint): the title, padding and
+/// the close button. Close enough to place the insertion line.
+fn tab_width(panel: PanelId) -> f32 {
+    panel.title().chars().count() as f32 * 7.3 + 8.0 + 2.0 + 21.0 + 2.0
+}
+
 impl Frame {
     /// The drop target under `x`, `y` (logical pixels, like the frame) for
     /// `panel`: an edge of the dock area, an edge or the centre of a group,
@@ -952,14 +1050,18 @@ impl Frame {
             .into_iter()
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .expect("four edges");
-        if distance < ROOT_EDGE && !self.groups.is_empty() {
+        let group = self.groups.iter().find(|g| g.rect.contains(x, y));
+        // Over a tab strip the edge band is thin, so tabs stay reachable.
+        let on_strip = group.is_some_and(|g| y - g.rect.y < TAB_STRIP);
+        let band = if on_strip { ROOT_EDGE / 3.0 } else { ROOT_EDGE };
+        if distance < band && !self.groups.is_empty() {
             return Some(Drop {
                 target: Target::Edge(zone),
                 hint: area.part(zone, 0.25),
             });
         }
 
-        let Some(group) = self.groups.iter().find(|g| g.rect.contains(x, y)) else {
+        let Some(group) = group else {
             return (self.groups.is_empty()).then_some(Drop {
                 target: Target::Edge(Zone::Center),
                 hint: area,
@@ -967,6 +1069,24 @@ impl Frame {
         };
         let anchor = group.tabs.tabs.iter().copied().find(|&p| p != panel)?;
         let r = group.rect;
+        // Over the tab strip: between two tabs, as a tab of this group.
+        if y - r.y < TAB_STRIP {
+            let mut left = r.x + TAB_INSET;
+            let mut index = group.tabs.tabs.len();
+            for (i, &tab) in group.tabs.tabs.iter().enumerate() {
+                let width = tab_width(tab);
+                if x < left + width / 2.0 {
+                    index = i;
+                    break;
+                }
+                left += width + TAB_SPACING;
+            }
+            let line = (left - TAB_SPACING / 2.0 - 1.0).max(r.x + 1.0);
+            return Some(Drop {
+                target: Target::Tab { anchor, index },
+                hint: Rect::new(line, r.y + 3.0, 3.0, TAB_STRIP - 6.0),
+            });
+        }
         // Relative position in the group, 0..1 on each axis.
         let (u, v) = ((x - r.x) / r.width, (y - r.y) / r.height);
         let sides = [
@@ -1314,6 +1434,94 @@ mod tests {
             empty.drop_at(Scenes, 500.0, 300.0).unwrap().target,
             Target::Edge(Zone::Center)
         );
+    }
+
+    #[test]
+    fn tab_strip_drops_and_reorders() {
+        let mut layout = streaming();
+        layout.move_panel(
+            Scenes,
+            Target::Group {
+                anchor: Controls,
+                zone: Zone::Center,
+            },
+        );
+        layout.move_panel(
+            Sources,
+            Target::Group {
+                anchor: Controls,
+                zone: Zone::Center,
+            },
+        );
+        let group = layout.find(Controls).unwrap();
+        assert_eq!(
+            layout.group(&group).unwrap().tabs,
+            vec![Controls, Scenes, Sources]
+        );
+
+        // Over the strip, left of the first tab: index 0, a thin line.
+        let frame = layout.frame(Rect::new(0.0, 0.0, 1000.0, 600.0));
+        let r = frame.groups[1].rect;
+        let drop = frame.drop_at(Sources, r.x + 10.0, r.y + 14.0).unwrap();
+        assert_eq!(
+            drop.target,
+            Target::Tab {
+                anchor: Controls,
+                index: 0
+            }
+        );
+        assert!(drop.hint.width < 5.0, "{:?}", drop.hint);
+        assert_eq!(drop.label(), "Tab next to Controls");
+
+        // Reorder: Sources to the front, then Controls to the end.
+        layout.move_panel(
+            Sources,
+            Target::Tab {
+                anchor: Controls,
+                index: 0,
+            },
+        );
+        let group = layout.find(Controls).unwrap();
+        assert_eq!(
+            layout.group(&group).unwrap().tabs,
+            vec![Sources, Controls, Scenes]
+        );
+        layout.move_panel(
+            Controls,
+            Target::Tab {
+                anchor: Sources,
+                index: 3,
+            },
+        );
+        let tabs = layout.group(&group).unwrap();
+        assert_eq!(tabs.tabs, vec![Sources, Scenes, Controls]);
+        assert_eq!(tabs.active, 2);
+
+        // From another group: Preview joins as the second tab.
+        layout.move_panel(
+            Preview,
+            Target::Tab {
+                anchor: Scenes,
+                index: 1,
+            },
+        );
+        let group = layout.find(Scenes).unwrap();
+        assert_eq!(
+            layout.group(&group).unwrap().tabs,
+            vec![Sources, Preview, Scenes, Controls]
+        );
+        all_open(&layout);
+
+        // A closed panel joins too.
+        layout.close(Preview);
+        layout.move_panel(
+            Preview,
+            Target::Tab {
+                anchor: Scenes,
+                index: 0,
+            },
+        );
+        assert!(layout.is_shown(Preview));
     }
 
     /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a

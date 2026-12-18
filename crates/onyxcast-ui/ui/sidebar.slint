@@ -1,0 +1,214 @@
+// The panel list on the left of the main window: every panel, whether it
+// is in the layout, one click to show it, and a drag to place it. Rust
+// (src/docking.rs) does the docking; this only draws and reports.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "widgets.slint";
+import { PanelEntry, PanelKind, PanelRef } from "app.slint";
+
+export global PanelIcons {
+    pure public function of(kind: PanelKind) -> string {
+        if kind == PanelKind.preview {
+            return Icons.preview;
+        }
+        if kind == PanelKind.scenes {
+            return Icons.scenes;
+        }
+        if kind == PanelKind.sources {
+            return Icons.sources;
+        }
+        if kind == PanelKind.controls {
+            return Icons.controls;
+        }
+        if kind == PanelKind.mixer {
+            return Icons.volume;
+        }
+        if kind == PanelKind.stats {
+            return Icons.stats;
+        }
+        if kind == PanelKind.chat {
+            return Icons.chat;
+        }
+        if kind == PanelKind.activity {
+            return Icons.activity;
+        }
+        if kind == PanelKind.stream-info {
+            return Icons.info;
+        }
+        return Icons.plugin;
+    }
+}
+
+// One panel. Click: show it (it is added to the layout if it isn't).
+// Drag: place it, like a tab. The eye takes it out of the layout or back.
+component PanelRow inherits Rectangle {
+    in property <PanelEntry> entry;
+    in property <bool> compact;
+    callback open();
+    callback toggle();
+    // x, y: the pointer in window coordinates.
+    callback drag(length, length);
+    callback drop(length, length);
+    callback drag-cancel();
+
+    property <bool> dragging;
+
+    height: Theme.row-height + 4px;
+    border-radius: Theme.radius-md;
+    background: root.dragging ? Theme.accent.with-alpha(0.25) : touch.has-hover || eye-touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: button;
+    accessible-label: root.entry.title + (root.entry.open ? "" : ", hidden");
+    accessible-action-default => {
+        root.open();
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    root.dragging = false;
+                } else if event.kind == PointerEventKind.up {
+                    if root.dragging {
+                        root.dragging = false;
+                        root.drop(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    } else if self.has-hover {
+                        root.open();
+                    }
+                } else if event.kind == PointerEventKind.cancel && root.dragging {
+                    root.dragging = false;
+                    root.drag-cancel();
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                if !root.dragging && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
+                    root.dragging = true;
+                }
+                if root.dragging {
+                    root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 0px : Theme.space-sm;
+        padding-right: root.compact ? 0px : 2px;
+        spacing: Theme.space-sm;
+        alignment: root.compact ? center : stretch;
+        Text {
+            width: Theme.size-lg + 4px;
+            text: PanelIcons.of(root.entry.panel.kind);
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md + 1px;
+            // The shown panels light up; hidden ones fade back.
+            color: root.entry.shown ? Theme.accent : root.entry.open ? Theme.fg-primary : Theme.fg-muted.with-alpha(0.6);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if !root.compact: Text {
+            horizontal-stretch: 1;
+            text: root.entry.title;
+            color: root.entry.open ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-md;
+            font-weight: root.entry.shown ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Rectangle {
+            visible: !root.compact;
+            width: root.compact ? 0px : Theme.row-height - 2px;
+            height: Theme.row-height - 2px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-sm;
+            background: eye-touch.pressed ? Theme.bg-app : eye-touch.has-hover ? Theme.bg-panel : transparent;
+            // Hidden panels always show their eye, so the way back is plain.
+            opacity: !root.entry.open || touch.has-hover || eye-touch.has-hover ? 1 : 0;
+            accessible-role: button;
+            accessible-label: (root.entry.open ? "Hide " : "Show ") + root.entry.title;
+            accessible-action-default => {
+                root.toggle();
+            }
+            eye-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.toggle();
+                }
+            }
+            Text {
+                text: root.entry.open ? Icons.view : Icons.hide;
+                font-family: Theme.family-icon;
+                font-size: Theme.size-sm;
+                color: eye-touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <[PanelEntry]> panels;
+    // Icons only, as a narrow rail.
+    in property <bool> compact;
+    callback open(PanelRef);
+    callback toggle(PanelRef);
+    callback drag(PanelRef, length, length);
+    callback drop(PanelRef, length, length);
+    callback drag-cancel();
+
+    width: root.compact ? Theme.row-height + 2 * Theme.space-sm + 2px : 196px;
+    background: Theme.bg-panel;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        padding: Theme.space-xs;
+        padding-top: Theme.space-sm;
+        spacing: Theme.space-xs;
+        if !root.compact: Text {
+            text: "PANELS";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm - 1px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+        }
+        ListView {
+            vertical-stretch: 1;
+            for entry in root.panels: PanelRow {
+                entry: entry;
+                compact: root.compact;
+                open => {
+                    root.open(entry.panel);
+                }
+                toggle => {
+                    root.toggle(entry.panel);
+                }
+                drag(x, y) => {
+                    root.drag(entry.panel, x, y);
+                }
+                drop(x, y) => {
+                    root.drop(entry.panel, x, y);
+                }
+                drag-cancel => {
+                    root.drag-cancel();
+                }
+            }
+        }
+        if !root.compact: Text {
+
+            text: "Click to show. Drag onto the layout to place.";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm - 1px;
+            wrap: word-wrap;
+        }
+    }
+}

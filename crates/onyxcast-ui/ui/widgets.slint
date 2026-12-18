@@ -17,29 +17,69 @@ export global Icons {
     out property <string> volume: "\u{E767}";
     out property <string> muted: "\u{E74F}";
     out property <string> close: "\u{E711}";
+    out property <string> check: "\u{E73E}";
+    // Pop a panel out into its own window, and put it back.
+    out property <string> float: "\u{E8A7}";
+    out property <string> dock: "\u{E73F}";
+    out property <string> theme: "\u{E790}";
+    out property <string> reset: "\u{E72C}";
+    out property <string> stream: "\u{E93E}";
+    out property <string> record: "\u{E7C8}";
+    out property <string> stop: "\u{E71A}";
+    out property <string> chat: "\u{E8BD}";
+    out property <string> heart: "\u{EB51}";
+    out property <string> star: "\u{E734}";
+    out property <string> gift: "\u{E88C}";
+    out property <string> people: "\u{E716}";
+    out property <string> money: "\u{E8C7}";
+    // The sidebar: its toggle, the panels, and showing or hiding one.
+    out property <string> menu: "\u{E700}";
+    out property <string> preview: "\u{E7F4}";
+    out property <string> scenes: "\u{E8A9}";
+    out property <string> sources: "\u{E8F1}";
+    out property <string> controls: "\u{E9E9}";
+    out property <string> stats: "\u{E9D9}";
+    out property <string> activity: "\u{E81C}";
+    out property <string> info: "\u{E946}";
+    out property <string> plugin: "\u{EA86}";
+    out property <string> view: "\u{E890}";
+    out property <string> hide: "\u{ED1A}";
 }
 
 export component Button inherits Rectangle {
     in property <string> text;
     // The main action of its panel: filled with the accent colour.
     in property <bool> primary;
-    // A chosen option among several (e.g. the current scene): outlined and
-    // tinted with the accent colour.
+    // A chosen option among several (e.g. the current scene): tinted with
+    // the accent colour.
     in property <bool> checked;
     in property <bool> enabled: true;
     // A glyph from `Icons`: the button shows it instead of `text`, which
-    // screen readers still announce.
+    // screen readers still announce; with `show-text` it shows both.
     in property <string> icon;
+    in property <bool> show-text;
+    // Something is on: "live" or "rec" fills the button with that colour.
+    in property <string> tone;
+    // No fill until hovered: for quiet actions in headers and bars.
+    in property <bool> flat;
     callback clicked();
+
+    property <bool> icon-only: root.icon != "" && !root.show-text;
+    property <color> fill: root.tone == "live" ? Theme.live : root.tone == "rec" ? Theme.rec : root.primary ? Theme.accent : transparent;
+    property <bool> filled: root.tone != "" || root.primary;
 
     height: Theme.control-height;
     // Icon buttons give up some width before a row runs out of room.
-    min-width: root.icon != "" ? Theme.control-height - 6px : label.preferred-width + 2 * Theme.space-md;
-    preferred-width: root.icon != "" ? Theme.control-height + 6px : label.preferred-width + 2 * Theme.space-md;
-    border-radius: Theme.radius-sm;
-    border-width: focus.has-focus ? 2px : 1px;
-    border-color: focus.has-focus ? Theme.focus : root.primary || root.checked ? Theme.accent : Theme.border;
-    background: root.checked ? Theme.accent.with-alpha(touch.has-hover ? 0.4 : 0.3) : root.primary ? (touch.pressed ? Theme.accent.darker(0.2) : touch.has-hover ? Theme.accent.brighter(0.1) : Theme.accent) : (touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised : Theme.bg-panel);
+    min-width: root.icon-only ? Theme.control-height - 6px : content.min-width + 2 * Theme.space-md;
+    preferred-width: root.icon-only ? Theme.control-height : content.preferred-width + 2 * Theme.space-md;
+    border-radius: Theme.radius-md;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.focus;
+    background: root.filled
+        ? (touch.pressed ? root.fill.darker(0.2) : touch.has-hover ? root.fill.brighter(0.12) : root.fill)
+        : root.checked
+            ? Theme.accent.with-alpha(touch.has-hover ? 0.38 : 0.28)
+            : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.flat ? transparent : Theme.bg-raised;
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.text;
@@ -52,6 +92,7 @@ export component Button inherits Rectangle {
 
     touch := TouchArea {
         enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             focus.focus();
             root.clicked();
@@ -73,15 +114,96 @@ export component Button inherits Rectangle {
         }
     }
 
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: Theme.space-xs + 2px;
+        if root.icon != "": Text {
+            text: root.icon;
+            font-family: Theme.family-icon;
+            color: root.filled ? Theme.fg-on-accent : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-md + 1px;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if !root.icon-only: Text {
+            text: root.text;
+            color: root.filled ? Theme.fg-on-accent : Theme.fg-primary;
+            font-size: Theme.size-md;
+            font-weight: root.filled ? 600 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+// A status lamp, like the ON AIR light in a studio: dark while off, lit
+// with its colour while on. `tone`: "live" or "rec". `pending`: about to
+// be on (connecting, stopping): only the text takes the colour.
+export component Lamp inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <string> icon;
+    in property <string> tone: "live";
+    in property <bool> on;
+    in property <bool> pending;
+
+    property <color> tint: root.tone == "rec" ? Theme.rec : Theme.live;
+
+    height: Theme.control-height;
+    min-width: row.min-width + 2 * Theme.space-md;
+    preferred-width: row.preferred-width + 2 * Theme.space-md;
+    border-radius: Theme.radius-md;
+    background: root.on ? root.tint : root.pending ? root.tint.with-alpha(0.16) : Theme.bg-panel;
+    border-width: root.on ? 0px : 1px;
+    border-color: root.pending ? root.tint.with-alpha(0.6) : Theme.border;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text + " " + root.detail;
+
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: Theme.space-sm;
+        if root.icon != "": Text {
+            text: root.icon;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md;
+            color: root.on ? Theme.fg-on-accent : root.pending ? root.tint : Theme.fg-muted.with-alpha(0.7);
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.size-sm;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: root.on ? Theme.fg-on-accent : root.pending ? root.tint : Theme.fg-muted;
+            vertical-alignment: center;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            font-family: Theme.family-mono;
+            font-size: Theme.size-sm;
+            color: root.on ? Theme.fg-on-accent : Theme.fg-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A small coloured label, e.g. LIVE next to the scene on air.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.live;
+    height: Theme.size-sm + 8px;
+    width: label.preferred-width + 12px;
+    border-radius: self.height / 2;
+    background: root.tint;
     label := Text {
-        text: root.icon != "" ? root.icon : root.text;
-        font-family: root.icon != "" ? Theme.family-icon : Theme.family-ui;
-        color: root.primary ? Theme.fg-on-accent : Theme.fg-primary;
-        font-size: root.icon != "" ? Theme.size-md + 2px : Theme.size-md;
-        accessible-role: none;
+        text: root.text;
+        color: Theme.fg-on-accent;
+        font-size: Theme.size-sm - 2px;
+        font-weight: 700;
+        letter-spacing: 1px;
         horizontal-alignment: center;
         vertical-alignment: center;
-        overflow: elide;
     }
 }
 
@@ -121,9 +243,10 @@ export component Toggle inherits Rectangle {
                 border-color: root.checked ? Theme.accent : touch.has-hover ? Theme.fg-muted : Theme.border;
                 background: root.checked ? Theme.accent : Theme.bg-app;
                 Text {
-                    text: root.checked ? "✓" : "";
+                    text: root.checked ? Icons.check : "";
+                    font-family: Theme.family-icon;
                     color: Theme.fg-on-accent;
-                    font-size: Theme.size-md;
+                    font-size: Theme.size-sm;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     accessible-role: none;
@@ -175,10 +298,8 @@ export component ListRow inherits Rectangle {
     callback double-clicked();
 
     height: Theme.row-height;
-    border-radius: Theme.radius-sm;
-    background: root.selected ? Theme.accent.with-alpha(0.3) : touch.has-hover ? Theme.bg-raised : transparent;
-    border-width: root.selected ? 1px : 0px;
-    border-color: Theme.accent;
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
     accessible-role: list-item;
     accessible-label: root.text;
     accessible-item-selectable: root.selectable;
@@ -204,6 +325,7 @@ export component ListRow inherits Rectangle {
             text: root.text;
             color: root.dimmed ? Theme.fg-muted : Theme.fg-primary;
             font-size: Theme.size-md;
+            font-weight: root.selected ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
@@ -214,8 +336,7 @@ export component ListRow inherits Rectangle {
 }
 
 export component ListFrame inherits Rectangle {
-    background: Theme.bg-app;
-    border-radius: Theme.radius-sm;
+    background: transparent;
     ScrollView {
         VerticalLayout {
             padding: Theme.space-xs;
