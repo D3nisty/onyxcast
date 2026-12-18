@@ -219,6 +219,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             });
         });
     });
+    window.on_browse(|what| defer(move |shell| browse(shell, &what)));
     window.on_test_alert(|| {
         defer(|shell| {
             with_window(shell, |w| match read_overlay(w) {
@@ -271,6 +272,63 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         CloseRequestResponse::HideWindow
     });
     Some(window)
+}
+
+/// Opens a file dialog for a path field ("alert-image", "alert-sound" or
+/// "rec-folder") and puts the chosen path into it. The dialog runs on its
+/// own thread so the windows keep drawing.
+fn browse(shell: &Shell, what: &str) {
+    let Some((current, default)) = (shell.settings_window.borrow().as_ref()).map(|w| match what {
+        "alert-image" => (w.get_alert_image(), String::new()),
+        "alert-sound" => (w.get_alert_sound(), String::new()),
+        _ => (w.get_rec_folder(), w.get_rec_folder_default().to_string()),
+    }) else {
+        return;
+    };
+    let what = what.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("file-dialog".into())
+        .spawn(move || {
+            let current = std::path::PathBuf::from(current.trim());
+            let start = if current.is_dir() {
+                Some(current.as_path())
+            } else {
+                current.parent().filter(|p| p.is_dir())
+            }
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| Some(std::path::PathBuf::from(&default)).filter(|p| p.is_dir()));
+            let mut dialog = rfd::FileDialog::new();
+            if let Some(start) = start {
+                dialog = dialog.set_directory(start);
+            }
+            let chosen = match what.as_str() {
+                "alert-image" => dialog
+                    .set_title("Alert image")
+                    .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp"])
+                    .pick_file(),
+                "alert-sound" => dialog
+                    .set_title("Alert sound")
+                    .add_filter("Sounds", &["mp3", "wav", "ogg", "flac", "m4a"])
+                    .pick_file(),
+                _ => dialog.set_title("Recording folder").pick_folder(),
+            };
+            let Some(path) = chosen else {
+                return;
+            };
+            let path = path.display().to_string();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(shell) = crate::current_shell() {
+                    with_window(&shell, |w| match what.as_str() {
+                        "alert-image" => w.set_alert_image(path.into()),
+                        "alert-sound" => w.set_alert_sound(path.into()),
+                        _ => w.set_rec_folder(path.into()),
+                    });
+                }
+            });
+        });
+    if let Err(err) = spawned {
+        log::warn!("cannot open the file dialog: {err}");
+    }
 }
 
 fn with_window(shell: &Shell, f: impl FnOnce(&SettingsWindow)) {

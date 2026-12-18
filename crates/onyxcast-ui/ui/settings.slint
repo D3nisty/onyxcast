@@ -127,6 +127,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> alert-volume: "75";
     // Shows a sample alert with the form's settings (not saved).
     callback test-alert();
+    // Opens a file dialog for a path field: "alert-image", "alert-sound" or
+    // "rec-folder".
+    callback browse(string);
     in-out property <string> goal-kind: "off";
     in-out property <string> goal-title;
     in-out property <string> goal-target;
@@ -370,9 +373,18 @@ export component SettingsWindow inherits Window {
                 }
                 FormRow {
                     label: "Folder";
-                    TextField {
-                        placeholder: root.rec-folder-default;
-                        text <=> root.rec-folder;
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        TextField {
+                            placeholder: root.rec-folder-default;
+                            text <=> root.rec-folder;
+                        }
+                        Button {
+                            text: "Browse…";
+                            clicked => {
+                                root.browse("rec-folder");
+                            }
+                        }
                     }
                 }
                 FormRow {
@@ -595,16 +607,34 @@ export component SettingsWindow inherits Window {
                 }
                 FormRow {
                     label: "Image";
-                    TextField {
-                        placeholder: "Optional: full path to a PNG, JPG or GIF";
-                        text <=> root.alert-image;
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        TextField {
+                            placeholder: "Optional: a PNG, JPG or GIF";
+                            text <=> root.alert-image;
+                        }
+                        Button {
+                            text: "Browse…";
+                            clicked => {
+                                root.browse("alert-image");
+                            }
+                        }
                     }
                 }
                 FormRow {
                     label: "Sound";
-                    TextField {
-                        placeholder: "Optional: full path to an MP3, WAV or OGG";
-                        text <=> root.alert-sound;
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        TextField {
+                            placeholder: "Optional: an MP3, WAV or OGG";
+                            text <=> root.alert-sound;
+                        }
+                        Button {
+                            text: "Browse…";
+                            clicked => {
+                                root.browse("alert-sound");
+                            }
+                        }
                     }
                 }
                 FormRow {
