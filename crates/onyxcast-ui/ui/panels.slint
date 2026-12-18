@@ -304,6 +304,7 @@ export component SourcesPanel inherits Panel {
     callback rename-source(int, string);
     callback select-source(int);
     callback show-properties();
+    callback show-filters();
     callback move-source(int, string);
     // The name of a source, by item id.
     callback source-name(int) -> string;
@@ -438,6 +439,14 @@ export component SourcesPanel inherits Panel {
                 root.show-properties();
             }
         }
+        Button {
+            text: "Filters";
+            icon: Icons.filter;
+            enabled: root.engine-ready && root.selected-source >= 0;
+            clicked => {
+                root.show-filters();
+            }
+        }
     }
 }
 
@@ -551,6 +560,7 @@ export component MixerPanel inherits Panel {
     in property <[float]> levels;
     callback set-muted(int, bool);
     callback set-fader(int, float);
+    callback show-filters(int);
 
     title: "MIXER";
 
@@ -605,6 +615,13 @@ export component MixerPanel inherits Panel {
                     checked: channel.muted;
                     clicked => {
                         root.set-muted(channel.id, !channel.muted);
+                    }
+                }
+                Button {
+                    text: "Filters for " + channel.name;
+                    icon: Icons.filter;
+                    clicked => {
+                        root.show-filters(channel.id);
                     }
                 }
             }
@@ -1099,6 +1116,9 @@ export component PanelContent inherits Rectangle {
         show-properties => {
             App.show-properties();
         }
+        show-filters => {
+            App.show-source-filters(App.selected-source);
+        }
         move-source(id, to) => {
             App.move-source(id, to);
         }
@@ -1143,6 +1163,9 @@ export component PanelContent inherits Rectangle {
         }
         set-fader(id, fader) => {
             App.set-audio-fader(id, fader);
+        }
+        show-filters(id) => {
+            App.show-audio-filters(id);
         }
     }
     if root.panel.kind == PanelKind.stats: StatsPanel {

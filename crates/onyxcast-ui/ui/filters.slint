@@ -1,0 +1,327 @@
+// The Filters window (like OBS's Filters dialog): the effects that run on
+// one source's picture or sound, in order. The list on the left, the chosen
+// filter's settings on the right; changes apply at once.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, ListFrame, ListRow } from "widgets.slint";
+import { PropRow } from "app.slint";
+import { PropEditor, SyncedField } from "properties.slint";
+
+export struct FilterRow {
+    name: string,
+    type-name: string,
+    enabled: bool,
+}
+
+export struct FilterChoiceRow {
+    id: string,
+    name: string,
+    // A sound filter (else a picture filter).
+    audio: bool,
+}
+
+// A heading in the list of filters to add.
+component ChoiceHeading inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+
+export component FiltersWindow inherits Window {
+    in property <string> source-name;
+    in property <[FilterRow]> filters;
+    in property <int> selected: -1;
+    in property <[PropRow]> rows;
+    in property <[FilterChoiceRow]> choices;
+    in property <bool> has-video-choices;
+    in property <bool> has-audio-choices;
+    // Its source left the scene (or was removed).
+    in property <bool> gone;
+    in-out property <bool> adding;
+    callback add(string);
+    callback select(string);
+    callback remove(string);
+    callback toggle(string, bool);
+    // true: up, false: down.
+    callback move(string, bool);
+    callback rename(string, string);
+    callback checked(int, bool);
+    callback number(int, float);
+    callback fraction(int, float);
+    callback text(int, string);
+    callback option(int, int);
+    callback color-text(int, string);
+    callback font(int, string, int);
+    callback browse(int);
+    callback press(int);
+    callback close-window();
+
+    property <FilterRow> current: root.selected >= 0 && root.selected < root.filters.length ? root.filters[root.selected] : { name: "", type-name: "", enabled: false };
+
+
+    title: root.source-name != "" ? "Filters · " + root.source-name : "Filters";
+    preferred-width: 760px;
+    preferred-height: 520px;
+    min-width: 520px;
+    min-height: 340px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        if root.gone: Text {
+            vertical-stretch: 1;
+            text: "This source is no longer in the current scene. Open its filters again from Sources or the mixer.";
+            color: Theme.fg-muted;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+
+        if !root.gone: HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.space-sm;
+
+            // The filters, in the order they run.
+            VerticalLayout {
+                width: 240px;
+                spacing: Theme.space-xs;
+                Text {
+                    text: root.filters.length == 0 ? "No filters yet" : "Runs top to bottom";
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                }
+                ListFrame {
+                    vertical-stretch: 1;
+                    for filter[i] in root.filters: ListRow {
+                        text: filter.name;
+                        selected: i == root.selected && !root.adding;
+                        dimmed: !filter.enabled;
+                        clicked => {
+                            root.adding = false;
+                            root.select(filter.name);
+                        }
+                        Button {
+                            text: filter.enabled ? "Turn off " + filter.name : "Turn on " + filter.name;
+                            icon: filter.enabled ? Icons.view : Icons.hide;
+                            flat: true;
+                            clicked => {
+                                root.toggle(filter.name, !filter.enabled);
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    Button {
+                        text: "Add filter";
+                        icon: Icons.add;
+                        show-text: true;
+                        primary: !root.adding;
+                        checked: root.adding;
+                        horizontal-stretch: 1;
+                        clicked => {
+                            root.adding = !root.adding;
+                        }
+                    }
+                    Button {
+                        text: "Remove " + root.current.name;
+                        icon: Icons.remove;
+                        enabled: root.selected >= 0;
+                        clicked => {
+                            root.remove(root.current.name);
+                        }
+                    }
+                    Button {
+                        text: "Move up";
+                        icon: Icons.up;
+                        enabled: root.selected > 0;
+                        clicked => {
+                            root.move(root.current.name, true);
+                        }
+                    }
+                    Button {
+                        text: "Move down";
+                        icon: Icons.down;
+                        enabled: root.selected >= 0 && root.selected < root.filters.length - 1;
+                        clicked => {
+                            root.move(root.current.name, false);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 1px;
+                background: Theme.border;
+            }
+
+            // Picking a filter to add.
+            if root.adding: VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-xs;
+                Text {
+                    text: "Add a filter to " + root.source-name;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-lg;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Tip: Chroma Key removes a green screen, Noise Suppression cleans up a microphone.";
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    wrap: word-wrap;
+                }
+                choices := ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        width: choices.visible-width;
+                        spacing: 0px;
+                        alignment: start;
+                        ChoiceHeading {
+                            visible: root.has-video-choices;
+                            height: root.has-video-choices ? self.preferred-height : 0px;
+                            text: "PICTURE";
+                        }
+                        for choice in root.choices: ListRow {
+                            visible: !choice.audio;
+                            height: choice.audio ? 0px : Theme.row-height;
+                            text: choice.name;
+                            selectable: false;
+                            clicked => {
+                                root.adding = false;
+                                root.add(choice.id);
+                            }
+                        }
+                        ChoiceHeading {
+                            visible: root.has-audio-choices;
+                            height: root.has-audio-choices ? self.preferred-height + Theme.space-sm : 0px;
+                            vertical-alignment: bottom;
+                            text: "SOUND";
+                        }
+                        for choice in root.choices: ListRow {
+                            visible: choice.audio;
+                            height: choice.audio ? Theme.row-height : 0px;
+                            text: choice.name;
+                            selectable: false;
+                            clicked => {
+                                root.adding = false;
+                                root.add(choice.id);
+                            }
+                        }
+                        if root.choices.length == 0: Text {
+                            text: "No filters fit this source.";
+                            color: Theme.fg-muted;
+                        }
+                    }
+                }
+            }
+
+            // The chosen filter's settings.
+            if !root.adding && root.selected >= 0: VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-sm;
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    Text {
+                        text: "Name";
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                    }
+                    SyncedField {
+                        value: root.current.name;
+                        placeholder: "Name";
+                        accessible-label: "Filter name";
+                        accepted(text) => {
+                            root.rename(root.current.name, text);
+                        }
+                    }
+                    Text {
+                        text: root.current.type-name + (root.current.enabled ? "" : " · off");
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                        horizontal-stretch: 0;
+                    }
+                }
+                scroll := ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    content-height: content.preferred-height;
+                    content := VerticalLayout {
+                        width: scroll.visible-width;
+                        padding-right: Theme.space-md;
+                        padding-bottom: Theme.space-sm;
+                        spacing: Theme.space-md;
+                        alignment: start;
+                        for row[i] in root.rows: PropEditor {
+                            data: row;
+                            checked(on) => {
+                                root.checked(i, on);
+                            }
+                            number(value) => {
+                                root.number(i, value);
+                            }
+                            fraction(value) => {
+                                root.fraction(i, value);
+                            }
+                            text(value) => {
+                                root.text(i, value);
+                            }
+                            option(index) => {
+                                root.option(i, index);
+                            }
+                            color-text(value) => {
+                                root.color-text(i, value);
+                            }
+                            font(face, size) => {
+                                root.font(i, face, size);
+                            }
+                            browse => {
+                                root.browse(i);
+                            }
+                            press => {
+                                root.press(i);
+                            }
+                        }
+                        if root.rows.length == 0: Text {
+                            text: "This filter has no settings.";
+                            color: Theme.fg-muted;
+                        }
+                    }
+                }
+            }
+
+            if !root.adding && root.selected < 0: Text {
+                horizontal-stretch: 1;
+                text: "Filters change a source's picture or sound: remove a green screen, correct colours, sharpen, crop, or clean up and level a microphone.\n\nAdd one with “Add filter”.";
+                color: Theme.fg-muted;
+                wrap: word-wrap;
+                vertical-alignment: top;
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: "Close";
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+}

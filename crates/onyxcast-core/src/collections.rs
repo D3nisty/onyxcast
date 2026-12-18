@@ -246,7 +246,7 @@ fn without_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
-fn write_atomically(path: &Path, value: &Value) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, value: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

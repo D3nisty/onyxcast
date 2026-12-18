@@ -112,7 +112,7 @@ fn crop_from(row: &CropRow) -> Crop {
 }
 
 /// The panel row for a property.
-fn row(p: &Property) -> PropRow {
+pub(crate) fn row(p: &Property) -> PropRow {
     let mut row = PropRow {
         label: p.label.as_str().into(),
         enabled: p.enabled,
@@ -291,20 +291,130 @@ fn list_value(format: ListFormat, value: &str) -> Option<PropertyValue> {
     })
 }
 
-/// The property behind row `index` of the panel, and its source.
-fn property(shell: &Shell, index: i32) -> Option<(ItemId, Property)> {
-    let props = shell.properties.borrow();
-    let props = props.as_ref()?;
-    let p = props.properties.get(usize::try_from(index).ok()?)?;
-    Some((props.item, p.clone()))
+/// Which window's settings rows an edit comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rows {
+    /// The Properties window: the selected source.
+    Source,
+    /// The Filters window: its chosen filter.
+    Filter,
 }
 
-fn set(shell: &Shell, item: ItemId, p: &Property, value: PropertyValue) {
-    shell.commands.send(Command::SetProperty {
-        item,
-        name: p.name.clone(),
-        value,
+/// What a settings row belongs to.
+#[derive(Debug, Clone)]
+enum Target {
+    Item(ItemId),
+    /// A filter of the source the Filters window shows.
+    Filter(String),
+}
+
+/// The property behind row `index` of `rows`, and what it belongs to.
+fn property(shell: &Shell, rows: Rows, index: i32) -> Option<(Target, Property)> {
+    let index = usize::try_from(index).ok()?;
+    match rows {
+        Rows::Source => {
+            let props = shell.properties.borrow();
+            let props = props.as_ref()?;
+            let p = props.properties.get(index)?;
+            Some((Target::Item(props.item), p.clone()))
+        }
+        Rows::Filter => {
+            let (filter, p) = crate::filters::property(shell, index)?;
+            Some((Target::Filter(filter), p))
+        }
+    }
+}
+
+fn set(shell: &Shell, target: &Target, p: &Property, value: PropertyValue) {
+    shell.commands.send(match target {
+        Target::Item(item) => Command::SetProperty {
+            item: *item,
+            name: p.name.clone(),
+            value,
+        },
+        Target::Filter(filter) => Command::SetFilterProperty {
+            filter: filter.clone(),
+            name: p.name.clone(),
+            value,
+        },
     });
+}
+
+pub(crate) fn prop_checked(rows: Rows, index: i32, on: bool) {
+    edit(rows, index, |_| Some(PropertyValue::Bool(on)));
+}
+
+pub(crate) fn prop_number(rows: Rows, index: i32, value: f32) {
+    edit(rows, index, |p| number(p, f64::from(value)));
+}
+
+pub(crate) fn prop_fraction(rows: Rows, index: i32, f: f32) {
+    edit(rows, index, |p| {
+        let f = f64::from(f.clamp(0.0, 1.0));
+        match &p.kind {
+            PropertyKind::Int { min, max, .. } => number(p, *min as f64 + f * (*max - *min) as f64),
+            PropertyKind::Float { min, max, .. } => number(p, min + f * (max - min)),
+            _ => None,
+        }
+    });
+}
+
+pub(crate) fn prop_text(rows: Rows, index: i32, text: SharedString) {
+    edit(rows, index, |p| match &p.kind {
+        PropertyKind::List { format, .. } => list_value(*format, &text),
+        _ => Some(PropertyValue::Text(text.to_string())),
+    });
+}
+
+pub(crate) fn prop_option(rows: Rows, index: i32, option: i32) {
+    edit(rows, index, |p| match &p.kind {
+        PropertyKind::List { items, format, .. } => {
+            let item = items.get(usize::try_from(option).ok()?)?;
+            list_value(*format, &item.value)
+        }
+        _ => None,
+    });
+}
+
+pub(crate) fn prop_color(rows: Rows, index: i32, text: SharedString) {
+    edit(rows, index, |p| {
+        let mut color = parse_color(&text)?;
+        if matches!(p.kind, PropertyKind::Color { alpha: false }) {
+            color |= 0xFF00_0000;
+        }
+        Some(PropertyValue::Color(color))
+    });
+}
+
+pub(crate) fn prop_font(rows: Rows, index: i32, face: SharedString, size: i32) {
+    edit(rows, index, |_| {
+        Some(PropertyValue::Font {
+            face: face.to_string(),
+            size: i64::from(size.max(1)),
+        })
+    });
+}
+
+pub(crate) fn prop_button(rows: Rows, index: i32) {
+    if let Some(shell) = current_shell()
+        && let Some((target, p)) = property(&shell, rows, index)
+    {
+        shell.commands.send(match target {
+            Target::Item(item) => Command::PressPropertyButton { item, name: p.name },
+            Target::Filter(filter) => Command::PressFilterButton {
+                filter,
+                name: p.name,
+            },
+        });
+    }
+}
+
+pub(crate) fn prop_browse(rows: Rows, index: i32) {
+    if let Some(shell) = current_shell()
+        && let Some((target, p)) = property(&shell, rows, index)
+    {
+        browse(target, p);
+    }
 }
 
 /// Connects a window's Properties panel, source selection and preview mouse.
@@ -342,68 +452,16 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     });
     app.on_crop_source(|id, row| send_for(id, |item| Command::SetCrop(item, crop_from(&row))));
 
-    app.on_prop_checked(|index, on| edit(index, |_| Some(PropertyValue::Bool(on))));
-    app.on_prop_number(|index, value| edit(index, |p| number(p, f64::from(value))));
-    app.on_prop_fraction(|index, f| {
-        edit(index, |p| {
-            let f = f64::from(f.clamp(0.0, 1.0));
-            match &p.kind {
-                PropertyKind::Int { min, max, .. } => {
-                    number(p, *min as f64 + f * (*max - *min) as f64)
-                }
-                PropertyKind::Float { min, max, .. } => number(p, min + f * (max - min)),
-                _ => None,
-            }
-        });
-    });
-    app.on_prop_text(|index, text| {
-        edit(index, |p| match &p.kind {
-            PropertyKind::List { format, .. } => list_value(*format, &text),
-            _ => Some(PropertyValue::Text(text.to_string())),
-        });
-    });
-    app.on_prop_option(|index, option| {
-        edit(index, |p| match &p.kind {
-            PropertyKind::List { items, format, .. } => {
-                let item = items.get(usize::try_from(option).ok()?)?;
-                list_value(*format, &item.value)
-            }
-            _ => None,
-        });
-    });
-    app.on_prop_color(|index, text| {
-        edit(index, |p| {
-            let mut color = parse_color(&text)?;
-            if matches!(p.kind, PropertyKind::Color { alpha: false }) {
-                color |= 0xFF00_0000;
-            }
-            Some(PropertyValue::Color(color))
-        });
-    });
-    app.on_prop_font(|index, face, size| {
-        edit(index, |_| {
-            Some(PropertyValue::Font {
-                face: face.to_string(),
-                size: i64::from(size.max(1)),
-            })
-        });
-    });
-    app.on_prop_button(|index| {
-        if let Some(shell) = current_shell()
-            && let Some((item, p)) = property(&shell, index)
-        {
-            shell
-                .commands
-                .send(Command::PressPropertyButton { item, name: p.name });
-        }
-    });
-    app.on_prop_browse(|index| {
-        if let Some(shell) = current_shell()
-            && let Some((item, p)) = property(&shell, index)
-        {
-            browse(item, p);
-        }
-    });
+    app.on_prop_checked(|i, on| prop_checked(Rows::Source, i, on));
+    app.on_prop_number(|i, v| prop_number(Rows::Source, i, v));
+    app.on_prop_fraction(|i, f| prop_fraction(Rows::Source, i, f));
+    app.on_prop_text(|i, text| prop_text(Rows::Source, i, text));
+    app.on_prop_option(|i, option| prop_option(Rows::Source, i, option));
+    app.on_prop_color(|i, text| prop_color(Rows::Source, i, text));
+    app.on_prop_font(|i, face, size| prop_font(Rows::Source, i, face, size));
+    app.on_prop_button(|i| prop_button(Rows::Source, i));
+    app.on_prop_browse(|i| prop_browse(Rows::Source, i));
+    crate::filters::bind_app(app);
 
     app.on_preview_mouse(|action, x, y, width, height, free, crop| {
         if let Some(shell) = current_shell() {
@@ -430,15 +488,15 @@ fn send_for(id: i32, command: impl FnOnce(ItemId) -> Command) {
 }
 
 /// Sets row `index`'s property to what `value` makes of it.
-fn edit(index: i32, value: impl FnOnce(&Property) -> Option<PropertyValue>) {
+fn edit(rows: Rows, index: i32, value: impl FnOnce(&Property) -> Option<PropertyValue>) {
     let Some(shell) = current_shell() else {
         return;
     };
-    let Some((item, p)) = property(&shell, index) else {
+    let Some((target, p)) = property(&shell, rows, index) else {
         return;
     };
     if let Some(value) = value(&p) {
-        set(&shell, item, &p, value);
+        set(&shell, &target, &p, value);
     }
 }
 
@@ -462,7 +520,7 @@ fn number(p: &Property, value: f64) -> Option<PropertyValue> {
 
 /// Opens a file or folder picker for a path property, on its own thread
 /// (the dialog blocks), and sets the chosen path.
-fn browse(item: ItemId, p: Property) {
+fn browse(target: Target, p: Property) {
     let PropertyKind::Path {
         directory,
         save,
@@ -509,7 +567,7 @@ fn browse(item: ItemId, p: Property) {
             let path = path.to_string_lossy().replace('\\', "/");
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(shell) = current_shell() {
-                    set(&shell, item, &p, PropertyValue::Text(path));
+                    set(&shell, &target, &p, PropertyValue::Text(path));
                 }
             });
         });

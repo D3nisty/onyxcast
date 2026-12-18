@@ -228,6 +228,11 @@ struct Engine<'a> {
     /// Games already reported as out of Game Capture's reach.
     unreachable_games: std::collections::HashSet<String>,
     last_game_check: Option<Instant>,
+    /// Whose filters the UI shows, and which filter.
+    filters: Option<crate::FilterOwner>,
+    filter_shown: Option<String>,
+    /// Where the mixer channels' filters are saved.
+    mixer_filters: Option<PathBuf>,
     cpu: Option<CpuUsage>,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -319,6 +324,9 @@ impl<'a> Engine<'a> {
             last_stats: None,
             unreachable_games: std::collections::HashSet::new(),
             last_game_check: None,
+            filters: None,
+            filter_shown: None,
+            mixer_filters: config.mixer_filters.clone(),
             cpu: CpuUsage::start(),
             overlay,
             ctx,
@@ -414,6 +422,30 @@ impl<'a> Engine<'a> {
                 }
             }
             C::SelectSource(id) => self.select(id),
+            C::ShowFilters(owner) => self.show_filters(owner),
+            C::AddFilter(id) => self.add_filter(&id),
+            C::SelectFilter(name) => {
+                self.filter_shown = Some(name);
+                self.publish_filters();
+            }
+            C::RemoveFilter(name) => self.change_filter(&name, |source, filter| {
+                source.remove_filter(filter);
+            }),
+            C::SetFilterEnabled(name, on) => {
+                self.change_filter(&name, |_, filter| filter.set_enabled(on))
+            }
+            C::MoveFilter(name, order) => {
+                self.change_filter(&name, |source, filter| source.move_filter(filter, order));
+            }
+            C::RenameFilter(name, new) => self.rename_filter(&name, &new),
+            C::SetFilterProperty {
+                filter,
+                name,
+                value,
+            } => self.change_filter(&filter, |_, f| f.set_property(&name, &value)),
+            C::PressFilterButton { filter, name } => self.change_filter(&filter, |_, f| {
+                f.press_button(&name);
+            }),
             C::SetProperty { item, name, value } => self.set_property(item, &name, &value),
             C::PressPropertyButton { item, name } => {
                 if let Some(entry) = self.find_item(item)
@@ -864,6 +896,7 @@ impl<'a> Engine<'a> {
     fn publish_sources(&mut self) {
         self.sync_scene_audio();
         self.check_game_capture();
+        self.check_filter_owner();
         let items = self
             .current_scene()
             .map(|scene| {
@@ -1247,6 +1280,7 @@ impl<'a> Engine<'a> {
         };
         source.set_muted(state.muted);
         source.set_volume(fader_to_multiplier(state.fader));
+        self.restore_mixer_filters(channel, &source);
         self.ctx.set_output_source(obs_channel, Some(&source));
         let meter = VolMeter::new(&source);
         if meter.is_none() {
@@ -1889,6 +1923,8 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
         .map_or(0, |d| d.as_secs());
     dir.join(format!("onyxcast-{secs}.{extension}"))
 }
+
+mod filters;
 
 #[cfg(test)]
 mod tests {

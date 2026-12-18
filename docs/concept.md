@@ -292,6 +292,12 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 - **Goal bar** (Settings → Goal bar): counts follows, subs (gifted subs count each), bits or tips (amounts added as they come, whatever the currency) towards a target, with a title, top-left or bottom-left. Progress is saved in `settings.toml` and can be edited or reset.
 - **Layout** scales with the canvas (sizes are given for 1080p) and is redone when the canvas size changes.
 
+### 5.8 Filters
+- **What:** libobs's filters on a source's picture or sound (Chroma Key, Color Key, Color Correction, Sharpen, Crop/Pad, Scroll, Apply LUT, Image Mask, Render Delay; Noise Suppression, Noise Gate, Gain, Compressor, Limiter, Expander, 3-Band Equalizer, …), plus those of other loaded plugins (NVIDIA's, if installed). Old versions of a type and disabled types are not offered; picture filters only for sources with video (filters for asynchronous video, like Video Delay, only for asynchronous sources), sound filters only for sources with audio (`Context::filter_types_for`).
+- **The Filters window** (like OBS's): opened with **Filters** in Sources, in the Properties window, or the filter button of a mixer channel. The list on the left runs top to bottom, with an eye to turn a filter off, **Add filter** (an inline list, Picture and Sound), remove, up and down. The chosen filter's settings show on the right with the Properties window's editors and apply at once; it can be renamed (names are unique per source). The window stays on its source until another is opened; if the source leaves the scene it says so.
+- **Core:** `Command::ShowFilters(Some(FilterOwner))` chooses the source (an item of the current scene, or a mixer channel); the other filter commands act on it, and `Event::Filters` sends its filters, the chosen one's settings and the types that fit, again after every change.
+- **Saving:** filters are sources too, and `obs_save_source` writes a source's filters, so scene collections keep them (OBS's own collections bring theirs along). The mixer's Mic/Aux and Desktop Audio are not in collections; their filters go to `%APPDATA%\Onyxcast\mixer-filters.json` (`obs_source_backup_filters`, restored when the channel is created).
+
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.

@@ -7,12 +7,12 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Button, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
 import { App, CropRow, PropRow } from "app.slint";
 
 // A one-line field that follows `value` while it doesn't have the focus,
 // so changes from elsewhere (a slider, a preset) show up in it.
-component SyncedField inherits TextField {
+export component SyncedField inherits TextField {
     in property <string> value;
     text: root.value;
     changed value => {
@@ -194,7 +194,7 @@ component Choice inherits VerticalLayout {
 }
 
 // The editor for one property.
-component PropEditor inherits VerticalLayout {
+export component PropEditor inherits VerticalLayout {
     in property <PropRow> data;
     callback checked(bool);
     callback number(float);
@@ -712,7 +712,16 @@ export component PropertiesWindow inherits Window {
             }
         }
         HorizontalLayout {
-            alignment: end;
+            alignment: space-between;
+            Button {
+                text: "Filters";
+                icon: Icons.filter;
+                show-text: true;
+                enabled: App.selected-source >= 0;
+                clicked => {
+                    App.show-source-filters(App.selected-source);
+                }
+            }
             Button {
                 text: "Close";
                 primary: true;

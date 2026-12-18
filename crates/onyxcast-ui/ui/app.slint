@@ -271,6 +271,10 @@ export global App {
     callback select-source(int);
     // Opens (or shows) the Properties panel.
     callback show-properties();
+    // Opens the Filters window for a source of the current scene, or for a
+    // mixer channel (by its audio id).
+    callback show-source-filters(int);
+    callback show-audio-filters(int);
     // "up", "down", "top" or "bottom".
     callback move-source(int, string);
     // "fit", "stretch", "center" or "reset".

@@ -18,6 +18,7 @@ mod alerts;
 mod chat_overlay;
 mod dock;
 mod docking;
+mod filters;
 mod layouts;
 mod library;
 mod live;
@@ -88,6 +89,10 @@ pub(crate) struct Shell {
     properties: RefCell<Option<onyxcast_core::SourceProperties>>,
     property_rows: Rc<VecModel<PropRow>>,
     properties_window: RefCell<Option<PropertiesWindow>>,
+    /// The filters the Filters window shows, as the core last sent them.
+    filters: RefCell<Option<onyxcast_core::SourceFilters>>,
+    filter_rows: Rc<VecModel<PropRow>>,
+    filters_window: RefCell<Option<FiltersWindow>>,
     /// The selected source, as the core last reported it.
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
@@ -213,6 +218,9 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         properties: RefCell::new(None),
         property_rows: Rc::new(VecModel::default()),
         properties_window: RefCell::new(None),
+        filters: RefCell::new(None),
+        filter_rows: Rc::new(VecModel::default()),
+        filters_window: RefCell::new(None),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
@@ -282,6 +290,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.settings_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.filters_window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.properties_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -323,7 +334,8 @@ app_window!(
     FloatWindow,
     MiniWindow,
     SettingsWindow,
-    PropertiesWindow
+    PropertiesWindow,
+    FiltersWindow
 );
 
 impl Shell {
@@ -332,6 +344,9 @@ impl Shell {
         f(&self.main);
         self.dock.each_window(&f);
         if let Some(window) = &*self.settings_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.filters_window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.properties_window.borrow() {
@@ -704,6 +719,7 @@ fn apply(shell: &Shell, event: Event) {
             shell.each_app(|app| app.set_selected_source(id));
         }
         Event::Properties(props) => properties::show(shell, props),
+        Event::Filters(filters) => filters::show(shell, filters),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
     }

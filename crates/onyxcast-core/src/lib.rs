@@ -168,6 +168,29 @@ pub enum Command {
     NudgeSource(ItemId, f32, f32),
     /// Cuts the sides off a source, keeping the rest of its picture in place.
     SetCrop(ItemId, Crop),
+    /// Shows the filters of a source or mixer channel ([`Event::Filters`]),
+    /// or stops (`None`). The filter commands below act on this one.
+    ShowFilters(Option<FilterOwner>),
+    /// Adds a filter of this type (an id from [`SourceFilters::choices`])
+    /// last and shows it.
+    AddFilter(String),
+    /// Shows this filter's settings.
+    SelectFilter(String),
+    RemoveFilter(String),
+    SetFilterEnabled(String, bool),
+    MoveFilter(String, Order),
+    /// Renames a filter; names are unique per source.
+    RenameFilter(String, String),
+    /// Changes one setting of a filter.
+    SetFilterProperty {
+        filter: String,
+        name: String,
+        value: PropertyValue,
+    },
+    PressFilterButton {
+        filter: String,
+        name: String,
+    },
 }
 
 /// What the mouse did in the preview.
@@ -191,6 +214,44 @@ pub enum Arrange {
     Reset,
 }
 
+/// Whose filters are shown: a source of the current scene, or one of the
+/// mixer's channels (Mic/Aux, Desktop Audio).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterOwner {
+    Item(ItemId),
+    Audio(AudioId),
+}
+
+/// One filter of a source, in the order they run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterInfo {
+    pub name: String,
+    /// The filter type's name, e.g. "Chroma Key".
+    pub type_name: String,
+    pub enabled: bool,
+}
+
+/// A filter type that can be added to the shown source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterChoice {
+    pub id: String,
+    pub name: String,
+    /// A sound filter (else a picture filter).
+    pub audio: bool,
+}
+
+/// The filters of a source ([`Event::Filters`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceFilters {
+    pub owner: FilterOwner,
+    pub source_name: String,
+    pub filters: Vec<FilterInfo>,
+    /// Which of `filters` is shown.
+    pub selected: Option<usize>,
+    /// The shown filter's settings.
+    pub properties: Vec<Property>,
+    pub choices: Vec<FilterChoice>,
+}
 /// A source's editable properties ([`Event::Properties`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceProperties {
@@ -303,6 +364,9 @@ pub enum Event {
     Selected(Option<ItemId>),
     /// The selected source's properties, or `None` when nothing is selected.
     Properties(Option<SourceProperties>),
+    /// The filters asked for with [`Command::ShowFilters`], sent again when
+    /// they change; `None` when their source is gone.
+    Filters(Option<SourceFilters>),
     /// The canvas size in pixels, at start and when it changes.
     Canvas {
         width: u32,
@@ -331,6 +395,9 @@ pub struct CoreConfig {
     pub collection: String,
     /// Folders with engine plugins the user installed (OBS layout).
     pub user_plugin_dirs: Vec<PathBuf>,
+    /// Where the mixer channels' filters are saved (scene collections save
+    /// the other sources' filters); `None` keeps them in memory only.
+    pub mixer_filters: Option<PathBuf>,
     /// Source types written in Rust to register at start, e.g. the chat
     /// ([`CHAT_SOURCE`]).
     pub frame_sources: Vec<FrameSourceType>,
@@ -344,7 +411,9 @@ impl Default for CoreConfig {
             .filter(|dir| dir.is_dir())
             .unwrap_or_else(|| PathBuf::from("."));
         Self {
-            plugin_config_dir: appdata.map(|d| d.join("Onyxcast").join("plugin_config")),
+            plugin_config_dir: appdata
+                .as_ref()
+                .map(|d| d.join("Onyxcast").join("plugin_config")),
             recordings_dir: std::path::absolute(&videos).unwrap_or(videos),
             profile_name: DEFAULT_PROFILE.into(),
             profile: Profile::default(),
@@ -355,6 +424,7 @@ impl Default for CoreConfig {
                 .map(|d| vec![PathBuf::from(d).join("onyxcast").join("plugins")])
                 .unwrap_or_default(),
             frame_sources: Vec::new(),
+            mixer_filters: appdata.map(|d| d.join("Onyxcast").join("mixer-filters.json")),
         }
     }
 }

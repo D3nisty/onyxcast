@@ -15,10 +15,10 @@ use std::net::{TcpListener, UdpSocket};
 
 use onyxcast_core::{
     AlertView, Arrange, AudioChannel, AudioInfo, CHAT_SOURCE, Command, Core, CoreConfig, Crop,
-    Event, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction, Order,
-    OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState, Setting,
-    SettingsView, SourceInfo, SourceKind, SourceProperties, StreamState, VideoEncoder,
-    store_stream_key,
+    Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction,
+    Order, OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState, Setting,
+    SettingsView, SourceFilters, SourceInfo, SourceKind, SourceProperties, StreamState,
+    VideoEncoder, store_stream_key,
 };
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
@@ -145,6 +145,7 @@ fn scenes_sources_and_recording() {
             recordings_dir: recordings.clone(),
             profile_name: PROFILE.into(),
             scenes_dir: Some(scenes_dir.clone()),
+            mixer_filters: None,
             frame_sources: vec![test_frame_source()],
             ..CoreConfig::default()
         },
@@ -169,6 +170,11 @@ fn scenes_sources_and_recording() {
         AudioChannel::ALL,
         "desktop audio and mic"
     );
+    let mic = audio
+        .iter()
+        .find(|a| a.channel == Some(AudioChannel::Mic))
+        .unwrap()
+        .id;
     assert_eq!(recording(&rx), RecordingState::Idle);
     assert_eq!(stream(&rx), StreamState::Idle);
 
@@ -486,7 +492,7 @@ fn scenes_sources_and_recording() {
 
     frame_source(&core, &rx);
 
-    collections(&core, &rx, &scenes_dir);
+    collections(&core, &rx, &scenes_dir, mic);
 
     core.shutdown();
     assert_eq!(
@@ -500,10 +506,12 @@ fn scenes_sources_and_recording() {
 /// Phase 6: the scene collection is saved as it changes, an OBS collection
 /// imports with its nested scene and a source whose plugin is missing, and
 /// switching back restores the first collection.
-fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path) {
+fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path, mic: u64) {
     core.send(Command::AddSource(SourceKind::Color));
-    assert_eq!(sources(rx)[0].kind, Some(SourceKind::Color));
+    let color = sources(rx)[0].clone();
+    assert_eq!(color.kind, Some(SourceKind::Color));
     saved_with(&scenes_dir.join("Default.json"), "color_source");
+    filters(core, rx, scenes_dir, color.id, mic);
 
     let obs_dir = scenes_dir.parent().unwrap().join("obs");
     std::fs::create_dir_all(&obs_dir).unwrap();
@@ -592,6 +600,113 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
     // its plugin kept its settings.
     let saved = saved_with(&scenes_dir.join("Show.json"), "https://example.com/alerts");
     assert!(saved.contains(r#""current_scene": "Main""#), "{saved}");
+
+    // Its filters came back with it.
+    core.send(Command::ShowFilters(Some(FilterOwner::Item(items[0].id))));
+    let shown = shown_filters(rx).expect("the colour's filters");
+    assert_eq!(filter_names(&shown), ["Grade"]);
+    assert!(!shown.filters[0].enabled);
+    core.send(Command::ShowFilters(None));
+}
+
+fn shown_filters(rx: &mpsc::Receiver<Event>) -> Option<SourceFilters> {
+    wait_for(rx, |e| match e {
+        Event::Filters(filters) => Some(filters),
+        _ => None,
+    })
+}
+
+fn filter_names(filters: &SourceFilters) -> Vec<&str> {
+    filters.filters.iter().map(|f| f.name.as_str()).collect()
+}
+
+/// Filters on a scene source and on the mixer's microphone.
+fn filters(
+    core: &Core,
+    rx: &mpsc::Receiver<Event>,
+    scenes_dir: &std::path::Path,
+    color: u64,
+    mic: u64,
+) {
+    core.send(Command::ShowFilters(Some(FilterOwner::Item(color))));
+    let shown = shown_filters(rx).expect("the colour's filters");
+    assert!(shown.filters.is_empty() && shown.selected.is_none());
+    let ids: Vec<&str> = shown.choices.iter().map(|c| c.id.as_str()).collect();
+    assert!(ids.contains(&"color_filter_v2"), "{ids:?}");
+    assert!(ids.contains(&"chroma_key_filter_v2"), "{ids:?}");
+    // A colour has no sound, and old filter versions are left out.
+    assert!(!shown.choices.iter().any(|c| c.audio), "{ids:?}");
+    assert!(!ids.contains(&"chroma_key_filter"), "{ids:?}");
+
+    // Added filters get unique names and are shown with their settings.
+    core.send(Command::AddFilter("color_filter_v2".into()));
+    let shown = shown_filters(rx).unwrap();
+    assert_eq!(filter_names(&shown), ["Color Correction"]);
+    assert_eq!(shown.selected, Some(0));
+    assert!(
+        shown.properties.iter().any(|p| p.name == "gamma"),
+        "{:?}",
+        shown.properties
+    );
+    core.send(Command::AddFilter("color_filter_v2".into()));
+    let shown = shown_filters(rx).unwrap();
+    assert_eq!(
+        filter_names(&shown),
+        ["Color Correction", "Color Correction 2"]
+    );
+    assert_eq!(shown.selected, Some(1));
+
+    core.send(Command::RenameFilter(
+        "Color Correction 2".into(),
+        " Grade ".into(),
+    ));
+    assert_eq!(
+        filter_names(&shown_filters(rx).unwrap()),
+        ["Color Correction", "Grade"]
+    );
+    core.send(Command::RenameFilter(
+        "Grade".into(),
+        "Color Correction".into(),
+    ));
+    assert!(notice(rx).contains("already"));
+    shown_filters(rx);
+
+    core.send(Command::MoveFilter("Grade".into(), Order::Up));
+    assert_eq!(
+        filter_names(&shown_filters(rx).unwrap()),
+        ["Grade", "Color Correction"]
+    );
+    core.send(Command::SetFilterEnabled("Grade".into(), false));
+    let shown = shown_filters(rx).unwrap();
+    assert!(!shown.filters[0].enabled && shown.filters[1].enabled);
+    core.send(Command::SetFilterProperty {
+        filter: "Grade".into(),
+        name: "gamma".into(),
+        value: PropertyValue::Float(0.5),
+    });
+    shown_filters(rx);
+    core.send(Command::RemoveFilter("Color Correction".into()));
+    assert_eq!(filter_names(&shown_filters(rx).unwrap()), ["Grade"]);
+    let saved = saved_with(&scenes_dir.join("Default.json"), "\"Grade\"");
+    assert!(!saved.contains("\"Color Correction\""), "{saved}");
+
+    // The microphone gets sound filters.
+    core.send(Command::ShowFilters(None));
+
+    core.send(Command::ShowFilters(Some(FilterOwner::Audio(mic))));
+    let shown = shown_filters(rx).expect("the mic's filters");
+    assert!(shown.choices.iter().all(|c| c.audio), "{:?}", shown.choices);
+    assert!(
+        shown
+            .choices
+            .iter()
+            .any(|c| c.id == "noise_suppress_filter_v2")
+    );
+    core.send(Command::AddFilter("gain_filter".into()));
+    assert_eq!(filter_names(&shown_filters(rx).unwrap()), ["Gain"]);
+    core.send(Command::RemoveFilter("Gain".into()));
+    assert!(shown_filters(rx).unwrap().filters.is_empty());
+    core.send(Command::ShowFilters(None));
 }
 
 /// The file's text once it contains `needle`. The core saves right after
