@@ -251,7 +251,18 @@ unsafe fn draw_selection(r: crate::Rect, pixel: f32) {
             quad(x0 - line, y1, x1 + line, y1 + line);
             quad(x0 - line, y0, x0, y1);
             quad(x1, y0, x1 + line, y1);
-            for (cx, cy) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+            let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            // Corners, then the middle of each edge.
+            for (cx, cy) in [
+                (x0, y0),
+                (x1, y0),
+                (x0, y1),
+                (x1, y1),
+                (mx, y0),
+                (mx, y1),
+                (x0, my),
+                (x1, my),
+            ] {
                 quad(cx - handle, cy - handle, cx + handle, cy + handle);
             }
         }

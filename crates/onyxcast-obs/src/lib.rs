@@ -49,8 +49,8 @@ pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{
-    AsSource, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect, Scene, SceneItem,
-    Service, Source, align,
+    AsSource, Crop, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect, Scene,
+    SceneItem, Service, Source, align,
 };
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use runtime::RuntimePaths;

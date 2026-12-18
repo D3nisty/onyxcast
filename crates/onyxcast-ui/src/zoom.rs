@@ -60,8 +60,12 @@ fn fit(window: &slint::Window, state: &Cell<Zoom>) {
     }
     let target = zoom.native * zoom_for((size.width, size.height), zoom.native);
     if (target - current).abs() > 1e-3 {
-        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: target });
-        window.dispatch_event(WindowEvent::Resized { size: size.to_logical(target) });
+        window.dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: target,
+        });
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(target),
+        });
     }
     zoom.applied = target;
     state.set(zoom);

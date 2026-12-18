@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use onyxcast_obs::{
-    AsSource, AudioSettings, Context, CpuUsage, Data, Display, Encoder, NativeWindow, Order,
+    AsSource, AudioSettings, Context, CpuUsage, Crop, Data, Display, Encoder, NativeWindow, Order,
     Output, PropertyValue, Rect, RuntimePaths, Scene, SceneItem, Service, Source, StartupOptions,
     VideoSettings, VolMeter, outstanding_allocations,
 };
@@ -77,6 +77,7 @@ pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(E
             Some(Message::Command(command)) => {
                 log::debug!("command: {command:?}");
                 engine.handle(command);
+                engine.send_selection();
             }
             Some(Message::Shutdown) => break,
             None => {}
@@ -152,17 +153,34 @@ struct AudioEntry {
     source: Source,
 }
 
-/// A drag in the preview that moves or resizes a source.
+/// A drag in the preview that moves, resizes or crops a source.
 struct Drag {
     item: ItemId,
     /// Where it started, in canvas pixels, and the source's rectangle then.
     start: (f32, f32),
     rect: Rect,
-    /// The corner being dragged (0 top left, 1 top right, 2 bottom left,
-    /// 3 bottom right), or `None` to move.
-    corner: Option<usize>,
+    /// The handle being dragged, or `None` to move.
+    handle: Option<Handle>,
+    /// When cropping: the crop and the item's scale when the drag started.
+    crop: Option<(Crop, (f32, f32))>,
     moved: bool,
 }
+
+/// A handle of the selection outline: the sides it moves, each -1 (left or
+/// top), 0 (neither) or 1 (right or bottom).
+pub type Handle = (i8, i8);
+
+/// Corners first: on a small source they win over the edges.
+const HANDLES: [Handle; 8] = [
+    (-1, -1),
+    (1, -1),
+    (-1, 1),
+    (1, 1),
+    (0, -1),
+    (0, 1),
+    (-1, 0),
+    (1, 0),
+];
 
 /// Field order is drop order: every engine object goes before `ctx`.
 struct Engine<'a> {
@@ -189,6 +207,8 @@ struct Engine<'a> {
     next_id: u64,
     audio: Vec<AudioEntry>,
     stats_wanted: bool,
+    /// The selected source's rectangle as last sent to the UI.
+    sent_selection: Option<Rect>,
     last_stats: Option<Instant>,
     cpu: Option<CpuUsage>,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
@@ -274,6 +294,7 @@ impl<'a> Engine<'a> {
             next_id: 1,
             audio: Vec::new(),
             stats_wanted: false,
+            sent_selection: None,
             last_stats: None,
             cpu: CpuUsage::start(),
             overlay,
@@ -384,9 +405,19 @@ impl<'a> Engine<'a> {
                 y,
                 pixel,
                 free,
-            } => self.preview_mouse(action, (x, y), pixel, free),
+                crop,
+            } => self.preview_mouse(action, (x, y), pixel, free, crop),
             C::MoveSource(id, order) => self.move_source(id, order),
             C::ArrangeSource(id, arrange) => self.arrange_source(id, arrange),
+            C::SetCrop(id, crop) => {
+                if let Some(entry) = self.find_item(id) {
+                    apply_crop(&entry.item, crop);
+                    if self.selected == Some(id) {
+                        self.publish_properties();
+                    }
+                    self.save_collection();
+                }
+            }
             C::NudgeSource(id, dx, dy) => {
                 if let Some(entry) = self.find_item(id) {
                     let r = entry.item.rect();
@@ -410,13 +441,31 @@ impl<'a> Engine<'a> {
 
     /// Whether the loop should wake up regularly instead of sleeping.
     fn needs_polling(&self) -> bool {
-        self.recording.is_some() || self.stream.is_some() || self.stats_wanted
+        // A selected source can change size by itself (a captured window
+        // being resized), which moves its handles.
+        self.recording.is_some()
+            || self.stream.is_some()
+            || self.stats_wanted
+            || self.selected.is_some()
     }
 
     fn poll(&mut self) {
         self.poll_recording();
         self.poll_stream();
         self.send_stats();
+        self.send_selection();
+    }
+
+    /// Tells the UI where the selected source is, if that changed.
+    fn send_selection(&mut self) {
+        let rect = (self.selected)
+            .and_then(|id| self.find_item(id))
+            .filter(|e| e.visible && e.source.has_video())
+            .map(|e| e.item.rect());
+        if rect != self.sent_selection {
+            self.sent_selection = rect;
+            self.emit(Event::SelectionRect(rect));
+        }
     }
 
     fn video_encoder_id(&self) -> &'static str {
@@ -814,6 +863,7 @@ impl<'a> Engine<'a> {
                     name: e.name.clone(),
                     type_name: e.type_name.clone(),
                     has_video: e.source.has_video(),
+                    crop: e.source.has_video().then(|| e.item.crop()),
                     properties: e.source.properties(),
                 });
         self.emit(Event::Properties(properties));
@@ -834,17 +884,37 @@ impl<'a> Engine<'a> {
         (self.video.base_width as f32, self.video.base_height as f32)
     }
 
-    fn preview_mouse(&mut self, action: MouseAction, (x, y): (f32, f32), pixel: f32, free: bool) {
+    fn preview_mouse(
+        &mut self,
+        action: MouseAction,
+        (x, y): (f32, f32),
+        pixel: f32,
+        free: bool,
+        crop: bool,
+    ) {
         match action {
             MouseAction::Press => {
                 let hit = self.hit_test(x, y, pixel);
                 self.select(hit.map(|(id, _, _)| id));
-                self.drag = hit.map(|(item, rect, corner)| Drag {
-                    item,
-                    start: (x, y),
-                    rect,
-                    corner,
-                    moved: false,
+                self.drag = hit.map(|(item, mut rect, handle)| {
+                    let mut start_crop = None;
+                    if crop
+                        && handle.is_some()
+                        && let Some(entry) = self.find_item(item)
+                    {
+                        // Cropping cuts the picture where it shows now.
+                        entry.item.drop_bounds();
+                        rect = entry.item.rect();
+                        start_crop = Some((entry.item.crop(), entry.item.scale()));
+                    }
+                    Drag {
+                        item,
+                        start: (x, y),
+                        rect,
+                        handle,
+                        crop: start_crop,
+                        moved: false,
+                    }
                 });
             }
             MouseAction::Move => {
@@ -852,33 +922,44 @@ impl<'a> Engine<'a> {
                 let Some(drag) = &mut self.drag else {
                     return;
                 };
-                let rect = dragged(drag, (x, y), pixel, free, canvas);
                 drag.moved = true;
                 let id = drag.item;
+                let delta = (x - drag.start.0, y - drag.start.1);
+                let change = match (drag.crop, drag.handle) {
+                    (Some((start, scale)), Some(handle)) => {
+                        Err(cropped(start, handle, delta, scale))
+                    }
+                    _ => Ok(dragged(drag, (x, y), pixel, free, canvas)),
+                };
                 if let Some(entry) = self.find_item(id) {
-                    entry.item.set_rect(rect);
+                    match change {
+                        Ok(rect) => entry.item.set_rect(rect),
+                        Err(crop) => apply_crop(&entry.item, crop),
+                    }
                 }
             }
             MouseAction::Release => {
-                if self.drag.take().is_some_and(|d| d.moved) {
+                if let Some(drag) = self.drag.take()
+                    && drag.moved
+                {
+                    if drag.crop.is_some() {
+                        // The crop numbers in Properties.
+                        self.publish_properties();
+                    }
                     self.save_collection();
                 }
             }
         }
     }
 
-    /// What a press at `x`, `y` grabs: a corner handle of the selected
-    /// source, or else the top-most visible source under the point.
-    fn hit_test(&self, x: f32, y: f32, pixel: f32) -> Option<(ItemId, Rect, Option<usize>)> {
-        let reach = 8.0 * pixel;
+    /// What a press at `x`, `y` grabs: a handle of the selected source, or
+    /// else the top-most visible source under the point.
+    fn hit_test(&self, x: f32, y: f32, pixel: f32) -> Option<(ItemId, Rect, Option<Handle>)> {
         if let Some(entry) = self.selected.and_then(|id| self.find_item(id)) {
             let rect = entry.item.rect();
-            let corner = corners(rect)
-                .iter()
-                .position(|&(cx, cy)| (x - cx).abs() <= reach && (y - cy).abs() <= reach);
-            let sized = rect.width >= 1.0 && rect.height >= 1.0;
-            if corner.is_some() && entry.visible && sized {
-                return Some((entry.id, rect, corner));
+            let handle = handle_at(rect, (x, y), pixel);
+            if handle.is_some() && entry.visible {
+                return Some((entry.id, rect, handle));
             }
         }
         self.current_scene()?
@@ -922,6 +1003,10 @@ impl<'a> Engine<'a> {
             Arrange::Stretch => entry.item.stretch_to(width, height),
             Arrange::Center => entry.item.center_in(width, height),
             Arrange::Reset => entry.item.reset_transform(),
+        }
+        // Reset also clears the crop.
+        if self.selected == Some(id) {
+            self.publish_properties();
         }
         self.save_collection();
     }
@@ -1554,19 +1639,37 @@ impl<'a> Engine<'a> {
     }
 }
 
-/// The corners of `r`: top left, top right, bottom left, bottom right.
-fn corners(r: Rect) -> [(f32, f32); 4] {
-    let (x1, y1) = (r.x + r.width, r.y + r.height);
-    [(r.x, r.y), (x1, r.y), (r.x, y1), (x1, y1)]
+/// The handle of a selected source at `rect` that a press at `x`, `y`
+/// (canvas pixels) grabs, with `pixel` canvas pixels per preview pixel:
+/// the sides it moves, each -1 (left or top), 0 (neither) or 1 (right or
+/// bottom). Sources without a size have none.
+pub fn handle_at(rect: Rect, (x, y): (f32, f32), pixel: f32) -> Option<Handle> {
+    if rect.width < 1.0 || rect.height < 1.0 {
+        return None;
+    }
+    let reach = 8.0 * pixel;
+    HANDLES.into_iter().find(|&h| {
+        let (hx, hy) = handle_point(rect, h);
+        (x - hx).abs() <= reach && (y - hy).abs() <= reach
+    })
+}
+
+/// Where `handle` sits on the outline of `r`.
+fn handle_point(r: Rect, (hx, hy): Handle) -> (f32, f32) {
+    (
+        r.x + r.width * f32::from(hx + 1) / 2.0,
+        r.y + r.height * f32::from(hy + 1) / 2.0,
+    )
 }
 
 /// The rectangle a drag gives with the mouse at `x`, `y`. Moving snaps to
-/// the canvas edges and centre; resizing keeps the aspect ratio and the
-/// opposite corner. `free` turns both off.
+/// the canvas edges and centre; a handle moves its sides while the opposite
+/// ones stay, and a corner keeps the aspect ratio. `free` turns snapping
+/// and the aspect ratio off.
 fn dragged(drag: &Drag, (x, y): (f32, f32), pixel: f32, free: bool, canvas: (f32, f32)) -> Rect {
     let (dx, dy) = (x - drag.start.0, y - drag.start.1);
     let r = drag.rect;
-    let Some(corner) = drag.corner else {
+    let Some((hx, hy)) = drag.handle else {
         let mut moved = Rect {
             x: r.x + dx,
             y: r.y + dy,
@@ -1579,13 +1682,18 @@ fn dragged(drag: &Drag, (x, y): (f32, f32), pixel: f32, free: bool, canvas: (f32
         }
         return moved;
     };
-    let points = corners(r);
-    let (ax, ay) = points[3 - corner];
-    let (cx, cy) = (points[corner].0 + dx, points[corner].1 + dy);
+    // Per axis: the side that stays, and where the moving side is now.
+    let edge = |h: i8, start: f32, size: f32, d: f32| match h {
+        -1 => Some((start + size, start + d)),
+        1 => Some((start, start + size + d)),
+        _ => None,
+    };
+    let ex = edge(hx, r.x, r.width, dx);
+    let ey = edge(hy, r.y, r.height, dy);
     let min = 4.0 * pixel;
-    let mut width = (cx - ax).abs().max(min);
-    let mut height = (cy - ay).abs().max(min);
-    if !free && r.width > 0.0 && r.height > 0.0 {
+    let mut width = ex.map_or(r.width, |(stay, side)| (side - stay).abs().max(min));
+    let mut height = ey.map_or(r.height, |(stay, side)| (side - stay).abs().max(min));
+    if !free && ex.is_some() && ey.is_some() && r.width > 0.0 && r.height > 0.0 {
         let aspect = r.width / r.height;
         if width / aspect > height {
             height = width / aspect;
@@ -1593,12 +1701,62 @@ fn dragged(drag: &Drag, (x, y): (f32, f32), pixel: f32, free: bool, canvas: (f32
             width = height * aspect;
         }
     }
+    // Dragging past the side that stays flips instead of going negative.
+    let place = |e: Option<(f32, f32)>, start: f32, size: f32| match e {
+        Some((stay, side)) if side < stay => stay - size,
+        Some((stay, _)) => stay,
+        None => start,
+    };
     Rect {
-        x: if cx < ax { ax - width } else { ax },
-        y: if cy < ay { ay - height } else { ay },
+        x: place(ex, r.x, width),
+        y: place(ey, r.y, height),
         width,
         height,
     }
+}
+
+/// The crop a crop drag of `handle` by `dx`, `dy` canvas pixels gives,
+/// from the crop `start` at the item's `scale` (canvas pixels per source
+/// pixel). Can't go below no crop; [`apply_crop`] keeps a pixel.
+fn cropped(start: Crop, (hx, hy): Handle, (dx, dy): (f32, f32), (sx, sy): (f32, f32)) -> Crop {
+    let shift = |side: u32, d: f32, scale: f32| {
+        let pixels = d / scale.max(1e-6);
+        (side as f32 + pixels).round().max(0.0) as u32
+    };
+    let mut crop = start;
+    match hx {
+        -1 => crop.left = shift(start.left, dx, sx),
+        1 => crop.right = shift(start.right, -dx, sx),
+        _ => {}
+    }
+    match hy {
+        -1 => crop.top = shift(start.top, dy, sy),
+        1 => crop.bottom = shift(start.bottom, -dy, sy),
+        _ => {}
+    }
+    crop
+}
+
+/// Sets `item`'s crop, keeping the rest of its picture where it shows: the
+/// item gets smaller instead of stretching what's left.
+fn apply_crop(item: &SceneItem, crop: Crop) {
+    item.drop_bounds();
+    let size = item.source_size();
+    let crop = crop.fitted(size);
+    let old = item.crop();
+    let r = item.rect();
+    let (sx, sy) = item.scale();
+    item.set_crop(crop);
+    if size.0 == 0 || size.1 == 0 {
+        return;
+    }
+    let moved = |new: u32, old: u32, scale: f32| (new as f32 - old as f32) * scale;
+    item.set_rect(Rect {
+        x: r.x + moved(crop.left, old.left, sx),
+        y: r.y + moved(crop.top, old.top, sy),
+        width: (size.0 - crop.left - crop.right) as f32 * sx,
+        height: (size.1 - crop.top - crop.bottom) as f32 * sy,
+    });
 }
 
 /// `pos` moved onto the canvas edge or centre line if the item's edge or
@@ -1674,7 +1832,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drag, Rect, dragged, stop_reason, unique_name};
+    use super::{Crop, Drag, Rect, cropped, dragged, stop_reason, unique_name};
 
     #[test]
     fn unique_names() {
@@ -1693,11 +1851,12 @@ mod tests {
             width: 400.0,
             height: 200.0,
         };
-        let drag = |corner| Drag {
+        let drag = |handle| Drag {
             item: 1,
             start: (0.0, 0.0),
             rect,
-            corner,
+            handle,
+            crop: None,
             moved: false,
         };
         let canvas = (1920.0, 1080.0);
@@ -1709,14 +1868,49 @@ mod tests {
         let r = dragged(&drag(None), (-95.0, 0.0), 1.0, true, canvas);
         assert_eq!(r.x, 5.0);
         // The bottom-right corner keeps the top left and the aspect ratio.
-        let r = dragged(&drag(Some(3)), (200.0, 0.0), 1.0, false, canvas);
+        let r = dragged(&drag(Some((1, 1))), (200.0, 0.0), 1.0, false, canvas);
         assert_eq!((r.x, r.y, r.width, r.height), (100.0, 100.0, 600.0, 300.0));
         // Free resizing from the top-left corner keeps the bottom right.
-        let r = dragged(&drag(Some(0)), (50.0, 20.0), 1.0, true, canvas);
+        let r = dragged(&drag(Some((-1, -1))), (50.0, 20.0), 1.0, true, canvas);
         assert_eq!((r.x, r.y, r.width, r.height), (150.0, 120.0, 350.0, 180.0));
         // Dragging past the opposite corner flips instead of going negative.
-        let r = dragged(&drag(Some(3)), (-500.0, -300.0), 1.0, true, canvas);
+        let r = dragged(&drag(Some((1, 1))), (-500.0, -300.0), 1.0, true, canvas);
         assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 100.0, 100.0));
+        // An edge moves only its side, even without Shift.
+        let r = dragged(&drag(Some((-1, 0))), (30.0, 99.0), 1.0, false, canvas);
+        assert_eq!((r.x, r.y, r.width, r.height), (130.0, 100.0, 370.0, 200.0));
+        let r = dragged(&drag(Some((0, 1))), (99.0, 50.0), 1.0, false, canvas);
+        assert_eq!((r.x, r.y, r.width, r.height), (100.0, 100.0, 400.0, 250.0));
+    }
+
+    #[test]
+    fn crops() {
+        let start = Crop {
+            left: 10,
+            ..Crop::default()
+        };
+        // At half scale, 40 canvas pixels are 80 source pixels.
+        let c = cropped(start, (-1, -1), (40.0, 20.0), (0.5, 0.5));
+        assert_eq!((c.left, c.top, c.right, c.bottom), (90, 40, 0, 0));
+        // Right and bottom handles crop when dragged inwards (left, up).
+        let c = cropped(start, (1, 1), (-40.0, -20.0), (0.5, 0.5));
+        assert_eq!((c.left, c.top, c.right, c.bottom), (10, 0, 80, 40));
+        // Dragging outwards can't go below no crop.
+        let c = cropped(start, (-1, 0), (-100.0, 0.0), (1.0, 1.0));
+        assert_eq!(c.left, 0);
+        // An edge handle crops only its side.
+        let c = cropped(start, (0, 1), (500.0, -30.0), (1.0, 1.0));
+        assert_eq!((c.left, c.top, c.right, c.bottom), (10, 0, 0, 30));
+        // At least one pixel stays.
+        let big = Crop {
+            left: 5000,
+            right: 5000,
+            top: 3,
+            bottom: 0,
+        };
+        let f = big.fitted((1920, 1080));
+        assert_eq!((f.left, f.right, f.top), (1919, 0, 3));
+        assert_eq!(big.fitted((0, 0)), big);
     }
 
     #[test]

@@ -89,6 +89,8 @@ pub(crate) struct Shell {
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
     canvas: Cell<(u32, u32)>,
+    /// Where the selected source is on the canvas, for the preview's cursor.
+    selection: Cell<Option<onyxcast_core::Rect>>,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -205,6 +207,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         properties_window: RefCell::new(None),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
+        selection: Cell::new(None),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -375,6 +378,9 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_selected_source(main.get_selected_source());
     app.set_properties_type(main.get_properties_type());
     app.set_properties_placeable(main.get_properties_placeable());
+    app.set_properties_crop(main.get_properties_crop());
+    app.set_crop_mode(main.get_crop_mode());
+    app.set_keep_aspect(main.get_keep_aspect());
     let theme = shell.theme.borrow();
     style_window(window, &theme.tokens);
 }
@@ -688,6 +694,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::Properties(props) => properties::show(shell, props),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
+        Event::SelectionRect(rect) => shell.selection.set(rect),
     }
 }
 

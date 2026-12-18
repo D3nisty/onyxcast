@@ -448,6 +448,38 @@ pub enum Order {
     Bottom,
 }
 
+/// How many source pixels a scene item cuts off each side of its source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Crop {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+impl Crop {
+    /// This crop made valid for a `width`×`height` source: at least one
+    /// pixel stays in each direction. A source with no size yet (a game
+    /// capture still waiting for its game) takes any crop.
+    pub fn fitted(self, (width, height): (u32, u32)) -> Crop {
+        let side = |near: u32, far: u32, size: u32| {
+            if size == 0 {
+                return (near, far);
+            }
+            let near = near.min(size - 1);
+            (near, far.min(size - 1 - near))
+        };
+        let (left, right) = side(self.left, self.right, width);
+        let (top, bottom) = side(self.top, self.bottom, height);
+        Crop {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+}
+
 impl SceneItem {
     /// The rectangle the item covers on the canvas (its bounding box, or
     /// its scaled and cropped source). Rotation is ignored.
@@ -504,7 +536,124 @@ impl SceneItem {
             sys::obs_sceneitem_set_pos(item, &vec2(0.0, 0.0));
             sys::obs_sceneitem_set_scale(item, &vec2(1.0, 1.0));
             sys::obs_sceneitem_set_rot(item, 0.0);
+            sys::obs_sceneitem_set_crop(item, &sys::obs_sceneitem_crop::default());
         }
+    }
+
+    /// The source's own size, before cropping and scaling.
+    pub fn source_size(&self) -> (u32, u32) {
+        // SAFETY: the item is live; the source is borrowed from it.
+        unsafe {
+            let source = sys::obs_sceneitem_get_source(self.as_ptr());
+            if source.is_null() {
+                return (0, 0);
+            }
+            (
+                sys::obs_source_get_width(source),
+                sys::obs_source_get_height(source),
+            )
+        }
+    }
+
+    pub fn crop(&self) -> Crop {
+        let mut crop = sys::obs_sceneitem_crop::default();
+        // SAFETY: the item is live; crop is a valid out-pointer.
+        unsafe { sys::obs_sceneitem_get_crop(self.as_ptr(), &mut crop) };
+        let side = |v: i32| v.max(0) as u32;
+        Crop {
+            left: side(crop.left),
+            top: side(crop.top),
+            right: side(crop.right),
+            bottom: side(crop.bottom),
+        }
+    }
+
+    /// Sets the crop as is; see [`Crop::fitted`] to keep it valid.
+    pub fn set_crop(&self, crop: Crop) {
+        let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        let crop = sys::obs_sceneitem_crop {
+            left: side(crop.left),
+            top: side(crop.top),
+            right: side(crop.right),
+            bottom: side(crop.bottom),
+        };
+        // SAFETY: the item is live; crop is valid for the call.
+        unsafe { sys::obs_sceneitem_set_crop(self.as_ptr(), &crop) };
+    }
+
+    /// The scale from source pixels to canvas pixels, (x, y). Only exact
+    /// for items without a bounding box (see [`SceneItem::drop_bounds`]).
+    pub fn scale(&self) -> (f32, f32) {
+        let mut scale = vec2(1.0, 1.0);
+        // SAFETY: the item is live; scale is a valid out-pointer; vec2 is
+        // plain floats, so reading it as an array is always valid.
+        let [x, y] = unsafe {
+            sys::obs_sceneitem_get_scale(self.as_ptr(), &mut scale);
+            scale.__bindgen_anon_1.ptr
+        };
+        (x.abs(), y.abs())
+    }
+
+    /// Replaces the item's bounding box by a plain scale that shows the
+    /// picture where it is now, so cropping cuts the picture instead of
+    /// rescaling it to fill the box again.
+    pub fn drop_bounds(&self) {
+        let item = self.as_ptr();
+        // SAFETY: the item is live.
+        let (kind, alignment) = unsafe {
+            (
+                sys::obs_sceneitem_get_bounds_type(item),
+                sys::obs_sceneitem_get_bounds_alignment(item),
+            )
+        };
+        if kind == sys::OBS_BOUNDS_NONE {
+            return;
+        }
+        let bounds = self.rect();
+        // SAFETY: the item is live.
+        let (sw, sh) = unsafe { cropped_size(item) };
+        if sw <= 0.0 || sh <= 0.0 {
+            // Nothing to show yet: keep the box's corner, natural size.
+            // SAFETY: the item is live.
+            unsafe { sys::obs_sceneitem_set_bounds_type(item, sys::OBS_BOUNDS_NONE) };
+            self.set_rect(Rect {
+                width: sw.max(1.0),
+                height: sh.max(1.0),
+                ..bounds
+            });
+            return;
+        }
+        let (fit_x, fit_y) = (bounds.width / sw, bounds.height / sh);
+        let (sx, sy) = match kind {
+            sys::OBS_BOUNDS_STRETCH => (fit_x, fit_y),
+            sys::OBS_BOUNDS_SCALE_OUTER => (fit_x.max(fit_y), fit_x.max(fit_y)),
+            sys::OBS_BOUNDS_SCALE_TO_WIDTH => (fit_x, fit_x),
+            sys::OBS_BOUNDS_SCALE_TO_HEIGHT => (fit_y, fit_y),
+            sys::OBS_BOUNDS_MAX_ONLY => {
+                let s = fit_x.min(fit_y).min(1.0);
+                (s, s)
+            }
+            _ => (fit_x.min(fit_y), fit_x.min(fit_y)),
+        };
+        let (w, h) = (sw * sx, sh * sy);
+        let place = |start: f32, room: f32, size: f32, low: u32, high: u32| {
+            if alignment & low != 0 {
+                start
+            } else if alignment & high != 0 {
+                start + room - size
+            } else {
+                start + (room - size) / 2.0
+            }
+        };
+        let rect = Rect {
+            x: place(bounds.x, bounds.width, w, align::LEFT, align::RIGHT),
+            y: place(bounds.y, bounds.height, h, align::TOP, align::BOTTOM),
+            width: w,
+            height: h,
+        };
+        // SAFETY: the item is live.
+        unsafe { sys::obs_sceneitem_set_bounds_type(item, sys::OBS_BOUNDS_NONE) };
+        self.set_rect(rect);
     }
 
     /// Moves the item in its scene's stacking order.

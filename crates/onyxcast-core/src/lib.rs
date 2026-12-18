@@ -20,6 +20,7 @@
 
 mod collections;
 mod engine;
+pub use engine::{Handle, handle_at};
 mod mixer;
 mod overlay;
 mod profile;
@@ -44,7 +45,9 @@ pub use onyxcast_obs::{
     cursor_position, delete_secret, is_minimized, is_on_a_monitor, load_secret, local_clock,
     restored_rect, set_dark_title_bar, store_secret,
 };
-pub use onyxcast_obs::{ListFormat, ListItem, Order, Property, PropertyKind, PropertyValue};
+pub use onyxcast_obs::{
+    Crop, ListFormat, ListItem, Order, Property, PropertyKind, PropertyValue, Rect,
+};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, PROFILE_SCHEMA, Profile, Profiles, RecordingFormat,
@@ -144,7 +147,7 @@ pub enum Command {
     },
     /// The mouse in the preview, in canvas pixels. A press selects the
     /// top-most source under it; dragging moves it, or resizes it from a
-    /// corner handle of the selected source.
+    /// corner or edge handle of the selected source (crops it with Alt).
     PreviewMouse {
         action: MouseAction,
         x: f32,
@@ -153,6 +156,8 @@ pub enum Command {
         pixel: f32,
         /// Resize without keeping the aspect ratio, and don't snap (Shift).
         free: bool,
+        /// Dragging a handle crops instead of resizing (Alt).
+        crop: bool,
     },
     /// Moves a source up or down in its scene's stacking order.
     MoveSource(ItemId, Order),
@@ -160,6 +165,8 @@ pub enum Command {
     ArrangeSource(ItemId, Arrange),
     /// Moves a source by this many canvas pixels (arrow keys).
     NudgeSource(ItemId, f32, f32),
+    /// Cuts the sides off a source, keeping the rest of its picture in place.
+    SetCrop(ItemId, Crop),
 }
 
 /// What the mouse did in the preview.
@@ -191,6 +198,8 @@ pub struct SourceProperties {
     pub type_name: String,
     /// It shows video, so it can be placed on the canvas.
     pub has_video: bool,
+    /// What the source cuts off its sides; `None` if it has no video.
+    pub crop: Option<Crop>,
     pub properties: Vec<Property>,
 }
 
@@ -298,6 +307,9 @@ pub enum Event {
         width: u32,
         height: u32,
     },
+    /// Where the selected source is, in canvas pixels, while it shows in
+    /// the preview; sent when it changes (for the mouse cursor there).
+    SelectionRect(Option<Rect>),
 }
 
 /// Settings for starting the core.

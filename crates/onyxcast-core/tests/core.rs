@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use std::net::{TcpListener, UdpSocket};
 
 use onyxcast_core::{
-    AlertView, Arrange, AudioChannel, AudioInfo, Command, Core, CoreConfig, Event, GoalView,
+    AlertView, Arrange, AudioChannel, AudioInfo, Command, Core, CoreConfig, Crop, Event, GoalView,
     MouseAction, Order, OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState,
     SourceInfo, SourceKind, SourceProperties, StreamState, VideoEncoder, store_stream_key,
 };
@@ -271,6 +271,7 @@ fn scenes_sources_and_recording() {
         y,
         pixel: 1.0,
         free: false,
+        crop: false,
     };
     // The text gets its size once it has been rendered.
     std::thread::sleep(Duration::from_millis(300));
@@ -292,6 +293,40 @@ fn scenes_sources_and_recording() {
     let items = sources(&rx);
     let color = items[0].id;
     assert_eq!(selected(&rx), Some(color));
+    assert_eq!(properties(&rx).unwrap().crop, Some(Crop::default()));
+
+    // Cropping: Alt-drag the right edge of the full-canvas colour 500
+    // pixels inwards, then set an exact crop.
+    let crop_mouse = |action, x, y| Command::PreviewMouse {
+        action,
+        x,
+        y,
+        pixel: 1.0,
+        free: false,
+        crop: true,
+    };
+    core.send(crop_mouse(MouseAction::Press, 1920.0, 540.0));
+    core.send(crop_mouse(MouseAction::Move, 1420.0, 540.0));
+    core.send(crop_mouse(MouseAction::Release, 1420.0, 540.0));
+    let right = Crop {
+        right: 500,
+        ..Crop::default()
+    };
+    assert_eq!(properties(&rx).unwrap().crop, Some(right));
+    // The rest of the colour stayed where it was: its left edge is still at
+    // 0, so a press just left of the new right edge still hits it.
+    core.send(Command::SelectSource(None));
+    assert_eq!(selected(&rx), None);
+    core.send(mouse(MouseAction::Press, 1410.0, 540.0));
+    assert_eq!(selected(&rx), Some(color));
+    core.send(mouse(MouseAction::Release, 1410.0, 540.0));
+    let _ = properties(&rx);
+    let left = Crop {
+        left: 100,
+        ..Crop::default()
+    };
+    core.send(Command::SetCrop(color, left));
+    assert_eq!(properties(&rx).unwrap().crop, Some(left));
     core.send(Command::MoveSource(color, Order::Bottom));
     let items = sources(&rx);
     assert_eq!(

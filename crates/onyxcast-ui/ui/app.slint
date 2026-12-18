@@ -17,6 +17,14 @@ export struct SourceRow {
 // One property of the selected source (docs/concept.md §5.2). `kind`:
 // "bool", "int", "float", "text", "multiline", "password", "info", "path",
 // "list", "color", "font" or "button".
+// How many source pixels the selected source cuts off each side.
+export struct CropRow {
+    left: int,
+    top: int,
+    right: int,
+    bottom: int,
+}
+
 export struct PropRow {
     label: string,
     kind: string,
@@ -211,6 +219,12 @@ export global App {
     in property <string> properties-type;
     // The selected source shows video, so it can be placed on the canvas.
     in property <bool> properties-placeable;
+    in property <CropRow> properties-crop;
+    // The preview's mouse cursor (see PreviewPanel.cursor), set on hover.
+    in property <string> preview-cursor;
+    // Preview modes: dragging handles crops; corners keep the aspect ratio.
+    in-out property <bool> crop-mode;
+    in-out property <bool> keep-aspect: true;
 
     // --- UI state ----------------------------------------------------------------
     // The selected source (the core reports changes, e.g. from a click in
@@ -243,7 +257,11 @@ export global App {
     callback prop-button(int);
     // The mouse in the preview: "press", "move" or "release", at x, y in
     // physical pixels of the preview area, which is width × height.
-    callback preview-mouse(string, int, int, int, int, /* shift */ bool);
+    callback preview-mouse(string, int, int, int, int, /* free */ bool, /* crop */ bool);
+    // The mouse moved over the preview without a button: Rust sets the cursor.
+    callback preview-hover(int, int, int, int);
+    // Exact crop for a source, from the Properties window.
+    callback crop-source(int, CropRow);
     // Delete or arrow keys in the preview: "delete", "left", "right", "up", "down".
     callback preview-key(string, /* shift */ bool);
     callback set-source-visible(int, bool);

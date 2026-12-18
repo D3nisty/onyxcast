@@ -210,8 +210,12 @@ mod tests {
     #[test]
     fn app_windows() {
         assert!(is_app_window("Steam:SDL_app:steamwebhelper.exe"));
-        assert!(is_app_window("a: title with: colons:Chrome_WidgetWin_1:opera.exe"));
-        assert!(!is_app_window("Suche:Windows.UI.Core.CoreWindow:SearchHost.exe"));
+        assert!(is_app_window(
+            "a: title with: colons:Chrome_WidgetWin_1:opera.exe"
+        ));
+        assert!(!is_app_window(
+            "Suche:Windows.UI.Core.CoreWindow:SearchHost.exe"
+        ));
         assert!(!is_app_window("Onyxcast:Window Class:onyxcast.exe"));
     }
 }

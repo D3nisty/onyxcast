@@ -34,30 +34,89 @@ export component PreviewPanel inherits Rectangle {
     border-radius: 0px;
     background: Theme.preview-background;
 
+    // What dragging a handle does: crop instead of resize. Alt does the
+    // other one while held.
+    in-out property <bool> crop-mode;
+    // Corners keep the aspect ratio. Shift does the other one while held.
+    in-out property <bool> keep-aspect: true;
+    // The mouse cursor over the area: "move", "nwse", "nesw", "ew", "ns" or "".
+    in property <string> cursor;
+
     // The mouse over the preview: "press", "move" or "release" at x, y in
-    // physical pixels of the area, which is px-width × px-height.
-    callback mouse(string, int, int, bool);
+    // physical pixels of the area, which is px-width × px-height. `free`
+    // resizes without keeping the aspect ratio and `crop` crops; both are
+    // as they were at the press, for the whole drag.
+    callback mouse(string, int, int, /* free */ bool, /* crop */ bool);
+    // The mouse moved over the area without a button pressed.
+    callback hover(int, int);
     // A key while the preview has the focus; returns whether it was used.
     callback key(string, bool) -> bool;
     // A double click: opens the clicked source's properties.
     callback double-clicked();
-    property <bool> shift;
+    property <bool> free;
+    property <bool> crop;
 
-    area := Rectangle {
+    bar := Rectangle {
         x: 1px;
         y: 1px;
         width: parent.width - 2px;
-        height: parent.height - 2px;
+        height: Theme.control-height + 2 * Theme.space-xs;
+        background: Theme.bg-panel;
+
+        HorizontalLayout {
+            padding: Theme.space-xs;
+            spacing: Theme.space-xs;
+            Button {
+                text: "Resize";
+                checked: !root.crop-mode;
+                accessible-description: "Dragging a corner or edge resizes the source";
+                clicked => {
+                    root.crop-mode = false;
+                }
+            }
+            Button {
+                text: "Crop";
+                checked: root.crop-mode;
+                accessible-description: "Dragging a corner or edge cuts that side off";
+                clicked => {
+                    root.crop-mode = true;
+                }
+            }
+            Toggle {
+                text: "Keep aspect ratio";
+                checked <=> root.keep-aspect;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.crop-mode ? "Drag a side in to cut it off · Alt: resize" : "Drag to move, corners and edges to resize · Alt: crop";
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+        }
+    }
+
+    area := Rectangle {
+        x: 1px;
+        y: bar.y + bar.height;
+        width: parent.width - 2px;
+        height: parent.height - self.y - 1px;
         // The native preview window lets the mouse through to here.
         touch := TouchArea {
             enabled: root.engine-ready;
+            mouse-cursor: root.cursor == "move" ? MouseCursor.move : root.cursor == "nwse" ? MouseCursor.nwse-resize : root.cursor == "nesw" ? MouseCursor.nesw-resize : root.cursor == "ew" ? MouseCursor.ew-resize : root.cursor == "ns" ? MouseCursor.ns-resize : MouseCursor.default;
             pointer-event(event) => {
                 if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                     keys.focus();
-                    root.shift = event.modifiers.shift;
-                    root.mouse("press", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.shift);
+                    root.free = root.keep-aspect ? event.modifiers.shift : !event.modifiers.shift;
+                    root.crop = root.crop-mode != event.modifiers.alt;
+                    root.mouse("press", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
                 } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
-                    root.mouse("release", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.shift);
+                    root.mouse("release", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
+                } else if event.kind == PointerEventKind.move && !self.pressed {
+                    root.hover(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
                 }
             }
             double-clicked => {
@@ -65,7 +124,7 @@ export component PreviewPanel inherits Rectangle {
             }
             moved => {
                 if self.pressed {
-                    root.mouse("move", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.shift);
+                    root.mouse("move", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
                 }
             }
         }
@@ -893,8 +952,14 @@ export component PanelContent inherits Rectangle {
         geometry-changed => {
             App.preview-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
         }
-        mouse(action, x, y, shift) => {
-            App.preview-mouse(action, x, y, self.px-width, self.px-height, shift);
+        crop-mode <=> App.crop-mode;
+        keep-aspect <=> App.keep-aspect;
+        cursor: App.preview-cursor;
+        mouse(action, x, y, free, crop) => {
+            App.preview-mouse(action, x, y, self.px-width, self.px-height, free, crop);
+        }
+        hover(x, y) => {
+            App.preview-hover(x, y, self.px-width, self.px-height);
         }
         double-clicked => {
             if App.selected-source >= 0 {

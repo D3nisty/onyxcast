@@ -9,13 +9,13 @@
 use std::path::Path;
 
 use onyxcast_core::{
-    Arrange, Command, ItemId, ListFormat, MouseAction, Order, Property, PropertyKind,
-    PropertyValue, SourceProperties,
+    Arrange, Command, Crop, ItemId, ListFormat, MouseAction, Order, Property, PropertyKind,
+    PropertyValue, Rect, SourceProperties, handle_at,
 };
 use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::docking::{Host, place_near_main};
-use crate::{App, PropRow, PropertiesWindow, Shell, current_shell, defer, init_window};
+use crate::{App, CropRow, PropRow, PropertiesWindow, Shell, current_shell, defer, init_window};
 
 /// Opens the Properties window (or brings it up), beside the main window's
 /// right edge the first time. It follows the selected source.
@@ -81,12 +81,34 @@ pub(crate) fn show(shell: &Shell, properties: Option<SourceProperties>) {
         || (String::new(), String::new(), false),
         |p| (p.name.clone(), p.type_name.clone(), p.has_video),
     );
+    let crop = crop_row(properties.as_ref().and_then(|p| p.crop).unwrap_or_default());
     shell.each_app(|app| {
         app.set_properties_name(name.as_str().into());
         app.set_properties_type(type_name.as_str().into());
         app.set_properties_placeable(placeable);
+        app.set_properties_crop(crop.clone());
     });
     *shell.properties.borrow_mut() = properties;
+}
+
+fn crop_row(crop: Crop) -> CropRow {
+    let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+    CropRow {
+        left: side(crop.left),
+        top: side(crop.top),
+        right: side(crop.right),
+        bottom: side(crop.bottom),
+    }
+}
+
+fn crop_from(row: &CropRow) -> Crop {
+    let side = |v: i32| u32::try_from(v).unwrap_or(0);
+    Crop {
+        left: side(row.left),
+        top: side(row.top),
+        right: side(row.right),
+        bottom: side(row.bottom),
+    }
 }
 
 /// The panel row for a property.
@@ -318,6 +340,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
         };
         send_for(id, |item| Command::ArrangeSource(item, arrange));
     });
+    app.on_crop_source(|id, row| send_for(id, |item| Command::SetCrop(item, crop_from(&row))));
 
     app.on_prop_checked(|index, on| edit(index, |_| Some(PropertyValue::Bool(on))));
     app.on_prop_number(|index, value| edit(index, |p| number(p, f64::from(value))));
@@ -382,9 +405,14 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
         }
     });
 
-    app.on_preview_mouse(|action, x, y, width, height, shift| {
+    app.on_preview_mouse(|action, x, y, width, height, free, crop| {
         if let Some(shell) = current_shell() {
-            preview_mouse(&shell, &action, (x, y), (width, height), shift);
+            preview_mouse(&shell, &action, (x, y), (width, height), (free, crop));
+        }
+    });
+    app.on_preview_hover(|x, y, width, height| {
+        if let Some(shell) = current_shell() {
+            preview_hover(&shell, (x, y), (width, height));
         }
     });
     app.on_preview_key(|key, shift| {
@@ -512,7 +540,13 @@ fn filters(filter: &str) -> Vec<(String, Vec<String>)> {
 /// Turns the mouse at `x`, `y` (physical pixels in the preview area of
 /// `width`×`height`) into canvas pixels, the way the preview letterboxes
 /// the canvas, and sends it to the core.
-fn preview_mouse(shell: &Shell, action: &str, (x, y): (i32, i32), area: (i32, i32), shift: bool) {
+fn preview_mouse(
+    shell: &Shell,
+    action: &str,
+    (x, y): (i32, i32),
+    area: (i32, i32),
+    (free, crop): (bool, bool),
+) {
     let action = match action {
         "press" => MouseAction::Press,
         "move" => MouseAction::Move,
@@ -526,8 +560,40 @@ fn preview_mouse(shell: &Shell, action: &str, (x, y): (i32, i32), area: (i32, i3
         x: cx,
         y: cy,
         pixel,
-        free: shift,
+        free,
+        crop,
     });
+}
+
+/// Sets the preview's mouse cursor for the mouse at `x`, `y` (physical
+/// pixels of the preview area): a resize arrow over a handle of the
+/// selected source, a move cross over the rest of it.
+fn preview_hover(shell: &Shell, (x, y): (i32, i32), area: (i32, i32)) {
+    let cursor = to_canvas(shell.canvas.get(), area, (x, y))
+        .and_then(|(cx, cy, pixel)| Some(cursor_for(shell.selection.get()?, (cx, cy), pixel)))
+        .unwrap_or("");
+    shell.each_app(|app| {
+        if app.get_preview_cursor() != cursor {
+            app.set_preview_cursor(cursor.into());
+        }
+    });
+}
+
+/// The cursor (see `PreviewPanel.cursor`) for the mouse at `point` (canvas
+/// pixels) and a selected source at `rect`.
+fn cursor_for(rect: Rect, point: (f32, f32), pixel: f32) -> &'static str {
+    match handle_at(rect, point, pixel) {
+        Some((-1, -1) | (1, 1)) => "nwse",
+        Some((1, -1) | (-1, 1)) => "nesw",
+        Some((0, _)) => "ns",
+        Some(_) => "ew",
+        None => {
+            let (x, y) = point;
+            let inside =
+                x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+            if inside { "move" } else { "" }
+        }
+    }
 }
 
 /// A point in the preview area to canvas pixels, and one preview pixel in
@@ -614,6 +680,27 @@ mod tests {
             )]
         );
         assert!(filters("").is_empty());
+    }
+
+    #[test]
+    fn cursors() {
+        let rect = Rect {
+            x: 100.0,
+            y: 100.0,
+            width: 400.0,
+            height: 200.0,
+        };
+        let at = |x, y| cursor_for(rect, (x, y), 1.0);
+        assert_eq!(at(100.0, 100.0), "nwse");
+        assert_eq!(at(505.0, 295.0), "nwse");
+        assert_eq!(at(500.0, 100.0), "nesw");
+        assert_eq!(at(98.0, 300.0), "nesw");
+        assert_eq!(at(300.0, 100.0), "ns");
+        assert_eq!(at(300.0, 300.0), "ns");
+        assert_eq!(at(100.0, 200.0), "ew");
+        assert_eq!(at(500.0, 200.0), "ew");
+        assert_eq!(at(250.0, 150.0), "move");
+        assert_eq!(at(50.0, 50.0), "");
     }
 
     #[test]
