@@ -1,5 +1,5 @@
 // The settings window: profiles (stream, encoder, recording, video), scene
-// collections with OBS import, accounts (Twitch, tips) and
+// collections with OBS import, accounts (Twitch, tips), audio devices and
 // global hotkeys (docs/concept.md §3.4, §5.5). It is a normal window, so it
 // moves and resizes freely. Everything is inline: no popups, which would
 // hide behind the preview's native window.
@@ -137,6 +137,15 @@ export component SettingsWindow inherits Window {
 
     // --- Hotkeys -----------------------------------------------------------------
     in property <[HotkeyRow]> hotkeys;
+
+    // --- Audio devices (apply at once) --------------------------------------------
+    // "Default", "Disabled", then the devices.
+    in property <[string]> desktop-devices: ["Default", "Disabled"];
+    in property <int> desktop-device-index;
+    in property <[string]> mic-devices: ["Default", "Disabled"];
+    in property <int> mic-device-index;
+    // "desktop" or "mic", and the chosen row.
+    callback choose-audio-device(string, int);
 
     // --- Mixer meters (apply at once) ---------------------------------------------
     // Updates a second: "0" (off), "10", "20" or "30".
@@ -825,6 +834,40 @@ export component SettingsWindow inherits Window {
                         options: ["top", "bottom"];
                         labels: ["Top left", "Bottom left"];
                         value <=> root.goal-position;
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.space-sm;
+                }
+                Section {
+                    text: "AUDIO";
+                }
+                Hint {
+                    text: "The mixer's global devices, for this PC (not per profile). Changes apply at once; Disabled takes the channel out of the mixer.";
+                }
+                PickerRow {
+                    label: "Desktop audio";
+                    DropDown {
+                        horizontal-stretch: 1;
+                        label: "Desktop audio";
+                        options: root.desktop-devices;
+                        current: root.desktop-device-index;
+                        chosen(i) => {
+                            root.choose-audio-device("desktop", i);
+                        }
+                    }
+                }
+                PickerRow {
+                    label: "Mic/Aux";
+                    DropDown {
+                        horizontal-stretch: 1;
+                        label: "Mic/Aux";
+                        options: root.mic-devices;
+                        current: root.mic-device-index;
+                        chosen(i) => {
+                            root.choose-audio-device("mic", i);
+                        }
                     }
                 }
 

@@ -8,9 +8,14 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
-use rhai::{AST, Array, CallFnOptions, Dynamic, Engine, FLOAT, INT, Map, Scope};
+use rhai::{AST, Array, CallFnOptions, Dynamic, Engine, EvalAltResult, FLOAT, INT, Map, Scope};
 
+use crate::editing::{
+    Limit, Limits, SourceOrder, SourceTransform, TransformChange, check_kind, check_name,
+    settings_json,
+};
 use crate::manifest::{Manifest, check_id};
 
 /// Work one call into a script may do (Rhai operations, about one per
@@ -113,6 +118,29 @@ pub enum Action {
     /// Send a Twitch chat message as the logged-in channel (API 3). The
     /// app limits how often plugins may send.
     SendChat(String),
+    /// Adds a source on top of a scene (API 4). `scene` `None` is the
+    /// current one; `kind` is one of [`crate::SOURCE_KINDS`]; `settings` is a JSON
+    /// object or `""`. Names are trimmed and checked.
+    AddSource {
+        scene: Option<String>,
+        kind: String,
+        name: String,
+        settings: String,
+    },
+    /// Removes a source of the current scene, by name (API 4).
+    RemoveSource(String),
+    /// Moves a source of the current scene in the stacking order (API 4).
+    MoveSource {
+        name: String,
+        order: SourceOrder,
+    },
+    /// Changes parts of a current-scene source's transform (API 4).
+    SetTransform {
+        name: String,
+        change: TransformChange,
+    },
+    /// Makes this profile the active one (API 4).
+    SelectProfile(String),
 }
 
 /// A mixer channel as plugins see it.
@@ -155,6 +183,13 @@ pub enum HostEvent {
         summary: String,
         message: String,
     },
+    /// The current scene's sources' transforms, by name (API 4).
+    Transforms(Vec<(String, SourceTransform)>),
+    /// The profiles and the active one (API 4). Never their stream keys.
+    Profiles {
+        names: Vec<String>,
+        current: String,
+    },
 }
 
 /// A source of the current scene as plugins see it.
@@ -178,6 +213,8 @@ impl HostEvent {
             Self::Sources(_) => "sources",
             Self::Chat { .. } => "chat",
             Self::Activity { .. } => "activity",
+            Self::Transforms(_) => "transforms",
+            Self::Profiles { .. } => "profiles",
         }
     }
 
@@ -250,6 +287,25 @@ impl HostEvent {
                 m.insert("message".into(), Dynamic::from(message.clone()));
                 Dynamic::from_map(m)
             }
+            Self::Transforms(items) => {
+                let map: Map = items
+                    .iter()
+                    .map(|(name, t)| (name.as_str().into(), Dynamic::from_map(t.to_map())))
+                    .collect();
+                let value = Dynamic::from_map(map);
+                app.insert("transforms".into(), value.clone());
+                value
+            }
+            Self::Profiles { names, current } => {
+                let names: Array = names.iter().map(|n| Dynamic::from(n.clone())).collect();
+                let current = Dynamic::from(current.clone());
+                app.insert("profiles".into(), Dynamic::from_array(names.clone()));
+                app.insert("profile".into(), current.clone());
+                let mut data = Map::new();
+                data.insert("profiles".into(), Dynamic::from_array(names));
+                data.insert("current".into(), current);
+                Dynamic::from_map(data)
+            }
         }
     }
 }
@@ -262,9 +318,21 @@ struct HostState {
     app: Map,
     settings: toml::Table,
     settings_path: Option<PathBuf>,
+    /// How often the script may change scenes and profiles.
+    limits: Limits,
 }
 
 impl HostState {
+    /// Queues an action of a limited kind, or fails with a script error
+    /// that names the function.
+    fn limited(&mut self, function: &str, limit: Limit, action: Action) -> Result<(), String> {
+        self.limits
+            .take(limit, Instant::now())
+            .map_err(|e| format!("{function}: {e}"))?;
+        self.actions.push(action);
+        Ok(())
+    }
+
     fn save_settings(&self) {
         let Some(path) = &self.settings_path else {
             return;
@@ -332,6 +400,7 @@ impl Plugin {
             app: Map::new(),
             settings,
             settings_path,
+            limits: Limits::new(Instant::now()),
         }));
         let engine = sandboxed_engine(id, &host);
         let ast = engine
@@ -633,7 +702,116 @@ fn sandboxed_engine(id: &str, host: &Rc<RefCell<HostState>>) -> Engine {
             Ok(())
         },
     );
+    register_editing(&mut engine, host);
     engine
+}
+
+type ScriptResult<T> = Result<T, Box<EvalAltResult>>;
+
+/// A checked host function's error, naming the function.
+fn fail(function: &str) -> impl Fn(String) -> Box<EvalAltResult> + '_ {
+    move |e| format!("{function}: {e}").into()
+}
+
+/// The API 4 functions that add, remove, move and transform sources and
+/// switch profiles. Each checks its input and is rate limited.
+fn register_editing(engine: &mut Engine, host: &Rc<RefCell<HostState>>) {
+    let queue = |host: &Rc<RefCell<HostState>>| {
+        let host = host.clone();
+        move |function: &str, limit: Limit, action: Action| -> ScriptResult<()> {
+            (host.borrow_mut().limited(function, limit, action)).map_err(Into::into)
+        }
+    };
+    let add = queue(host);
+    let add_source = move |scene: Option<&str>, kind: &str, name: &str, settings: &Dynamic| {
+        let function = if scene.is_some() {
+            "add_source_to"
+        } else {
+            "add_source"
+        };
+        let scene = scene.map(check_name).transpose().map_err(fail(function))?;
+        check_kind(kind).map_err(fail(function))?;
+        let name = check_name(name).map_err(fail(function))?;
+        let settings = settings_json(settings).map_err(fail(function))?;
+        let kind = kind.to_owned();
+        let action = Action::AddSource {
+            scene,
+            kind,
+            name,
+            settings,
+        };
+        add(function, Limit::Sources, action)
+    };
+    let add_source = Rc::new(add_source);
+    let f = add_source.clone();
+    engine.register_fn("add_source", move |kind: &str, name: &str| {
+        f(None, kind, name, &Dynamic::UNIT)
+    });
+    let f = add_source.clone();
+    engine.register_fn(
+        "add_source",
+        move |kind: &str, name: &str, settings: Dynamic| f(None, kind, name, &settings),
+    );
+    let f = add_source;
+    engine.register_fn(
+        "add_source_to",
+        move |scene: &str, kind: &str, name: &str, settings: Dynamic| {
+            f(Some(scene), kind, name, &settings)
+        },
+    );
+
+    let act = queue(host);
+    engine.register_fn("remove_source", move |name: &str| -> ScriptResult<()> {
+        let name = check_name(name).map_err(fail("remove_source"))?;
+        act("remove_source", Limit::Sources, Action::RemoveSource(name))
+    });
+    let act = queue(host);
+    engine.register_fn(
+        "move_source",
+        move |name: &str, to: &str| -> ScriptResult<()> {
+            let name = check_name(name).map_err(fail("move_source"))?;
+            let order = SourceOrder::parse(to).map_err(fail("move_source"))?;
+            act(
+                "move_source",
+                Limit::Layout,
+                Action::MoveSource { name, order },
+            )
+        },
+    );
+    let act = queue(host);
+    engine.register_fn(
+        "set_transform",
+        move |name: &str, change: Dynamic| -> ScriptResult<()> {
+            let name = check_name(name).map_err(fail("set_transform"))?;
+            let change = change
+                .try_cast::<Map>()
+                .ok_or_else(|| "a map like #{ x: 0, y: 0 }".to_owned())
+                .and_then(|map| TransformChange::parse(&map))
+                .map_err(fail("set_transform"))?;
+            act(
+                "set_transform",
+                Limit::Layout,
+                Action::SetTransform { name, change },
+            )
+        },
+    );
+    let act = queue(host);
+    engine.register_fn("select_profile", move |name: &str| -> ScriptResult<()> {
+        let name = check_name(name).map_err(fail("select_profile"))?;
+        act(
+            "select_profile",
+            Limit::Profile,
+            Action::SelectProfile(name),
+        )
+    });
+
+    let shared = host.clone();
+    engine.register_fn("transform", move |name: &str| {
+        let host = shared.borrow();
+        (host.app.get("transforms"))
+            .and_then(|t| t.read_lock::<Map>()?.get(name).cloned())
+            .unwrap_or(Dynamic::UNIT)
+    });
 }
 
 fn from_toml(value: &toml::Value) -> Dynamic {
@@ -883,6 +1061,204 @@ mod tests {
                 visible: false
             }]
         );
+    }
+
+    /// API 4: what each editing function asks the app for.
+    #[test]
+    fn editing_functions_queue_actions() {
+        let mut p = plugin(
+            r#"
+            fn render() { [] }
+            fn on_click(id) {
+                switch id {
+                    "add" => add_source("color", " Box "),
+                    "add_with" => add_source("browser", "Web", #{ url: "https://x", width: 640 }),
+                    "add_json" => add_source_to("Intro", "text", "Title", `{"text": "Hi"}`),
+                    "remove" => remove_source("Box"),
+                    "move" => move_source("Box", "bottom"),
+                    "transform" => set_transform("Box", #{ x: 10, crop: #{ left: 2 } }),
+                    "profile" => select_profile("Travel"),
+                }
+            }
+            "#,
+        )
+        .unwrap();
+        let one = |p: &mut Plugin, id: &str| {
+            let mut actions = p.click(id).unwrap();
+            assert_eq!(actions.len(), 1, "{id}");
+            actions.remove(0)
+        };
+        assert_eq!(
+            one(&mut p, "add"),
+            Action::AddSource {
+                scene: None,
+                kind: "color".into(),
+                name: "Box".into(),
+                settings: String::new()
+            }
+        );
+        assert_eq!(
+            one(&mut p, "add_with"),
+            Action::AddSource {
+                scene: None,
+                kind: "browser".into(),
+                name: "Web".into(),
+                settings: r#"{"url":"https://x","width":640}"#.into()
+            }
+        );
+        assert_eq!(
+            one(&mut p, "add_json"),
+            Action::AddSource {
+                scene: Some("Intro".into()),
+                kind: "text".into(),
+                name: "Title".into(),
+                settings: r#"{"text":"Hi"}"#.into()
+            }
+        );
+        assert_eq!(one(&mut p, "remove"), Action::RemoveSource("Box".into()));
+        assert_eq!(
+            one(&mut p, "move"),
+            Action::MoveSource {
+                name: "Box".into(),
+                order: SourceOrder::Bottom
+            }
+        );
+        assert_eq!(
+            one(&mut p, "transform"),
+            Action::SetTransform {
+                name: "Box".into(),
+                change: TransformChange {
+                    x: Some(10.0),
+                    crop_left: Some(2),
+                    ..TransformChange::default()
+                }
+            }
+        );
+        assert_eq!(
+            one(&mut p, "profile"),
+            Action::SelectProfile("Travel".into())
+        );
+    }
+
+    /// Bad input is a script error naming the function; nothing is queued.
+    #[test]
+    fn editing_functions_check_their_input() {
+        let mut p = plugin(
+            r#"
+            fn render() { [] }
+            fn on_input(id, text) { eval_call(id, text) }
+            fn eval_call(id, text) {
+                switch id {
+                    "kind" => add_source(text, "Box"),
+                    "name" => add_source("color", text),
+                    "settings" => add_source("color", "Box", text),
+                    "list" => add_source("color", "Box", [1, 2]),
+                    "order" => move_source("Box", text),
+                    "transform" => set_transform("Box", #{ x: text }),
+                    "not_a_map" => set_transform("Box", 5),
+                    "profile" => select_profile(text),
+                }
+            }
+            "#,
+        )
+        .unwrap();
+        for (id, text, error) in [
+            ("kind", "monitor_capture", "add_source: unknown source kind"),
+            ("name", "  ", "add_source: the name is empty"),
+            ("name", "a\u{7}b", "control characters"),
+            ("settings", "{nope", "aren't JSON"),
+            ("settings", "[1]", "must be a map"),
+            ("list", "", "must be a map"),
+            ("order", "sideways", "move_source:"),
+            ("transform", "left", "`x` must be a number"),
+            ("not_a_map", "", "set_transform: a map"),
+            ("profile", "", "select_profile: the name is empty"),
+        ] {
+            let err = p.input(id, text).unwrap_err();
+            assert!(err.contains(error), "{id}: {err}");
+        }
+    }
+
+    #[test]
+    fn editing_functions_are_rate_limited() {
+        let mut p = plugin(
+            r#"
+            fn render() { [] }
+            fn on_click(id) { for i in 0..20 { add_source("color", "Box " + i); } }
+            "#,
+        )
+        .unwrap();
+        let err = p.click("go").unwrap_err();
+        assert!(err.contains("called too often"), "{err}");
+        // The calls before the limit still count.
+        let mut p = plugin(
+            r#"
+            fn render() { [] }
+            fn on_click(id) { for i in 0..10 { add_source("color", "Box " + i); } }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(p.click("go").unwrap().len(), 10);
+    }
+
+    #[test]
+    fn transforms_and_profiles_reach_the_script() {
+        let mut p = plugin(
+            r#"
+            fn init() { this.seen = ""; }
+            fn render() {
+                let t = transform("Cam");
+                let app = app();
+                [
+                    #{ type: "label", text: if t == () { "none" } else { `${t.x},${t.crop.top},${t.bounds.type}` } },
+                    #{ type: "label", text: `${app.profile ?? "?"} of ${(app.profiles ?? []).len()}` },
+                    #{ type: "label", text: this.seen },
+                ]
+            }
+            fn on_event(name, data) {
+                if name == "profiles" { this.seen = data.current; }
+                if name == "transforms" { set_transform("Cam", #{ x: data.Cam.x + 1 }); }
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(p.render("").unwrap()[0].text, "none");
+        let cam = SourceTransform {
+            x: 5.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation: 0.0,
+            bounds: "scale_inner".into(),
+            bounds_width: 1920.0,
+            bounds_height: 1080.0,
+            crop_left: 0,
+            crop_top: 7,
+            crop_right: 0,
+            crop_bottom: 0,
+        };
+        let actions = p
+            .event(&HostEvent::Transforms(vec![("Cam".into(), cam)]))
+            .unwrap();
+        assert_eq!(
+            actions,
+            [Action::SetTransform {
+                name: "Cam".into(),
+                change: TransformChange {
+                    x: Some(6.0),
+                    ..TransformChange::default()
+                }
+            }]
+        );
+        assert_eq!(p.render("").unwrap()[0].text, "5.0,7,scale_inner");
+        p.event(&HostEvent::Profiles {
+            names: vec!["Default".into(), "Travel".into()],
+            current: "Travel".into(),
+        })
+        .unwrap();
+        let rows = p.render("").unwrap();
+        assert_eq!(rows[1].text, "Travel of 2");
+        assert_eq!(rows[2].text, "Travel");
     }
 
     #[test]

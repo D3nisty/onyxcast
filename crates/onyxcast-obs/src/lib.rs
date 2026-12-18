@@ -37,6 +37,7 @@ mod objects;
 mod process;
 mod properties;
 mod runtime;
+mod safe_areas;
 mod transitions;
 mod virtualcam;
 mod window;
@@ -58,8 +59,8 @@ pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{
-    AsSource, Crop, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect, Scene,
-    SceneItem, Service, Source, align,
+    AsSource, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect,
+    Scene, SceneItem, Service, Source, Transform, align,
 };
 pub use process::{is_process_out_of_reach, is_process_running};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};

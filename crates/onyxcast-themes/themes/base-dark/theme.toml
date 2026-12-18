@@ -50,4 +50,4 @@ peak_hold = true
 [preview]
 frame      = "{color.border}"
 background = "{color.bg.panel}"  # around the letterboxed canvas
-safe_areas = false
+safe_areas = "#FFFFFF99"        # the safe-area guides (the Preview panel turns them on)

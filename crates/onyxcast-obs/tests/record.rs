@@ -74,6 +74,15 @@ fn record_color_source_to_mkv() {
         "Qt plugin frontend-tools should be skipped"
     );
 
+    // The audio devices, as the settings list them. The list starts with
+    // "Default"; a PC without speakers or a mic has no more.
+    for kind in ["wasapi_output_capture", "wasapi_input_capture"] {
+        let devices = ctx.type_list_items(kind, "device_id");
+        println!("{kind}: {devices:?}");
+        assert!(devices.iter().any(|d| d.value == "default"), "{kind}");
+    }
+    assert!(ctx.type_list_items("no_such_type", "device_id").is_empty());
+
     {
         let color = ctx
             .create_source(

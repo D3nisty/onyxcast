@@ -171,6 +171,10 @@ component GridEditBox inherits Rectangle {
     pure callback check(int, int, int, int) -> int;
     callback place(int, int, int, int);
     in property <[TabItem]> tabs;
+    // Picked for the keyboard: arrows move it (main window).
+    in property <bool> selected;
+    // Pressed anywhere: pick it for the keyboard.
+    callback select();
 
     property <bool> held;
     // What is held: the box, or which edges.
@@ -210,6 +214,7 @@ component GridEditBox inherits Rectangle {
     accessible-role: none;
 
     function begin(x: length, y: length, moving: bool, left: bool, right: bool, top: bool, bottom: bool) {
+        root.select();
         root.press-x = x;
         root.press-y = y;
         root.dx = 0;
@@ -265,7 +270,7 @@ component GridEditBox inherits Rectangle {
             overflow: elide;
         }
         Text {
-            text: !root.ok ? "No room here" : root.swapping ? "Release to swap places" : root.held ? root.nw + " × " + root.nh + " cells" : "Drag to move · pull an edge to resize";
+            text: !root.ok ? "No room here" : root.swapping ? "Release to swap places" : root.held ? root.nw + " × " + root.nh + " cells" : root.selected ? "Arrows move · Shift+arrows resize" : "Drag to move · pull an edge to resize";
             color: !root.ok ? Theme.live : root.swapping ? Theme.rec : Theme.fg-muted;
             font-size: Theme.size-sm;
             horizontal-alignment: center;
@@ -378,6 +383,78 @@ component GridEditBox inherits Rectangle {
         border-radius: 1px;
         background: Theme.accent;
     }
+
+    // The focus ring of the box the keyboard moves, just inside its edge
+    // so it shows at the window's edge too.
+    if root.selected: Rectangle {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        border-radius: max(0px, Theme.radius-lg - 3px);
+        border-width: 2px;
+        border-color: Theme.focus;
+    }
+}
+
+// Where a dragged panel would go in a dock area (App.drop-*): an area, or
+// a thin line between two tabs.
+component DropHint inherits Rectangle {
+    x: App.drop-x;
+    y: App.drop-y;
+    width: App.drop-width;
+    height: App.drop-height;
+    property <bool> line: self.width < 8px;
+    border-radius: self.line ? 2px : Theme.radius-lg;
+    border-width: self.line ? 0px : 2px;
+    border-color: Theme.accent;
+    background: self.line ? Theme.accent : Theme.accent.with-alpha(0.2);
+}
+
+// The panel being dragged, under the cursor, saying what a drop does. It
+// stays inside `room` (the window's size).
+component DragGhost inherits Rectangle {
+    in property <length> room-width;
+    in property <length> room-height;
+    // A drop here does something.
+    in property <bool> hot;
+    x: min(App.drag-x + 16px, root.room-width - self.width - 4px);
+    y: min(App.drag-y + 16px, root.room-height - self.height - 4px);
+    width: ghost.preferred-width;
+    height: ghost.preferred-height;
+    background: Theme.bg-raised;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.hot ? Theme.accent : Theme.border;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000099;
+    ghost := VerticalLayout {
+        padding: Theme.space-sm;
+        padding-left: Theme.space-md;
+        padding-right: Theme.space-md;
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            Text {
+                text: PanelIcons.of(App.drag-panel.kind);
+                font-family: Theme.family-icon;
+                color: Theme.accent;
+                vertical-alignment: center;
+            }
+            Text {
+                text: App.drag-title;
+                color: Theme.fg-primary;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: App.drop-label;
+            color: root.hot ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-sm;
+        }
+    }
 }
 
 export component MainWindow inherits Window {
@@ -396,22 +473,9 @@ export component MainWindow inherits Window {
     in property <[PresetItem]> presets;
     // Every panel, for the sidebar.
     in property <[PanelEntry]> panel-list;
-    // Where a dragged panel would dock.
-    in property <bool> drop-visible;
-    in property <length> drop-x;
-    in property <length> drop-y;
-    in property <length> drop-width;
-    in property <length> drop-height;
-    // A tab or sidebar row is being dragged: the ghost under the cursor
-    // (drag-x/y in the window, while it is over it) and what a drop does.
-    in property <bool> dragging;
-    in property <bool> drag-inside;
-    in property <PanelRef> drag-panel;
-    in property <string> drag-title;
-    in property <length> drag-x;
-    in property <length> drag-y;
-    in property <string> drop-label;
-    // The pointer is on the "Open in its own window" target.
+    // A tab or library row being dragged is shown by App.dragging and the
+    // other App.drag-*/drop-* properties. The pointer is on the "Open in its
+    // own window" target:
     in property <bool> float-hot;
     // The grid arrangement: groups on a raster of GRID_COLS x GRID_ROWS
     // cells (src/dock.rs), instead of the docked splits.
@@ -463,7 +527,28 @@ export component MainWindow inherits Window {
     callback grid-place(/* group */ int, int, int, int, int);
     // 0: blocked, 1: fits, 2: swaps with a group of the same size.
     pure callback grid-check(/* group */ int, int, int, int, int) -> int;
+    // The grid box picked for the keyboard (-1: none). Arrows move it one
+    // cell (dx, dy), with Shift they resize it; Ctrl+Tab picks the next box
+    // in reading order (Ctrl+Shift+Tab the one before).
+    in-out property <int> selected-box: -1;
+    callback grid-key(/* group */ int, /* dx */ int, /* dy */ int, /* resize */ bool);
+    pure callback grid-cycle(/* group */ int, /* back */ bool) -> int;
     callback mini-mode();
+
+    // No box stays picked once editing ends.
+    property <bool> editing: App.editing;
+    changed editing => {
+        root.selected-box = -1;
+    }
+
+    // Arrow keys on the picked grid box, in grid edit mode.
+    function grid-arrow(dx: int, dy: int, shift: bool) -> bool {
+        if !App.editing || !root.grid-mode || root.selected-box < 0 || root.selected-box >= root.groups.length {
+            return false;
+        }
+        root.grid-key(root.selected-box, dx, dy, shift);
+        return true;
+    }
 
     // Standard widgets (scroll bars) follow the theme's light/dark scheme.
     // Rust calls this after applying a theme.
@@ -480,13 +565,32 @@ export component MainWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(event) => {
-            if root.dragging && event.text == Key.Escape {
+            if App.dragging && event.text == Key.Escape {
                 root.cancel-drag();
                 return accept;
             }
             if App.editing && event.text == Key.Escape {
                 root.set-editing(false);
                 return accept;
+            }
+            // Grid edit mode: Ctrl+Tab picks a box, arrows move it.
+            if App.editing && root.grid-mode && event.modifiers.control && (event.text == Key.Tab || event.text == Key.Backtab) {
+                root.selected-box = root.grid-cycle(root.selected-box, event.text == Key.Backtab || event.modifiers.shift);
+                return accept;
+            }
+            if !event.modifiers.control && !event.modifiers.alt {
+                if event.text == Key.LeftArrow && root.grid-arrow(-1, 0, event.modifiers.shift) {
+                    return accept;
+                }
+                if event.text == Key.RightArrow && root.grid-arrow(1, 0, event.modifiers.shift) {
+                    return accept;
+                }
+                if event.text == Key.UpArrow && root.grid-arrow(0, -1, event.modifiers.shift) {
+                    return accept;
+                }
+                if event.text == Key.DownArrow && root.grid-arrow(0, 1, event.modifiers.shift) {
+                    return accept;
+                }
             }
             if event.modifiers.control {
                 if event.text == "m" || event.text == "M" {
@@ -661,7 +765,7 @@ export component MainWindow inherits Window {
                     Text {
                         horizontal-stretch: 1;
                         min-width: 0px;
-                        text: root.grid-mode ? "Grab a panel anywhere to move it, pull an edge or corner to resize. Everything snaps to the grid." : "Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.";
+                        text: root.grid-mode ? "Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize." : "Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.";
                         color: Theme.fg-muted;
                         font-size: Theme.size-sm;
                         vertical-alignment: center;
@@ -808,6 +912,11 @@ export component MainWindow inherits Window {
                         place(x, y, w, h) => {
                             root.grid-place(index, x, y, w, h);
                         }
+                        selected: index == root.selected-box;
+                        select => {
+                            root.selected-box = index;
+                            keys.focus();
+                        }
                     }
 
                     if root.groups.length == 0: Text {
@@ -820,17 +929,7 @@ export component MainWindow inherits Window {
                     }
 
                     // Where the panel would go: an area, or a line between tabs.
-                    if root.drop-visible: Rectangle {
-                        x: root.drop-x;
-                        y: root.drop-y;
-                        width: root.drop-width;
-                        height: root.drop-height;
-                        property <bool> line: self.width < 8px;
-                        border-radius: self.line ? 2px : Theme.radius-lg;
-                        border-width: self.line ? 0px : 2px;
-                        border-color: Theme.accent;
-                        background: self.line ? Theme.accent : Theme.accent.with-alpha(0.2);
-                    }
+                    if App.drop-visible: DropHint { }
 
                     // The panel library floats over the layout, so the layout
                     // keeps the size it will have after Done.
@@ -884,7 +983,7 @@ export component MainWindow inherits Window {
 
                     // Dropping here opens the panel in its own window: the
                     // only way a drag floats a panel.
-                    if root.dragging: Rectangle {
+                    if App.dragging: Rectangle {
                         // ui size must match FLOAT_TARGET in src/docking.rs.
                         width: 230px;
                         height: 40px;
@@ -993,56 +1092,32 @@ export component MainWindow inherits Window {
             }
         }
 
-        // The panel being dragged, under the cursor, saying what a drop does.
-        if root.dragging && root.drag-inside: Rectangle {
-            x: min(root.drag-x + 16px, root.width - self.width - 4px);
-            y: min(root.drag-y + 16px, root.height - self.height - 4px);
-            width: ghost.preferred-width;
-            height: ghost.preferred-height;
-            background: Theme.bg-raised;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: root.drop-visible || root.float-hot ? Theme.accent : Theme.border;
-            drop-shadow-blur: 20px;
-            drop-shadow-offset-y: 8px;
-            drop-shadow-color: #00000099;
-            ghost := VerticalLayout {
-                padding: Theme.space-sm;
-                padding-left: Theme.space-md;
-                padding-right: Theme.space-md;
-                spacing: 2px;
-                HorizontalLayout {
-                    spacing: Theme.space-sm;
-                    Text {
-                        text: PanelIcons.of(root.drag-panel.kind);
-                        font-family: Theme.family-icon;
-                        color: Theme.accent;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: root.drag-title;
-                        color: Theme.fg-primary;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                }
-                Text {
-                    text: root.drop-label;
-                    color: root.drop-visible || root.float-hot ? Theme.fg-primary : Theme.fg-muted;
-                    font-size: Theme.size-sm;
-                }
-            }
+        if App.dragging && App.drag-inside: DragGhost {
+            room-width: root.width;
+            room-height: root.height;
+            hot: App.drop-visible || root.float-hot;
         }
     }
 }
 
-// A floating tab group in its own window.
+// A floating window: its tab groups and splitters, laid out by Rust like
+// the main window's dock area. In edit mode panels dragged over it show
+// the same drop hints.
 export component FloatWindow inherits Window {
-    in property <[TabItem]> tabs;
-    in property <int> active;
-    in property <PanelRef> active-panel;
+    in property <[GroupItem]> groups;
+    in property <[SplitterItem]> splitters;
+    // The shown panels' names, for the title bar.
+    in property <string> heading;
 
-    title: "Onyxcast · " + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
+    // The dock area in the window, in logical pixels.
+    out property <length> dock-x: dock.absolute-position.x;
+    out property <length> dock-y: dock.absolute-position.y;
+    out property <length> dock-width: dock.width;
+    out property <length> dock-height: dock.height;
+    callback dock-resized();
+    callback splitter-moved(/* splitter */ int, length);
+
+    title: "Onyxcast · " + root.heading;
     preferred-width: 400px;
     preferred-height: 300px;
     min-width: 200px;
@@ -1055,33 +1130,65 @@ export component FloatWindow inherits Window {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
     }
 
-    DockGroup {
+    dock := Rectangle {
         x: Theme.space-xs;
         y: Theme.space-xs;
         width: parent.width - 2 * Theme.space-xs;
         height: parent.height - 2 * Theme.space-xs;
-        floating: true;
-        tabs: root.tabs;
-        active: root.active;
-        active-panel: root.active-panel;
-        activate(tab) => {
-            App.activate-tab(0, tab);
+        changed width => {
+            root.dock-resized();
         }
-        close(panel) => {
-            App.close-panel(panel);
+        changed height => {
+            root.dock-resized();
         }
-        float-or-dock => {
-            App.float-or-dock(0);
+
+        for group[index] in root.groups: DockGroup {
+            x: group.x;
+            y: group.y;
+            width: group.width;
+            height: group.height;
+            floating: true;
+            tabs: group.tabs;
+            active: group.active;
+            active-panel: group.active-panel;
+            activate(tab) => {
+                App.activate-tab(index, tab);
+            }
+            close(panel) => {
+                App.close-panel(panel);
+            }
+            float-or-dock => {
+                App.float-or-dock(index);
+            }
+            drag(panel, x, y) => {
+                App.tab-drag(panel, x, y);
+            }
+            drop(panel, x, y) => {
+                App.tab-drop(panel, x, y);
+            }
+            drag-cancel => {
+                App.tab-drag-cancel();
+            }
         }
-        drag(panel, x, y) => {
-            App.tab-drag(panel, x, y);
+
+        for splitter[index] in root.splitters: Splitter {
+            x: splitter.x;
+            y: splitter.y;
+            width: splitter.width;
+            height: splitter.height;
+            horizontal: splitter.horizontal;
+            moved(delta) => {
+                root.splitter-moved(index, delta);
+            }
         }
-        drop(panel, x, y) => {
-            App.tab-drop(panel, x, y);
-        }
-        drag-cancel => {
-            App.tab-drag-cancel();
-        }
+
+        if App.drop-visible: DropHint { }
+    }
+
+    if App.dragging && App.drag-inside: DragGhost {
+        room-width: root.width;
+        room-height: root.height;
+        hot: App.drop-visible;
     }
 }
 

@@ -216,6 +216,9 @@ export global App {
     in property <bool> studio-mode;
     in property <int> program-scene: -1;
     callback set-studio-mode(bool);
+    // The safe-area guides over the preview.
+    in property <bool> safe-areas;
+    callback set-safe-areas(bool);
     // The scene the audience sees: the program in studio mode.
     out property <int> live-scene: root.studio-mode ? root.program-scene : root.current-scene;
     callback studio-transition();
@@ -412,4 +415,22 @@ export global App {
     callback tab-drop(PanelRef, length, length);
     // The drag ended without a drop (e.g. the window lost the mouse).
     callback tab-drag-cancel();
+
+    // A panel is being dragged, from any window (set by Rust in the main
+    // window and every floating one): which, and what a drop does.
+    in property <bool> dragging;
+    in property <PanelRef> drag-panel;
+    in property <string> drag-title;
+    in property <string> drop-label;
+    // The pointer is over this window, at drag-x, drag-y (window coordinates).
+    in property <bool> drag-inside;
+    in property <length> drag-x;
+    in property <length> drag-y;
+    // Where the panel would go in this window's dock area: an area, or a
+    // thin line between two tabs.
+    in property <bool> drop-visible;
+    in property <length> drop-x;
+    in property <length> drop-y;
+    in property <length> drop-width;
+    in property <length> drop-height;
 }

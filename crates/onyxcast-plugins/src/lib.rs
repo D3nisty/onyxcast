@@ -17,9 +17,11 @@
 //! [`Widget`]s into Slint rows, core events into [`HostEvent`]s and
 //! [`Action`]s into core commands.
 
+mod editing;
 mod host;
 mod manifest;
 
+pub use editing::{BOUNDS_TYPES, SOURCE_KINDS, SourceOrder, SourceTransform, TransformChange};
 pub use host::{Action, AudioChannelState, HostEvent, Plugin, SourceState, Widget, WidgetKind};
 pub use manifest::{API_VERSION, MAX_PANELS, Manifest, PanelDef, check_id};
 
@@ -163,5 +165,100 @@ mod tests {
         desk.click("done:0").unwrap();
         assert_eq!(desk.render("notes").unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// The scene-editing example plugin (API 4) loads and works.
+    #[test]
+    fn layout_example_works() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let (mut plugins, errors) = load_all(&dir, None);
+        assert_eq!(errors, []);
+        let tools = plugins
+            .iter_mut()
+            .find(|p| p.id() == "layout-tools")
+            .unwrap();
+        assert_eq!(tools.title(), "Layout");
+
+        tools
+            .event(&HostEvent::Sources(vec![SourceState {
+                name: "Cam".into(),
+                kind: "Video Capture Device".into(),
+                visible: true,
+            }]))
+            .unwrap();
+        tools
+            .event(&HostEvent::Transforms(vec![(
+                "Cam".into(),
+                SourceTransform {
+                    x: 0.0,
+                    y: 0.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation: 90.0,
+                    bounds: "scale_inner".into(),
+                    bounds_width: 1920.0,
+                    bounds_height: 1080.0,
+                    crop_left: 0,
+                    crop_top: 0,
+                    crop_right: 0,
+                    crop_bottom: 0,
+                },
+            )]))
+            .unwrap();
+        tools
+            .event(&HostEvent::Profiles {
+                names: vec!["Default".into(), "Travel".into()],
+                current: "Default".into(),
+            })
+            .unwrap();
+        // Nothing picked yet: no transform controls.
+        assert!(!tools.render("").unwrap().iter().any(|w| w.id == "corner"));
+        tools.click("pick:Cam").unwrap();
+        let rows = tools.render("").unwrap();
+        assert!(
+            rows.iter()
+                .any(|w| w.text == "0, 0 · 90° · bounds scale_inner")
+        );
+        assert!(rows.iter().any(|w| w.id == "rotation" && w.value == 0.25));
+        assert!(rows.iter().any(|w| w.id == "profile:Default" && w.checked));
+
+        assert_eq!(
+            tools.click("top").unwrap(),
+            [Action::MoveSource {
+                name: "Cam".into(),
+                order: SourceOrder::Top
+            }]
+        );
+        match &tools.click("corner").unwrap()[..] {
+            [Action::SetTransform { name, change }] => {
+                assert_eq!(name, "Cam");
+                assert_eq!(change.bounds.as_deref(), Some("scale_inner"));
+                assert_eq!((change.x, change.bounds_width), (Some(40.0), Some(480.0)));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            tools.slide("rotation", 0.5).unwrap(),
+            [Action::SetTransform {
+                name: "Cam".into(),
+                change: TransformChange {
+                    rotation: Some(180.0),
+                    ..TransformChange::default()
+                }
+            }]
+        );
+        assert_eq!(
+            tools.click("caption").unwrap(),
+            [Action::AddSource {
+                scene: None,
+                kind: "text".into(),
+                name: "Caption".into(),
+                settings: r#"{"text":"Be right back"}"#.into()
+            }]
+        );
+        assert_eq!(
+            tools.click("profile:Travel").unwrap(),
+            [Action::SelectProfile("Travel".into())]
+        );
     }
 }

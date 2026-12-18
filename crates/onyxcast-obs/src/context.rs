@@ -520,6 +520,20 @@ impl Context {
         // takes its own reference.
         unsafe { sys::obs_set_output_source(channel, raw) };
     }
+
+    /// The choices of a string list property of a source type, without a
+    /// source, e.g. the `device_id` list of `wasapi_input_capture` (the
+    /// audio devices, as OBS's global audio settings list them). Empty if
+    /// the type or the property is unknown.
+    pub fn type_list_items(&self, type_id: &str, property: &str) -> Vec<crate::ListItem> {
+        let id = cstring(type_id);
+        // SAFETY: libobs is running and the id is valid for the call.
+        // obs_get_source_properties returns a new properties object (or
+        // null), which take_list_items destroys.
+        unsafe {
+            crate::objects::take_list_items(sys::obs_get_source_properties(id.as_ptr()), property)
+        }
+    }
 }
 
 impl Drop for Context {

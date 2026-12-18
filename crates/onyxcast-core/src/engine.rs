@@ -1,6 +1,7 @@
 //! The core thread: owns libobs and the app state, handles commands one at a
 //! time and reports every change as an event.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -16,9 +17,9 @@ use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
 use crate::{
-    Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event, ItemId, Message,
-    Meter, MouseAction, RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind,
-    SourceProperties, Stats, StreamState,
+    AUDIO_DISABLED, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event,
+    ItemId, ItemTransform, Message, Meter, MouseAction, RecordingState, SceneId, SceneInfo,
+    SourceInfo, SourceKind, SourceProperties, Stats, StreamState, TransformChange,
 };
 
 const NVENC: &str = "obs_nvenc_h264_tex";
@@ -215,6 +216,10 @@ struct Engine<'a> {
     preview: Option<Display>,
     preview_enabled: bool,
     preview_background: [u8; 3],
+    /// Whether the preview shows the safe-area guides, and their colour
+    /// (`None`: the display's default until the theme sends one).
+    safe_areas: bool,
+    safe_area_color: Option<[u8; 4]>,
     /// Studio mode's program view, and whether it should render.
     program_view: Option<Display>,
     /// The Interact window's view, its size, and the source it works with.
@@ -241,6 +246,9 @@ struct Engine<'a> {
     drag: Option<Drag>,
     next_id: u64,
     audio: Vec<AudioEntry>,
+    /// Mute and fader of mixer channels whose device is disabled, kept for
+    /// when they come back.
+    parked_audio: BTreeMap<AudioChannel, AudioState>,
     stats_wanted: bool,
     /// The selected source's rectangle as last sent to the UI.
     sent_selection: Option<Rect>,
@@ -337,6 +345,8 @@ impl<'a> Engine<'a> {
             preview: None,
             preview_enabled: true,
             preview_background: DEFAULT_PREVIEW_BACKGROUND,
+            safe_areas: false,
+            safe_area_color: None,
             program_view: None,
             interact_view: None,
             interact_size: (1, 1),
@@ -357,6 +367,7 @@ impl<'a> Engine<'a> {
             drag: None,
             next_id: 1,
             audio: Vec::new(),
+            parked_audio: BTreeMap::new(),
             stats_wanted: false,
             sent_selection: None,
             last_stats: None,
@@ -384,8 +395,12 @@ impl<'a> Engine<'a> {
             engine.notice(problem);
         }
         for channel in AudioChannel::ALL {
-            let state = config.audio.get(&channel).copied().unwrap_or_default();
-            engine.add_audio(channel, state);
+            let (state, device) = (config.audio.state(channel), config.audio.device(channel));
+            if device == AUDIO_DISABLED {
+                engine.parked_audio.insert(channel, state);
+            } else {
+                engine.add_audio(channel, state, device);
+            }
         }
         engine.open_collection(config.collection.clone());
         engine.publish_mixer();
@@ -499,6 +514,18 @@ impl<'a> Engine<'a> {
                     view.set_background(rgb);
                 }
             }
+            C::SetSafeAreas(shown) => {
+                self.safe_areas = shown;
+                if let Some(preview) = &self.preview {
+                    preview.set_safe_areas(shown);
+                }
+            }
+            C::SetSafeAreaColor(rgba) => {
+                self.safe_area_color = Some(rgba);
+                if let Some(preview) = &self.preview {
+                    preview.set_safe_area_color(rgba);
+                }
+            }
             C::AddScene => self.add_scene(),
             C::RemoveScene(id) => self.remove_scene(id),
             C::SelectScene(id) => self.switch_scene(id, true),
@@ -509,6 +536,12 @@ impl<'a> Engine<'a> {
             C::RenameScene(id, name) => self.rename_scene(id, &name),
             C::RenameSource(id, name) => self.rename_source(id, &name),
             C::AddSource(kind) => self.add_source(kind),
+            C::CreateSource {
+                scene,
+                kind,
+                name,
+                settings,
+            } => self.create_source(scene, kind, &name, &settings),
             C::RemoveSource(id) => self.remove_source(id),
             C::SetSourceVisible(id, visible) => self.set_source_visible(id, visible),
             C::StartRecording => self.start_recording(),
@@ -524,6 +557,8 @@ impl<'a> Engine<'a> {
             C::StopStreaming => self.stop_stream(),
             C::SetAudioMuted(id, muted) => self.set_audio(id, |s| s.muted = muted),
             C::SetAudioFader(id, fader) => self.set_audio(id, |s| s.fader = fader.clamp(0.0, 1.0)),
+            C::SetAudioDevice(channel, device) => self.set_audio_device(channel, &device),
+            C::ListAudioDevices => self.list_audio_devices(),
             C::SwitchCollection(name) => {
                 if name != self.collection {
                     self.save_collection();
@@ -590,9 +625,11 @@ impl<'a> Engine<'a> {
                     if self.selected == Some(id) {
                         self.publish_properties();
                     }
+                    self.publish_transforms();
                     self.save_collection();
                 }
             }
+            C::SetTransform(id, change) => self.set_transform(id, &change),
             C::NudgeSource(id, dx, dy) => {
                 if let Some(entry) = self.find_item(id) {
                     let r = entry.item.rect();
@@ -601,6 +638,7 @@ impl<'a> Engine<'a> {
                         y: r.y + dy,
                         ..r
                     });
+                    self.publish_transforms();
                     self.save_collection();
                 }
             }
@@ -697,6 +735,10 @@ impl<'a> Engine<'a> {
         {
             Ok(display) => {
                 display.set_enabled(self.preview_enabled);
+                display.set_safe_areas(self.safe_areas);
+                if let Some(rgba) = self.safe_area_color {
+                    display.set_safe_area_color(rgba);
+                }
                 let selected = self.selected.and_then(|id| self.find_item(id));
                 display.set_selection(selected.map(|e| &e.item));
                 self.preview = Some(display);
@@ -775,6 +817,7 @@ impl<'a> Engine<'a> {
                             item.item.fit_to(wanted.base_width, wanted.base_height);
                         }
                     }
+                    self.publish_transforms();
                     self.save_collection();
                 }
             }
@@ -990,37 +1033,84 @@ impl<'a> Engine<'a> {
     // --- Sources ------------------------------------------------------------
 
     fn add_source(&mut self, kind: SourceKind) {
-        if self.current.is_none() {
+        let Some(scene) = self.current else {
             return;
-        }
+        };
         let name = self.free_name(kind.label());
+        if let Some(id) = self.insert_source(scene, kind, &name, None) {
+            // Show its properties at once, to pick the window, file, device…
+            self.select(Some(id));
+        }
+    }
+
+    /// [`Command::CreateSource`].
+    fn create_source(
+        &mut self,
+        scene: Option<SceneId>,
+        kind: SourceKind,
+        name: &str,
+        settings: &str,
+    ) {
+        let Some(scene) = scene.or(self.current) else {
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return self.notice(format!("Could not add {}: invalid name", kind.label()));
+        }
+        if self.ctx.source_exists(name) {
+            return self.notice(format!(
+                "\"{name}\" is already the name of a scene or source"
+            ));
+        }
+        let settings = if settings.trim().is_empty() {
+            None
+        } else {
+            match Data::from_json(settings) {
+                Some(data) => Some(data),
+                None => return self.notice(format!("Could not add {name}: invalid settings")),
+            }
+        };
+        self.insert_source(scene, kind, name, settings.as_ref());
+    }
+
+    /// Creates a source and puts it on top of `scene`; returns its item id.
+    fn insert_source(
+        &mut self,
+        scene: SceneId,
+        kind: SourceKind,
+        name: &str,
+        settings: Option<&Data>,
+    ) -> Option<ItemId> {
         let canvas = (self.video.base_width, self.video.base_height);
-        let source = match kind.create(&self.ctx, &name, canvas) {
+        let source = match kind.create(&self.ctx, name, canvas) {
             Ok(source) => source,
             Err(err) => {
                 self.notice(format!("Could not add {}: {err}", kind.label()));
-                return;
+                return None;
             }
         };
+        if let Some(settings) = settings {
+            source.update(settings);
+        }
         let id = self.next_id();
-        let Some(scene) = self.current_scene_mut() else {
-            return;
-        };
-        let item = match scene.scene.add(&source) {
+        let entry = self.scenes.iter_mut().find(|s| s.id == scene)?;
+        let item = match entry.scene.add(&source) {
             Ok(item) => item,
             Err(err) => {
                 self.notice(format!("Could not add {name}: {err}"));
-                return;
+                return None;
             }
         };
         if kind.fills_canvas() {
             item.fit_to(canvas.0, canvas.1);
         }
-        scene.items.push(ItemEntry::new(id, item, source));
-        self.publish_sources();
+        entry.items.push(ItemEntry::new(id, item, source));
+        if Some(scene) == self.current {
+            self.publish_sources();
+        }
         self.save_collection();
-        // Show its properties at once, to pick the window, file, device…
-        self.select(Some(id));
+        Some(id)
     }
 
     fn remove_source(&mut self, id: ItemId) {
@@ -1074,12 +1164,46 @@ impl<'a> Engine<'a> {
             })
             .unwrap_or_default();
         self.emit(Event::Sources(items));
+        self.publish_transforms();
         self.check_interact();
         // The selected source may be gone, or in another scene now.
         if self.selected.is_some_and(|id| self.find_item(id).is_none()) {
             self.drag = None;
             self.select(None);
         }
+    }
+
+    /// [`Event::Transforms`] for the current scene.
+    fn publish_transforms(&self) {
+        let items = self
+            .current_scene()
+            .map(|scene| {
+                (scene.items.iter().rev())
+                    .map(|i| ItemTransform {
+                        id: i.id,
+                        name: i.name.clone(),
+                        transform: i.item.transform(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.emit(Event::Transforms(items));
+    }
+
+    /// [`Command::SetTransform`].
+    fn set_transform(&mut self, id: ItemId, change: &TransformChange) {
+        let Some(entry) = self.find_item(id) else {
+            return;
+        };
+        let mut transform = change.apply(entry.item.transform());
+        transform.crop = transform.crop.fitted(entry.item.source_size());
+        entry.item.set_transform(&transform);
+        if self.selected == Some(id) {
+            // The crop numbers in Properties.
+            self.publish_properties();
+        }
+        self.publish_transforms();
+        self.save_collection();
     }
 
     /// An item of the current scene.
@@ -1196,6 +1320,7 @@ impl<'a> Engine<'a> {
                         // The crop numbers in Properties.
                         self.publish_properties();
                     }
+                    self.publish_transforms();
                     self.save_collection();
                 }
             }
@@ -1258,6 +1383,7 @@ impl<'a> Engine<'a> {
         if self.selected == Some(id) {
             self.publish_properties();
         }
+        self.publish_transforms();
         self.save_collection();
     }
 
@@ -1451,20 +1577,20 @@ impl<'a> Engine<'a> {
 
     // --- Mixer --------------------------------------------------------------
 
-    fn add_audio(&mut self, channel: AudioChannel, state: AudioState) {
-        // OBS's channels: 1–2 desktop audio, 3–5 mic/aux.
-        let (kind, obs_channel) = match channel {
-            AudioChannel::Desktop => ("wasapi_output_capture", 1),
-            AudioChannel::Mic => ("wasapi_input_capture", 3),
-        };
+    /// Creates a mixer channel on `device` and puts it in the mixer, in
+    /// channel order before the scene's sources.
+    fn add_audio(&mut self, channel: AudioChannel, state: AudioState, device: &str) {
+        let (kind, obs_channel) = audio_devices::source_type(channel);
         let source = match self.ctx.create_source(
             kind,
             channel.label(),
-            &Data::new().set_string("device_id", "default"),
+            &Data::new().set_string("device_id", device),
         ) {
             Ok(source) => source,
             Err(err) => {
                 log::warn!("no {}: {err}", channel.label());
+                // Kept for when another device is chosen.
+                self.parked_audio.insert(channel, state);
                 return;
             }
         };
@@ -1477,14 +1603,20 @@ impl<'a> Engine<'a> {
             log::warn!("no level meter for {}", channel.label());
         }
         let id = self.next_id();
-        self.audio.push(AudioEntry {
-            meter,
-            id,
-            channel: Some(channel),
-            name: channel.label().into(),
-            state,
-            source,
-        });
+        let at = (self.audio.iter())
+            .take_while(|a| a.channel.is_some_and(|c| c < channel))
+            .count();
+        self.audio.insert(
+            at,
+            AudioEntry {
+                meter,
+                id,
+                channel: Some(channel),
+                name: channel.label().into(),
+                state,
+                source,
+            },
+        );
     }
 
     fn set_audio(&mut self, id: AudioId, change: impl FnOnce(&mut AudioState)) {
@@ -2148,6 +2280,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
     dir.join(format!("onyxcast-{secs}.{extension}"))
 }
 
+mod audio_devices;
 mod browser_docks;
 mod filters;
 mod interact;

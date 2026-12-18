@@ -1,0 +1,108 @@
+//! Choosing the mixer channels' devices, like OBS's Settings → Audio →
+//! Global audio devices: the default device, another one, or disabled,
+//! which takes the channel out of the mixer.
+
+use onyxcast_obs::{Data, ListItem};
+
+use super::Engine;
+use crate::{AUDIO_DEFAULT, AUDIO_DISABLED, AudioChannel, Event};
+
+/// The source type of a mixer channel and its libobs output channel
+/// (OBS's channels: 1–2 desktop audio, 3–5 mic/aux).
+pub(super) fn source_type(channel: AudioChannel) -> (&'static str, u32) {
+    match channel {
+        AudioChannel::Desktop => ("wasapi_output_capture", 1),
+        AudioChannel::Mic => ("wasapi_input_capture", 3),
+    }
+}
+
+/// The real devices of a list: the UI offers "Default" itself.
+fn devices(items: Vec<ListItem>) -> Vec<ListItem> {
+    items
+        .into_iter()
+        .filter(|d| !d.value.is_empty() && d.value != AUDIO_DEFAULT)
+        .collect()
+}
+
+impl Engine<'_> {
+    /// Switches a channel's device. The source stays, so mute, fader and
+    /// filters stay; disabling removes it and enabling creates it again.
+    pub(super) fn set_audio_device(&mut self, channel: AudioChannel, device: &str) {
+        let device = if device.is_empty() {
+            AUDIO_DEFAULT
+        } else {
+            device
+        };
+        let at = self.audio.iter().position(|a| a.channel == Some(channel));
+        match (at, device == AUDIO_DISABLED) {
+            (Some(i), false) => {
+                log::info!("{} now uses device {device}", channel.label());
+                let settings = Data::new().set_string("device_id", device);
+                self.audio[i].source.update(&settings);
+            }
+            (Some(i), true) => {
+                log::info!("{} disabled", channel.label());
+                let entry = self.audio.remove(i);
+                self.parked_audio.insert(channel, entry.state);
+                self.ctx.set_output_source(source_type(channel).1, None);
+                drop(entry);
+                self.publish_mixer();
+                // Closes the Filters window if it showed this channel.
+                self.publish_filters();
+            }
+            (None, false) => {
+                let state = self.parked_audio.remove(&channel).unwrap_or_default();
+                self.add_audio(channel, state, device);
+                self.publish_mixer();
+            }
+            (None, true) => {}
+        }
+    }
+
+    /// Sends the devices both channels can use.
+    pub(super) fn list_audio_devices(&self) {
+        let list = |channel| {
+            devices(
+                self.ctx
+                    .type_list_items(source_type(channel).0, "device_id"),
+            )
+        };
+        self.emit(Event::AudioDevices {
+            desktop: list(AudioChannel::Desktop),
+            mic: list(AudioChannel::Mic),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(label: &str, value: &str) -> ListItem {
+        ListItem {
+            label: label.into(),
+            value: value.into(),
+        }
+    }
+
+    #[test]
+    fn default_is_left_to_the_ui() {
+        let items = vec![
+            item("Default", "default"),
+            item("Speakers", "{0.0.0.00000000}.{a}"),
+            item("", ""),
+            item("Headset", "{0.0.0.00000000}.{b}"),
+        ];
+        let names: Vec<String> = devices(items).into_iter().map(|d| d.label).collect();
+        assert_eq!(names, ["Speakers", "Headset"]);
+    }
+
+    #[test]
+    fn channels_use_obs_slots() {
+        assert_eq!(
+            source_type(AudioChannel::Desktop),
+            ("wasapi_output_capture", 1)
+        );
+        assert_eq!(source_type(AudioChannel::Mic), ("wasapi_input_capture", 3));
+    }
+}

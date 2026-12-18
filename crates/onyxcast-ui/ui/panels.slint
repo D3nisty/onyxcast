@@ -34,6 +34,10 @@ export component PreviewPanel inherits Rectangle {
     in property <string> transition-name;
     callback set-studio(bool);
     callback transition();
+    // The safe-area guides over the preview (libobs draws them; in studio
+    // mode only on the preview side).
+    in property <bool> safe-areas;
+    callback set-safe-areas(bool);
     out property <int> program-px-x: round(program.absolute-position.x / 1phx);
     out property <int> program-px-y: round(program.absolute-position.y / 1phx);
     out property <int> program-px-width: round(program.width / 1phx);
@@ -102,6 +106,17 @@ export component PreviewPanel inherits Rectangle {
                 accessible-description: "Edit a scene in the preview while another stays live";
                 clicked => {
                     root.set-studio(!root.studio);
+                }
+            }
+            // A mode too: the guides stay until clicked again.
+            Button {
+                flat: !root.safe-areas;
+                checked: root.safe-areas;
+                icon: Icons.safe-areas;
+                text: "Safe areas";
+                accessible-description: "Show the action-safe and title-safe guides over the canvas";
+                clicked => {
+                    root.set-safe-areas(!root.safe-areas);
                 }
             }
             // What dragging a handle does, as one switch.
@@ -1346,6 +1361,10 @@ export component PanelContent inherits Rectangle {
         transition-name: App.transition-name;
         set-studio(on) => {
             App.set-studio-mode(on);
+        }
+        safe-areas: App.safe-areas;
+        set-safe-areas(on) => {
+            App.set-safe-areas(on);
         }
         transition => {
             App.studio-transition();

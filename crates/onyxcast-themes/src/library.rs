@@ -378,7 +378,15 @@ fn parse(text: &str, origin: Origin, fallback_id: &str) -> Result<ThemeFile, Str
         }
         flatten(group, value, &mut values);
     }
-    values.retain(|key, _| {
+    values.retain(|key, value| {
+        // Before the guides were drawn, this token was a flag.
+        if key == "preview.safe_areas" && value.is_bool() {
+            warnings.push(warning(
+                &id,
+                "`preview.safe_areas` is now the guides' colour (the Preview panel turns them on); ignored",
+            ));
+            return false;
+        }
         let known = kind_of(key).is_some();
         if !known {
             warnings.push(warning(&id, format!("unknown token `{key}`; ignored")));
@@ -522,6 +530,31 @@ mod tests {
         )]);
         let t = library.resolve("child").tokens;
         assert_eq!(t.preview_frame, Color::rgb(0x12, 0x34, 0x56));
+    }
+
+    #[test]
+    fn safe_areas_is_a_colour_and_the_old_flag_only_warns() {
+        let library = library_with(&[
+            (
+                "old",
+                "[theme]\nid = \"old\"\nschema = 1\n[preview]\nsafe_areas = true\n",
+            ),
+            (
+                "new",
+                "[theme]\nid = \"new\"\nschema = 1\n[preview]\nsafe_areas = \"#00FF0080\"\n",
+            ),
+        ]);
+        let root = library.resolve(ROOT_THEME).tokens;
+        let old = library.resolve("old");
+        assert!(errors(&old).is_empty(), "{:?}", old.diagnostics);
+        assert!(
+            old.diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Warning && d.message.contains("safe_areas"))
+        );
+        assert_eq!(old.tokens.preview_safe_areas, root.preview_safe_areas);
+        let new = library.resolve("new").tokens;
+        assert_eq!(new.preview_safe_areas, Color::parse("#00FF0080").unwrap());
     }
 
     #[test]

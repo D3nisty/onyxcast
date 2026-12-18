@@ -1,0 +1,9 @@
+# An example Onyxcast UI plugin that edits the scene (plugin API 4). Copy
+# this folder to %APPDATA%\Onyxcast\plugins\layout-tools and restart
+# Onyxcast; the panel "Layout" then shows up under the toolbar's closed
+# panels.
+name = "Layout Tools"
+version = "1.0.0"
+api = 4
+panel = "Layout"
+description = "Place, stack and rotate the current scene's sources; add a caption; switch profiles."

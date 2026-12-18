@@ -5,7 +5,7 @@
 //! `mixer-filters.json`.
 
 use onyxcast_obs::{AsSource, Source};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{Engine, unique_name};
 use crate::{AudioChannel, Event, FilterChoice, FilterInfo, FilterOwner, SourceFilters};
@@ -186,7 +186,14 @@ impl Engine<'_> {
         let Some(path) = &self.mixer_filters else {
             return;
         };
-        let mut map = Map::new();
+        // A disabled channel keeps the filters it had saved.
+        let mut map = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| match serde_json::from_str(&text) {
+                Ok(Value::Object(map)) => Some(map),
+                _ => None,
+            })
+            .unwrap_or_default();
         for entry in &self.audio {
             if let Some(channel) = entry.channel {
                 let saved =

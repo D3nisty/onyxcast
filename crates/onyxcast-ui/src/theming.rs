@@ -143,7 +143,7 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
 
     g.set_preview_frame(color(t.preview_frame));
     g.set_preview_background(color(t.preview_background));
-    g.set_preview_safe_areas(t.preview_safe_areas);
+    g.set_preview_safe_areas(color(t.preview_safe_areas));
 }
 
 /// Logs a theme's problems and returns a status line for the worst one.

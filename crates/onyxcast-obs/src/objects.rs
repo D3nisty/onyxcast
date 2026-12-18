@@ -90,6 +90,46 @@ pub struct ListItem {
     pub value: String,
 }
 
+/// Reads the string list `property` of `props`, then destroys `props`.
+///
+/// # Safety
+/// `props` must be null or a properties object the caller owns; it is not
+/// used after this call.
+pub(crate) unsafe fn take_list_items(
+    props: *mut sys::obs_properties_t,
+    property: &str,
+) -> Vec<ListItem> {
+    if props.is_null() {
+        return Vec::new();
+    }
+    let name = crate::data::cstring(property);
+    let text = |p: *const std::ffi::c_char| {
+        if p.is_null() {
+            String::new()
+        } else {
+            // SAFETY: libobs returns NUL-terminated strings owned by the
+            // properties object, which outlives this closure's use.
+            unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        }
+    };
+    // SAFETY: per the contract props is live until we destroy it at the
+    // end; the property and its strings are only used before that.
+    unsafe {
+        let prop = sys::obs_properties_get(props, name.as_ptr());
+        let mut items = Vec::new();
+        if !prop.is_null() {
+            for i in 0..sys::obs_property_list_item_count(prop) {
+                items.push(ListItem {
+                    label: text(sys::obs_property_list_item_name(prop, i)),
+                    value: text(sys::obs_property_list_item_string(prop, i)),
+                });
+            }
+        }
+        sys::obs_properties_destroy(props);
+        items
+    }
+}
+
 impl Source {
     /// Takes one more reference to a source libobs lent us.
     ///
@@ -171,37 +211,9 @@ impl Source {
     /// The choices of a string list property, e.g. `monitor_id` of
     /// `monitor_capture`. Empty if the source has no such property.
     pub fn list_items(&self, property: &str) -> Vec<ListItem> {
-        let name = crate::data::cstring(property);
-        let text = |p: *const std::ffi::c_char| {
-            if p.is_null() {
-                String::new()
-            } else {
-                // SAFETY: libobs returns NUL-terminated strings owned by the
-                // properties object, which outlives this closure's use.
-                unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-            }
-        };
         // SAFETY: the source is live. obs_source_properties returns a new
-        // properties object that we destroy before returning; the property
-        // and its strings are only used while it exists.
-        unsafe {
-            let props = sys::obs_source_properties(self.as_ptr());
-            if props.is_null() {
-                return Vec::new();
-            }
-            let prop = sys::obs_properties_get(props, name.as_ptr());
-            let mut items = Vec::new();
-            if !prop.is_null() {
-                for i in 0..sys::obs_property_list_item_count(prop) {
-                    items.push(ListItem {
-                        label: text(sys::obs_property_list_item_name(prop, i)),
-                        value: text(sys::obs_property_list_item_string(prop, i)),
-                    });
-                }
-            }
-            sys::obs_properties_destroy(props);
-            items
-        }
+        // properties object (or null), which take_list_items destroys.
+        unsafe { take_list_items(sys::obs_source_properties(self.as_ptr()), property) }
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -458,6 +470,93 @@ pub enum Order {
     Bottom,
 }
 
+/// How a scene item fills its bounding box (`OBS_BOUNDS_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoundsKind {
+    /// No box: the item is scaled.
+    #[default]
+    None,
+    /// Fills the box, ignoring the aspect ratio.
+    Stretch,
+    /// As large as fits inside the box.
+    ScaleInner,
+    /// Covers the whole box.
+    ScaleOuter,
+    ScaleToWidth,
+    ScaleToHeight,
+    /// Like `ScaleInner`, but never larger than the source.
+    MaxOnly,
+}
+
+impl BoundsKind {
+    pub const ALL: [BoundsKind; 7] = [
+        Self::None,
+        Self::Stretch,
+        Self::ScaleInner,
+        Self::ScaleOuter,
+        Self::ScaleToWidth,
+        Self::ScaleToHeight,
+        Self::MaxOnly,
+    ];
+
+    /// The name OBS's settings use, e.g. `"scale_inner"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Stretch => "stretch",
+            Self::ScaleInner => "scale_inner",
+            Self::ScaleOuter => "scale_outer",
+            Self::ScaleToWidth => "scale_to_width",
+            Self::ScaleToHeight => "scale_to_height",
+            Self::MaxOnly => "max_only",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    fn raw(self) -> sys::obs_bounds_type {
+        match self {
+            Self::None => sys::OBS_BOUNDS_NONE,
+            Self::Stretch => sys::OBS_BOUNDS_STRETCH,
+            Self::ScaleInner => sys::OBS_BOUNDS_SCALE_INNER,
+            Self::ScaleOuter => sys::OBS_BOUNDS_SCALE_OUTER,
+            Self::ScaleToWidth => sys::OBS_BOUNDS_SCALE_TO_WIDTH,
+            Self::ScaleToHeight => sys::OBS_BOUNDS_SCALE_TO_HEIGHT,
+            Self::MaxOnly => sys::OBS_BOUNDS_MAX_ONLY,
+        }
+    }
+
+    fn from_raw(raw: sys::obs_bounds_type) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|k| k.raw() == raw)
+            .unwrap_or_default()
+    }
+}
+
+/// Where and how a scene item is drawn, as OBS's "Edit Transform" shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Transform {
+    /// Where the item's alignment point is, in canvas pixels.
+    pub x: f32,
+    pub y: f32,
+    /// Source pixels to canvas pixels; negative flips. Ignored while the
+    /// item has a bounding box.
+    pub scale_x: f32,
+    pub scale_y: f32,
+    /// Degrees, clockwise.
+    pub rotation: f32,
+    /// Which point of the item `x`, `y` place (see [`align`]).
+    pub alignment: u32,
+    pub bounds: BoundsKind,
+    /// The bounding box's size in canvas pixels.
+    pub bounds_width: f32,
+    pub bounds_height: f32,
+    pub crop: Crop,
+}
+
 /// How many source pixels a scene item cuts off each side of its source.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Crop {
@@ -676,6 +775,59 @@ impl SceneItem {
         };
         // SAFETY: the item is live.
         unsafe { sys::obs_sceneitem_set_order(self.as_ptr(), movement) };
+    }
+
+    /// The item's position, scale, rotation, bounding box and crop.
+    pub fn transform(&self) -> Transform {
+        let item = self.as_ptr();
+        let (mut pos, mut scale, mut bounds) = (vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0));
+        // SAFETY: the item is live; the vectors are valid out-pointers, and
+        // vec2 is plain floats, so reading it as an array is always valid.
+        let (pos, scale, bounds, rotation, alignment, kind) = unsafe {
+            sys::obs_sceneitem_get_pos(item, &mut pos);
+            sys::obs_sceneitem_get_scale(item, &mut scale);
+            sys::obs_sceneitem_get_bounds(item, &mut bounds);
+            (
+                pos.__bindgen_anon_1.ptr,
+                scale.__bindgen_anon_1.ptr,
+                bounds.__bindgen_anon_1.ptr,
+                sys::obs_sceneitem_get_rot(item),
+                sys::obs_sceneitem_get_alignment(item),
+                sys::obs_sceneitem_get_bounds_type(item),
+            )
+        };
+        Transform {
+            x: pos[0],
+            y: pos[1],
+            scale_x: scale[0],
+            scale_y: scale[1],
+            rotation,
+            alignment,
+            bounds: BoundsKind::from_raw(kind),
+            bounds_width: bounds[0],
+            bounds_height: bounds[1],
+            crop: self.crop(),
+        }
+    }
+
+    /// Sets everything [`SceneItem::transform`] returns at once. The crop is
+    /// set as is; see [`Crop::fitted`].
+    pub fn set_transform(&self, t: &Transform) {
+        let item = self.as_ptr();
+        // SAFETY: the item is live; the vectors are valid for each call.
+        // Deferring the update applies the changes as one.
+        unsafe {
+            sys::obs_sceneitem_defer_update_begin(item);
+            sys::obs_sceneitem_set_alignment(item, t.alignment);
+            sys::obs_sceneitem_set_pos(item, &vec2(t.x, t.y));
+            sys::obs_sceneitem_set_scale(item, &vec2(t.scale_x, t.scale_y));
+            sys::obs_sceneitem_set_rot(item, t.rotation);
+            sys::obs_sceneitem_set_bounds_type(item, t.bounds.raw());
+            sys::obs_sceneitem_set_bounds(item, &vec2(t.bounds_width, t.bounds_height));
+        }
+        self.set_crop(t.crop);
+        // SAFETY: the item is live; ends the deferral begun above.
+        unsafe { sys::obs_sceneitem_defer_update_end(item) };
     }
 
     pub(crate) fn raw(&self) -> *mut sys::obs_sceneitem_t {

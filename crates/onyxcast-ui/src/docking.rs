@@ -19,7 +19,7 @@ use slint::{
 };
 
 use crate::dock::{
-    Arrange, Cells, Drop, Frame, GridMove, GroupRef, Layout, PanelId, Rect, Tabs, Target,
+    Arrange, Cells, Drop, Frame, GridMove, GroupRef, Layout, PanelId, Rect, Step, Tabs, Target,
 };
 use crate::layouts::{DEFAULT_PRESET, Presets};
 use crate::library;
@@ -47,7 +47,10 @@ const FLOAT_SIZE: (f32, f32) = (420.0, 320.0);
 struct FloatEntry {
     id: u64,
     window: FloatWindow,
-    tabs: Rc<VecModel<TabItem>>,
+    groups: Rc<VecModel<GroupItem>>,
+    splitters: Rc<VecModel<SplitterItem>>,
+    /// The window's tree as laid out in its dock area now.
+    frame: RefCell<Frame>,
 }
 
 pub(crate) struct Dock {
@@ -258,7 +261,37 @@ pub(crate) fn connect_main(shell: &Shell) {
             }
         });
     });
+    main.on_grid_key(|index, dx, dy, resize| {
+        defer(move |shell| grid_key(shell, index, dx, dy, resize));
+    });
+    main.on_grid_cycle(|index, back| {
+        let Some(shell) = current_shell() else {
+            return -1;
+        };
+        let layout = shell.dock.layout.borrow();
+        let from = usize::try_from(index).ok();
+        (layout.grid_cycle(from, back)).map_or(-1, |i| i as i32)
+    });
     main.on_mini_mode(|| defer(|shell| set_mini(shell, true)));
+}
+
+/// An arrow key on grid group `index` (edit mode): one cell over, or with
+/// `resize` one cell bigger or smaller.
+fn grid_key(shell: &Shell, index: i32, dx: i32, dy: i32, resize: bool) {
+    let (Ok(index), Some(step)) = (usize::try_from(index), Step::from_delta(dx, dy)) else {
+        return;
+    };
+    if !editing(shell) || shell.dock.layout.borrow().arrange != Arrange::Grid {
+        return;
+    }
+    let mut result = None;
+    change(shell, |l| result = l.grid_nudge(index, step, resize));
+    match result {
+        Some(GridMove::Blocked) => shell.notice("No room there: another panel is in the way."),
+        None if resize => shell.notice("It can't get any bigger or smaller that way."),
+        None => shell.notice("That is the edge of the layout."),
+        Some(_) => {}
+    }
 }
 
 /// The docking callbacks of a window's `App` global.
@@ -390,12 +423,16 @@ fn refresh_frame(shell: &Shell) {
     let dock = &shell.dock;
     let area = dock_area(shell);
     let frame = dock.layout.borrow().frame(area);
-    let groups: Vec<GroupItem> = frame
-        .groups
-        .iter()
-        .enumerate()
+    shell.main.set_grid_mode(frame.grid);
+    show_frame(&frame, &dock.groups, &dock.splitters);
+    *dock.frame.borrow_mut() = frame;
+}
+
+/// Puts a laid-out tree into a window's group and splitter models.
+fn show_frame(frame: &Frame, groups: &VecModel<GroupItem>, splitters: &VecModel<SplitterItem>) {
+    let items: Vec<GroupItem> = (frame.groups.iter().enumerate())
         .map(|(i, group)| {
-            let old = dock.groups.row_data(i).map(|g| g.tabs);
+            let old = groups.row_data(i).map(|g| g.tabs);
             GroupItem {
                 x: group.rect.x,
                 y: group.rect.y,
@@ -411,9 +448,7 @@ fn refresh_frame(shell: &Shell) {
             }
         })
         .collect();
-    let splitters: Vec<SplitterItem> = frame
-        .splitters
-        .iter()
+    let lines: Vec<SplitterItem> = (frame.splitters.iter())
         .map(|s| SplitterItem {
             x: s.rect.x,
             y: s.rect.y,
@@ -422,10 +457,27 @@ fn refresh_frame(shell: &Shell) {
             horizontal: s.axis == crate::dock::Axis::Row,
         })
         .collect();
-    shell.main.set_grid_mode(frame.grid);
-    *dock.frame.borrow_mut() = frame;
-    set_rows(&dock.groups, groups);
-    set_rows(&dock.splitters, splitters);
+    set_rows(groups, items);
+    set_rows(splitters, lines);
+}
+
+/// Lays every floating window's tree out in its dock area.
+fn refresh_float_frames(shell: &Shell) {
+    let layout = shell.dock.layout.borrow();
+    for entry in shell.dock.floats.borrow().iter() {
+        let Some(index) = layout.floating_index(entry.id) else {
+            continue;
+        };
+        let window = &entry.window;
+        let area = Rect::new(0.0, 0.0, window.get_dock_width(), window.get_dock_height());
+        let frame = layout.floating_frame(index, area);
+        let heading: Vec<String> = (frame.groups.iter())
+            .filter_map(|g| g.tabs.active_panel().map(PanelId::title))
+            .collect();
+        window.set_heading(heading.join(" · ").into());
+        show_frame(&frame, &entry.groups, &entry.splitters);
+        *entry.frame.borrow_mut() = frame;
+    }
 }
 
 /// The toolbar's presets and the sidebar's panel list.
@@ -510,31 +562,12 @@ fn sync_floats(shell: &Shell) {
     }
 
     for floating in &wanted {
-        let existing = dock
-            .floats
-            .borrow()
-            .iter()
-            .position(|e| e.id == floating.id);
-        match existing {
-            Some(index) => {
-                let floats = dock.floats.borrow();
-                let entry = &floats[index];
-                let tabs: Vec<TabItem> = floating.group.tabs.iter().map(|&p| tab_item(p)).collect();
-                if !entry.tabs.iter().eq(tabs.iter().cloned()) {
-                    entry.tabs.set_vec(tabs);
-                }
-                entry.window.set_active(floating.group.active as i32);
-                entry.window.set_active_panel(panel_kind(
-                    floating.group.active_panel().unwrap_or(PanelId::Preview),
-                ));
-            }
-            None => {
-                if let Some(entry) = open_float(shell, floating) {
-                    dock.floats.borrow_mut().push(entry);
-                }
-            }
+        let open = (dock.floats.borrow().iter()).any(|e| e.id == floating.id);
+        if !open && let Some(entry) = open_float(shell, floating) {
+            dock.floats.borrow_mut().push(entry);
         }
     }
+    refresh_float_frames(shell);
 }
 
 fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEntry> {
@@ -547,19 +580,20 @@ fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEn
     };
     let id = floating.id;
     init_window(shell, &window, Host::Float(id));
-    let tabs = Rc::new(VecModel::from(
-        floating
-            .group
-            .tabs
-            .iter()
-            .map(|&p| tab_item(p))
-            .collect::<Vec<_>>(),
-    ));
-    window.set_tabs(ModelRc::from(tabs.clone()));
-    window.set_active(floating.group.active as i32);
-    window.set_active_panel(panel_kind(
-        floating.group.active_panel().unwrap_or(PanelId::Preview),
-    ));
+    let groups = Rc::new(VecModel::default());
+    let splitters = Rc::new(VecModel::default());
+    window.set_groups(ModelRc::from(groups.clone()));
+    window.set_splitters(ModelRc::from(splitters.clone()));
+    window.on_dock_resized(|| {
+        if let Some(shell) = current_shell() {
+            refresh_float_frames(&shell);
+        }
+    });
+    window.on_splitter_moved(move |index, delta| {
+        if let Some(shell) = current_shell() {
+            float_splitter_moved(&shell, id, index, delta);
+        }
+    });
     // A saved position on a monitor that is gone would hide the window.
     if is_on_a_monitor(floating.x + 40, floating.y + 20) {
         (window.window()).set_position(PhysicalPosition::new(floating.x, floating.y));
@@ -579,7 +613,13 @@ fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEn
     if !shell.dock.mini_active.get() {
         show(shell, &window);
     }
-    Some(FloatEntry { id, window, tabs })
+    Some(FloatEntry {
+        id,
+        window,
+        groups,
+        splitters,
+        frame: RefCell::new(Frame::default()),
+    })
 }
 
 /// Shows a window and gives it a title bar that matches the theme.
@@ -677,12 +717,18 @@ fn group_ref(shell: &Shell, host: Host, group: i32) -> Option<GroupRef> {
             let group = frame.groups.get(usize::try_from(group).ok()?)?;
             Some(group.group.clone())
         }
-        Host::Float(id) => shell
-            .dock
-            .layout
-            .borrow()
-            .floating_index(id)
-            .map(GroupRef::Floating),
+        Host::Float(id) => {
+            let floats = shell.dock.floats.borrow();
+            let entry = floats.iter().find(|e| e.id == id)?;
+            let frame = entry.frame.borrow();
+            Some(
+                frame
+                    .groups
+                    .get(usize::try_from(group).ok()?)?
+                    .group
+                    .clone(),
+            )
+        }
         Host::Mini => None,
     }
 }
@@ -710,13 +756,41 @@ fn float_or_dock(shell: &Shell, host: Host, group: i32) {
             let rect = Rect::new(x as f32, y as f32, group.rect.width, group.rect.height);
             change(shell, |l| l.float_group(&group.group, rect));
         }
-        Host::Float(id) => change(shell, |l| {
-            if let Some(index) = l.floating_index(id) {
-                l.dock_floating(index);
+        Host::Float(_) => {
+            if let Some(group) = group_ref(shell, host, group) {
+                change(shell, |l| l.dock_group(&group));
             }
-        }),
+        }
         Host::Mini => {}
     }
+}
+
+/// A splitter in floating window `id` was dragged.
+fn float_splitter_moved(shell: &Shell, id: u64, index: i32, delta: f32) {
+    if !editing(shell) {
+        return;
+    }
+    let splitter = (shell.dock.floats.borrow().iter())
+        .find(|e| e.id == id)
+        .and_then(|e| {
+            e.frame
+                .borrow()
+                .splitters
+                .get(usize::try_from(index).ok()?)
+                .cloned()
+        });
+    let Some(splitter) = splitter else {
+        return;
+    };
+    {
+        let mut layout = shell.dock.layout.borrow_mut();
+        let Some(float) = layout.floating_index(id) else {
+            return;
+        };
+        layout.resize_floating(float, &splitter.path, splitter.index, delta, splitter.span);
+    }
+    refresh_float_frames(shell);
+    save_soon(shell);
 }
 
 fn splitter_moved(shell: &Shell, index: i32, delta: f32) {
@@ -809,42 +883,84 @@ struct Pointer {
     /// Physical screen position.
     screen: (i32, i32),
     scale: f32,
-    /// Logical position in the main window, if it is over it.
-    local: Option<(f32, f32)>,
-    /// Over the float target.
+    /// The window it is over and the logical position in that window.
+    over: Option<(Host, f32, f32)>,
+    /// Over the float target (main window).
     float: bool,
     drop: Option<Drop>,
 }
 
-fn pointer(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) -> Option<Pointer> {
-    let (screen, _) = point?;
-    let main = &shell.main;
-    let window = main.window();
+/// Where a screen point is in `window`, in logical pixels, if it is over
+/// the window and the window can be seen.
+fn point_in(window: &slint::Window, screen: (i32, i32)) -> Option<(f32, f32)> {
+    let handle = native_handle(window)?;
+    if is_minimized(handle) {
+        return None;
+    }
     let scale = window.scale_factor();
-    let origin = native_handle(window).and_then(client_origin)?;
+    let origin = client_origin(handle)?;
     let x = (screen.0 - origin.0) as f32 / scale;
     let y = (screen.1 - origin.1) as f32 / scale;
     let size = window.size();
-    let in_main = !shell.dock.mini_active.get()
-        && x >= 0.0
-        && y >= 0.0
-        && x < size.width as f32 / scale
-        && y < size.height as f32 / scale;
-    let (dock_x, dock_y) = (main.get_dock_x(), main.get_dock_y());
-    let (dx, dy) = (x - dock_x, y - dock_y);
+    let inside =
+        x >= 0.0 && y >= 0.0 && x < size.width as f32 / scale && y < size.height as f32 / scale;
+    inside.then_some((x, y))
+}
+
+/// Where a drag is: over a floating window (they sit above the main window)
+/// or the main window, and what dropping there would do.
+fn pointer(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) -> Option<Pointer> {
+    let (screen, _) = point?;
+    let dock = &shell.dock;
+    let main = &shell.main;
+    let scale = main.window().scale_factor();
+    let in_float = (!dock.mini_active.get())
+        .then(|| {
+            (dock.floats.borrow().iter()).find_map(|e| {
+                let (x, y) = point_in(e.window.window(), screen)?;
+                let (dx, dy) = (x - e.window.get_dock_x(), y - e.window.get_dock_y());
+                let drop = e.frame.borrow().drop_at(panel, dx, dy);
+                Some(Pointer {
+                    screen,
+                    scale: e.window.window().scale_factor(),
+                    over: Some((Host::Float(e.id), x, y)),
+                    float: false,
+                    drop,
+                })
+            })
+        })
+        .flatten();
+    if in_float.is_some() {
+        return in_float;
+    }
+    let local = (!dock.mini_active.get())
+        .then(|| point_in(main.window(), screen))
+        .flatten();
+    let (dx, dy) = local.map_or((0.0, 0.0), |(x, y)| {
+        (x - main.get_dock_x(), y - main.get_dock_y())
+    });
     let (fw, fh) = FLOAT_TARGET;
     let float_rect = Rect::new((main.get_dock_width() - fw) / 2.0, FLOAT_TARGET_TOP, fw, fh);
-    let float = in_main && float_rect.contains(dx, dy);
-    let drop = (in_main && !float)
-        .then(|| shell.dock.frame.borrow().drop_at(panel, dx, dy))
+    let float = local.is_some() && float_rect.contains(dx, dy);
+    let drop = (local.is_some() && !float)
+        .then(|| dock.frame.borrow().drop_at(panel, dx, dy))
         .flatten();
     Some(Pointer {
         screen,
         scale,
-        local: in_main.then_some((x, y)),
+        over: local.map(|(x, y)| (Host::Main, x, y)),
         float,
         drop,
     })
+}
+
+/// Runs `f` with the `App` global of the main window and every floating
+/// window: the windows a panel can be dropped into.
+fn each_dock_app(shell: &Shell, f: impl Fn(Host, &App)) {
+    f(Host::Main, &shell.main.global::<App>());
+    for entry in shell.dock.floats.borrow().iter() {
+        f(Host::Float(entry.id), &entry.window.global::<App>());
+    }
 }
 
 fn drag(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
@@ -852,45 +968,53 @@ fn drag(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
     if dock.drag_cancelled.get() || !editing(shell) {
         return;
     }
-    let main = &shell.main;
     if dock.dragging.replace(Some(panel)).is_none() {
         // The drop hints must be visible over the preview's native window.
         update_preview(shell);
-        main.set_drag_panel(panel_kind(panel));
-        main.set_drag_title(panel.title().into());
-        main.set_dragging(true);
+        each_dock_app(shell, |_, app| {
+            app.set_drag_panel(panel_kind(panel));
+            app.set_drag_title(panel.title().into());
+            app.set_dragging(true);
+        });
     }
     let pointer = pointer(shell, panel, point);
-    let (local, float, drop) = pointer.map_or((None, false, None), |p| (p.local, p.float, p.drop));
-    main.set_drag_inside(local.is_some());
-    if let Some((x, y)) = local {
-        main.set_drag_x(x);
-        main.set_drag_y(y);
+    let (over, float, drop) = pointer.map_or((None, false, None), |p| (p.over, p.float, p.drop));
+    shell.main.set_float_hot(float);
+    let label: SharedString = match (float, &drop) {
+        (true, _) => "Open in its own window".to_string(),
+        (false, Some(drop)) => drop.label(),
+        (false, None) => "Not a drop spot · release to cancel".to_string(),
     }
-    main.set_float_hot(float);
-    main.set_drop_label(
-        match (float, &drop) {
-            (true, _) => "Open in its own window".to_string(),
-            (false, Some(drop)) => drop.label(),
-            (false, None) => "Not a drop spot · release to cancel".to_string(),
+    .into();
+    // The card follows the pointer in the window it is over; that window
+    // shows where the panel would go.
+    each_dock_app(shell, |host, app| {
+        let here = over.filter(|&(h, _, _)| h == host);
+        app.set_drag_inside(here.is_some());
+        if let Some((_, x, y)) = here {
+            app.set_drag_x(x);
+            app.set_drag_y(y);
         }
-        .into(),
-    );
-    main.set_drop_visible(drop.is_some());
-    if let Some(Drop { hint, .. }) = drop {
-        main.set_drop_x(hint.x);
-        main.set_drop_y(hint.y);
-        main.set_drop_width(hint.width);
-        main.set_drop_height(hint.height);
-    }
+        app.set_drop_label(label.clone());
+        let hint = drop.filter(|_| here.is_some()).map(|d| d.hint);
+        app.set_drop_visible(hint.is_some());
+        if let Some(hint) = hint {
+            app.set_drop_x(hint.x);
+            app.set_drop_y(hint.y);
+            app.set_drop_width(hint.width);
+            app.set_drop_height(hint.height);
+        }
+    });
 }
 
 fn end_drag(shell: &Shell) {
     shell.dock.dragging.set(None);
-    let main = &shell.main;
-    main.set_dragging(false);
-    main.set_float_hot(false);
-    main.set_drop_visible(false);
+    shell.main.set_float_hot(false);
+    each_dock_app(shell, |_, app| {
+        app.set_dragging(false);
+        app.set_drag_inside(false);
+        app.set_drop_visible(false);
+    });
     update_preview(shell);
 }
 
@@ -966,7 +1090,7 @@ fn drop_panel(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
     let lone_float = {
         let layout = dock.layout.borrow();
         matches!(layout.find(panel),
-            Some(GroupRef::Floating(i)) if layout.floating[i].group.tabs.len() == 1)
+            Some(GroupRef::Floating(i, _)) if layout.floating[i].only(panel))
     };
     if lone_float {
         // Already alone in its own window.
@@ -991,7 +1115,7 @@ fn panel_size(shell: &Shell, panel: PanelId) -> (f32, f32) {
                 .find(|g| g.group == group)
                 .map(|g| (g.rect.width, g.rect.height))
         }
-        Some(GroupRef::Floating(i)) => {
+        Some(GroupRef::Floating(i, _)) => {
             let f = &layout.floating[i];
             Some((f.width, f.height))
         }
@@ -1195,7 +1319,7 @@ pub(crate) fn panel_visible(shell: &Shell, panel: PanelId) -> bool {
             return false;
         }
         match layout.find(panel) {
-            Some(GroupRef::Floating(i)) => Host::Float(layout.floating[i].id),
+            Some(GroupRef::Floating(i, _)) => Host::Float(layout.floating[i].id),
             _ => Host::Main,
         }
     };
@@ -1219,7 +1343,7 @@ pub(crate) fn native_view_host(shell: &Shell, panel: PanelId) -> Option<Host> {
         return None;
     }
     Some(match layout.find(panel) {
-        Some(GroupRef::Floating(i)) => Host::Float(layout.floating[i].id),
+        Some(GroupRef::Floating(i, _)) => Host::Float(layout.floating[i].id),
         _ => Host::Main,
     })
 }
@@ -1227,7 +1351,7 @@ pub(crate) fn native_view_host(shell: &Shell, panel: PanelId) -> Option<Host> {
 /// Where the layout wants the preview.
 fn preview_host(layout: &Layout) -> Host {
     match layout.find(PanelId::Preview) {
-        Some(GroupRef::Floating(i)) => Host::Float(layout.floating[i].id),
+        Some(GroupRef::Floating(i, _)) => Host::Float(layout.floating[i].id),
         _ => Host::Main,
     }
 }

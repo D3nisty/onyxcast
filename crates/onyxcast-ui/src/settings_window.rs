@@ -5,16 +5,17 @@
 //! Windows Credential Manager. Saving sends the profile to the core, which
 //! uses it for the next stream and recording.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::OnceLock;
 
 use onyxcast_core::{
-    Accelerator, AlertSettings, AudioChannel, Command, DEFAULT_COLLECTION, DEFAULT_PROFILE,
-    EncoderSettings, GlobalHotkeys, GoalKind, GoalSettings, HotkeyAction, MAX_STREAM_DELAY_SECS,
-    OverlayPosition, Profile, RecordingFormat, StreamService, StreamSettings, StreamState,
-    VideoEncoder, check_collection_name, check_name, load_stream_key, load_stream_services,
-    obs_collections, services_file, store_stream_key,
+    AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
+    DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GlobalHotkeys, GoalKind, GoalSettings,
+    HotkeyAction, ListItem, MAX_STREAM_DELAY_SECS, OverlayPosition, Profile, RecordingFormat,
+    StreamService, StreamSettings, StreamState, VideoEncoder, check_collection_name, check_name,
+    load_stream_key, load_stream_services, obs_collections, services_file, store_stream_key,
 };
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
@@ -44,6 +45,8 @@ fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
     *shell.profile_name.borrow_mut() = name.to_owned();
     *shell.profile.borrow_mut() = profile;
     shell.each_app(|app| app.set_profile_name(name.into()));
+    // Covers adding and deleting profiles too: both switch.
+    crate::plugins::profiles_changed(shell);
 }
 
 // --- Scene collections -----------------------------------------------------------
@@ -229,6 +232,89 @@ fn apply_recommended(w: &SettingsWindow) {
     );
 }
 
+// --- Audio devices ----------------------------------------------------------------
+
+thread_local! {
+    /// The devices last listed by the core: desktop audio's, then the mic's.
+    static AUDIO_DEVICES: RefCell<[Vec<ListItem>; 2]> = RefCell::default();
+}
+
+fn channel_slot(channel: AudioChannel) -> usize {
+    match channel {
+        AudioChannel::Desktop => 0,
+        AudioChannel::Mic => 1,
+    }
+}
+
+/// A device picker's rows: "Default", "Disabled", the devices, and the
+/// saved device if it is gone (unplugged, say). Labels, values and the row
+/// of `current`.
+fn device_choices(devices: &[ListItem], current: &str) -> (Vec<String>, Vec<String>, usize) {
+    let mut labels = vec!["Default".to_owned(), "Disabled".to_owned()];
+    let mut values = vec![AUDIO_DEFAULT.to_owned(), AUDIO_DISABLED.to_owned()];
+    for device in devices {
+        labels.push(device.label.clone());
+        values.push(device.value.clone());
+    }
+    let index = values.iter().position(|v| v == current).unwrap_or_else(|| {
+        labels.push("Unavailable device".into());
+        values.push(current.to_owned());
+        values.len() - 1
+    });
+    (labels, values, index)
+}
+
+/// Fills both pickers from the last list and the settings.
+fn fill_audio(shell: &Shell, w: &SettingsWindow) {
+    let audio = shell.settings.borrow().audio.clone();
+    AUDIO_DEVICES.with_borrow(|lists| {
+        for channel in AudioChannel::ALL {
+            let (labels, _, index) =
+                device_choices(&lists[channel_slot(channel)], audio.device(channel));
+            let labels: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
+            let labels = ModelRc::from(Rc::new(VecModel::from(labels)));
+            let index = i32::try_from(index).unwrap_or(0);
+            match channel {
+                AudioChannel::Desktop => {
+                    w.set_desktop_devices(labels);
+                    w.set_desktop_device_index(index);
+                }
+                AudioChannel::Mic => {
+                    w.set_mic_devices(labels);
+                    w.set_mic_device_index(index);
+                }
+            }
+        }
+    });
+}
+
+/// The core listed the devices.
+pub(crate) fn audio_devices_listed(shell: &Shell, desktop: Vec<ListItem>, mic: Vec<ListItem>) {
+    AUDIO_DEVICES.set([desktop, mic]);
+    with_window(shell, |w| fill_audio(shell, w));
+}
+
+/// Applies a picked device at once and remembers it.
+fn choose_audio_device(shell: &Shell, channel: AudioChannel, row: usize) {
+    let current = shell.settings.borrow().audio.device(channel).to_owned();
+    let (_, values, _) =
+        AUDIO_DEVICES.with_borrow(|lists| device_choices(&lists[channel_slot(channel)], &current));
+    let Some(device) = values.get(row).filter(|d| **d != current) else {
+        return;
+    };
+    log::info!("{} device: {device}", channel.label());
+    shell
+        .settings
+        .borrow_mut()
+        .audio
+        .set_device(channel, device);
+    shell.save_settings();
+    shell
+        .commands
+        .send(Command::SetAudioDevice(channel, device.clone()));
+    with_window(shell, |w| fill_audio(shell, w));
+}
+
 // --- Window -----------------------------------------------------------------------
 
 pub(crate) fn open(shell: &Shell) {
@@ -245,6 +331,8 @@ pub(crate) fn open(shell: &Shell) {
     }
     // Capturing a hotkey must not trigger the old one.
     unregister_hotkeys(shell);
+    // Devices come and go: list them again each time.
+    shell.commands.send(Command::ListAudioDevices);
     let slot = shell.settings_window.borrow();
     if let Some(window) = &*slot {
         fill(shell, window);
@@ -290,6 +378,17 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         });
     });
     window.on_import_obs(|index| defer(move |shell| import_obs(shell, index)));
+    window.on_choose_audio_device(|channel, row| {
+        let channel = if channel == "mic" {
+            AudioChannel::Mic
+        } else {
+            AudioChannel::Desktop
+        };
+        let Ok(row) = usize::try_from(row) else {
+            return;
+        };
+        defer(move |shell| choose_audio_device(shell, channel, row));
+    });
     window.on_choose_meter_rate(|rate| {
         let Ok(rate) = rate.parse::<u32>() else {
             return;
@@ -603,6 +702,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_collections(shell, w);
     fill_accounts(shell, w);
     fill_overlay(shell, w);
+    fill_audio(shell, w);
     let rate = crate::live::nearest_rate(shell.settings.borrow().meter_rate);
     w.set_meter_rate(rate.to_string().into());
     let name = shell.profile_name.borrow().clone();
@@ -998,6 +1098,8 @@ fn run_hotkey(shell: &Shell, action: HotkeyAction) {
                     "{what} {}",
                     if muted { "muted" } else { "unmuted" }
                 ));
+            } else {
+                shell.notice(&format!("{} is off", channel.label()));
             }
         }
         HotkeyAction::ToggleMiniMode => toggle_mini(shell),
@@ -1007,6 +1109,25 @@ fn run_hotkey(shell: &Shell, action: HotkeyAction) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_device_rows() {
+        let headset = ListItem {
+            label: "Headset".into(),
+            value: "{0.0.1.00000000}.{h}".into(),
+        };
+        let devices = [headset.clone()];
+        let (labels, values, index) = device_choices(&devices, AUDIO_DEFAULT);
+        assert_eq!(labels, ["Default", "Disabled", "Headset"]);
+        assert_eq!(values[2], headset.value);
+        assert_eq!(index, 0);
+        assert_eq!(device_choices(&devices, AUDIO_DISABLED).2, 1);
+        assert_eq!(device_choices(&devices, &headset.value).2, 2);
+        // A saved device that is gone keeps its row, so it stays chosen.
+        let (labels, values, index) = device_choices(&[], &headset.value);
+        assert_eq!(labels, ["Default", "Disabled", "Unavailable device"]);
+        assert_eq!((values[index].as_str(), index), (headset.value.as_str(), 2));
+    }
 
     #[test]
     fn keys_to_hotkeys() {

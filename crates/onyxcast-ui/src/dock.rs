@@ -88,6 +88,37 @@ pub enum GridMove {
     Blocked,
 }
 
+/// An arrow key: one cell in that direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Step {
+    /// The step from a key's x and y direction (-1, 0 or 1; one of them 0).
+    pub fn from_delta(dx: i32, dy: i32) -> Option<Self> {
+        match (dx.signum(), dy.signum()) {
+            (-1, 0) => Some(Self::Left),
+            (1, 0) => Some(Self::Right),
+            (0, -1) => Some(Self::Up),
+            (0, 1) => Some(Self::Down),
+            _ => None,
+        }
+    }
+
+    fn delta(self) -> (i32, i32) {
+        match self {
+            Self::Left => (-1, 0),
+            Self::Right => (1, 0),
+            Self::Up => (0, -1),
+            Self::Down => (0, 1),
+        }
+    }
+}
+
 /// A tab group on the grid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GridGroup {
@@ -434,26 +465,35 @@ pub enum Node {
     Tabs(Tabs),
 }
 
-/// A tab group in its own window. `x`, `y` are the window's screen position
-/// in physical pixels; `width`, `height` its content size in logical pixels.
+/// A floating window: one tab group, or a tree of splits and groups like the
+/// main window's. `x`, `y` are the window's screen position in physical
+/// pixels; `width`, `height` its content size in logical pixels. A lone
+/// group saves as `tabs = [...]`, as before floating windows could split.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Floating {
-    /// Identifies the group's window while the app runs; not saved.
+    /// Identifies the window while the app runs; not saved.
     #[serde(skip)]
     pub id: u64,
     #[serde(flatten)]
-    pub group: Tabs,
+    pub root: Node,
     pub x: i32,
     pub y: i32,
     pub width: f32,
     pub height: f32,
 }
 
-/// Equal groups at the same place, whatever their window.
+/// Equal trees at the same place, whatever their window.
 impl PartialEq for Floating {
     fn eq(&self, other: &Self) -> bool {
-        (&self.group, self.x, self.y, self.width, self.height)
-            == (&other.group, other.x, other.y, other.width, other.height)
+        (&self.root, self.x, self.y, self.width, self.height)
+            == (&other.root, other.x, other.y, other.width, other.height)
+    }
+}
+
+impl Floating {
+    /// Whether the window holds nothing but `panel`.
+    pub fn only(&self, panel: PanelId) -> bool {
+        matches!(&self.root, Node::Tabs(tabs) if tabs.tabs == [panel])
     }
 }
 
@@ -496,8 +536,9 @@ fn schema() -> u32 {
 pub enum GroupRef {
     /// The path of child indexes from the root to the group.
     Docked(Vec<usize>),
-    /// An index into [`Layout::floating`].
-    Floating(usize),
+    /// An index into [`Layout::floating`], and the path of child indexes
+    /// from that window's root to the group.
+    Floating(usize, Vec<usize>),
     /// An index into [`Layout::grid`].
     Grid(usize),
 }
@@ -531,12 +572,15 @@ impl Zone {
 /// Where to move a panel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Target {
-    /// Next to or into the docked group that holds `anchor`.
+    /// Next to or into the group that holds `anchor`, in the main window
+    /// or a floating one.
     Group { anchor: PanelId, zone: Zone },
     /// Along a whole edge of the dock area.
     Edge(Zone),
-    /// Into the docked group that holds `anchor`, as its tab number `index`
-    /// (also reorders the tabs of one group).
+    /// Along a whole edge of the floating window with id `window`.
+    FloatEdge { window: u64, zone: Zone },
+    /// Into the group that holds `anchor`, as its tab number `index` (also
+    /// reorders the tabs of one group).
     Tab { anchor: PanelId, index: usize },
     /// Into a new floating window.
     Float(Rect),
@@ -608,6 +652,9 @@ impl Layout {
         if let Some(root) = &mut tidy.root {
             round_sizes(root);
         }
+        for floating in &mut tidy.floating {
+            round_sizes(&mut floating.root);
+        }
         toml::to_string(&tidy).expect("a layout always serialises")
     }
 
@@ -625,9 +672,8 @@ impl Layout {
                 }
             }
         }
-        (self.floating.iter())
-            .position(|f| f.group.tabs.contains(&panel))
-            .map(GroupRef::Floating)
+        (self.floating.iter().enumerate())
+            .find_map(|(i, f)| find_in(&f.root, panel).map(|path| GroupRef::Floating(i, path)))
     }
 
     /// The index of the floating group with window id `id`.
@@ -652,7 +698,12 @@ impl Layout {
                 Node::Tabs(tabs) => Some(tabs),
                 Node::Split { .. } => None,
             },
-            GroupRef::Floating(index) => self.floating.get(*index).map(|f| &f.group),
+            GroupRef::Floating(index, path) => {
+                match node_at(&self.floating.get(*index)?.root, path)? {
+                    Node::Tabs(tabs) => Some(tabs),
+                    Node::Split { .. } => None,
+                }
+            }
             GroupRef::Grid(index) => self.grid.get(*index).map(|g| &g.group),
         }
     }
@@ -663,7 +714,12 @@ impl Layout {
                 Node::Tabs(tabs) => Some(tabs),
                 Node::Split { .. } => None,
             },
-            GroupRef::Floating(index) => self.floating.get_mut(*index).map(|f| &mut f.group),
+            GroupRef::Floating(index, path) => {
+                match node_at_mut(&mut self.floating.get_mut(*index)?.root, path)? {
+                    Node::Tabs(tabs) => Some(tabs),
+                    Node::Split { .. } => None,
+                }
+            }
             GroupRef::Grid(index) => self.grid.get_mut(*index).map(|g| &mut g.group),
         }
     }
@@ -704,31 +760,25 @@ impl Layout {
     /// Moves `panel` to `target`. Moving a panel onto its own group, or
     /// next to itself when it is alone there, changes nothing.
     pub fn move_panel(&mut self, panel: PanelId, target: Target) {
-        if let Target::Tab { anchor, index } = target {
-            return self.move_tab(panel, anchor, index);
-        }
-        if let Target::Cells(cells) = target {
-            return self.move_to_cells(panel, cells);
-        }
-        if let Target::Group { anchor, .. } = target {
-            // A closed panel (dragged from the panel list) has no group yet.
-            let Some(to) = self.find(anchor) else {
-                return;
-            };
-            let from = self.find(panel);
-            if anchor == panel
-                || from.as_ref() == Some(&to)
-                    && matches!(
-                        target,
-                        Target::Group {
-                            zone: Zone::Center,
-                            ..
-                        }
-                    )
-                || matches!(to, GroupRef::Floating(_))
-            {
-                return;
+        match target {
+            Target::Tab { anchor, index } => return self.move_tab(panel, anchor, index),
+            Target::Cells(cells) => return self.move_to_cells(panel, cells),
+            Target::Group { anchor, zone } => {
+                // A closed panel (dragged from the panel list) has no group yet.
+                let Some(to) = self.find(anchor) else {
+                    return;
+                };
+                if anchor == panel || self.find(panel) == Some(to) && zone == Zone::Center {
+                    return;
+                }
             }
+            Target::FloatEdge { window, .. } => {
+                // Alone in that window already, or the window is gone.
+                if (self.floating_index(window)).is_none_or(|i| self.floating[i].only(panel)) {
+                    return;
+                }
+            }
+            Target::Edge(_) | Target::Float(_) => {}
         }
         if self.find(panel).is_some() {
             self.close(panel);
@@ -736,10 +786,10 @@ impl Layout {
         self.insert(Tabs::new([panel]), target);
     }
 
-    /// Puts `panel` into `anchor`'s docked group as tab number `index`
-    /// (counted before the move) and shows it.
+    /// Puts `panel` into `anchor`'s group as tab number `index` (counted
+    /// before the move) and shows it.
     fn move_tab(&mut self, panel: PanelId, anchor: PanelId, index: usize) {
-        let Some(to @ (GroupRef::Docked(_) | GroupRef::Grid(_))) = self.find(anchor) else {
+        let Some(to) = self.find(anchor) else {
             return;
         };
         if anchor == panel {
@@ -780,7 +830,7 @@ impl Layout {
 
     /// Moves a whole docked group into a floating window.
     pub fn float_group(&mut self, group: &GroupRef, rect: Rect) {
-        if matches!(group, GroupRef::Floating(_)) {
+        if matches!(group, GroupRef::Floating(..)) {
             return;
         }
         let Some(tabs) = self.group(group).cloned() else {
@@ -792,19 +842,36 @@ impl Layout {
         self.insert(tabs, Target::Float(rect));
     }
 
-    /// Docks a floating group back into the main window, as one group along
-    /// the right edge (or the top edge for the preview).
-    pub fn dock_floating(&mut self, index: usize) {
-        if index >= self.floating.len() {
+    /// Docks a group of a floating window back into the main window, along
+    /// the right edge (or the top edge for the preview). The window closes
+    /// with its last group.
+    pub fn dock_group(&mut self, group: &GroupRef) {
+        if !matches!(group, GroupRef::Floating(..)) {
             return;
         }
-        let floating = self.floating.remove(index);
-        let zone = if floating.group.tabs.contains(&PanelId::Preview) {
+        let Some(tabs) = self.group(group).cloned() else {
+            return;
+        };
+        for &panel in &tabs.tabs {
+            self.close(panel);
+        }
+        let zone = if tabs.tabs.contains(&PanelId::Preview) {
             Zone::Top
         } else {
             Zone::Right
         };
-        self.insert(floating.group, Target::Edge(zone));
+        self.insert(tabs, Target::Edge(zone));
+    }
+
+    /// Whether `target` puts a panel into a floating window.
+    fn floats(&self, target: Target) -> bool {
+        match target {
+            Target::Float(_) | Target::FloatEdge { .. } => true,
+            Target::Group { anchor, .. } | Target::Tab { anchor, .. } => {
+                matches!(self.find(anchor), Some(GroupRef::Floating(..)))
+            }
+            Target::Edge(_) | Target::Cells(_) => false,
+        }
     }
 
     /// Puts a group (whose panels are not open anywhere) at `target`.
@@ -812,7 +879,7 @@ impl Layout {
         if tabs.tabs.is_empty() {
             return;
         }
-        if self.arrange == Arrange::Grid && !matches!(target, Target::Float(_)) {
+        if self.arrange == Arrange::Grid && !self.floats(target) {
             self.insert_grid(tabs, target);
             self.normalize();
             return;
@@ -822,35 +889,21 @@ impl Layout {
             Target::Cells(_) => return self.insert(tabs, Target::Edge(Zone::Right)),
             Target::Float(rect) => self.floating.push(Floating {
                 id: 0,
-                group: tabs,
+                root: Node::Tabs(tabs),
                 x: rect.x.round() as i32,
                 y: rect.y.round() as i32,
                 width: rect.width,
                 height: rect.height,
             }),
-            Target::Edge(zone) => {
-                // The preview is the main thing; other panels sit beside it.
-                let share = if tabs.tabs.contains(&PanelId::Preview) {
-                    0.7
-                } else {
-                    0.25
+            Target::Edge(zone) => self.root = Some(along_edge(self.root.take(), tabs, zone)),
+            Target::FloatEdge { window, zone } => {
+                let Some(index) = self.floating_index(window) else {
+                    // The window is gone: dock along the main window's edge.
+                    return self.insert(tabs, Target::Edge(zone));
                 };
-                self.root = Some(match self.root.take() {
-                    None => Node::Tabs(tabs),
-                    Some(root) => match zone.axis() {
-                        // The centre of the whole area is the root group, if
-                        // it is one; otherwise it means the right edge.
-                        None => match root {
-                            Node::Tabs(mut group) => {
-                                group.active = group.tabs.len();
-                                group.tabs.extend(tabs.tabs);
-                                Node::Tabs(group)
-                            }
-                            split => beside(split, Node::Tabs(tabs), Zone::Right, share),
-                        },
-                        Some(_) => beside(root, Node::Tabs(tabs), zone, share),
-                    },
-                });
+                let floating = &mut self.floating[index];
+                let root = std::mem::replace(&mut floating.root, Node::Tabs(Tabs::new([])));
+                floating.root = along_edge(Some(root), tabs, zone);
             }
             // Not reached through move_panel; as a tab at the end.
             Target::Tab { anchor, .. } => {
@@ -863,16 +916,20 @@ impl Layout {
                 );
             }
             Target::Group { anchor, zone } => {
-                let Some(path) = self.root.as_ref().and_then(|r| find_in(r, anchor)) else {
-                    // The anchor is gone (or floating): dock at the edge.
+                let place = match self.find(anchor) {
+                    Some(GroupRef::Docked(path)) => self.root.as_mut().map(|root| (root, path)),
+                    Some(GroupRef::Floating(i, path)) => Some((&mut self.floating[i].root, path)),
+                    Some(GroupRef::Grid(_)) | None => None,
+                };
+                let Some((root, path)) = place else {
+                    // The anchor is gone: dock at the edge.
                     return self.insert(tabs, Target::Edge(zone));
                 };
-                let root = self.root.as_mut().expect("the anchor is in the tree");
-                let node = node_at_mut(root, &path).expect("find_in returns valid paths");
+                let node = node_at_mut(root, &path).expect("find returns valid paths");
                 match zone.axis() {
                     None => {
                         let Node::Tabs(group) = node else {
-                            unreachable!("find_in returns tab groups")
+                            unreachable!("find returns tab groups")
                         };
                         group.active = group.tabs.len();
                         group.tabs.extend(tabs.tabs);
@@ -1020,6 +1077,52 @@ impl Layout {
         true
     }
 
+    /// Where one arrow key puts grid group `index`: one cell over, or with
+    /// `resize` its right or bottom edge one cell out (right, down) or in
+    /// (left, up). `None` at the grid's edge or the smallest size.
+    pub fn grid_step(&self, index: usize, step: Step, resize: bool) -> Option<Cells> {
+        let c = self.grid.get(index)?.cells;
+        let (dx, dy) = step.delta();
+        let add = |v: u16, d: i32| u16::try_from(i32::from(v) + d).ok();
+        let cells = if resize {
+            Cells::new(c.x, c.y, add(c.w, dx)?, add(c.h, dy)?)
+        } else {
+            Cells::new(add(c.x, dx)?, add(c.y, dy)?, c.w, c.h)
+        };
+        let inside = cells.w >= GRID_MIN
+            && cells.h >= GRID_MIN
+            && cells.x + cells.w <= GRID_COLS
+            && cells.y + cells.h <= GRID_ROWS;
+        inside.then_some(cells)
+    }
+
+    /// Moves or resizes grid group `index` by one arrow key (see
+    /// [`Self::grid_step`]) with the rules of [`Self::grid_place`]: no
+    /// overlap, a swap onto a group of the same size. `None` at the grid's
+    /// edge or the smallest size; [`GridMove::Blocked`] (and no change) when
+    /// another group is in the way.
+    pub fn grid_nudge(&mut self, index: usize, step: Step, resize: bool) -> Option<GridMove> {
+        let cells = self.grid_step(index, step, resize)?;
+        let check = self.grid_check(index, &cells);
+        self.grid_place(index, cells);
+        Some(check)
+    }
+
+    /// The grid group after `from` in reading order (top to bottom, then
+    /// left to right), or before it with `back`; wraps around. With no
+    /// `from`, the first (or last) one.
+    pub fn grid_cycle(&self, from: Option<usize>, back: bool) -> Option<usize> {
+        let mut order: Vec<usize> = (0..self.grid.len()).collect();
+        order.sort_by_key(|&i| (self.grid[i].cells.y, self.grid[i].cells.x));
+        if back {
+            order.reverse();
+        }
+        let next = from
+            .and_then(|from| order.iter().position(|&i| i == from))
+            .map_or(0, |at| (at + 1) % order.len());
+        order.get(next).copied()
+    }
+
     /// Switches the main window's arrangement. The open panels stay open:
     /// the first time, the grid copies the docked layout as laid out in
     /// `area`; later, panels opened or closed in one are opened or closed in
@@ -1070,18 +1173,23 @@ impl Layout {
     /// split at `path` by `delta` logical pixels. `span` is the space the
     /// split's children share (see [`SplitterFrame::span`]).
     pub fn resize(&mut self, path: &[usize], index: usize, delta: f32, span: f32) {
-        let Some(Node::Split { sizes, .. }) = self.root.as_mut().and_then(|r| node_at_mut(r, path))
-        else {
-            return;
-        };
-        if index + 1 >= sizes.len() || span <= 0.0 {
-            return;
+        if let Some(root) = &mut self.root {
+            resize_split(root, path, index, delta, span);
         }
-        let pair = sizes[index] + sizes[index + 1];
-        let min = (MIN_GROUP / span).min(pair / 2.0);
-        let first = (sizes[index] + delta / span).clamp(min, pair - min);
-        sizes[index] = first;
-        sizes[index + 1] = pair - first;
+    }
+
+    /// [`Self::resize`] in floating window number `float`.
+    pub fn resize_floating(
+        &mut self,
+        float: usize,
+        path: &[usize],
+        index: usize,
+        delta: f32,
+        span: f32,
+    ) {
+        if let Some(floating) = self.floating.get_mut(float) {
+            resize_split(&mut floating.root, path, index, delta, span);
+        }
     }
 
     /// Repairs the layout: every panel at most once, no empty groups,
@@ -1097,13 +1205,17 @@ impl Layout {
         }
         let shown = seen.len();
         self.floating.retain_mut(|f| {
-            dedupe(&mut f.group, &mut seen);
+            let root = std::mem::replace(&mut f.root, Node::Tabs(Tabs::new([])));
+            let Some(root) = normalize(root, &mut seen) else {
+                return false;
+            };
+            f.root = root;
             f.width = f.width.max(MIN_GROUP * 2.0);
             f.height = f.height.max(MIN_GROUP * 2.0);
             if f.id == 0 {
                 f.id = next_floating_id();
             }
-            !f.group.tabs.is_empty()
+            true
         });
         let mut floating: Vec<PanelId> = seen.split_off(shown);
         match self.arrange {
@@ -1150,13 +1262,12 @@ impl Layout {
         let mut frame = Frame {
             area,
             grid: self.arrange == Arrange::Grid,
-            groups: Vec::new(),
-            splitters: Vec::new(),
+            ..Frame::default()
         };
         match self.arrange {
             Arrange::Docked => {
                 if let Some(root) = &self.root {
-                    lay_out(root, area, &mut Vec::new(), &mut frame);
+                    lay_out(root, None, area, &mut Vec::new(), &mut frame);
                 }
             }
             Arrange::Grid => {
@@ -1171,6 +1282,48 @@ impl Layout {
             }
         }
         frame
+    }
+
+    /// Lays floating window number `index` out in `area` (its window's dock
+    /// area).
+    pub fn floating_frame(&self, index: usize, area: Rect) -> Frame {
+        let mut frame = Frame {
+            area,
+            ..Frame::default()
+        };
+        if let Some(floating) = self.floating.get(index) {
+            frame.window = Some(floating.id);
+            lay_out(
+                &floating.root,
+                Some(index),
+                area,
+                &mut Vec::new(),
+                &mut frame,
+            );
+        }
+        frame
+    }
+}
+
+/// A tree (the main window's or a floating window's) with `tabs` added along
+/// its `zone` edge. The centre means the root group if the tree is one,
+/// otherwise the right edge.
+fn along_edge(root: Option<Node>, tabs: Tabs, zone: Zone) -> Node {
+    // The preview is the main thing; other panels sit beside it.
+    let share = if tabs.tabs.contains(&PanelId::Preview) {
+        0.7
+    } else {
+        0.25
+    };
+    match (root, zone.axis()) {
+        (None, _) => Node::Tabs(tabs),
+        (Some(Node::Tabs(mut group)), None) => {
+            group.active = group.tabs.len();
+            group.tabs.extend(tabs.tabs);
+            Node::Tabs(group)
+        }
+        (Some(split), None) => beside(split, Node::Tabs(tabs), Zone::Right, share),
+        (Some(root), Some(_)) => beside(root, Node::Tabs(tabs), zone, share),
     }
 }
 
@@ -1263,6 +1416,22 @@ fn normalize(node: Node, seen: &mut Vec<PanelId>) -> Option<Node> {
     }
 }
 
+/// Moves the splitter between children `index` and `index + 1` of the split
+/// at `path` in the tree `root` (see [`Layout::resize`]).
+fn resize_split(root: &mut Node, path: &[usize], index: usize, delta: f32, span: f32) {
+    let Some(Node::Split { sizes, .. }) = node_at_mut(root, path) else {
+        return;
+    };
+    if index + 1 >= sizes.len() || span <= 0.0 {
+        return;
+    }
+    let pair = sizes[index] + sizes[index + 1];
+    let min = (MIN_GROUP / span).min(pair / 2.0);
+    let first = (sizes[index] + delta / span).clamp(min, pair - min);
+    sizes[index] = first;
+    sizes[index + 1] = pair - first;
+}
+
 fn round_sizes(node: &mut Node) {
     if let Node::Split {
         sizes, children, ..
@@ -1328,12 +1497,15 @@ fn node_at_mut<'a>(node: &'a mut Node, path: &[usize]) -> Option<&'a mut Node> {
 
 // --- Flat layout ----------------------------------------------------------------
 
-/// The docked tree laid out in an area: what the UI draws.
+/// A tree laid out in an area: what the UI draws.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Frame {
     pub area: Rect,
     /// The grid arrangement: groups on cells, no splitters.
     pub grid: bool,
+    /// The floating window laid out, by [`Floating::id`]; `None` for the
+    /// main window.
+    pub window: Option<u64>,
     pub groups: Vec<GroupFrame>,
     pub splitters: Vec<SplitterFrame>,
 }
@@ -1382,10 +1554,21 @@ pub struct SplitterFrame {
     pub span: f32,
 }
 
-fn lay_out(node: &Node, rect: Rect, path: &mut Vec<usize>, frame: &mut Frame) {
+/// Lays `node` out in `rect`: a node of the main window's tree, or of
+/// floating window number `float`.
+fn lay_out(
+    node: &Node,
+    float: Option<usize>,
+    rect: Rect,
+    path: &mut Vec<usize>,
+    frame: &mut Frame,
+) {
     match node {
         Node::Tabs(tabs) => frame.groups.push(GroupFrame {
-            group: GroupRef::Docked(path.clone()),
+            group: match float {
+                Some(index) => GroupRef::Floating(index, path.clone()),
+                None => GroupRef::Docked(path.clone()),
+            },
             cells: None,
             rect,
             tabs: tabs.clone(),
@@ -1415,7 +1598,7 @@ fn lay_out(node: &Node, rect: Rect, path: &mut Vec<usize>, frame: &mut Frame) {
                     Axis::Column => Rect::new(rect.x, rect.y + offset, rect.width, len),
                 };
                 path.push(i);
-                lay_out(child, child_rect, path, frame);
+                lay_out(child, float, child_rect, path, frame);
                 path.pop();
                 offset += len;
                 if i + 1 < children.len() {
@@ -1464,6 +1647,9 @@ impl Drop {
             }
             Target::Edge(Zone::Center) => "Dock here".to_string(),
             Target::Edge(zone) => format!("Dock along the {} edge", side(zone)),
+            Target::FloatEdge { zone, .. } => {
+                format!("Dock along the window's {} edge", side(zone))
+            }
             Target::Float(_) => "Open in its own window".to_string(),
             Target::Cells(_) => "Place here".to_string(),
         }
@@ -1613,9 +1799,14 @@ impl Frame {
         // Over a tab strip the edge band is thin, so tabs stay reachable.
         let on_strip = group.is_some_and(|g| y - g.rect.y < TAB_STRIP);
         let band = if on_strip { ROOT_EDGE / 3.0 } else { ROOT_EDGE };
-        if distance < band && !self.groups.is_empty() {
+        // A floating window that holds only this panel has no edge for it.
+        let alone = self.window.is_some() && self.groups.iter().all(|g| g.tabs.tabs == [panel]);
+        if distance < band && !self.groups.is_empty() && !alone {
             return Some(Drop {
-                target: Target::Edge(zone),
+                target: match self.window {
+                    Some(window) => Target::FloatEdge { window, zone },
+                    None => Target::Edge(zone),
+                },
                 hint: area.part(zone, 0.25),
             });
         }
@@ -1745,7 +1936,7 @@ mod tests {
                 children: vec![tabs(&[Preview, Scenes]), tabs(&[Sources])],
             })
         );
-        assert_eq!(layout.floating[0].group.tabs, [Controls]);
+        assert_eq!(layout.floating[0].root, tabs(&[Controls]));
         assert_eq!(layout.floating[0].width, MIN_GROUP * 2.0);
         assert!(Layout::from_toml("name = 1").is_err());
         assert!(Layout::from_toml("name = \"x\"\n[root]\ntabs = [\"mixer2\"]").is_err());
@@ -1863,7 +2054,7 @@ mod tests {
         let mut layout = streaming();
         let rect = Rect::new(100.0, 100.0, 400.0, 300.0);
         layout.move_panel(Preview, Target::Float(rect));
-        assert_eq!(layout.find(Preview), Some(GroupRef::Floating(0)));
+        assert_eq!(layout.find(Preview), Some(GroupRef::Floating(0, vec![])));
         assert!(layout.is_shown(Preview));
         // The bottom row is all that is docked now.
         assert!(matches!(
@@ -1884,11 +2075,306 @@ mod tests {
         assert_eq!(layout.floating_index(ids[1]), Some(1));
         layout.open(Sources);
 
-        layout.dock_floating(0);
+        layout.dock_group(&GroupRef::Floating(0, vec![]));
         assert_eq!(layout.find(Preview), Some(GroupRef::Docked(vec![0])));
-        layout.dock_floating(0);
+        layout.dock_group(&GroupRef::Floating(0, vec![]));
         assert!(layout.floating.is_empty());
         all_open(&layout);
+    }
+
+    /// Streaming with Controls in a floating window.
+    fn with_float() -> (Layout, u64) {
+        let mut layout = streaming();
+        let rect = Rect::new(100.0, 100.0, 400.0, 300.0);
+        layout.move_panel(Controls, Target::Float(rect));
+        let id = layout.floating[0].id;
+        (layout, id)
+    }
+
+    #[test]
+    fn drops_into_floating_windows() {
+        let (mut layout, id) = with_float();
+        let area = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let frame = layout.floating_frame(0, area);
+        assert_eq!(frame.window, Some(id));
+        assert_eq!(frame.groups[0].group, GroupRef::Floating(0, vec![]));
+
+        // The same hints as the main window: the middle adds a tab…
+        let drop = frame.drop_at(Scenes, 200.0, 150.0).unwrap();
+        assert_eq!(
+            drop.target,
+            Target::Group {
+                anchor: Controls,
+                zone: Zone::Center
+            }
+        );
+        layout.move_panel(Scenes, drop.target);
+        assert_eq!(
+            layout.floating[0].root,
+            Node::Tabs(Tabs {
+                tabs: vec![Controls, Scenes],
+                active: 1
+            })
+        );
+        assert!(layout.is_shown(Scenes));
+
+        // …a side splits the window's group…
+        let frame = layout.floating_frame(0, area);
+        let drop = frame.drop_at(Sources, 60.0, 150.0).unwrap();
+        assert_eq!(
+            drop.target,
+            Target::Group {
+                anchor: Controls,
+                zone: Zone::Left
+            }
+        );
+        layout.move_panel(Sources, drop.target);
+        assert_eq!(layout.find(Sources), Some(GroupRef::Floating(0, vec![0])));
+        assert_eq!(layout.find(Scenes), Some(GroupRef::Floating(0, vec![1])));
+        let frame = layout.floating_frame(0, area);
+        assert_eq!((frame.groups.len(), frame.splitters.len()), (2, 1));
+
+        // …and the window's edge docks along it.
+        let drop = frame.drop_at(Preview, 200.0, 295.0).unwrap();
+        assert_eq!(
+            drop.target,
+            Target::FloatEdge {
+                window: id,
+                zone: Zone::Bottom
+            }
+        );
+        assert_eq!(drop.label(), "Dock along the window's bottom edge");
+        layout.move_panel(Preview, drop.target);
+        let Node::Split {
+            split, children, ..
+        } = &layout.floating[0].root
+        else {
+            panic!("{layout:#?}")
+        };
+        assert_eq!((*split, children.len()), (Axis::Column, 2));
+        assert_eq!(layout.root, None);
+        all_open(&layout);
+
+        // A floating group's tab strip takes a tab between two others.
+        let frame = layout.floating_frame(0, area);
+        let scenes = frame
+            .groups
+            .iter()
+            .find(|g| g.tabs.tabs.contains(&Scenes))
+            .unwrap();
+        let drop = (frame.drop_at(Sources, scenes.rect.x + 4.0, scenes.rect.y + 10.0)).unwrap();
+        assert!(
+            matches!(drop.target, Target::Tab { index: 0, .. }),
+            "{drop:?}"
+        );
+        layout.move_panel(Sources, drop.target);
+        let group = layout.find(Scenes).unwrap();
+        assert_eq!(
+            layout.group(&group).unwrap().tabs,
+            vec![Sources, Controls, Scenes]
+        );
+
+        // A splitter in the window moves.
+        let s = layout.floating_frame(0, area).splitters[0].clone();
+        let before = layout.floating[0].root.clone();
+        layout.resize_floating(0, &s.path, s.index, 30.0, s.span);
+        assert_ne!(layout.floating[0].root, before);
+
+        // Docking one group back leaves the rest in the window.
+        let group = layout.find(Preview).unwrap();
+        layout.dock_group(&group);
+        assert_eq!(layout.find(Preview), Some(GroupRef::Docked(vec![])));
+        assert!(matches!(
+            layout.find(Scenes),
+            Some(GroupRef::Floating(0, _))
+        ));
+        all_open(&layout);
+    }
+
+    #[test]
+    fn floating_drops_that_change_nothing() {
+        let (mut layout, id) = with_float();
+        let area = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let frame = layout.floating_frame(0, area);
+        // Alone in its window: no edge, no centre, no tab spot.
+        for (x, y) in [(200.0, 150.0), (200.0, 295.0), (5.0, 150.0), (40.0, 10.0)] {
+            assert_eq!(frame.drop_at(Controls, x, y), None, "{x},{y}");
+        }
+        let before = layout.clone();
+        layout.move_panel(
+            Controls,
+            Target::FloatEdge {
+                window: id,
+                zone: Zone::Left,
+            },
+        );
+        // A window that is gone takes nothing.
+        layout.move_panel(
+            Scenes,
+            Target::FloatEdge {
+                window: id + 1000,
+                zone: Zone::Left,
+            },
+        );
+        assert_eq!(layout, before);
+    }
+
+    #[test]
+    fn floating_drops_in_the_grid_arrangement() {
+        let (mut layout, id) = with_float();
+        layout.set_arrange(Arrange::Grid, Rect::new(0.0, 0.0, 1200.0, 800.0));
+        let boxes = layout.grid.len();
+        // From a grid box into the floating window: a split there, not a box.
+        layout.move_panel(
+            Scenes,
+            Target::Group {
+                anchor: Controls,
+                zone: Zone::Right,
+            },
+        );
+        assert_eq!(layout.find(Scenes), Some(GroupRef::Floating(0, vec![1])));
+        assert_eq!(layout.grid.len(), boxes - 1);
+        layout.move_panel(
+            Sources,
+            Target::FloatEdge {
+                window: id,
+                zone: Zone::Top,
+            },
+        );
+        assert_eq!(layout.find(Sources), Some(GroupRef::Floating(0, vec![0])));
+        let back = Layout::from_toml(&layout.to_toml()).unwrap();
+        assert_eq!(back, layout);
+        all_open(&layout);
+    }
+
+    #[test]
+    fn split_floating_windows_in_layout_files() {
+        let (mut layout, _) = with_float();
+        layout.move_panel(
+            Scenes,
+            Target::Group {
+                anchor: Controls,
+                zone: Zone::Bottom,
+            },
+        );
+        let text = layout.to_toml();
+        assert!(text.contains("split = \"column\""), "{text}");
+        let back = Layout::from_toml(&text).unwrap();
+        assert_eq!(back.to_toml(), text);
+        assert_eq!(back.find(Scenes), Some(GroupRef::Floating(0, vec![1])));
+        // A lone group still saves the old way.
+        let (single, _) = with_float();
+        assert!(single.to_toml().contains("tabs = [\"controls\"]"));
+    }
+
+    /// Four 6 × 4 boxes: Chat and Mixer side by side at the top left,
+    /// Stats below Chat, Scenes 3 × 4 far right.
+    fn keyboard_grid() -> Layout {
+        let mut layout = Layout::empty("k");
+        layout.arrange = Arrange::Grid;
+        for (panel, cells) in [
+            (Chat, Cells::new(0, 0, 6, 4)),
+            (Mixer, Cells::new(6, 0, 6, 4)),
+            (Stats, Cells::new(0, 4, 6, 4)),
+            (Scenes, Cells::new(21, 0, 3, 4)),
+        ] {
+            layout.grid.push(GridGroup {
+                group: Tabs::new([panel]),
+                cells,
+            });
+        }
+        layout
+    }
+
+    #[test]
+    fn keyboard_moves_and_resizes() {
+        let mut layout = keyboard_grid();
+        // Stats down one cell: free.
+        assert_eq!(
+            layout.grid_nudge(2, Step::Down, false),
+            Some(GridMove::Fits)
+        );
+        assert_eq!(layout.grid[2].cells, Cells::new(0, 5, 6, 4));
+        // Shift+arrows: the right and bottom edges grow and shrink.
+        assert_eq!(
+            layout.grid_nudge(2, Step::Right, true),
+            Some(GridMove::Fits)
+        );
+        assert_eq!(layout.grid_nudge(2, Step::Down, true), Some(GridMove::Fits));
+        assert_eq!(layout.grid[2].cells, Cells::new(0, 5, 7, 5));
+        assert_eq!(layout.grid_nudge(2, Step::Left, true), Some(GridMove::Fits));
+        assert_eq!(layout.grid_nudge(2, Step::Up, true), Some(GridMove::Fits));
+        assert_eq!(layout.grid[2].cells, Cells::new(0, 5, 6, 4));
+    }
+
+    #[test]
+    fn keyboard_moves_stop_at_edges_and_neighbours() {
+        let mut layout = keyboard_grid();
+        let before = layout.clone();
+        // The grid's edges, and the smallest size.
+        assert_eq!(layout.grid_nudge(0, Step::Left, false), None);
+        assert_eq!(layout.grid_nudge(0, Step::Up, false), None);
+        assert_eq!(layout.grid_nudge(3, Step::Right, false), None);
+        assert_eq!(layout.grid_nudge(3, Step::Right, true), None);
+        let mut small = keyboard_grid();
+        small.grid[3].cells = Cells::new(21, 0, GRID_MIN, GRID_MIN);
+        assert_eq!(small.grid_nudge(3, Step::Left, true), None);
+        assert_eq!(small.grid_nudge(3, Step::Up, true), None);
+        // Growing into a neighbour is blocked and changes nothing.
+        assert_eq!(
+            layout.grid_nudge(0, Step::Right, true),
+            Some(GridMove::Blocked)
+        );
+        assert_eq!(
+            layout.grid_nudge(0, Step::Down, true),
+            Some(GridMove::Blocked)
+        );
+        assert_eq!(layout, before);
+        // A box of another size in the way blocks a move too.
+        layout.grid[3].cells = Cells::new(12, 0, 3, 4);
+        let before = layout.clone();
+        assert_eq!(
+            layout.grid_nudge(1, Step::Right, false),
+            Some(GridMove::Blocked)
+        );
+        assert_eq!(layout, before);
+    }
+
+    #[test]
+    fn keyboard_moves_swap_same_sized_boxes() {
+        let mut layout = keyboard_grid();
+        // Chat one cell right lands on Mixer, the same size: they swap.
+        assert_eq!(
+            layout.grid_nudge(0, Step::Right, false),
+            Some(GridMove::Swap(1))
+        );
+        assert_eq!(layout.grid[0].cells, Cells::new(6, 0, 6, 4));
+        assert_eq!(layout.grid[1].cells, Cells::new(0, 0, 6, 4));
+        // Mixer (now top left) down onto Stats: swap again.
+        assert_eq!(
+            layout.grid_nudge(1, Step::Down, false),
+            Some(GridMove::Swap(2))
+        );
+        assert_eq!(layout.grid[1].cells, Cells::new(0, 4, 6, 4));
+        assert_eq!(layout.grid[2].cells, Cells::new(0, 0, 6, 4));
+    }
+
+    #[test]
+    fn keyboard_cycles_in_reading_order() {
+        let layout = keyboard_grid();
+        // Chat (0,0), Mixer (6,0), Scenes (21,0), Stats (0,4).
+        assert_eq!(layout.grid_cycle(None, false), Some(0));
+        assert_eq!(layout.grid_cycle(Some(0), false), Some(1));
+        assert_eq!(layout.grid_cycle(Some(1), false), Some(3));
+        assert_eq!(layout.grid_cycle(Some(3), false), Some(2));
+        assert_eq!(layout.grid_cycle(Some(2), false), Some(0));
+        assert_eq!(layout.grid_cycle(None, true), Some(2));
+        assert_eq!(layout.grid_cycle(Some(0), true), Some(2));
+        // An index that is gone starts over.
+        assert_eq!(layout.grid_cycle(Some(9), false), Some(0));
+        assert_eq!(Layout::empty("e").grid_cycle(None, false), None);
+        assert_eq!(Step::from_delta(0, -1), Some(Step::Up));
+        assert_eq!(Step::from_delta(1, 1), None);
     }
 
     #[test]

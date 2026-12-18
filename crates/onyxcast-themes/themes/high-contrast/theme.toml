@@ -19,3 +19,4 @@ border       = "#FFFFFF"
 
 [preview]
 background = "#000000"
+safe_areas = "#FFD400"        # opaque guides

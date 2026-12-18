@@ -9,8 +9,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use onyxcast_core::{AudioChannel, Command, RecordingState, SourceInfo, StreamState};
-use onyxcast_plugins::{Action, HostEvent, Plugin, SourceState, Widget};
+use onyxcast_core::{
+    AudioChannel, BoundsKind, Command, ItemTransform, Order, RecordingState, SourceInfo,
+    SourceKind, StreamState, TransformChange,
+};
+use onyxcast_plugins::{
+    Action, HostEvent, Plugin, SourceOrder, SourceState, SourceTransform, Widget,
+};
 use slint::{Model, ModelRc, VecModel};
 
 use crate::dock::PanelId;
@@ -256,6 +261,40 @@ pub(crate) fn audio(entries: &[onyxcast_core::AudioInfo]) -> HostEvent {
     )
 }
 
+pub(crate) fn transforms(items: &[ItemTransform]) -> HostEvent {
+    HostEvent::Transforms(
+        items
+            .iter()
+            .map(|i| {
+                let t = &i.transform;
+                let transform = SourceTransform {
+                    x: t.x,
+                    y: t.y,
+                    scale_x: t.scale_x,
+                    scale_y: t.scale_y,
+                    rotation: t.rotation,
+                    bounds: t.bounds.name().into(),
+                    bounds_width: t.bounds_width,
+                    bounds_height: t.bounds_height,
+                    crop_left: t.crop.left,
+                    crop_top: t.crop.top,
+                    crop_right: t.crop.right,
+                    crop_bottom: t.crop.bottom,
+                };
+                (i.name.clone(), transform)
+            })
+            .collect(),
+    )
+}
+
+/// Tells the plugins which profiles there are and which one is active.
+/// Only names: stream keys never reach plugins.
+pub(crate) fn profiles_changed(shell: &Shell) {
+    let names = shell.profiles.list();
+    let current = shell.profile_name.borrow().clone();
+    event(shell, HostEvent::Profiles { names, current });
+}
+
 pub(crate) fn sources(sources: &[SourceInfo]) -> HostEvent {
     HostEvent::Sources(
         sources
@@ -270,6 +309,89 @@ pub(crate) fn sources(sources: &[SourceInfo]) -> HostEvent {
 }
 
 // --- To the core ----------------------------------------------------------------------
+
+/// The item id of a current-scene source, or a notice that there is none.
+fn source_id(shell: &Shell, title: &str, name: &str) -> Option<u64> {
+    let id = (shell.sources.iter())
+        .find(|s| s.name == name)
+        .and_then(|s| u64::try_from(s.id).ok());
+    if id.is_none() {
+        shell.notice(&format!(
+            "Plugin “{title}”: no source “{name}” in this scene"
+        ));
+    }
+    id
+}
+
+/// [`Action::AddSource`] as a core command; the plugin crate checked the
+/// name, kind and settings.
+fn add_source(
+    shell: &Shell,
+    title: &str,
+    scene: Option<String>,
+    kind: &str,
+    name: String,
+    settings: String,
+) -> Option<Command> {
+    let kind = SourceKind::from_id(kind)?;
+    let scene = match scene {
+        None => None,
+        Some(scene) => {
+            let found = (shell.scenes.iter())
+                .find(|s| s.name == scene.as_str())
+                .and_then(|s| u64::try_from(s.id).ok());
+            if found.is_none() {
+                shell.notice(&format!("Plugin “{title}”: no scene “{scene}”"));
+            }
+            Some(found?)
+        }
+    };
+    Some(Command::CreateSource {
+        scene,
+        kind,
+        name,
+        settings,
+    })
+}
+
+fn order(order: SourceOrder) -> Order {
+    match order {
+        SourceOrder::Up => Order::Up,
+        SourceOrder::Down => Order::Down,
+        SourceOrder::Top => Order::Top,
+        SourceOrder::Bottom => Order::Bottom,
+    }
+}
+
+fn transform_change(change: &onyxcast_plugins::TransformChange) -> TransformChange {
+    TransformChange {
+        x: change.x,
+        y: change.y,
+        scale_x: change.scale_x,
+        scale_y: change.scale_y,
+        rotation: change.rotation,
+        bounds: change.bounds.as_deref().and_then(BoundsKind::from_name),
+        bounds_width: change.bounds_width,
+        bounds_height: change.bounds_height,
+        crop_left: change.crop_left,
+        crop_top: change.crop_top,
+        crop_right: change.crop_right,
+        crop_bottom: change.crop_bottom,
+    }
+}
+
+/// [`Action::SelectProfile`]: switches if the profile exists and isn't
+/// active already.
+fn select_profile(shell: &Shell, title: &str, name: &str) {
+    if *shell.profile_name.borrow() == name {
+        return;
+    }
+    if shell.profiles.list().iter().any(|p| p == name) {
+        crate::settings_window::switch_profile(shell, name);
+    } else {
+        shell.notice(&format!("Plugin “{title}”: no profile “{name}”"));
+    }
+}
 
 fn perform(shell: &Shell, title: &str, action: Action) {
     let audio_id = |channel: &str| {
@@ -308,8 +430,38 @@ fn perform(shell: &Shell, title: &str, action: Action) {
             crate::services::plugin_chat(shell, title, &text);
             None
         }
+        Action::AddSource {
+            scene,
+            kind,
+            name,
+            settings,
+        } => add_source(shell, title, scene, &kind, name, settings),
+        Action::RemoveSource(name) => source_id(shell, title, &name).map(Command::RemoveSource),
+        Action::MoveSource { name, order: to } => {
+            source_id(shell, title, &name).map(|id| Command::MoveSource(id, order(to)))
+        }
+        Action::SetTransform { name, change } => source_id(shell, title, &name)
+            .map(|id| Command::SetTransform(id, transform_change(&change))),
+        Action::SelectProfile(name) => {
+            select_profile(shell, title, &name);
+            None
+        }
     };
     if let Some(command) = command {
         shell.commands.send(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names the plugin crate checks are the ones the core knows.
+    #[test]
+    fn plugin_names_match_the_core() {
+        let kinds: Vec<&str> = SourceKind::ALL.iter().map(|k| k.id()).collect();
+        assert_eq!(kinds, onyxcast_plugins::SOURCE_KINDS);
+        let bounds: Vec<&str> = BoundsKind::ALL.iter().map(|b| b.name()).collect();
+        assert_eq!(bounds, onyxcast_plugins::BOUNDS_TYPES);
     }
 }

@@ -28,14 +28,16 @@ pub struct Settings {
     /// The active scene collection (`scenes\<name>.json`); `None` uses
     /// "Default".
     pub collection: Option<String>,
-    /// Mute and fader of the mixer's sources.
-    pub audio: BTreeMap<AudioChannel, AudioState>,
+    /// The mixer's devices, mute and faders.
+    pub audio: AudioSettings,
     /// System-wide hotkeys, e.g. `"Ctrl+Shift+F9"`. Unbound by default.
     pub hotkeys: HotkeySettings,
     /// Mixer meter updates a second: 0 (off), 10, 20 or 30.
     pub meter_rate: u32,
     /// Studio mode: edit a scene in the preview while another stays live.
     pub studio_mode: bool,
+    /// The safe-area guides over the preview (`docs/concept.md` §3.3).
+    pub safe_areas: bool,
     /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
     /// in the Windows Credential Manager, never here.
     pub twitch: TwitchSettings,
@@ -48,6 +50,62 @@ pub struct Settings {
     /// Browser docks: web pages shown as panels (`docs/concept.md` §5.15).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub browser_docks: Vec<BrowserDockSettings>,
+}
+
+/// The device value for the system's default device.
+pub const AUDIO_DEFAULT: &str = "default";
+/// The device value that removes the channel from the mixer.
+pub const AUDIO_DISABLED: &str = "disabled";
+
+/// The global audio devices (machine-wide, like OBS's Settings → Audio,
+/// so not per profile) and the mixer channels' mute and fader.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSettings {
+    /// [`AUDIO_DEFAULT`], [`AUDIO_DISABLED`] or a WASAPI device id.
+    pub desktop_device: String,
+    pub mic_device: String,
+    /// Saved as `[audio.desktop]` and `[audio.mic]`.
+    #[serde(flatten)]
+    pub state: BTreeMap<AudioChannel, AudioState>,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            desktop_device: AUDIO_DEFAULT.into(),
+            mic_device: AUDIO_DEFAULT.into(),
+            state: BTreeMap::new(),
+        }
+    }
+}
+
+impl AudioSettings {
+    /// The device of a channel; an empty value counts as the default.
+    pub fn device(&self, channel: AudioChannel) -> &str {
+        let device = match channel {
+            AudioChannel::Desktop => &self.desktop_device,
+            AudioChannel::Mic => &self.mic_device,
+        };
+        if device.is_empty() {
+            AUDIO_DEFAULT
+        } else {
+            device
+        }
+    }
+
+    pub fn set_device(&mut self, channel: AudioChannel, device: &str) {
+        let slot = match channel {
+            AudioChannel::Desktop => &mut self.desktop_device,
+            AudioChannel::Mic => &mut self.mic_device,
+        };
+        device.clone_into(slot);
+    }
+
+    /// The saved mute and fader of a channel.
+    pub fn state(&self, channel: AudioChannel) -> AudioState {
+        self.state.get(&channel).copied().unwrap_or_default()
+    }
 }
 
 /// A heading of the panel library and the panels under it.
@@ -294,10 +352,11 @@ impl Default for Settings {
             layout: None,
             profile: None,
             collection: None,
-            audio: BTreeMap::new(),
+            audio: AudioSettings::default(),
             hotkeys: HotkeySettings::default(),
             meter_rate: DEFAULT_METER_RATE,
             studio_mode: false,
+            safe_areas: false,
             twitch: TwitchSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
@@ -428,7 +487,7 @@ mod tests {
         // Hotkeys and audio state round-trip.
         let mut settings = Settings::default();
         settings.hotkeys.toggle_stream = Some("Ctrl+Shift+F9".into());
-        settings.audio.insert(
+        settings.audio.state.insert(
             AudioChannel::Mic,
             AudioState {
                 muted: true,
@@ -436,6 +495,83 @@ mod tests {
             },
         );
         settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audio_devices() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-audio-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Both default to the system's default device.
+        let audio = AudioSettings::default();
+        assert_eq!(audio.device(AudioChannel::Desktop), AUDIO_DEFAULT);
+        assert_eq!(audio.device(AudioChannel::Mic), AUDIO_DEFAULT);
+
+        // Devices round-trip next to the channels' state.
+        let mut settings = Settings::default();
+        settings
+            .audio
+            .set_device(AudioChannel::Desktop, "{0.0.0.00000000}.{abc}");
+        settings.audio.set_device(AudioChannel::Mic, AUDIO_DISABLED);
+        settings.audio.state.insert(
+            AudioChannel::Desktop,
+            AudioState {
+                muted: true,
+                fader: 0.25,
+            },
+        );
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("mic_device = \"disabled\""), "{text}");
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded, settings);
+        assert_eq!(
+            loaded.audio.device(AudioChannel::Desktop),
+            "{0.0.0.00000000}.{abc}"
+        );
+        assert!(loaded.audio.state(AudioChannel::Desktop).muted);
+        assert_eq!(loaded.audio.state(AudioChannel::Mic), AudioState::default());
+
+        // Older files without devices keep the defaults and their state.
+        let old = "[audio.mic]\nmuted = true\nfader = 0.5\n";
+        std::fs::write(&path, old).unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.audio.device(AudioChannel::Desktop), AUDIO_DEFAULT);
+        assert_eq!(loaded.audio.device(AudioChannel::Mic), AUDIO_DEFAULT);
+        assert!(loaded.audio.state(AudioChannel::Mic).muted);
+        // Only one device set: the other keeps its default.
+        std::fs::write(&path, "[audio]\nmic_device = \"disabled\"\n").unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.audio.device(AudioChannel::Desktop), AUDIO_DEFAULT);
+        assert_eq!(loaded.audio.device(AudioChannel::Mic), AUDIO_DISABLED);
+        // An empty value counts as the default.
+        let mut audio = AudioSettings::default();
+        audio.set_device(AudioChannel::Mic, "");
+        assert_eq!(audio.device(AudioChannel::Mic), AUDIO_DEFAULT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_areas_round_trip() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-safe-areas-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Off unless chosen, also in files from before the setting.
+        assert!(!Settings::default().safe_areas);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "studio_mode = true\n").unwrap();
+        assert!(!Settings::load(&path).safe_areas);
+
+        let settings = Settings {
+            safe_areas: true,
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("safe_areas = true"), "{text}");
         assert_eq!(Settings::load(&path), settings);
         let _ = std::fs::remove_dir_all(&dir);
     }

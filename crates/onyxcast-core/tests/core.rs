@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 use std::net::{TcpListener, UdpSocket};
 
 use onyxcast_core::{
-    AlertView, Arrange, AudioChannel, AudioInfo, CHAT_SOURCE, Command, Core, CoreConfig, Crop,
-    Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction,
-    Order, OverlayPosition, Profile, PropertyValue, RecordingFormat, RecordingState, ReplayState,
-    Setting, SettingsView, SourceFilters, SourceInfo, SourceKind, SourceProperties, StreamState,
-    VideoEncoder, store_stream_key,
+    AUDIO_DISABLED, AlertView, Arrange, AudioChannel, AudioInfo, BoundsKind, CHAT_SOURCE, Command,
+    Core, CoreConfig, Crop, Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType,
+    GoalView, MouseAction, Order, OverlayPosition, Profile, PropertyValue, RecordingFormat,
+    RecordingState, ReplayState, Setting, SettingsView, SourceFilters, SourceInfo, SourceKind,
+    SourceProperties, StreamState, TransformChange, VideoEncoder, store_stream_key,
 };
 use onyxcast_core::{
     InteractInfo, InteractMouse, KeyEvent, Modifiers, MouseButton, TransitionState,
@@ -361,6 +361,49 @@ fn scenes_sources_and_recording() {
     core.send(Command::SelectSource(None));
     assert_eq!(selected(&rx), None);
 
+    // --- For plugins: named sources with settings, and transforms -------------
+
+    let create = |name: &str, settings: &str| Command::CreateSource {
+        scene: None,
+        kind: SourceKind::Color,
+        name: name.into(),
+        settings: settings.into(),
+    };
+    let transforms = |rx: &mpsc::Receiver<Event>| {
+        wait_for(rx, |e| match e {
+            Event::Transforms(items) => Some(items),
+            _ => None,
+        })
+    };
+    core.send(create(" Plugin Box ", r#"{"width": 200, "height": 100}"#));
+    let items = sources(&rx);
+    assert_eq!(items[0].name, "Plugin Box");
+    let boxed = items[0].id;
+    assert_eq!(transforms(&rx)[0].id, boxed);
+    core.send(Command::SetTransform(
+        boxed,
+        TransformChange {
+            x: Some(100.0),
+            scale_x: Some(2.0),
+            rotation: Some(45.0),
+            bounds: Some(BoundsKind::None),
+            crop_left: Some(10),
+            ..TransformChange::default()
+        },
+    ));
+    let moved = transforms(&rx);
+    let t = moved.iter().find(|t| t.id == boxed).unwrap().transform;
+    assert_eq!(
+        (t.x, t.scale_x, t.rotation, t.bounds, t.crop.left),
+        (100.0, 2.0, 45.0, BoundsKind::None, 10)
+    );
+    core.send(create("Plugin Box", ""));
+    assert!(notice(&rx).contains("already"));
+    core.send(create("Other", "{nope"));
+    assert!(notice(&rx).contains("invalid settings"));
+    core.send(Command::RemoveSource(boxed));
+    assert_eq!(sources(&rx).len(), 1);
+
     core.send(Command::StartRecording);
     let path = match recording(&rx) {
         RecordingState::Recording { path, .. } => path,
@@ -505,6 +548,7 @@ fn scenes_sources_and_recording() {
     replay(&core, &rx, &recordings);
     virtual_camera(&core, &rx);
     collections(&core, &rx, &scenes_dir, mic);
+    audio_devices(&core, &rx, mic);
 
     core.shutdown();
     assert_eq!(
@@ -513,6 +557,44 @@ fn scenes_sources_and_recording() {
         "libobs leaked memory (known first-run rtmp-services leaks: {known_leaks})"
     );
     let _ = std::fs::remove_dir_all(&recordings);
+}
+
+/// Global audio devices: the lists come back, disabling the mic takes it
+/// out of the mixer and enabling it brings it back with its mute.
+fn audio_devices(core: &Core, rx: &mpsc::Receiver<Event>, mic: u64) {
+    core.send(Command::ListAudioDevices);
+    let (desktop, mics) = wait_for(rx, |e| match e {
+        Event::AudioDevices { desktop, mic } => Some((desktop, mic)),
+        _ => None,
+    });
+    println!("desktop devices: {desktop:?}\nmics: {mics:?}");
+    assert!(desktop.iter().chain(&mics).all(|d| d.value != "default"));
+
+    core.send(Command::SetAudioMuted(mic, true));
+    mixer(rx);
+    core.send(Command::SetAudioDevice(
+        AudioChannel::Mic,
+        AUDIO_DISABLED.into(),
+    ));
+    let channels = |entries: &[AudioInfo]| -> Vec<AudioChannel> {
+        entries.iter().filter_map(|a| a.channel).collect()
+    };
+    assert_eq!(channels(&mixer(rx)), [AudioChannel::Desktop]);
+    core.send(Command::SetAudioDevice(AudioChannel::Mic, "default".into()));
+    let entries = mixer(rx);
+    assert_eq!(channels(&entries), AudioChannel::ALL);
+    let back = entries
+        .iter()
+        .find(|a| a.channel == Some(AudioChannel::Mic))
+        .unwrap();
+    assert!(back.state.muted, "the mic keeps its mute");
+    // Switching a live channel's device keeps the entry.
+    if let Some(device) = desktop.first() {
+        core.send(Command::SetAudioDevice(
+            AudioChannel::Desktop,
+            device.value.clone(),
+        ));
+    }
 }
 
 /// Phase 6: the scene collection is saved as it changes, an OBS collection

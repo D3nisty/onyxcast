@@ -49,7 +49,8 @@ export global Theme {
 
     in property <color> preview-frame: #2A2E37;
     in property <color> preview-background: #16181D;
-    in property <bool> preview-safe-areas: false;
+    // The safe-area guides; libobs draws them over the preview.
+    in property <color> preview-safe-areas: #FFFFFF99;
 
     // Derived: rows and buttons grow with the text size.
     out property <length> row-height: max(28px, size-md * 2 + 2px);

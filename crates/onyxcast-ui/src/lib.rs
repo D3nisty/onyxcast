@@ -153,6 +153,17 @@ fn set_studio_mode(shell: &Shell, on: bool) {
     docking::update_preview(shell);
 }
 
+/// Shows or hides the safe-area guides over the preview (remembered for
+/// the next start).
+fn set_safe_areas(shell: &Shell, on: bool) {
+    shell.each_app(|app| app.set_safe_areas(on));
+    shell.commands.send(Command::SetSafeAreas(on));
+    if shell.settings.borrow().safe_areas != on {
+        shell.settings.borrow_mut().safe_areas = on;
+        shell.save_settings();
+    }
+}
+
 pub(crate) fn defer(f: impl FnOnce(&Shell) + 'static) {
     Timer::single_shot(Duration::ZERO, move || {
         if let Some(shell) = current_shell() {
@@ -283,6 +294,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     apply_theme(&shell, theme);
     watch_themes(&shell);
     shell.each_app(|app| app.set_profile_name(profile_name.as_str().into()));
+    plugins::profiles_changed(&shell);
     if let Some(problem) = profile_problem {
         shell.notice(&problem);
     }
@@ -465,6 +477,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_encoder(main.get_encoder());
     app.set_current_scene(main.get_current_scene());
     app.set_studio_mode(main.get_studio_mode());
+    app.set_safe_areas(main.get_safe_areas());
     app.set_program_scene(main.get_program_scene());
     app.set_recording(main.get_recording());
     app.set_recording_stopping(main.get_recording_stopping());
@@ -546,6 +559,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         move || commands.send(Command::StudioTransition)
     });
     app.on_set_studio_mode(|on| defer(move |shell| set_studio_mode(shell, on)));
+    app.on_set_safe_areas(|on| defer(move |shell| set_safe_areas(shell, on)));
     app.on_add_source({
         let commands = commands.clone();
         move |index| {
@@ -642,6 +656,10 @@ fn apply_theme(shell: &Shell, resolved: Resolved) {
     shell
         .commands
         .send(Command::SetPreviewBackground([bg.r, bg.g, bg.b]));
+    let guides = resolved.tokens.preview_safe_areas;
+    shell.commands.send(Command::SetSafeAreaColor([
+        guides.r, guides.g, guides.b, guides.a,
+    ]));
     if let Some(problem) = theming::report(&resolved) {
         shell.notice(&problem);
     }
@@ -715,6 +733,8 @@ fn apply(shell: &Shell, event: Event) {
             if shell.settings.borrow().studio_mode {
                 set_studio_mode(shell, true);
             }
+            let safe_areas = shell.settings.borrow().safe_areas;
+            set_safe_areas(shell, safe_areas);
             docking::update_preview(shell);
         }
         Event::Failed(error) => shell.each_app(|app| app.set_engine_error(error.as_str().into())),
@@ -770,6 +790,7 @@ fn apply(shell: &Shell, event: Event) {
             });
             plugins::event(shell, for_plugins);
         }
+        Event::Transforms(items) => plugins::event(shell, plugins::transforms(&items)),
         Event::Recording(state) => {
             plugins::event(shell, plugins::recording_state(&state));
             let recording = !matches!(state, RecordingState::Idle);
@@ -826,8 +847,8 @@ fn apply(shell: &Shell, event: Event) {
                     let Some(channel) = entry.channel else {
                         continue;
                     };
-                    if settings.audio.get(&channel) != Some(&entry.state) {
-                        settings.audio.insert(channel, entry.state);
+                    if settings.audio.state.get(&channel) != Some(&entry.state) {
+                        settings.audio.state.insert(channel, entry.state);
                         changed = true;
                     }
                 }
@@ -838,6 +859,9 @@ fn apply(shell: &Shell, event: Event) {
             }
             plugins::event(shell, plugins::audio(&entries));
             live::mixer_changed(shell, entries);
+        }
+        Event::AudioDevices { desktop, mic } => {
+            settings_window::audio_devices_listed(shell, desktop, mic);
         }
         Event::Stats(stats) => live::stats_changed(shell, &stats),
         Event::Notice(text) => shell.notice(&text),

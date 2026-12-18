@@ -28,7 +28,6 @@ mod settings;
 mod sources;
 mod stream_services;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
@@ -48,8 +47,8 @@ pub use onyxcast_obs::{
     is_process_running, load_secret, local_clock, restored_rect, set_dark_title_bar, store_secret,
 };
 pub use onyxcast_obs::{
-    Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order, Property,
-    PropertyKind, PropertyValue, Rect, Setting, SettingsView,
+    BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
+    Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
 };
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use overlay::{AlertView, GoalView};
@@ -59,9 +58,9 @@ pub use profile::{
     check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
-    AlertSettings, BrowserDockSettings, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind,
-    GoalSettings, HotkeyAction, HotkeySettings, LibraryCategory, OverlayPosition, SETTINGS_SCHEMA,
-    Settings, TwitchSettings, app_dir,
+    AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AudioSettings, BrowserDockSettings,
+    DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeySettings,
+    LibraryCategory, OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 pub use stream_services::{
@@ -92,6 +91,11 @@ pub enum Command {
     },
     /// The preview's colour around the letterboxed canvas (RGB), from the theme.
     SetPreviewBackground([u8; 3]),
+    /// Shows or hides the safe-area guides over the preview's canvas
+    /// (`docs/concept.md` §3.3). Never on studio mode's program view.
+    SetSafeAreas(bool),
+    /// The safe-area guides' colour (RGBA), from the theme.
+    SetSafeAreaColor([u8; 4]),
     /// Turns preview rendering on or off (off while minimised or hidden).
     SetPreviewEnabled(bool),
     /// Stops rendering into the preview window.
@@ -204,6 +208,16 @@ pub enum Command {
     RenameSource(ItemId, String),
     /// Adds a new source of this kind on top of the current scene.
     AddSource(SourceKind),
+    /// Adds a source called `name` on top of `scene` (`None`: the current
+    /// one), with `settings` (a JSON object, may be empty) over the kind's
+    /// starting settings. Unlike [`Command::AddSource`] it isn't selected,
+    /// and a name already in use is refused with a notice. For plugins.
+    CreateSource {
+        scene: Option<SceneId>,
+        kind: SourceKind,
+        name: String,
+        settings: String,
+    },
     RemoveSource(ItemId),
     SetSourceVisible(ItemId, bool),
     StartRecording,
@@ -233,6 +247,12 @@ pub enum Command {
     SetAudioMuted(AudioId, bool),
     /// Fader position, 0.0–1.0 (see [`fader_to_db`]).
     SetAudioFader(AudioId, f32),
+    /// Switches a mixer channel to another device at once: [`AUDIO_DEFAULT`],
+    /// a device id, or [`AUDIO_DISABLED`] to remove the channel. Mute and
+    /// fader stay.
+    SetAudioDevice(AudioChannel, String),
+    /// Asks for the audio devices; answered with [`Event::AudioDevices`].
+    ListAudioDevices,
     /// Whether the UI shows stats. Stats are also sent while streaming or
     /// recording; otherwise the core sleeps between commands.
     WatchStats(bool),
@@ -284,6 +304,8 @@ pub enum Command {
     NudgeSource(ItemId, f32, f32),
     /// Cuts the sides off a source, keeping the rest of its picture in place.
     SetCrop(ItemId, Crop),
+    /// Changes parts of a source's transform, like OBS's "Edit Transform".
+    SetTransform(ItemId, TransformChange),
     /// Shows the filters of a source or mixer channel ([`Event::Filters`]),
     /// or stops (`None`). The filter commands below act on this one.
     ShowFilters(Option<FilterOwner>),
@@ -399,6 +421,56 @@ pub struct TransitionState {
     pub fixed: bool,
     pub properties: Vec<Property>,
 }
+/// The parts of a [`Transform`] to change; `None` keeps a part as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TransformChange {
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub scale_x: Option<f32>,
+    pub scale_y: Option<f32>,
+    pub rotation: Option<f32>,
+    pub bounds: Option<BoundsKind>,
+    pub bounds_width: Option<f32>,
+    pub bounds_height: Option<f32>,
+    pub crop_left: Option<u32>,
+    pub crop_top: Option<u32>,
+    pub crop_right: Option<u32>,
+    pub crop_bottom: Option<u32>,
+}
+
+impl TransformChange {
+    /// `t` with the changes applied. Numbers that aren't finite are ignored,
+    /// sizes stay at least one pixel and the rotation within 0–360°.
+    pub fn apply(&self, t: Transform) -> Transform {
+        let num = |new: Option<f32>, old: f32| new.filter(|v| v.is_finite()).unwrap_or(old);
+        Transform {
+            x: num(self.x, t.x),
+            y: num(self.y, t.y),
+            scale_x: num(self.scale_x, t.scale_x),
+            scale_y: num(self.scale_y, t.scale_y),
+            rotation: num(self.rotation, t.rotation).rem_euclid(360.0),
+            alignment: t.alignment,
+            bounds: self.bounds.unwrap_or(t.bounds),
+            bounds_width: num(self.bounds_width, t.bounds_width).max(1.0),
+            bounds_height: num(self.bounds_height, t.bounds_height).max(1.0),
+            crop: Crop {
+                left: self.crop_left.unwrap_or(t.crop.left),
+                top: self.crop_top.unwrap_or(t.crop.top),
+                right: self.crop_right.unwrap_or(t.crop.right),
+                bottom: self.crop_bottom.unwrap_or(t.crop.bottom),
+            },
+        }
+    }
+}
+
+/// A source of the current scene and its transform ([`Event::Transforms`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemTransform {
+    pub id: ItemId,
+    pub name: String,
+    pub transform: Transform,
+}
+
 /// A source's editable properties ([`Event::Properties`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceProperties {
@@ -562,6 +634,10 @@ pub enum Event {
     },
     /// The sources of the current scene changed, top-most first.
     Sources(Vec<SourceInfo>),
+    /// The transforms of the current scene's sources, top-most first: sent
+    /// after [`Event::Sources`] and when a source was moved, resized or
+    /// cropped (after a drag, not during it).
+    Transforms(Vec<ItemTransform>),
     Recording(RecordingState),
     Replay(ReplayState),
     VirtualCamera(VirtualCameraState),
@@ -571,6 +647,11 @@ pub enum Event {
     Stream(StreamState),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
+    /// The devices desktop audio and the mic can use, without "Default".
+    AudioDevices {
+        desktop: Vec<ListItem>,
+        mic: Vec<ListItem>,
+    },
     Stats(Stats),
     /// The scene collection now in use.
     Collection(String),
@@ -605,8 +686,8 @@ pub struct CoreConfig {
     /// The profile to start with and its name (for the stream key).
     pub profile_name: String,
     pub profile: Profile,
-    /// Saved mute and fader state of the mixer's sources.
-    pub audio: BTreeMap<AudioChannel, AudioState>,
+    /// The mixer channels' devices and their saved mute and fader.
+    pub audio: AudioSettings,
     /// Where scene collections are saved; `None` keeps them in memory only.
     pub scenes_dir: Option<PathBuf>,
     /// The scene collection to start with.
@@ -635,7 +716,7 @@ impl Default for CoreConfig {
             recordings_dir: std::path::absolute(&videos).unwrap_or(videos),
             profile_name: DEFAULT_PROFILE.into(),
             profile: Profile::default(),
-            audio: BTreeMap::new(),
+            audio: AudioSettings::default(),
             scenes_dir: None,
             collection: DEFAULT_COLLECTION.into(),
             user_plugin_dirs: std::env::var_os("ProgramData")
@@ -725,5 +806,45 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transform_changes_keep_what_they_leave_out() {
+        let old = Transform {
+            x: 10.0,
+            y: 20.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            alignment: 5,
+            bounds_width: 100.0,
+            bounds_height: 50.0,
+            crop: Crop {
+                left: 4,
+                ..Crop::default()
+            },
+            ..Transform::default()
+        };
+        assert_eq!(TransformChange::default().apply(old), old);
+        let new = TransformChange {
+            x: Some(-5.0),
+            y: Some(f32::NAN),
+            rotation: Some(-90.0),
+            bounds: Some(BoundsKind::Stretch),
+            bounds_width: Some(0.0),
+            crop_right: Some(8),
+            ..TransformChange::default()
+        }
+        .apply(old);
+        assert_eq!((new.x, new.y), (-5.0, 20.0));
+        assert_eq!(new.rotation, 270.0);
+        assert_eq!(new.bounds, BoundsKind::Stretch);
+        assert_eq!((new.bounds_width, new.bounds_height), (1.0, 50.0));
+        assert_eq!((new.crop.left, new.crop.right), (4, 8));
+        assert_eq!(new.alignment, 5);
     }
 }

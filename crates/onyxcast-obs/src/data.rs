@@ -62,6 +62,16 @@ impl Data {
         self
     }
 
+    /// Settings from a JSON object; `None` if `json` isn't valid JSON or
+    /// contains a NUL.
+    pub fn from_json(json: &str) -> Option<Self> {
+        let json = CString::new(json).ok()?;
+        // SAFETY: json is a valid C string for the call. libobs returns a
+        // new object with one reference, or null if parsing failed.
+        let raw = unsafe { sys::obs_data_create_from_json(json.as_ptr()) };
+        NonNull::new(raw).map(Self::from_owned)
+    }
+
     /// The settings as JSON, e.g. for logging or saving.
     pub fn to_json(&self) -> String {
         // SAFETY: self.raw is live. The returned string is owned by the

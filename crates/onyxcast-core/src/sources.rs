@@ -71,6 +71,29 @@ impl SourceKind {
         }
     }
 
+    /// A short stable name for scripts, e.g. `"audio_input"`.
+    pub fn id(self) -> &'static str {
+        match self {
+            SourceKind::Display => "display",
+            SourceKind::Window => "window",
+            SourceKind::Game => "game",
+            SourceKind::Camera => "camera",
+            SourceKind::Image => "image",
+            SourceKind::Media => "media",
+            SourceKind::Color => "color",
+            SourceKind::Text => "text",
+            SourceKind::Browser => "browser",
+            SourceKind::AudioInput => "audio_input",
+            SourceKind::AudioOutput => "audio_output",
+            SourceKind::Chat => "chat",
+        }
+    }
+
+    /// The kind whose [`SourceKind::id`] is `id`.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.id() == id)
+    }
+
     /// A few words on what the kind is for, shown when adding a source.
     pub fn hint(self) -> &'static str {
         match self {
@@ -236,7 +259,15 @@ fn list_choices(source: &Source, property: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_app_window;
+    use super::{SourceKind, is_app_window};
+
+    #[test]
+    fn kind_ids_round_trip() {
+        for kind in SourceKind::ALL {
+            assert_eq!(SourceKind::from_id(kind.id()), Some(kind));
+        }
+        assert_eq!(SourceKind::from_id("Display"), None);
+    }
 
     #[test]
     fn app_windows() {

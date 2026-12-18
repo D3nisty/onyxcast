@@ -312,7 +312,8 @@ tokens! {
     preview_frame: Color = "preview.frame",
     /// Around the letterboxed canvas inside the preview.
     preview_background: Color = "preview.background",
-    preview_safe_areas: bool = "preview.safe_areas",
+    /// The safe-area guides over the canvas (drawn by libobs).
+    preview_safe_areas: Color = "preview.safe_areas",
 }
 
 pub(crate) fn kind_of(key: &str) -> Option<Kind> {

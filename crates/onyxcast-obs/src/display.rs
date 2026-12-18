@@ -8,6 +8,7 @@ use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use onyxcast_obs_sys as sys;
 
@@ -40,7 +41,14 @@ struct Shared {
     source: Mutex<*mut sys::obs_source_t>,
     /// Show the source at its own size (letterboxed) instead of on the canvas.
     own_size: std::sync::atomic::AtomicBool,
+    /// Draw the safe-area guides over the canvas.
+    safe_areas: AtomicBool,
+    /// Their colour, packed `0xRRGGBBAA`.
+    safe_area_color: AtomicU32,
 }
+
+/// The safe-area guides' colour until one is set: white at 60 %.
+const DEFAULT_SAFE_AREA_COLOR: [u8; 4] = [0xFF, 0xFF, 0xFF, 0x99];
 
 impl Display {
     /// # Safety
@@ -66,7 +74,9 @@ impl Display {
         let shared = Box::into_raw(Box::new(Shared {
             selection: Mutex::new(std::ptr::null_mut()),
             source: Mutex::new(std::ptr::null_mut()),
-            own_size: std::sync::atomic::AtomicBool::new(false),
+            own_size: AtomicBool::new(false),
+            safe_areas: AtomicBool::new(false),
+            safe_area_color: AtomicU32::new(u32::from_be_bytes(DEFAULT_SAFE_AREA_COLOR)),
         }));
         // SAFETY: per the contract; init is fully initialised and only read.
         // The callback's param is the shared state, which lives until after
@@ -143,10 +153,23 @@ impl Display {
     /// page for interacting) instead of where it sits on the canvas.
     pub fn set_source_own_size(&self, own: bool) {
         // SAFETY: the shared state lives as long as self.
+        unsafe { (*self.shared).own_size.store(own, Ordering::Relaxed) };
+    }
+
+    /// Shows or hides the safe-area guides over the canvas. They are never
+    /// drawn over a source shown at its own size.
+    pub fn set_safe_areas(&self, shown: bool) {
+        // SAFETY: the shared state lives as long as self.
+        unsafe { (*self.shared).safe_areas.store(shown, Ordering::Relaxed) };
+    }
+
+    /// The safe-area guides' colour (RGBA).
+    pub fn set_safe_area_color(&self, rgba: [u8; 4]) {
+        // SAFETY: the shared state lives as long as self.
         unsafe {
             (*self.shared)
-                .own_size
-                .store(own, std::sync::atomic::Ordering::Relaxed)
+                .safe_area_color
+                .store(u32::from_be_bytes(rgba), Ordering::Relaxed)
         };
     }
 
@@ -255,7 +278,7 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
         return;
     };
     let source = *guard;
-    let own = !source.is_null() && shared.own_size.load(std::sync::atomic::Ordering::Relaxed);
+    let own = !source.is_null() && shared.own_size.load(Ordering::Relaxed);
     let (bw, bh) = if own {
         // SAFETY: the source is live while we hold the lock.
         unsafe {
@@ -287,6 +310,10 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
         if !own {
             // One preview pixel in canvas pixels, for line widths.
             let pixel = bw as f32 / w.max(1) as f32;
+            if shared.safe_areas.load(Ordering::Relaxed) {
+                let rgba = shared.safe_area_color.load(Ordering::Relaxed).to_be_bytes();
+                draw_safe_areas((bw as f32, bh as f32), pixel, rgba);
+            }
             if let Ok(item) = shared.selection.lock()
                 && !item.is_null()
             {
@@ -352,6 +379,47 @@ unsafe fn draw_selection(r: crate::Rect, pixel: f32) {
                 quad(cx - handle, cy - handle, cx + handle, cy + handle);
             }
         }
+    }
+}
+
+/// Draws the safe-area guides of a `canvas`-sized canvas, one preview pixel
+/// (`pixel` canvas pixels) thick, in `rgba`, blended over the scene. Uses
+/// the same libobs solid effect and immediate-mode vertices as the
+/// selection, so there is nothing of our own on the GPU to keep or free.
+///
+/// # Safety
+/// Only inside a display's draw callback (graphics context entered).
+unsafe fn draw_safe_areas(canvas: (f32, f32), pixel: f32, [r, g, b, a]: [u8; 4]) {
+    let quads = crate::safe_areas::guide_quads(canvas.0, canvas.1, pixel);
+    // SAFETY: per the contract; the solid effect is a libobs built-in, and
+    // the blend state is pushed and popped around our change.
+    unsafe {
+        let effect = sys::obs_get_base_effect(sys::OBS_EFFECT_SOLID);
+        if effect.is_null() {
+            return;
+        }
+        let param = sys::gs_effect_get_param_by_name(effect, c"color".as_ptr());
+        let channel = |c: u8| f32::from(c) / 255.0;
+        let color = sys::vec4 {
+            __bindgen_anon_1: sys::vec4__bindgen_ty_1 {
+                ptr: [channel(r), channel(g), channel(b), channel(a)],
+            },
+        };
+        sys::gs_effect_set_vec4(param, &color);
+        sys::gs_blend_state_push();
+        sys::gs_enable_blending(true);
+        sys::gs_blend_function(sys::GS_BLEND_SRCALPHA, sys::GS_BLEND_INVSRCALPHA);
+        while sys::gs_effect_loop(effect, c"Solid".as_ptr()) {
+            // All quads in one draw: two triangles each.
+            sys::gs_render_start(true);
+            for (x0, y0, x1, y1) in &quads {
+                for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y0), (x1, y1), (x0, y1)] {
+                    sys::gs_vertex2f(*x, *y);
+                }
+            }
+            sys::gs_render_stop(sys::GS_TRIS);
+        }
+        sys::gs_blend_state_pop();
     }
 }
 
