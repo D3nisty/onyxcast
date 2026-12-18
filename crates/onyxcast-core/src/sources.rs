@@ -26,6 +26,8 @@ pub enum SourceKind {
     Color,
     /// A line of text.
     Text,
+    /// A web page (CEF): stream widgets, alerts, overlays.
+    Browser,
     /// A microphone or other recording device.
     AudioInput,
     /// What a playback device plays (e.g. one app's headset).
@@ -36,7 +38,7 @@ pub enum SourceKind {
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 11] = [
+    pub const ALL: [SourceKind; 12] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -45,6 +47,7 @@ impl SourceKind {
         SourceKind::Media,
         SourceKind::Color,
         SourceKind::Text,
+        SourceKind::Browser,
         SourceKind::AudioInput,
         SourceKind::AudioOutput,
         SourceKind::Chat,
@@ -61,6 +64,7 @@ impl SourceKind {
             SourceKind::Media => "Media Source",
             SourceKind::Color => "Color",
             SourceKind::Text => "Text",
+            SourceKind::Browser => "Browser",
             SourceKind::AudioInput => "Audio Input Capture",
             SourceKind::AudioOutput => "Audio Output Capture",
             SourceKind::Chat => "Chat",
@@ -78,6 +82,7 @@ impl SourceKind {
             SourceKind::Media => "video or sound file",
             SourceKind::Color => "solid background",
             SourceKind::Text => "caption",
+            SourceKind::Browser => "web page, widgets, alerts",
             SourceKind::AudioInput => "microphone",
             SourceKind::AudioOutput => "desktop sound",
             SourceKind::Chat => "Twitch chat on stream",
@@ -120,6 +125,7 @@ impl SourceKind {
             SourceKind::Media => "ffmpeg_source",
             SourceKind::Color => "color_source_v3",
             SourceKind::Text => "text_gdiplus_v3",
+            SourceKind::Browser => "browser_source",
             SourceKind::AudioInput => "wasapi_input_capture",
             SourceKind::AudioOutput => "wasapi_output_capture",
             SourceKind::Chat => CHAT_SOURCE,
@@ -144,6 +150,12 @@ impl SourceKind {
             SourceKind::Text => Data::new()
                 .set_string("text", "Onyxcast")
                 .set_int("color", 0xFFFF_FFFF),
+            // As big as the canvas, as stream widgets expect; blank until the
+            // user enters an address in Properties.
+            SourceKind::Browser => Data::new()
+                .set_string("url", "about:blank")
+                .set_int("width", i64::from(width))
+                .set_int("height", i64::from(height)),
             // Loop files by default: most media on a stream is a background.
             SourceKind::Media => Data::new().set_bool("looping", true),
             SourceKind::AudioInput | SourceKind::AudioOutput => {

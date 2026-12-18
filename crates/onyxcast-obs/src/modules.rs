@@ -41,6 +41,11 @@ impl fmt::Display for ModuleReport {
     }
 }
 
+/// Plugins that import Qt and the frontend API but whose sources work
+/// without them: obs-browser uses Qt only for OBS' browser docks and
+/// dialogs, and the frontend API does nothing without a frontend.
+const WORKS_WITHOUT_FRONTEND: &[&str] = &["obs-browser"];
+
 /// DLLs whose presence in a plugin's imports means it needs the OBS frontend.
 fn frontend_dependency(imports: &[String]) -> Option<&str> {
     imports
@@ -115,7 +120,9 @@ pub(crate) fn load_from_dir_except(dir: &Path, loaded: &[String]) -> ModuleRepor
         }
         match pe_imports(&bin) {
             Ok(imports) => {
-                if let Some(dll) = frontend_dependency(&imports) {
+                if let Some(dll) = frontend_dependency(&imports)
+                    .filter(|_| !WORKS_WITHOUT_FRONTEND.contains(&name.as_str()))
+                {
                     log::info!("skipping plugin {name}: needs the OBS frontend ({dll})");
                     report
                         .skipped
@@ -216,5 +223,7 @@ mod tests {
         assert!(imports.iter().any(|d| d.eq_ignore_ascii_case("obs.dll")));
         let browser = pe_imports(&core.join("obs-browser").join("obs-browser.dll")).unwrap();
         assert!(frontend_dependency(&browser).is_some());
+        // ...but its sources work without it.
+        assert!(WORKS_WITHOUT_FRONTEND.contains(&"obs-browser"));
     }
 }

@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use std::net::{TcpListener, UdpSocket};
 
-use onyxcast_core::{TransitionState, VirtualCameraState};
 use onyxcast_core::{
     AlertView, Arrange, AudioChannel, AudioInfo, CHAT_SOURCE, Command, Core, CoreConfig, Crop,
     Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType, GoalView, MouseAction,
@@ -21,6 +20,7 @@ use onyxcast_core::{
     Setting, SettingsView, SourceFilters, SourceInfo, SourceKind, SourceProperties, StreamState,
     VideoEncoder, store_stream_key,
 };
+use onyxcast_core::{TransitionState, VirtualCameraState};
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -90,6 +90,7 @@ fn properties(rx: &mpsc::Receiver<Event>) -> Option<SourceProperties> {
     })
 }
 
+#[track_caller]
 fn notice(rx: &mpsc::Receiver<Event>) -> String {
     wait_for(rx, |e| match e {
         Event::Notice(text) => Some(text),
@@ -494,6 +495,7 @@ fn scenes_sources_and_recording() {
     store_stream_key(PROFILE, "").unwrap();
 
     frame_source(&core, &rx);
+    browser_source(&core, &rx);
 
     transitions(&core, &rx, &scenes_dir);
     studio(&core, &rx, &scenes_dir);
@@ -533,7 +535,7 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
           "sources": [
             {"id": "color_source_v3", "versioned_id": "color_source_v3", "name": "Background",
              "settings": {"color": 4278190335, "width": 1920, "height": 1080}},
-            {"id": "browser_source", "versioned_id": "browser_source", "name": "Alerts",
+            {"id": "some_plugin_source", "versioned_id": "some_plugin_source", "name": "Alerts",
              "settings": {"url": "https://example.com/alerts"}},
             {"id": "scene", "versioned_id": "scene", "name": "Overlay",
              "settings": {"items": [{"name": "Alerts", "visible": true, "id": 1,
@@ -578,7 +580,7 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
     );
     assert_eq!(items[1].kind, Some(SourceKind::Color));
     let why = notice(rx);
-    assert!(why.contains("browser_source"), "{why}");
+    assert!(why.contains("some_plugin_source"), "{why}");
     let current = wait_for(rx, |e| match e {
         Event::Collection(name) => Some(name),
         _ => None,
@@ -956,4 +958,37 @@ fn virtual_camera(core: &Core, rx: &mpsc::Receiver<Event>) {
     assert!(state.installed && state.active, "{state:?}");
     core.send(Command::StopVirtualCamera);
     assert!(!camera(rx).active);
+}
+
+/// A browser source (obs-browser, loaded without the OBS frontend) as big
+/// as the canvas, whose address is set in its properties.
+fn browser_source(core: &Core, rx: &mpsc::Receiver<Event>) {
+    core.send(Command::AddSource(SourceKind::Browser));
+    let items = sources(rx);
+    assert_eq!(items[0].kind, Some(SourceKind::Browser), "{items:?}");
+    let props = properties(rx).expect("the browser's properties");
+    let names: Vec<&str> = props.properties.iter().map(|p| p.name.as_str()).collect();
+    for wanted in ["url", "width", "height", "css"] {
+        assert!(names.contains(&wanted), "{names:?}");
+    }
+    core.send(Command::SetProperty {
+        item: items[0].id,
+        name: "url".into(),
+        value: PropertyValue::Text("data:text/html,<body style='background:red'>".into()),
+    });
+    let props = properties(rx).expect("the browser's properties");
+    assert!(
+        props
+            .properties
+            .iter()
+            .any(|p| p.name == "url" && format!("{:?}", p.value).contains("data:text/html")),
+        "{:?}",
+        props.properties
+    );
+    core.send(Command::RemoveSource(items[0].id));
+    assert!(
+        sources(rx)
+            .iter()
+            .all(|s| s.kind != Some(SourceKind::Browser))
+    );
 }

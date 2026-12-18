@@ -126,6 +126,23 @@ fn record_color_source_to_mkv() {
         );
         assert!(ctx.has_output_type("ffmpeg_muxer"));
     }
+    {
+        let browser = ctx
+            .create_source(
+                "browser_source",
+                "Browser",
+                &Data::new()
+                    .set_string(
+                        "url",
+                        "data:text/html,<body style='background:red'>hi</body>",
+                    )
+                    .set_int("width", 320)
+                    .set_int("height", 180),
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(browser.size(), (320, 180));
+    }
     if ctx.has_output_type("virtualcam_output") {
         let camera = ctx
             .create_output("virtualcam_output", "Virtual Camera", &Data::new())
