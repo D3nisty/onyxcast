@@ -128,11 +128,46 @@ fn settings_of(shell: &Shell, slot: usize) -> Option<BrowserDockSettings> {
         .cloned()
 }
 
-/// The page's CSS zoom: the UI's scale, in quarter steps, so pages are as
-/// big as the rest of the app.
-fn zoom(shell: &Shell) -> f64 {
+/// The page's CSS zoom: the UI's scale in quarter steps (so at 100 % pages
+/// are as big as the rest of the app), times the dock's own zoom.
+fn zoom(shell: &Shell, percent: u32) -> f64 {
     let scale = f64::from(shell.main.window().scale_factor());
-    ((scale * 4.0).round() / 4.0).max(0.25)
+    page_zoom(scale, percent)
+}
+
+fn page_zoom(scale: f64, percent: u32) -> f64 {
+    let scale = ((scale * 4.0).round() / 4.0).max(0.25);
+    let percent = percent.clamp(ZOOM_STEPS[0], ZOOM_STEPS[ZOOM_STEPS.len() - 1]);
+    // Two decimals: a 110 % zoom at 150 % scale is 1.65.
+    (scale * f64::from(percent)).round() / 100.0
+}
+
+/// A dock's zoom steps in percent, as in web browsers.
+const ZOOM_STEPS: [u32; 15] = [
+    25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300,
+];
+
+/// The next zoom step smaller (`by` < 0) or bigger (`by` > 0) than
+/// `percent`, or 100 % for `by` = 0.
+fn step_zoom(percent: u32, by: i32) -> u32 {
+    match by.signum() {
+        0 => onyxcast_core::DEFAULT_DOCK_ZOOM,
+        -1 => (ZOOM_STEPS.iter().rev())
+            .find(|&&s| s < percent)
+            .copied()
+            .unwrap_or(ZOOM_STEPS[0]),
+        _ => (ZOOM_STEPS.iter())
+            .find(|&&s| s > percent)
+            .copied()
+            .unwrap_or(ZOOM_STEPS[ZOOM_STEPS.len() - 1]),
+    }
+}
+
+/// Shows `percent` in the dialog.
+fn show_zoom(window: &BrowserDockWindow, percent: u32) {
+    window.set_zoom_percent(i32::try_from(percent).unwrap_or(100));
+    window.set_zoom_min(percent <= ZOOM_STEPS[0]);
+    window.set_zoom_max(percent >= ZOOM_STEPS[ZOOM_STEPS.len() - 1]);
 }
 
 /// An address as typed, made loadable: a scheme is added if there is none.
@@ -202,7 +237,7 @@ pub(crate) fn update(shell: &Shell) {
             shell.commands.send(Command::AttachBrowserDock {
                 id: dock.id,
                 url: dock.url,
-                zoom: zoom(shell),
+                zoom: zoom(shell, dock.zoom),
                 window: view.handle(),
                 width: width as u32,
                 height: height as u32,
@@ -387,6 +422,14 @@ fn open(shell: &Shell, slot: Option<usize>) {
         init_window(shell, &window, Host::Main);
         window.on_ok(|| defer(save));
         window.on_delete(|| defer(delete));
+        window.on_zoom_step(|by| {
+            if let Some(shell) = current_shell()
+                && let Some(window) = &*shell.browser_docks.window.borrow()
+            {
+                let now = u32::try_from(window.get_zoom_percent()).unwrap_or(100);
+                show_zoom(window, step_zoom(now, by));
+            }
+        });
         window.on_close_window(|| defer(close));
         window.window().on_close_requested(|| {
             defer(close);
@@ -403,6 +446,7 @@ fn open(shell: &Shell, slot: Option<usize>) {
         window.set_existing(slot.is_some());
         window.set_dock_title(dock.title.as_str().into());
         window.set_dock_url(dock.url.as_str().into());
+        show_zoom(window, dock.zoom);
         window.set_problem("".into());
         docking::show(shell, window);
         window.invoke_focus_name();
@@ -418,7 +462,7 @@ fn close(shell: &Shell) {
 /// OK: adds the dock (and opens its panel) or changes it.
 fn save(shell: &Shell) {
     let docks = &shell.browser_docks;
-    let (title, url) = {
+    let (title, url, percent) = {
         let window = docks.window.borrow();
         let Some(window) = window.as_ref() else {
             return;
@@ -428,7 +472,8 @@ fn save(shell: &Shell) {
             window.set_problem("Give the dock a name.".into());
             return;
         }
-        (title, normalize_url(&window.get_dock_url()))
+        let percent = u32::try_from(window.get_zoom_percent()).unwrap_or(100);
+        (title, normalize_url(&window.get_dock_url()), percent)
     };
     let slot = docks.editing.get();
     let existing = slot.and_then(|slot| settings_of(shell, slot));
@@ -447,11 +492,13 @@ fn save(shell: &Shell) {
     }
     let dock = match existing {
         Some(mut dock) => {
-            let url_changed = dock.url != url;
+            // A new address or zoom loads the page again.
+            let reload = dock.url != url || dock.zoom != percent;
             dock.title = title;
             dock.url = url;
-            if url_changed {
-                let zoom = zoom(shell);
+            dock.zoom = percent;
+            if reload {
+                let zoom = zoom(shell, percent);
                 shell.commands.send(Command::SetBrowserDockUrl {
                     id: dock.id.clone(),
                     url: dock.url.clone(),
@@ -465,7 +512,12 @@ fn save(shell: &Shell) {
             dock
         }
         None => {
-            let dock = BrowserDockSettings { id, title, url };
+            let dock = BrowserDockSettings {
+                id,
+                title,
+                url,
+                zoom: percent,
+            };
             shell.settings.borrow_mut().browser_docks.push(dock.clone());
             dock
         }
@@ -528,7 +580,7 @@ fn delete(shell: &Shell) {
 mod tests {
     use onyxcast_core::BrowserDockSettings;
 
-    use super::{new_id, normalize_url};
+    use super::{new_id, normalize_url, page_zoom, step_zoom};
 
     #[test]
     fn addresses_get_a_scheme() {
@@ -544,6 +596,26 @@ mod tests {
         assert_eq!(normalize_url(""), "");
     }
 
+    #[test]
+    fn zoom_steps_like_a_browser() {
+        assert_eq!(step_zoom(100, 1), 110);
+        assert_eq!(step_zoom(100, -1), 90);
+        assert_eq!(step_zoom(25, -1), 25);
+        assert_eq!(step_zoom(300, 1), 300);
+        // A value between steps goes to the next one.
+        assert_eq!(step_zoom(95, 1), 100);
+        assert_eq!(step_zoom(95, -1), 90);
+        assert_eq!(step_zoom(250, 0), 100);
+    }
+
+    #[test]
+    fn page_zoom_follows_the_app_scale() {
+        assert_eq!(page_zoom(1.0, 100), 1.0);
+        assert_eq!(page_zoom(1.5, 110), 1.65);
+        // The scale in quarter steps; the zoom kept to its range.
+        assert_eq!(page_zoom(1.3, 100), 1.25);
+        assert_eq!(page_zoom(1.0, 1000), 3.0);
+    }
     #[test]
     fn ids_are_unique() {
         let first = new_id(&[]);

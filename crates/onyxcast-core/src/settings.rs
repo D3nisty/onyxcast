@@ -61,7 +61,7 @@ pub struct LibraryCategory {
 /// A browser dock. Layout files name its panel `browser:<id>`. Its address
 /// is kept in the Windows Credential Manager (`Onyxcast/browser-dock/<id>`),
 /// not in the settings file, since some carry a token.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrowserDockSettings {
     /// Unique and fixed for the dock's life.
@@ -71,6 +71,23 @@ pub struct BrowserDockSettings {
     /// move an address saved by an older version, and never written.
     #[serde(skip_serializing)]
     pub url: String,
+    /// The page's zoom in percent of the app's own scale (100: as big as
+    /// the rest of the UI).
+    pub zoom: u32,
+}
+
+/// The zoom a browser dock starts at, in percent.
+pub const DEFAULT_DOCK_ZOOM: u32 = 100;
+
+impl Default for BrowserDockSettings {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            url: String::new(),
+            zoom: DEFAULT_DOCK_ZOOM,
+        }
+    }
 }
 
 /// Where an overlay appears on the canvas.
@@ -365,6 +382,8 @@ mod tests {
             settings.browser_docks[0].url,
             "https://example.com/?token=x"
         );
+        // Older files have no zoom: the app's own size.
+        assert_eq!(settings.browser_docks[0].zoom, DEFAULT_DOCK_ZOOM);
         settings.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(

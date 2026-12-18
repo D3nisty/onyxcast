@@ -11,6 +11,12 @@ export component BrowserDockWindow inherits Window {
     in property <bool> existing;
     in-out property <string> dock-title;
     in-out property <string> dock-url;
+    // The page's zoom in percent of the app's scale; the steps are Rust's.
+    in property <int> zoom-percent: 100;
+    in property <bool> zoom-min;
+    in property <bool> zoom-max;
+    // One step smaller (-1), bigger (1), or back to 100 % (0).
+    callback zoom-step(int);
     // Why OK did nothing, e.g. an empty name.
     in property <string> problem;
     callback ok();
@@ -65,6 +71,45 @@ export component BrowserDockWindow inherits Window {
             placeholder: "https://…";
             accepted => {
                 root.ok();
+            }
+        }
+        Text {
+            text: "Zoom";
+            color: Theme.fg-primary;
+        }
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            alignment: start;
+            Button {
+                icon: Icons.zoom-out;
+                text: "Smaller";
+                enabled: !root.zoom-min;
+                clicked => {
+                    root.zoom-step(-1);
+                }
+            }
+            Text {
+                min-width: 56px;
+                text: root.zoom-percent + " %";
+                color: Theme.fg-primary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Button {
+                icon: Icons.zoom-in;
+                text: "Bigger";
+                enabled: !root.zoom-max;
+                clicked => {
+                    root.zoom-step(1);
+                }
+            }
+            Button {
+                icon: Icons.reset;
+                text: "Reset zoom to 100 %";
+                enabled: root.zoom-percent != 100;
+                clicked => {
+                    root.zoom-step(0);
+                }
             }
         }
         if root.problem != "": Text {

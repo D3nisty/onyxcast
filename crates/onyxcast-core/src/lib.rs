@@ -57,9 +57,9 @@ pub use profile::{
     delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
-    AlertSettings, BrowserDockSettings, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction,
-    HotkeySettings, LibraryCategory, OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings,
-    app_dir,
+    AlertSettings, BrowserDockSettings, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind,
+    GoalSettings, HotkeyAction, HotkeySettings, LibraryCategory, OverlayPosition, SETTINGS_SCHEMA,
+    Settings, TwitchSettings, app_dir,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 
