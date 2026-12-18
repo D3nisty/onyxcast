@@ -8,56 +8,58 @@ use onyxcast_obs::{AsSource, Data, Display, KeyEvent, Modifiers, NativeWindow, S
 
 use super::Engine;
 use super::interact::send_mouse;
-use crate::InteractMouse;
+use crate::{BrowserPage, InteractMouse};
 
 pub(super) struct BrowserDock {
     source: Source,
     /// Dropped before the source (field order).
     view: Option<Display>,
     size: (u32, u32),
-    url: String,
-    zoom: f64,
+    page: BrowserPage,
     enabled: bool,
 }
 
-/// The page's settings. The page fills the view; `zoom` scales it like the
-/// UI (CSS pixels are logical pixels). Pages get no access to the app.
-fn page_settings(url: &str, (width, height): (u32, u32), zoom: f64) -> Data {
-    let url = if url.trim().is_empty() {
+/// The page's settings. The page fills the view. Pages get no access to
+/// the app.
+fn page_settings(page: &BrowserPage, (width, height): (u32, u32)) -> Data {
+    let url = if page.url.trim().is_empty() {
         "about:blank"
     } else {
-        url.trim()
+        page.url.trim()
     };
     Data::new()
         .set_string("url", url)
         .set_bool("is_local_file", false)
         .set_int("width", i64::from(width))
         .set_int("height", i64::from(height))
-        .set_string("css", &page_css(zoom))
+        .set_string("css", &page_css(page.zoom, &page.css))
         .set_bool("shutdown", false)
         .set_bool("restart_when_active", false)
         .set_bool("reroute_audio", false)
         .set_int("webpage_control_level", 0)
 }
 
-/// Only the zoom: unlike a browser source's default, the page keeps its
-/// own background and scroll bars.
-fn page_css(zoom: f64) -> String {
+/// The zoom (scaling the page like the UI: CSS pixels are logical pixels),
+/// then the user's own CSS, which may override it. Unlike a browser
+/// source's default, the page keeps its own background and scroll bars.
+fn page_css(zoom: f64, custom: &str) -> String {
     let zoom = if zoom.is_finite() {
         zoom.clamp(0.25, 4.0)
     } else {
         1.0
     };
-    format!("html {{ zoom: {zoom}; }}")
+    let rule = format!("html {{ zoom: {zoom}; }}");
+    match custom.trim() {
+        "" => rule,
+        custom => format!("{rule}\n{custom}"),
+    }
 }
 
 impl Engine<'_> {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn attach_browser_dock(
         &mut self,
         id: String,
-        url: String,
-        zoom: f64,
+        page: BrowserPage,
         window: NativeWindow,
         width: u32,
         height: u32,
@@ -75,9 +77,9 @@ impl Engine<'_> {
         if let Some(dock) = self.browser_docks.get_mut(&id) {
             // A new view for a page that runs already.
             dock.view = None;
-            if dock.url != url || dock.zoom != zoom || dock.size != size {
-                dock.source.update(&page_settings(&url, size, zoom));
-                (dock.url, dock.zoom, dock.size) = (url, zoom, size);
+            if dock.page != page || dock.size != size {
+                dock.source.update(&page_settings(&page, size));
+                (dock.page, dock.size) = (page, size);
             }
             view.set_source(Some(&dock.source as &dyn AsSource));
             view.set_enabled(dock.enabled);
@@ -88,7 +90,7 @@ impl Engine<'_> {
         let source = match (self.ctx).create_private_source(
             "browser_source",
             &name,
-            &page_settings(&url, size, zoom),
+            &page_settings(&page, size),
         ) {
             Ok(source) => source,
             Err(err) => {
@@ -104,8 +106,7 @@ impl Engine<'_> {
                 source,
                 view: Some(view),
                 size,
-                url,
-                zoom,
+                page,
                 enabled: true,
             },
         );
@@ -139,10 +140,10 @@ impl Engine<'_> {
         }
     }
 
-    pub(super) fn set_browser_dock_url(&mut self, id: &str, url: String, zoom: f64) {
+    pub(super) fn set_browser_dock_page(&mut self, id: &str, page: BrowserPage) {
         if let Some(dock) = self.browser_docks.get_mut(id) {
-            dock.source.update(&page_settings(&url, dock.size, zoom));
-            (dock.url, dock.zoom) = (url, zoom);
+            dock.source.update(&page_settings(&page, dock.size));
+            dock.page = page;
         }
     }
 
@@ -190,9 +191,13 @@ mod tests {
     use super::page_css;
 
     #[test]
-    fn zoom_is_kept_sane() {
-        assert_eq!(page_css(1.5), "html { zoom: 1.5; }");
-        assert_eq!(page_css(10.0), "html { zoom: 4; }");
-        assert_eq!(page_css(f64::NAN), "html { zoom: 1; }");
+    fn zoom_is_kept_sane_and_custom_css_follows() {
+        assert_eq!(page_css(1.5, " "), "html { zoom: 1.5; }");
+        assert_eq!(
+            page_css(1.0, "body { font-size: 120%; }"),
+            "html { zoom: 1; }\nbody { font-size: 120%; }"
+        );
+        assert_eq!(page_css(10.0, ""), "html { zoom: 4; }");
+        assert_eq!(page_css(f64::NAN, ""), "html { zoom: 1; }");
     }
 }

@@ -74,6 +74,10 @@ pub struct BrowserDockSettings {
     /// The page's zoom in percent of the app's own scale (100: as big as
     /// the rest of the UI).
     pub zoom: u32,
+    /// The user's own CSS for the page, after the zoom (e.g. a bigger
+    /// font or a hidden header).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub css: String,
 }
 
 /// The zoom a browser dock starts at, in percent.
@@ -86,6 +90,7 @@ impl Default for BrowserDockSettings {
             title: String::new(),
             url: String::new(),
             zoom: DEFAULT_DOCK_ZOOM,
+            css: String::new(),
         }
     }
 }
@@ -391,6 +396,13 @@ mod tests {
             "{text}"
         );
         assert_eq!(Settings::load(&path).browser_docks[0].url, "");
+
+        // Custom CSS, several lines and quotes, comes back as it was.
+        let mut settings = Settings::load(&path);
+        let css = "body { font-family: \"Segoe UI\"; }\n.header { display: none; }";
+        settings.browser_docks[0].css = css.into();
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).browser_docks[0].css, css);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

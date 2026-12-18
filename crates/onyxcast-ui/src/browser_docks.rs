@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use onyxcast_core::{BrowserDockSettings, Command, NativeView};
+use onyxcast_core::{BrowserDockSettings, BrowserPage, Command, NativeView};
 use slint::{CloseRequestResponse, ComponentHandle, Model, Timer, VecModel};
 
 use crate::dock::PanelId;
@@ -135,6 +135,15 @@ fn zoom(shell: &Shell, percent: u32) -> f64 {
     page_zoom(scale, percent)
 }
 
+/// What the core shows for a dock.
+fn page(shell: &Shell, dock: &BrowserDockSettings) -> BrowserPage {
+    BrowserPage {
+        url: dock.url.clone(),
+        zoom: zoom(shell, dock.zoom),
+        css: dock.css.clone(),
+    }
+}
+
 fn page_zoom(scale: f64, percent: u32) -> f64 {
     let scale = ((scale * 4.0).round() / 4.0).max(0.25);
     let percent = percent.clamp(ZOOM_STEPS[0], ZOOM_STEPS[ZOOM_STEPS.len() - 1]);
@@ -235,9 +244,8 @@ pub(crate) fn update(shell: &Shell) {
                 }
             };
             shell.commands.send(Command::AttachBrowserDock {
+                page: page(shell, &dock),
                 id: dock.id,
-                url: dock.url,
-                zoom: zoom(shell, dock.zoom),
                 window: view.handle(),
                 width: width as u32,
                 height: height as u32,
@@ -446,6 +454,7 @@ fn open(shell: &Shell, slot: Option<usize>) {
         window.set_existing(slot.is_some());
         window.set_dock_title(dock.title.as_str().into());
         window.set_dock_url(dock.url.as_str().into());
+        window.set_dock_css(dock.css.as_str().into());
         show_zoom(window, dock.zoom);
         window.set_problem("".into());
         docking::show(shell, window);
@@ -462,7 +471,7 @@ fn close(shell: &Shell) {
 /// OK: adds the dock (and opens its panel) or changes it.
 fn save(shell: &Shell) {
     let docks = &shell.browser_docks;
-    let (title, url, percent) = {
+    let (title, url, percent, css) = {
         let window = docks.window.borrow();
         let Some(window) = window.as_ref() else {
             return;
@@ -473,7 +482,8 @@ fn save(shell: &Shell) {
             return;
         }
         let percent = u32::try_from(window.get_zoom_percent()).unwrap_or(100);
-        (title, normalize_url(&window.get_dock_url()), percent)
+        let css = window.get_dock_css().trim().to_owned();
+        (title, normalize_url(&window.get_dock_url()), percent, css)
     };
     let slot = docks.editing.get();
     let existing = slot.and_then(|slot| settings_of(shell, slot));
@@ -492,17 +502,16 @@ fn save(shell: &Shell) {
     }
     let dock = match existing {
         Some(mut dock) => {
-            // A new address or zoom loads the page again.
-            let reload = dock.url != url || dock.zoom != percent;
+            // A new address, zoom or CSS loads the page again.
+            let reload = dock.url != url || dock.zoom != percent || dock.css != css;
             dock.title = title;
             dock.url = url;
             dock.zoom = percent;
+            dock.css = css;
             if reload {
-                let zoom = zoom(shell, percent);
-                shell.commands.send(Command::SetBrowserDockUrl {
+                shell.commands.send(Command::SetBrowserDockPage {
                     id: dock.id.clone(),
-                    url: dock.url.clone(),
-                    zoom,
+                    page: page(shell, &dock),
                 });
             }
             let mut settings = shell.settings.borrow_mut();
@@ -517,6 +526,7 @@ fn save(shell: &Shell) {
                 title,
                 url,
                 zoom: percent,
+                css,
             };
             shell.settings.borrow_mut().browser_docks.push(dock.clone());
             dock

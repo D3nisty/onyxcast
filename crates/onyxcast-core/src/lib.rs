@@ -138,12 +138,11 @@ pub enum Command {
     },
     InteractFocus(bool),
     /// Shows browser dock `id` (`docs/concept.md` §5.15) in a view: makes
-    /// its page the first time (a private browser source, `zoom` its CSS
-    /// zoom), and replaces an earlier view.
+    /// its page the first time (a private browser source), and replaces an
+    /// earlier view.
     AttachBrowserDock {
         id: String,
-        url: String,
-        zoom: f64,
+        page: BrowserPage,
         window: NativeWindow,
         width: u32,
         height: u32,
@@ -160,11 +159,10 @@ pub enum Command {
         id: String,
         enabled: bool,
     },
-    /// Loads another address (and zoom) in the dock's page.
-    SetBrowserDockUrl {
+    /// Loads the dock's page anew with another address, zoom or CSS.
+    SetBrowserDockPage {
         id: String,
-        url: String,
-        zoom: f64,
+        page: BrowserPage,
     },
     /// Reloads the dock's page, skipping the cache.
     ReloadBrowserDock(String),
@@ -462,6 +460,15 @@ pub enum InteractMouse {
         dx: i32,
         dy: i32,
     },
+}
+
+/// What a browser dock shows: its address, its CSS zoom (the app's scale
+/// times the dock's own zoom) and the user's CSS for it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BrowserPage {
+    pub url: String,
+    pub zoom: f64,
+    pub css: String,
 }
 
 /// The source the Interact window works with.

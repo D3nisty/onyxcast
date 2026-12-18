@@ -2,7 +2,7 @@
 // a new or existing browser dock, opened from the panel library. OK saves,
 // Delete removes the dock.
 
-import { Palette } from "std-widgets.slint";
+import { Palette, TextEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, TextField } from "widgets.slint";
 
@@ -11,6 +11,8 @@ export component BrowserDockWindow inherits Window {
     in property <bool> existing;
     in-out property <string> dock-title;
     in-out property <string> dock-url;
+    // The user's own CSS for the page.
+    in-out property <string> dock-css;
     // The page's zoom in percent of the app's scale; the steps are Rust's.
     in property <int> zoom-percent: 100;
     in property <bool> zoom-min;
@@ -111,6 +113,17 @@ export component BrowserDockWindow inherits Window {
                     root.zoom-step(0);
                 }
             }
+        }
+        Text {
+            text: "Custom CSS";
+            color: Theme.fg-primary;
+        }
+        TextEdit {
+            height: 96px;
+            text <=> root.dock-css;
+            placeholder-text: "body { font-size: 120%; }";
+            wrap: no-wrap;
+            font-size: Theme.size-sm;
         }
         if root.problem != "": Text {
             text: root.problem;
