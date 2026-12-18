@@ -531,8 +531,8 @@ export component MainWindow inherits Window {
                     padding-right: Theme.space-md;
                     property <color> ink: root.live ? Theme.live : Theme.border;
                     for scene in App.scenes: Text {
-                        visible: scene.id == App.current-scene;
-                        width: scene.id == App.current-scene ? min(self.preferred-width, 160px) : 0px;
+                        visible: scene.id == App.live-scene;
+                        width: scene.id == App.live-scene ? min(self.preferred-width, 160px) : 0px;
                         text: scene.name;
                         color: Theme.fg-primary;
                         font-size: Theme.size-sm;
@@ -1138,10 +1138,14 @@ export component MiniWindow inherits Window {
                     horizontal-stretch: 1;
                     min-width: 40px;
                     text: scene.name;
-                    checked: scene.id == App.current-scene;
+                    checked: scene.id == App.live-scene;
                     enabled: App.engine-ready;
                     clicked => {
                         App.select-scene(scene.id);
+                        // No preview here: in studio mode the scene goes live.
+                        if App.studio-mode {
+                            App.studio-transition();
+                        }
                     }
                 }
             }

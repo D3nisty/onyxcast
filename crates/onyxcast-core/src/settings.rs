@@ -34,6 +34,8 @@ pub struct Settings {
     pub hotkeys: HotkeySettings,
     /// Mixer meter updates a second: 0 (off), 10, 20 or 30.
     pub meter_rate: u32,
+    /// Studio mode: edit a scene in the preview while another stays live.
+    pub studio_mode: bool,
     /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
     /// in the Windows Credential Manager, never here.
     pub twitch: TwitchSettings,
@@ -237,6 +239,7 @@ impl Default for Settings {
             audio: BTreeMap::new(),
             hotkeys: HotkeySettings::default(),
             meter_rate: DEFAULT_METER_RATE,
+            studio_mode: false,
             twitch: TwitchSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),

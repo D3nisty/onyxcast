@@ -212,6 +212,13 @@ struct Engine<'a> {
     preview: Option<Display>,
     preview_enabled: bool,
     preview_background: [u8; 3],
+    /// Studio mode's program view, and whether it should render.
+    program_view: Option<Display>,
+    program_enabled: bool,
+    /// In studio mode, the scene that is live (`current` is the one being
+    /// edited); `None` outside studio mode.
+    program: Option<SceneId>,
+    studio: bool,
     recording: Option<Recording>,
     stream: Option<Stream>,
     scenes: Vec<SceneEntry>,
@@ -316,6 +323,10 @@ impl<'a> Engine<'a> {
             preview: None,
             preview_enabled: true,
             preview_background: DEFAULT_PREVIEW_BACKGROUND,
+            program_view: None,
+            program_enabled: true,
+            program: None,
+            studio: false,
             recording: None,
             stream: None,
             scenes: Vec::new(),
@@ -391,10 +402,32 @@ impl<'a> Engine<'a> {
                 }
             }
             C::DetachPreview => self.preview = None,
+            C::AttachProgram {
+                window,
+                width,
+                height,
+            } => self.attach_program(window, width, height),
+            C::ResizeProgram { width, height } => {
+                if let Some(view) = &self.program_view {
+                    view.resize(width, height);
+                }
+            }
+            C::SetProgramEnabled(enabled) => {
+                self.program_enabled = enabled;
+                if let Some(view) = &self.program_view {
+                    view.set_enabled(enabled);
+                }
+            }
+            C::DetachProgram => self.program_view = None,
+            C::SetStudioMode(on) => self.set_studio_mode(on),
+            C::StudioTransition => self.studio_transition(),
             C::SetPreviewBackground(rgb) => {
                 self.preview_background = rgb;
                 if let Some(preview) = &self.preview {
                     preview.set_background(rgb);
+                }
+                if let Some(view) = &self.program_view {
+                    view.set_background(rgb);
                 }
             }
             C::AddScene => self.add_scene(),
@@ -588,6 +621,7 @@ impl<'a> Engine<'a> {
                 let selected = self.selected.and_then(|id| self.find_item(id));
                 display.set_selection(selected.map(|e| &e.item));
                 self.preview = Some(display);
+                self.update_preview_source();
             }
             Err(err) => self.notice(format!("Preview unavailable: {err}")),
         }
@@ -719,6 +753,15 @@ impl<'a> Engine<'a> {
             scene.items.retain(|i| i.name != removed.name);
         }
         drop(removed);
+        if self.studio && self.program == Some(id) {
+            // The live scene is gone: the one being edited goes live at once
+            // (or the next current one, below).
+            self.program = None;
+            if !was_current && let Some(scene) = self.current_scene() {
+                self.show_scene(&scene.scene, false);
+                self.program = self.current;
+            }
+        }
         if was_current {
             let next = self.scenes[index.min(self.scenes.len() - 1)].id;
             self.select_scene(next);
@@ -733,12 +776,19 @@ impl<'a> Engine<'a> {
     }
 
     /// Makes `id` the current scene, through the transition when `animate`.
+    /// In studio mode it only goes to the preview, unless nothing is live.
     fn switch_scene(&mut self, id: SceneId, animate: bool) {
         let Some(entry) = self.scenes.iter().find(|s| s.id == id) else {
             return;
         };
-        self.show_scene(&entry.scene, animate);
+        if !self.studio {
+            self.show_scene(&entry.scene, animate);
+        } else if self.live_scene().is_none() {
+            self.show_scene(&entry.scene, false);
+            self.program = Some(id);
+        }
         self.current = Some(id);
+        self.update_preview_source();
         self.publish_scenes();
         self.publish_sources();
         self.save_collection();
@@ -845,6 +895,7 @@ impl<'a> Engine<'a> {
                 })
                 .collect(),
             current: self.current,
+            program: if self.studio { self.program } else { None },
         });
     }
 
@@ -1136,6 +1187,11 @@ impl<'a> Engine<'a> {
         self.select(None);
         self.drop_transitions();
         self.current = None;
+        self.program = None;
+        // The preview holds the scene it shows.
+        if let Some(preview) = &self.preview {
+            preview.set_source(None);
+        }
         self.scenes.clear();
         self.ctx.wait_for_destroyed();
         self.collection = name;
@@ -1217,6 +1273,18 @@ impl<'a> Engine<'a> {
             .unwrap_or(&self.scenes[0])
             .id;
         self.select_scene(current);
+        // In studio mode the live scene can differ.
+        let program = (file.program_scene)
+            .and_then(|name| self.scenes.iter().find(|s| s.name == name))
+            .map(|s| s.id);
+        if self.studio
+            && let Some(program) = program.filter(|&p| p != current)
+            && let Some(scene) = self.scenes.iter().find(|s| s.id == program)
+        {
+            self.show_scene(&scene.scene, false);
+            self.program = Some(program);
+            self.publish_scenes();
+        }
         if !missing.is_empty() {
             missing.sort();
             self.notice(format!(
@@ -1272,12 +1340,14 @@ impl<'a> Engine<'a> {
         let sources = self.ctx.save_sources(&mixer);
         let order: Vec<String> = self.scenes.iter().map(|s| s.name.clone()).collect();
         let current = self.current_scene().map(|s| s.name.as_str());
+        let program = self.live_scene().map(|s| s.name.as_str());
         let path = collections.file(&self.collection);
         let transitions = self.saved_transitions();
         if let Err(err) = CollectionFile::write(
             &path,
             &self.collection,
             current,
+            program,
             &order,
             &sources,
             &transitions,
@@ -1748,6 +1818,7 @@ impl<'a> Engine<'a> {
         }
         self.ctx.set_output_source(OVERLAY_CHANNEL, None);
         self.overlay = None;
+        self.program_view = None;
         self.preview = None;
         self.scenes.clear();
         self.audio.clear();
@@ -1952,6 +2023,7 @@ fn recording_path(dir: &Path, extension: &str) -> PathBuf {
 }
 
 mod filters;
+mod studio;
 mod transitions;
 
 #[cfg(test)]

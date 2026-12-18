@@ -200,6 +200,14 @@ export global App {
     in property <string> encoder;
     in property <[SceneRow]> scenes;
     in property <int> current-scene: -1;
+    // Studio mode: the preview shows `current-scene` (being edited) and a
+    // second view shows `program-scene` (live) until the transition.
+    in property <bool> studio-mode;
+    in property <int> program-scene: -1;
+    callback set-studio-mode(bool);
+    // The scene the audience sees: the program in studio mode.
+    out property <int> live-scene: root.studio-mode ? root.program-scene : root.current-scene;
+    callback studio-transition();
     in property <[SourceRow]> sources;
     in property <[SourceKindRow]> source-kinds;
     in property <bool> recording;
@@ -340,6 +348,8 @@ export global App {
     // The preview area moved or changed size: x, y, width, height in
     // physical pixels of this window's client area.
     callback preview-geometry(int, int, int, int);
+    // The same for studio mode's program view.
+    callback program-geometry(int, int, int, int);
 
     // --- Docking -----------------------------------------------------------------
     // The layout can only change in edit mode, so nothing moves by accident

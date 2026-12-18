@@ -174,6 +174,8 @@ pub(crate) struct SavedTransitions {
 pub(crate) struct CollectionFile {
     /// The current scene's name.
     pub current_scene: Option<String>,
+    /// The live scene's name (differs in studio mode).
+    pub program_scene: Option<String>,
     /// Scene names in the order the user arranged them.
     pub scene_order: Vec<String>,
     /// A JSON object with the `sources` and `groups` arrays, for libobs.
@@ -229,6 +231,10 @@ impl CollectionFile {
                 .get("current_scene")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            program_scene: object
+                .get("current_program_scene")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             scene_order,
             sources: json!({ "sources": sources, "groups": groups }).to_string(),
             transitions,
@@ -241,6 +247,7 @@ impl CollectionFile {
         path: &Path,
         name: &str,
         current_scene: Option<&str>,
+        program_scene: Option<&str>,
         scene_order: &[String],
         sources: &str,
         transitions: &SavedTransitions,
@@ -251,7 +258,9 @@ impl CollectionFile {
         root.insert("name".into(), json!(name));
         if let Some(current) = current_scene {
             root.insert("current_scene".into(), json!(current));
-            root.insert("current_program_scene".into(), json!(current));
+        }
+        if let Some(program) = program_scene.or(current_scene) {
+            root.insert("current_program_scene".into(), json!(program));
         }
         root.insert(
             "scene_order".into(),
@@ -362,6 +371,7 @@ mod tests {
             &path,
             "Test",
             Some("Scene"),
+            None,
             &["Scene".into()],
             sources,
             &transitions,
@@ -369,6 +379,7 @@ mod tests {
         .unwrap();
         let file = CollectionFile::read(&path).unwrap();
         assert_eq!(file.current_scene.as_deref(), Some("Scene"));
+        assert_eq!(file.program_scene.as_deref(), Some("Scene"));
         assert_eq!(file.scene_order, ["Scene"]);
         assert_eq!(file.transitions, transitions);
         let back: Value = serde_json::from_str(&file.sources).unwrap();

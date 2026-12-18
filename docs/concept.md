@@ -305,6 +305,12 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 - **Scenes panel:** a transition row under the buttons: the type (an inline list), the length in ms (greyed out for fixed ones such as Cut and Stinger), and a gear for the **Transition window** with the type's settings (a Stinger's video and cut point, a Swipe's direction, …), using the Properties editors.
 - **Saved in the collection as OBS saves them:** `transitions` (each `obs_save_source`), `current_transition` (a name) and `transition_duration`. A new collection starts with Fade, 300 ms. OBS doesn't list its built-in Cut and Fade in `transitions`; a `current_transition` that names a type is created from that type, so imported collections keep their transition.
 
+### 5.10 Studio mode
+- **A mode button** (Studio mode, in the Preview panel's bar) splits the panel: **Preview** (the scene being edited; the libobs display renders that scene itself, `obs_source_video_render`, and keeps it showing) | a **Transition** button with the current transition's name | **Program (live)** (a second native view in the same window, rendering the main view). Remembered in `settings.toml` (`studio_mode`).
+- **Picking a scene only changes the preview;** Transition sends it live through the current transition (greyed out while both show the same scene). The Sources panel, selection and preview editing work on the preview's scene. The scene list marks the live scene (PROGRAM, or LIVE while streaming); the stream bar names it. Mini mode has no preview, so its scene buttons go live at once.
+- **Edge cases:** removing the live scene puts the edited one live at once; switching collections in studio mode puts its saved live scene live (at startup the edited scene goes live); leaving studio mode keeps what is live and edits it.
+- **Saved:** `current_scene` is the edited scene and `current_program_scene` the live one, as OBS saves them.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

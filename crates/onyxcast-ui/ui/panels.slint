@@ -26,8 +26,33 @@ export component PreviewPanel inherits Rectangle {
     changed px-y => { root.geometry-changed(); }
     changed px-width => { root.geometry-changed(); }
     changed px-height => { root.geometry-changed(); }
+    // Studio mode: `area` shows the scene being edited, `program` what is
+    // live, and the transition button between them sends the first live.
+    in property <bool> studio;
+    // The preview shows another scene than the program.
+    in property <bool> program-differs;
+    in property <string> transition-name;
+    callback set-studio(bool);
+    callback transition();
+    out property <int> program-px-x: round(program.absolute-position.x / 1phx);
+    out property <int> program-px-y: round(program.absolute-position.y / 1phx);
+    out property <int> program-px-width: round(program.width / 1phx);
+    out property <int> program-px-height: round(program.height / 1phx);
+    callback program-geometry-changed();
+    changed program-px-x => { root.program-geometry-changed(); }
+    changed program-px-y => { root.program-geometry-changed(); }
+    changed program-px-width => { root.program-geometry-changed(); }
+    changed program-px-height => { root.program-geometry-changed(); }
     // A new instance (e.g. after moving to another window) reports at once.
-    init => { root.geometry-changed(); }
+    init => {
+        root.geometry-changed();
+        root.program-geometry-changed();
+    }
+    property <length> middle: root.studio ? 76px : 0px;
+    property <length> label-height: root.studio ? 22px : 0px;
+    property <length> view-y: bar.y + bar.height + root.label-height;
+    property <length> view-width: root.studio ? (root.width - 2px - root.middle) / 2 : root.width - 2px;
+    property <length> view-height: root.height - root.view-y - 1px;
 
     min-height: 120px;
     border-width: 1px;
@@ -67,6 +92,18 @@ export component PreviewPanel inherits Rectangle {
         HorizontalLayout {
             padding: Theme.space-xs;
             spacing: Theme.space-sm;
+            // A mode, not a held key: stays on until clicked again.
+            Button {
+                flat: !root.studio;
+                checked: root.studio;
+                icon: Icons.studio;
+                text: "Studio mode";
+                show-text: root.width > 560px;
+                accessible-description: "Edit a scene in the preview while another stays live";
+                clicked => {
+                    root.set-studio(!root.studio);
+                }
+            }
             // What dragging a handle does, as one switch.
             Rectangle {
                 background: Theme.bg-app;
@@ -113,11 +150,70 @@ export component PreviewPanel inherits Rectangle {
         }
     }
 
+    if root.studio: Text {
+        x: 1px + Theme.space-sm;
+        y: bar.y + bar.height;
+        width: root.view-width - 2 * Theme.space-sm;
+        height: root.label-height;
+        text: "Preview";
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.studio: Text {
+        x: program.x + Theme.space-sm;
+        y: bar.y + bar.height;
+        width: root.view-width - 2 * Theme.space-sm;
+        height: root.label-height;
+        text: "Program (live)";
+        color: Theme.live;
+        font-size: Theme.size-sm;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.studio: Rectangle {
+        x: 1px + root.view-width;
+        y: root.view-y;
+        width: root.middle;
+        height: root.view-height;
+        VerticalLayout {
+            alignment: center;
+            padding: Theme.space-xs;
+            spacing: Theme.space-xs;
+            Button {
+                primary: true;
+                enabled: root.program-differs;
+                icon: Icons.transition;
+                text: "Transition";
+                accessible-description: "Send the preview live with " + root.transition-name;
+                clicked => {
+                    root.transition();
+                }
+            }
+            Text {
+                text: root.transition-name;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    // The native program view covers this; nothing may overlap it.
+    program := Rectangle {
+        x: 1px + root.view-width + root.middle;
+        y: root.view-y;
+        width: root.studio ? root.view-width : 0px;
+        height: root.studio ? root.view-height : 0px;
+    }
+
     area := Rectangle {
         x: 1px;
-        y: bar.y + bar.height;
-        width: parent.width - 2px;
-        height: parent.height - self.y - 1px;
+        y: root.view-y;
+        width: root.view-width;
+        height: root.view-height;
         // The native preview window lets the mouse through to here.
         touch := TouchArea {
             enabled: root.engine-ready;
@@ -244,11 +340,12 @@ export component ScenesPanel inherits Panel {
             double-clicked => {
                 root.start-rename(scene.id);
             }
-            // The scene the audience sees right now.
-            if scene.id == root.current-scene && App.stream-state == "live": VerticalLayout {
+            // The scene the audience sees right now (in studio mode, while the
+            // preview shows another).
+            if scene.id == App.live-scene && (App.stream-state == "live" || App.studio-mode): VerticalLayout {
                 alignment: center;
                 Chip {
-                    text: "LIVE";
+                    text: App.stream-state == "live" ? "LIVE" : "PROGRAM";
                 }
             }
         }
@@ -1089,6 +1186,18 @@ export component PanelContent inherits Rectangle {
         engine-error: App.engine-error;
         geometry-changed => {
             App.preview-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
+        }
+        studio: App.studio-mode;
+        program-differs: App.program-scene != App.current-scene;
+        transition-name: App.transition-name;
+        set-studio(on) => {
+            App.set-studio-mode(on);
+        }
+        transition => {
+            App.studio-transition();
+        }
+        program-geometry-changed => {
+            App.program-geometry(self.program-px-x, self.program-px-y, self.program-px-width, self.program-px-height);
         }
         crop-mode <=> App.crop-mode;
         keep-aspect <=> App.keep-aspect;

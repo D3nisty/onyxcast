@@ -88,6 +88,25 @@ pub enum Command {
     SetPreviewEnabled(bool),
     /// Stops rendering into the preview window.
     DetachPreview,
+    /// Studio mode's program view: renders what is live into this window
+    /// (see [`Command::AttachPreview`]), while the preview shows the scene
+    /// being edited.
+    AttachProgram {
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    ResizeProgram {
+        width: u32,
+        height: u32,
+    },
+    SetProgramEnabled(bool),
+    DetachProgram,
+    /// Studio mode: selecting a scene only changes the preview, and
+    /// [`Command::StudioTransition`] sends it live. Off, what is live stays.
+    SetStudioMode(bool),
+    /// Sends the preview's scene live through the current transition.
+    StudioTransition,
     /// Adds an empty scene and makes it current.
     AddScene,
     RemoveScene(SceneId),
@@ -375,10 +394,14 @@ pub enum Event {
     Encoder(String),
     /// libobs could not start. The core accepts no more commands.
     Failed(String),
-    /// The scene list or the current scene changed.
+    /// The scene list, the current scene or the live one changed.
     Scenes {
         scenes: Vec<SceneInfo>,
+        /// The scene being edited (and shown in the preview).
         current: Option<SceneId>,
+        /// In studio mode, the scene that is live; `None` outside it, where
+        /// the current scene is live.
+        program: Option<SceneId>,
     },
     /// The sources of the current scene changed, top-most first.
     Sources(Vec<SourceInfo>),

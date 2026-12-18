@@ -85,6 +85,13 @@ pub(crate) struct Dock {
     /// Attempts to move the preview into a window that has no native
     /// handle yet.
     preview_retries: Cell<u32>,
+    /// Studio mode, and its program view: a second native window beside
+    /// the preview, in the same window.
+    pub(crate) studio: Cell<bool>,
+    program_rects: RefCell<HashMap<Host, PixelRect>>,
+    program_size: Cell<(i32, i32)>,
+    program_enabled: Cell<Option<bool>>,
+    program_attached: Cell<bool>,
 }
 
 impl Dock {
@@ -119,6 +126,11 @@ impl Dock {
             preview_minimized: Cell::new(false),
             preview_enabled: Cell::new(None),
             preview_retries: Cell::new(0),
+            studio: Cell::new(false),
+            program_rects: RefCell::new(HashMap::new()),
+            program_size: Cell::new((0, 0)),
+            program_enabled: Cell::new(None),
+            program_attached: Cell::new(false),
         }
     }
 
@@ -247,6 +259,12 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     app.on_preview_geometry(move |x, y, width, height| {
         if let Some(shell) = current_shell() {
             (shell.dock.preview_rects.borrow_mut()).insert(host, (x, y, width, height));
+            update_preview(&shell);
+        }
+    });
+    app.on_program_geometry(move |x, y, width, height| {
+        if let Some(shell) = current_shell() {
+            (shell.dock.program_rects.borrow_mut()).insert(host, (x, y, width, height));
             update_preview(&shell);
         }
     });
@@ -1228,6 +1246,47 @@ pub(crate) fn update_preview(shell: &Shell) {
     if dock.preview_enabled.replace(Some(enabled)) != Some(enabled) {
         log::debug!("preview display {}", if enabled { "on" } else { "off" });
         shell.commands.send(Command::SetPreviewEnabled(enabled));
+    }
+
+    update_program(shell, preview, visible);
+}
+
+/// Places studio mode's program view beside the preview (in the same
+/// window, so it follows the preview), creating its display the first
+/// time; hides it and stops rendering outside studio mode.
+fn update_program(shell: &Shell, preview: &mut PreviewWindow, preview_visible: bool) {
+    let dock = &shell.dock;
+    let host = dock.preview_host.get();
+    let rect = (dock.program_rects.borrow().get(&host).copied())
+        .filter(|&(_, _, width, height)| width > 0 && height > 0);
+    let rect = rect.filter(|_| preview_visible && dock.studio.get());
+    if let Some((x, y, width, height)) = rect {
+        if !dock.program_attached.get() {
+            match preview.second_handle() {
+                Ok(window) => {
+                    shell.commands.send(Command::AttachProgram {
+                        window,
+                        width: width as u32,
+                        height: height as u32,
+                    });
+                    dock.program_attached.set(true);
+                    dock.program_size.set((width, height));
+                }
+                Err(err) => log::error!("cannot create the program view: {err}"),
+            }
+        }
+        preview.set_second_rect(x, y, width, height);
+        if dock.program_size.replace((width, height)) != (width, height) {
+            shell.commands.send(Command::ResizeProgram {
+                width: width as u32,
+                height: height as u32,
+            });
+        }
+    }
+    preview.set_second_visible(rect.is_some());
+    let enabled = rect.is_some() && !dock.preview_minimized.get();
+    if dock.program_enabled.replace(Some(enabled)) != Some(enabled) {
+        shell.commands.send(Command::SetProgramEnabled(enabled));
     }
 }
 

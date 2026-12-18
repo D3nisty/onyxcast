@@ -53,7 +53,9 @@ fn sources(rx: &mpsc::Receiver<Event>) -> Vec<SourceInfo> {
 
 fn scenes(rx: &mpsc::Receiver<Event>) -> (Vec<u64>, Option<u64>) {
     wait_for(rx, |e| match e {
-        Event::Scenes { scenes, current } => Some((scenes.iter().map(|s| s.id).collect(), current)),
+        Event::Scenes {
+            scenes, current, ..
+        } => Some((scenes.iter().map(|s| s.id).collect(), current)),
         _ => None,
     })
 }
@@ -494,6 +496,7 @@ fn scenes_sources_and_recording() {
     frame_source(&core, &rx);
 
     transitions(&core, &rx, &scenes_dir);
+    studio(&core, &rx, &scenes_dir);
     collections(&core, &rx, &scenes_dir, mic);
 
     core.shutdown();
@@ -548,7 +551,9 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
 
     core.send(Command::SwitchCollection(imported.clone()));
     let names = wait_for(rx, |e| match e {
-        Event::Scenes { scenes, current } => {
+        Event::Scenes {
+            scenes, current, ..
+        } => {
             let current = scenes.iter().find(|s| Some(s.id) == current)?.name.clone();
             Some((
                 scenes.into_iter().map(|s| s.name).collect::<Vec<_>>(),
@@ -831,4 +836,63 @@ fn transitions(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
     let state = transition(rx);
     assert_eq!(state.current, "cut_transition");
     assert!(state.fixed);
+}
+
+/// The scene list with the current and the live (studio) scene.
+fn studio_scenes(rx: &mpsc::Receiver<Event>) -> (Vec<u64>, Option<u64>, Option<u64>) {
+    wait_for(rx, |e| match e {
+        Event::Scenes {
+            scenes,
+            current,
+            program,
+        } => Some((scenes.iter().map(|s| s.id).collect(), current, program)),
+        _ => None,
+    })
+}
+
+/// Studio mode: selecting a scene only changes the preview, the transition
+/// sends it live, removing the live scene puts the edited one live, and
+/// leaving studio mode keeps what is live.
+fn studio(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path) {
+    core.send(Command::SetStudioMode(true));
+    let (all, current, program) = studio_scenes(rx);
+    let first = all[0];
+    assert_eq!(current, Some(first));
+    assert_eq!(program, Some(first));
+
+    core.send(Command::AddScene);
+    let (all, current, program) = studio_scenes(rx);
+    let second = all[1];
+    assert_eq!((current, program), (Some(second), Some(first)));
+    let saved = saved_with(
+        &scenes_dir.join("Default.json"),
+        "\"current_scene\": \"Scene 2\"",
+    );
+    assert!(
+        saved.contains("\"current_program_scene\": \"Scene\""),
+        "{saved}"
+    );
+
+    core.send(Command::StudioTransition);
+    let (_, current, program) = studio_scenes(rx);
+    assert_eq!((current, program), (Some(second), Some(second)));
+
+    // Editing the first scene while the second is live, then removing the
+    // live one: the edited scene goes live.
+    core.send(Command::SelectScene(first));
+    assert_eq!(studio_scenes(rx).2, Some(second));
+    core.send(Command::RemoveScene(second));
+    let (all, current, program) = studio_scenes(rx);
+    assert_eq!(all, [first]);
+    assert_eq!((current, program), (Some(first), Some(first)));
+
+    // Off: what is live stays live and is edited again.
+    core.send(Command::AddScene);
+    let (all, _, _) = studio_scenes(rx);
+    let second = all[1];
+    core.send(Command::SetStudioMode(false));
+    let (_, current, program) = studio_scenes(rx);
+    assert_eq!((current, program), (Some(first), None));
+    core.send(Command::RemoveScene(second));
+    studio_scenes(rx);
 }

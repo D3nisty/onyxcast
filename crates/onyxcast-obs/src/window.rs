@@ -72,6 +72,9 @@ thread_local! {
 /// `Send` nor `Sync`) and is destroyed on drop.
 pub struct PreviewWindow {
     hwnd: HWND,
+    /// A second view beside the preview (studio mode's program), made on
+    /// first use; null until then. It shares the parent and the hook.
+    second: HWND,
     parent: HWND,
     callback: MinimizedCallback,
 }
@@ -88,34 +91,13 @@ impl PreviewWindow {
             return Err(io::Error::other("a preview window already exists"));
         }
         register_class()?;
-
-        // SAFETY: plain Win32 calls. The class is registered, all strings are
-        // static and NUL-terminated, and `parent` is a window of this thread
-        // (otherwise CreateWindowExW fails and we return the error).
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WS_EX_NOPARENTNOTIFY,
-                CLASS_NAME.as_ptr(),
-                CLASS_NAME.as_ptr(),
-                WS_CHILD | WS_CLIPSIBLINGS,
-                0,
-                0,
-                1,
-                1,
-                parent,
-                std::ptr::null_mut(),
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            )
-        };
-        if hwnd.is_null() {
-            return Err(io::Error::last_os_error());
-        }
+        let hwnd = create_child(parent)?;
         PREVIEW_EXISTS.set(true);
         let callback: MinimizedCallback = Rc::new(on_minimized);
         hook_parent(parent, callback.clone());
         Ok(Self {
             hwnd,
+            second: std::ptr::null_mut(),
             parent,
             callback,
         })
@@ -145,6 +127,13 @@ impl PreviewWindow {
         if unsafe { SetParent(self.hwnd, parent) }.is_null() {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: as above; the second view is ours when not null.
+        if !self.second.is_null() && unsafe { SetParent(self.second, parent) }.is_null() {
+            log::warn!(
+                "cannot move the second view: {}",
+                io::Error::last_os_error()
+            );
+        }
         unhook_parent(self.parent);
         hook_parent(parent, self.callback.clone());
         self.parent = parent;
@@ -154,34 +143,103 @@ impl PreviewWindow {
     /// Moves the window to `x`,`y` in its parent's client area and resizes
     /// it, all in physical pixels. A zero or negative size hides it.
     pub fn set_rect(&self, x: i32, y: i32, width: i32, height: i32) {
-        // SAFETY: the window is live and owned by this thread.
-        unsafe {
-            SetWindowPos(
-                self.hwnd,
-                std::ptr::null_mut(),
-                x,
-                y,
-                width.max(1),
-                height.max(1),
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
+        place(self.hwnd, x, y, width, height);
     }
 
     /// Shows or hides the window without activating it.
     pub fn set_visible(&self, visible: bool) {
-        // SAFETY: the window is live and owned by this thread.
-        unsafe { ShowWindow(self.hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
+        show(self.hwnd, visible);
+    }
+
+    /// The second view's handle (for its own display), creating its window
+    /// hidden on first use. It moves with the preview to other parents.
+    pub fn second_handle(&mut self) -> io::Result<NativeWindow> {
+        if self.second.is_null() {
+            self.second = create_child(self.parent)?;
+        }
+        Ok(NativeWindow(self.second as isize))
+    }
+
+    /// Like [`Self::set_rect`], for the second view (if it exists).
+    pub fn set_second_rect(&self, x: i32, y: i32, width: i32, height: i32) {
+        place(self.second, x, y, width, height);
+    }
+
+    /// Like [`Self::set_visible`], for the second view (if it exists).
+    pub fn set_second_visible(&self, visible: bool) {
+        show(self.second, visible);
     }
 }
 
 impl Drop for PreviewWindow {
     fn drop(&mut self) {
         // SAFETY: the window is ours and lives on this thread.
-        unsafe { DestroyWindow(self.hwnd) };
+        unsafe {
+            DestroyWindow(self.hwnd);
+            if !self.second.is_null() {
+                DestroyWindow(self.second);
+            }
+        }
         unhook_parent(self.parent);
         PREVIEW_EXISTS.set(false);
     }
+}
+
+/// Creates a hidden child window of `parent` with the preview's class.
+fn create_child(parent: HWND) -> io::Result<HWND> {
+    // SAFETY: plain Win32 calls. The class is registered, all strings are
+    // static and NUL-terminated, and `parent` is a window of this thread
+    // (otherwise CreateWindowExW fails and we return the error).
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_NOPARENTNOTIFY,
+            CLASS_NAME.as_ptr(),
+            CLASS_NAME.as_ptr(),
+            WS_CHILD | WS_CLIPSIBLINGS,
+            0,
+            0,
+            1,
+            1,
+            parent,
+            std::ptr::null_mut(),
+            GetModuleHandleW(std::ptr::null()),
+            std::ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(hwnd)
+}
+
+/// Moves `hwnd` (one of our child windows, or null) to `x`,`y` and resizes
+/// it, in physical pixels.
+fn place(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
+    if hwnd.is_null() {
+        return;
+    }
+    // SAFETY: the window is live and owned by this thread.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            width.max(1),
+            height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Shows or hides `hwnd` (one of our child windows, or null) without
+/// activating it.
+fn show(hwnd: HWND, visible: bool) {
+    if hwnd.is_null() {
+        return;
+    }
+    // SAFETY: the window is live and owned by this thread.
+    unsafe { ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
 }
 
 /// Wraps `parent`'s window procedure to report minimise and restore, and

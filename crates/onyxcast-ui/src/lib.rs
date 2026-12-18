@@ -119,6 +119,18 @@ pub(crate) fn current_shell() -> Option<Rc<Shell>> {
 
 /// Runs `f` on the next turn of the event loop, outside any Slint callback
 /// (e.g. after a tab's own handler, since `f` may remove that tab).
+/// Turns studio mode on or off (remembered for the next start).
+fn set_studio_mode(shell: &Shell, on: bool) {
+    shell.dock.studio.set(on);
+    shell.each_app(|app| app.set_studio_mode(on));
+    shell.commands.send(Command::SetStudioMode(on));
+    if shell.settings.borrow().studio_mode != on {
+        shell.settings.borrow_mut().studio_mode = on;
+        shell.save_settings();
+    }
+    docking::update_preview(shell);
+}
+
 pub(crate) fn defer(f: impl FnOnce(&Shell) + 'static) {
     Timer::single_shot(Duration::ZERO, move || {
         if let Some(shell) = current_shell() {
@@ -406,6 +418,8 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_engine_error(main.get_engine_error());
     app.set_encoder(main.get_encoder());
     app.set_current_scene(main.get_current_scene());
+    app.set_studio_mode(main.get_studio_mode());
+    app.set_program_scene(main.get_program_scene());
     app.set_recording(main.get_recording());
     app.set_recording_stopping(main.get_recording_stopping());
     app.set_recording_time(main.get_recording_time());
@@ -466,6 +480,11 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_add_scene(send0(Command::AddScene));
     app.on_remove_scene(send(|scene| Command::RemoveScene(id(scene))));
     app.on_select_scene(send(|scene| Command::SelectScene(id(scene))));
+    app.on_studio_transition({
+        let commands = commands.clone();
+        move || commands.send(Command::StudioTransition)
+    });
+    app.on_set_studio_mode(|on| defer(move |shell| set_studio_mode(shell, on)));
     app.on_add_source({
         let commands = commands.clone();
         move |index| {
@@ -620,10 +639,19 @@ fn apply(shell: &Shell, event: Event) {
                 app.set_engine_ready(true);
                 app.set_encoder(encoder.as_str().into());
             });
+            if shell.settings.borrow().studio_mode {
+                set_studio_mode(shell, true);
+            }
             docking::update_preview(shell);
         }
         Event::Failed(error) => shell.each_app(|app| app.set_engine_error(error.as_str().into())),
-        Event::Scenes { scenes, current } => {
+        Event::Scenes {
+            scenes,
+            current,
+            program,
+        } => {
+            let program = program.map_or(-1, |id| id as i32);
+            shell.each_app(|app| app.set_program_scene(program));
             let rows: Vec<SceneRow> = scenes
                 .into_iter()
                 .map(|s| SceneRow {

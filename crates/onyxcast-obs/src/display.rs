@@ -11,17 +11,17 @@ use std::sync::Mutex;
 
 use onyxcast_obs_sys as sys;
 
-use crate::SceneItem;
 use crate::context::{current_generation, release_if_alive};
 use crate::objects::item_rect;
+use crate::{AsSource, SceneItem};
 
 /// A native window handle (`HWND`) as a plain number, so it can be sent to
 /// the thread that owns the libobs core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NativeWindow(pub isize);
 
-/// A libobs display: renders the main view (letterboxed to keep its aspect
-/// ratio) into a window. Stops rendering and destroys its swap chain on drop.
+/// A libobs display: renders the main view, or one source such as a scene
+/// (letterboxed to keep its aspect ratio), into a window. Stops rendering and destroys its swap chain on drop.
 ///
 /// The window must stay alive until the display is dropped.
 pub struct Display {
@@ -29,11 +29,16 @@ pub struct Display {
     generation: u64,
     /// Shared with the draw callback on the graphics thread; freed after
     /// the display is destroyed.
-    selection: *mut Selection,
+    shared: *mut Shared,
 }
 
-/// The scene item outlined in the preview: one reference to it, or null.
-struct Selection(Mutex<*mut sys::obs_sceneitem_t>);
+/// What the draw callback reads: the scene item outlined in the preview (one
+/// reference to it, or null) and the source shown instead of the main view
+/// (one reference that also counts as showing it, or null).
+struct Shared {
+    selection: Mutex<*mut sys::obs_sceneitem_t>,
+    source: Mutex<*mut sys::obs_source_t>,
+}
 
 impl Display {
     /// # Safety
@@ -56,26 +61,29 @@ impl Display {
             zsformat: sys::GS_ZS_NONE,
             adapter: 0,
         };
-        let selection = Box::into_raw(Box::new(Selection(Mutex::new(std::ptr::null_mut()))));
+        let shared = Box::into_raw(Box::new(Shared {
+            selection: Mutex::new(std::ptr::null_mut()),
+            source: Mutex::new(std::ptr::null_mut()),
+        }));
         // SAFETY: per the contract; init is fully initialised and only read.
-        // The callback's param is the selection, which lives until after
+        // The callback's param is the shared state, which lives until after
         // the display is destroyed (see Drop).
         let raw = unsafe {
             let raw = sys::obs_display_create(&init, background);
             if !raw.is_null() {
-                sys::obs_display_add_draw_callback(raw, Some(draw_main), selection.cast());
+                sys::obs_display_add_draw_callback(raw, Some(draw_main), shared.cast());
             }
             raw
         };
         let Some(raw) = NonNull::new(raw) else {
             // SAFETY: nothing else has seen the box.
-            drop(unsafe { Box::from_raw(selection) });
+            drop(unsafe { Box::from_raw(shared) });
             return None;
         };
         Some(Self {
             raw,
             generation: current_generation(),
-            selection,
+            shared,
         })
     }
 
@@ -85,8 +93,8 @@ impl Display {
         // live; we take our own reference and release the old one, under
         // the lock so the draw callback never sees a released item.
         unsafe {
-            let mut current = (*self.selection)
-                .0
+            let mut current = (*self.shared)
+                .selection
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if let Some(item) = item {
@@ -99,6 +107,32 @@ impl Display {
             if !old.is_null() {
                 sys::obs_sceneitem_release(old);
             }
+        }
+    }
+
+    /// Shows `source` (usually a scene) instead of the main view, or the main
+    /// view again with `None`. The source counts as showing while here, so
+    /// its sources run even when no output shows it.
+    pub fn set_source(&self, source: Option<&dyn AsSource>) {
+        // SAFETY: the shared state lives as long as self. The source (if
+        // any) is live; we take our own reference and mark it showing, and
+        // undo both for the old one, under the lock so the draw callback
+        // never sees a released source.
+        unsafe {
+            let new = source.map_or(std::ptr::null_mut(), |s| {
+                let raw = sys::obs_source_get_ref(s.source_ptr());
+                if !raw.is_null() {
+                    sys::obs_source_inc_showing(raw);
+                }
+                raw
+            });
+            let mut current = (*self.shared)
+                .source
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let old = std::mem::replace(&mut *current, new);
+            drop(current);
+            release_shown(old);
         }
     }
 
@@ -129,7 +163,7 @@ impl Display {
 impl Drop for Display {
     fn drop(&mut self) {
         let raw = self.raw.as_ptr();
-        let selection = self.selection;
+        let shared = self.shared;
         let mut destroyed = false;
         release_if_alive(self.generation, "Display", || {
             destroyed = true;
@@ -137,17 +171,35 @@ impl Drop for Display {
             // first means it can't run while the display is torn down;
             // obs_display_destroy waits for the graphics thread.
             unsafe {
-                sys::obs_display_remove_draw_callback(raw, Some(draw_main), selection.cast());
+                sys::obs_display_remove_draw_callback(raw, Some(draw_main), shared.cast());
                 sys::obs_display_destroy(raw);
-                let item = *(*selection).0.lock().unwrap_or_else(|e| e.into_inner());
+                let item = *(*shared)
+                    .selection
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 if !item.is_null() {
                     sys::obs_sceneitem_release(item);
                 }
+                release_shown(*(*shared).source.lock().unwrap_or_else(|e| e.into_inner()));
             }
         });
         if destroyed {
             // SAFETY: the callback that shared it is gone.
-            drop(unsafe { Box::from_raw(selection) });
+            drop(unsafe { Box::from_raw(shared) });
+        }
+    }
+}
+
+/// Undoes what [`Display::set_source`] took: showing, then the reference.
+///
+/// # Safety
+/// `source` is null or a reference taken by `set_source`.
+unsafe fn release_shown(source: *mut sys::obs_source_t) {
+    if !source.is_null() {
+        // SAFETY: per the contract.
+        unsafe {
+            sys::obs_source_dec_showing(source);
+            sys::obs_source_release(source);
         }
     }
 }
@@ -198,11 +250,14 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
             100.0,
         );
         sys::gs_set_viewport(x, y, w, h);
-        sys::obs_render_main_texture();
+        let shared = &*param.cast::<Shared>();
+        match shared.source.lock() {
+            Ok(source) if !source.is_null() => sys::obs_source_video_render(*source),
+            _ => sys::obs_render_main_texture(),
+        }
         // One preview pixel in canvas pixels, for line widths.
         let pixel = ovi.base_width as f32 / w.max(1) as f32;
-        let selection = &*param.cast::<Selection>();
-        if let Ok(item) = selection.0.lock()
+        if let Ok(item) = shared.selection.lock()
             && !item.is_null()
         {
             draw_selection(item_rect(*item), pixel);

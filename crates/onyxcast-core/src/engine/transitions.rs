@@ -62,7 +62,7 @@ impl Engine<'_> {
             }
         };
         if let Some(transition) = self.transitions.get(self.transition) {
-            let scene = self.current_scene().map(|s| &s.scene as &dyn AsSource);
+            let scene = self.live_scene().map(|s| &s.scene as &dyn AsSource);
             transition.transition_set(scene);
             self.ctx.set_output_source(0, Some(transition));
         }
@@ -100,7 +100,7 @@ impl Engine<'_> {
         };
         if index != self.transition {
             let new = &self.transitions[index];
-            let scene = self.current_scene().map(|s| &s.scene as &dyn AsSource);
+            let scene = self.live_scene().map(|s| &s.scene as &dyn AsSource);
             new.transition_set(scene);
             self.ctx.set_output_source(0, Some(new));
             if let Some(old) = self.transitions.get(self.transition) {
