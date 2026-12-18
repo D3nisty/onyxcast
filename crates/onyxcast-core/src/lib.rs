@@ -57,7 +57,7 @@ pub use profile::{
 };
 pub use settings::{
     AlertSettings, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeySettings,
-    OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
+    LibraryCategory, OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 

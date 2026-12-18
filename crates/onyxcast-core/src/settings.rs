@@ -39,6 +39,18 @@ pub struct Settings {
     pub twitch: TwitchSettings,
     pub alerts: AlertSettings,
     pub goal: GoalSettings,
+    /// The panel library's categories as the user arranged them; empty for
+    /// the built-in ones. Panels are named as in layout files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub library: Vec<LibraryCategory>,
+}
+
+/// A heading of the panel library and the panels under it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryCategory {
+    pub name: String,
+    pub panels: Vec<String>,
 }
 
 /// Where an overlay appears on the canvas.
@@ -228,6 +240,7 @@ impl Default for Settings {
             twitch: TwitchSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
+            library: Vec::new(),
         }
     }
 }

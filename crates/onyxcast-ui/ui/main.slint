@@ -27,6 +27,271 @@ component PathLine inherits VerticalLayout {
     }
 }
 
+// A press-and-drag area of an edit box; reports the pointer in window
+// coordinates, so it keeps working while the box moves under it.
+component Grip inherits TouchArea {
+    callback start(length, length);
+    callback drag(length, length);
+    callback end(/* dropped */ bool);
+    pointer-event(event) => {
+        if event.button == PointerEventButton.left {
+            if event.kind == PointerEventKind.down {
+                root.start(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if event.kind == PointerEventKind.up {
+                root.end(true);
+            } else if event.kind == PointerEventKind.cancel {
+                root.end(false);
+            }
+        }
+    }
+    moved => {
+        if self.pressed {
+            root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+    }
+}
+
+// A grid group in edit mode, as in a game's UI editor: grab it anywhere to
+// move it, pull an edge or a corner to resize it. It follows the mouse,
+// snapped to the cells, red where it would not fit; letting go places it.
+component GridEditBox inherits Rectangle {
+    in property <string> title;
+    in property <string> icon;
+    in property <int> cx;
+    in property <int> cy;
+    in property <int> cw;
+    in property <int> ch;
+    in property <int> cols;
+    in property <int> rows;
+    in property <length> cell-width;
+    in property <length> cell-height;
+    // 0: blocked, 1: fits, 2: swaps places with a box of the same size.
+    pure callback check(int, int, int, int) -> int;
+    callback place(int, int, int, int);
+    callback hide();
+
+    property <bool> held;
+    // What is held: the box, or which edges.
+    property <bool> moving;
+    property <bool> left;
+    property <bool> right;
+    property <bool> top;
+    property <bool> bottom;
+    property <length> press-x;
+    property <length> press-y;
+    property <length> dx;
+    property <length> dy;
+    property <int> sx: round(root.dx / root.cell-width);
+    property <int> sy: round(root.dy / root.cell-height);
+    // The cells it would take now.
+    property <int> nx: !root.held ? root.cx : root.moving ? clamp(root.cx + root.sx, 0, root.cols - root.cw) : root.left ? clamp(root.cx + root.sx, 0, root.cx + root.cw - 2) : root.cx;
+    property <int> ny: !root.held ? root.cy : root.moving ? clamp(root.cy + root.sy, 0, root.rows - root.ch) : root.top ? clamp(root.cy + root.sy, 0, root.cy + root.ch - 2) : root.cy;
+    property <int> nw: !root.held ? root.cw : root.left ? root.cw + root.cx - root.nx : root.right ? clamp(root.cw + root.sx, 2, root.cols - root.cx) : root.cw;
+    property <int> nh: !root.held ? root.ch : root.top ? root.ch + root.cy - root.ny : root.bottom ? clamp(root.ch + root.sy, 2, root.rows - root.cy) : root.ch;
+    property <bool> same: root.nx == root.cx && root.ny == root.cy && root.nw == root.cw && root.nh == root.ch;
+    property <int> verdict: root.same ? 1 : root.check(root.nx, root.ny, root.nw, root.nh);
+    property <bool> ok: root.verdict != 0;
+    property <bool> swapping: root.verdict == 2;
+
+    x: root.nx * root.cell-width + (root.nx == 0 ? 0px : 3px);
+    y: root.ny * root.cell-height + (root.ny == 0 ? 0px : 3px);
+    width: (root.nx + root.nw) * root.cell-width - (root.nx + root.nw >= root.cols ? 0px : 3px) - self.x;
+    height: (root.ny + root.nh) * root.cell-height - (root.ny + root.nh >= root.rows ? 0px : 3px) - self.y;
+    border-radius: Theme.radius-lg;
+    border-width: 2px;
+    border-color: !root.ok ? Theme.live : root.swapping ? Theme.rec : root.held || body.has-hover ? Theme.accent : Theme.accent.with-alpha(0.6);
+    // See-through, so the panels underneath show how it will look.
+    background: !root.ok ? Theme.live.with-alpha(0.3) : root.swapping ? Theme.rec.with-alpha(0.3) : root.held ? Theme.accent.with-alpha(0.3) : body.has-hover ? Theme.bg-raised.with-alpha(0.75) : Theme.bg-app.with-alpha(0.55);
+    drop-shadow-blur: root.held ? 24px : 0px;
+    drop-shadow-offset-y: root.held ? 8px : 0px;
+    drop-shadow-color: #00000099;
+    accessible-role: none;
+
+    function begin(x: length, y: length, moving: bool, left: bool, right: bool, top: bool, bottom: bool) {
+        root.press-x = x;
+        root.press-y = y;
+        root.dx = 0;
+        root.dy = 0;
+        root.moving = moving;
+        root.left = left;
+        root.right = right;
+        root.top = top;
+        root.bottom = bottom;
+        root.held = true;
+    }
+    function follow(x: length, y: length) {
+        root.dx = x - root.press-x;
+        root.dy = y - root.press-y;
+    }
+    function finish(dropped: bool) {
+        if dropped && root.held && !root.same && root.ok {
+            root.place(root.nx, root.ny, root.nw, root.nh);
+        }
+        root.held = false;
+    }
+
+    body := Grip {
+        mouse-cursor: root.held && root.moving ? MouseCursor.grabbing : MouseCursor.move;
+        start(x, y) => {
+            root.begin(x, y, true, false, false, false, false);
+        }
+        drag(x, y) => {
+            root.follow(x, y);
+        }
+        end(dropped) => {
+            root.finish(dropped);
+        }
+    }
+
+    // What it is, and its size while it changes.
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.space-xs;
+        Text {
+            text: root.icon;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-lg + 6px;
+            color: !root.ok ? Theme.live : Theme.accent;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.title;
+            color: Theme.fg-primary;
+            font-size: Theme.size-lg;
+            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: !root.ok ? "No room here" : root.swapping ? "Release to swap places" : root.held ? root.nw + " × " + root.nh + " cells" : "Drag to move · pull an edge to resize";
+            color: !root.ok ? Theme.live : root.swapping ? Theme.rec : Theme.fg-muted;
+            font-size: Theme.size-sm;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Hide (the panel goes back to the library).
+    Rectangle {
+        x: parent.width - self.width - 6px;
+        y: 6px;
+        width: Theme.row-height;
+        height: self.width;
+        border-radius: Theme.radius-sm;
+        background: hide-touch.has-hover ? Theme.bg-app : transparent;
+        accessible-role: button;
+        accessible-label: "Hide " + root.title;
+        accessible-action-default => {
+            root.hide();
+        }
+        hide-touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.hide();
+            }
+        }
+        Text {
+            text: Icons.close;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm;
+            color: hide-touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // Edges and corners: wide enough to hit without aiming.
+    property <length> edge: 10px;
+    property <length> corner: 18px;
+    Grip {
+        x: 0;
+        y: root.corner;
+        width: root.edge;
+        height: parent.height - 2 * root.corner;
+        mouse-cursor: MouseCursor.ew-resize;
+        start(x, y) => { root.begin(x, y, false, true, false, false, false); }
+        drag(x, y) => { root.follow(x, y); }
+        end(d) => { root.finish(d); }
+    }
+    Grip {
+        x: parent.width - root.edge;
+        y: root.corner;
+        width: root.edge;
+        height: parent.height - 2 * root.corner;
+        mouse-cursor: MouseCursor.ew-resize;
+        start(x, y) => { root.begin(x, y, false, false, true, false, false); }
+        drag(x, y) => { root.follow(x, y); }
+        end(d) => { root.finish(d); }
+    }
+    Grip {
+        x: root.corner;
+        y: 0;
+        width: parent.width - 2 * root.corner - Theme.row-height - 6px;
+        height: root.edge;
+        mouse-cursor: MouseCursor.ns-resize;
+        start(x, y) => { root.begin(x, y, false, false, false, true, false); }
+        drag(x, y) => { root.follow(x, y); }
+        end(d) => { root.finish(d); }
+    }
+    Grip {
+        x: root.corner;
+        y: parent.height - root.edge;
+        width: parent.width - 2 * root.corner;
+        height: root.edge;
+        mouse-cursor: MouseCursor.ns-resize;
+        start(x, y) => { root.begin(x, y, false, false, false, false, true); }
+        drag(x, y) => { root.follow(x, y); }
+        end(d) => { root.finish(d); }
+    }
+    Grip {
+        x: 0;
+        y: 0;
+        width: root.corner;
+        height: root.corner;
+        mouse-cursor: MouseCursor.nwse-resize;
+        start(x, y) => { root.begin(x, y, false, true, false, true, false); }
+        drag(x, y) => { root.follow(x, y); }
+        end(d) => { root.finish(d); }
+    }
+    Grip {
+        x: parent.width - root.corner;
+        y: parent.height - root.corner;
+        width: root.corner;
+        height: root.corner;
+        mouse-cursor: MouseCursor.nwse-resize;
+        start(x, y) => { root.begin(x, y, false, false, true, false, true); }
+        drag(x, y) => { root.follow(x, y); }
+        end(d) => { root.finish(d); }
+    }
+    Grip {
+        x: 0;
+        y: parent.height - root.corner;
+        width: root.corner;
+        height: root.corner;
+        mouse-cursor: MouseCursor.nesw-resize;
+        start(x, y) => { root.begin(x, y, false, true, false, false, true); }
+        drag(x, y) => { root.follow(x, y); }
+        end(d) => { root.finish(d); }
+    }
+    // Two short lines in the bottom-right corner: the grip people look for.
+    Rectangle {
+        x: parent.width - 13px;
+        y: parent.height - 5px;
+        width: 9px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        x: parent.width - 5px;
+        y: parent.height - 13px;
+        width: 2px;
+        height: 9px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Onyxcast";
     preferred-width: 1280px;
@@ -60,8 +325,11 @@ export component MainWindow inherits Window {
     in property <string> drop-label;
     // The pointer is on the "Open in its own window" target.
     in property <bool> float-hot;
-    // The sidebar: full, or a rail of icons.
-    in-out property <bool> sidebar-open: true;
+    // The grid arrangement: groups on a raster of GRID_COLS x GRID_ROWS
+    // cells (src/dock.rs), instead of the docked splits.
+    in property <bool> grid-mode;
+    in property <int> grid-cols: 24;
+    in property <int> grid-rows: 16;
 
     // The dock area in the window, in logical pixels.
     out property <length> dock-x: dock.absolute-position.x;
@@ -89,6 +357,22 @@ export component MainWindow inherits Window {
     callback toggle-panel(PanelRef);
     // Esc while dragging.
     callback cancel-drag();
+    // The panel library: its categories, and changes to them.
+    in property <[string]> library-categories;
+    in-out property <bool> library-open: true;
+    callback library-move(PanelRef, string);
+    callback library-rename(string, string);
+    callback library-add();
+    callback library-delete(string);
+    // Edit mode on or off (App.editing follows).
+    callback set-editing(bool);
+    // Docked or grid arrangement.
+    callback set-grid(bool);
+    // Move and resize grid group `index` onto x, y, w, h cells; whether
+    // that would fit.
+    callback grid-place(/* group */ int, int, int, int, int);
+    // 0: blocked, 1: fits, 2: swaps with a group of the same size.
+    pure callback grid-check(/* group */ int, int, int, int, int) -> int;
     callback mini-mode();
 
     // Standard widgets (scroll bars) follow the theme's light/dark scheme.
@@ -110,13 +394,17 @@ export component MainWindow inherits Window {
                 root.cancel-drag();
                 return accept;
             }
+            if App.editing && event.text == Key.Escape {
+                root.set-editing(false);
+                return accept;
+            }
             if event.modifiers.control {
                 if event.text == "m" || event.text == "M" {
                     root.mini-mode();
                     return accept;
                 }
-                if event.text == "b" || event.text == "B" {
-                    root.sidebar-open = !root.sidebar-open;
+                if event.text == "e" || event.text == "E" {
+                    root.set-editing(!App.editing);
                     return accept;
                 }
                 if event.text.character-count == 1 && event.text.is-float() && event.text != "0" {
@@ -140,14 +428,6 @@ export component MainWindow inherits Window {
                 padding-top: Theme.space-xs;
                 padding-bottom: Theme.space-xs;
 
-                Button {
-                    icon: Icons.menu;
-                    text: root.sidebar-open ? "Collapse the panel list (Ctrl+B)" : "Expand the panel list (Ctrl+B)";
-                    flat: true;
-                    clicked => {
-                        root.sidebar-open = !root.sidebar-open;
-                    }
-                }
                 Text {
                     text: "Onyxcast";
                     color: Theme.fg-primary;
@@ -227,15 +507,6 @@ export component MainWindow inherits Window {
                                 root.choose-preset(preset.id);
                             }
                         }
-                        Button {
-                            height: Theme.control-height - 4px;
-                            text: "Reset layout";
-                            icon: Icons.reset;
-                            flat: true;
-                            clicked => {
-                                root.reset-layout();
-                            }
-                        }
                     }
                 }
                 Button {
@@ -244,6 +515,15 @@ export component MainWindow inherits Window {
                     flat: true;
                     clicked => {
                         App.next-theme();
+                    }
+                }
+                Button {
+                    text: App.editing ? "Done" : "Edit layout";
+                    icon: Icons.edit;
+                    show-text: true;
+                    checked: App.editing;
+                    clicked => {
+                        root.set-editing(!App.editing);
                     }
                 }
                 Button {
@@ -263,29 +543,93 @@ export component MainWindow inherits Window {
                 }
             }
 
+            // --- Edit mode: how to move things, the arrangement and Done.
+            if App.editing: Rectangle {
+                height: Theme.control-height + 2 * Theme.space-xs;
+                background: Theme.accent.with-alpha(0.16);
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.5);
+                HorizontalLayout {
+                    padding-left: Theme.space-md;
+                    padding-right: Theme.space-xs;
+                    padding-top: Theme.space-xs;
+                    padding-bottom: Theme.space-xs;
+                    spacing: Theme.space-sm;
+                    Text {
+                        text: Icons.edit;
+                        font-family: Theme.family-icon;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "Editing layout";
+                        color: Theme.fg-primary;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.grid-mode ? "Grab a panel anywhere to move it, pull an edge or corner to resize. Everything snaps to the grid." : "Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.";
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        background: Theme.bg-panel;
+                        border-radius: Theme.radius-md;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        width: arrange-row.preferred-width;
+                        arrange-row := HorizontalLayout {
+                            padding: 2px;
+                            spacing: 2px;
+                            Button {
+                                height: Theme.control-height - 4px;
+                                text: "Grid";
+                                checked: root.grid-mode;
+                                flat: true;
+                                clicked => {
+                                    root.set-grid(true);
+                                }
+                            }
+                            Button {
+                                height: Theme.control-height - 4px;
+                                text: "Docked";
+                                checked: !root.grid-mode;
+                                flat: true;
+                                clicked => {
+                                    root.set-grid(false);
+                                }
+                            }
+                        }
+                    }
+                    Button {
+                        text: "Reset layout";
+                        icon: Icons.reset;
+                        show-text: true;
+                        flat: true;
+                        clicked => {
+                            root.reset-layout();
+                        }
+                    }
+                    Button {
+                        text: "Done";
+                        icon: Icons.check;
+                        show-text: true;
+                        primary: true;
+                        clicked => {
+                            root.set-editing(false);
+                        }
+                    }
+                }
+            }
+
             HorizontalLayout {
                 vertical-stretch: 1;
                 spacing: Theme.space-sm;
-
-                Sidebar {
-                    panels: root.panel-list;
-                    compact: !root.sidebar-open;
-                    open(panel) => {
-                        root.open-panel(panel);
-                    }
-                    toggle(panel) => {
-                        root.toggle-panel(panel);
-                    }
-                    drag(panel, x, y) => {
-                        App.tab-drag(panel, x, y);
-                    }
-                    drop(panel, x, y) => {
-                        App.tab-drop(panel, x, y);
-                    }
-                    drag-cancel => {
-                        App.tab-drag-cancel();
-                    }
-                }
 
                 // --- Dock area -------------------------------------------------------------
                 dock := Rectangle {
@@ -297,7 +641,24 @@ export component MainWindow inherits Window {
                         root.dock-resized();
                     }
 
+                    // The raster everything snaps to, while editing the grid.
+                    if App.editing && root.grid-mode: Rectangle {
+                        for c in root.grid-cols + 1: Rectangle {
+                            x: parent.width * c / root.grid-cols - 0.5px;
+                            width: 1px;
+                            height: parent.height;
+                            background: Theme.fg-muted.with-alpha(mod(c, 4) == 0 ? 0.22 : 0.09);
+                        }
+                        for r in root.grid-rows + 1: Rectangle {
+                            y: parent.height * r / root.grid-rows - 0.5px;
+                            height: 1px;
+                            width: parent.width;
+                            background: Theme.fg-muted.with-alpha(mod(r, 4) == 0 ? 0.22 : 0.09);
+                        }
+                    }
+
                     for group[index] in root.groups: DockGroup {
+                        boxed: App.editing && root.grid-mode;
                         x: group.x;
                         y: group.y;
                         width: group.width;
@@ -336,10 +697,35 @@ export component MainWindow inherits Window {
                         }
                     }
 
+                    // In grid edit mode every group is a box to move and
+                    // resize; the panels underneath wait until Done.
+                    for group[index] in root.groups: GridEditBox {
+                        visible: App.editing && root.grid-mode && group.cells-w > 0;
+                        title: group.tabs.length == 0 ? "" : group.active < group.tabs.length ? group.tabs[group.active].title + (group.tabs.length > 1 ? "  +" + (group.tabs.length - 1) : "") : "";
+                        icon: PanelIcons.of(group.active-panel.kind);
+                        cx: group.cells-x;
+                        cy: group.cells-y;
+                        cw: group.cells-w;
+                        ch: group.cells-h;
+                        cols: root.grid-cols;
+                        rows: root.grid-rows;
+                        cell-width: dock.width / root.grid-cols;
+                        cell-height: dock.height / root.grid-rows;
+                        check(x, y, w, h) => {
+                            return root.grid-check(index, x, y, w, h);
+                        }
+                        place(x, y, w, h) => {
+                            root.grid-place(index, x, y, w, h);
+                        }
+                        hide => {
+                            App.close-panel(group.active-panel);
+                        }
+                    }
+
                     if root.groups.length == 0: Text {
                         width: parent.width;
                         height: parent.height;
-                        text: "Every panel is hidden. Click one in the panel list to show it.";
+                        text: App.editing ? "Drag a panel from the library onto the layout." : "Every panel is hidden. Edit the layout (Ctrl+E) to add some.";
                         color: Theme.fg-muted;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -356,6 +742,44 @@ export component MainWindow inherits Window {
                         border-width: self.line ? 0px : 2px;
                         border-color: Theme.accent;
                         background: self.line ? Theme.accent : Theme.accent.with-alpha(0.2);
+                    }
+
+                    // The panel library floats over the layout, so the layout
+                    // keeps the size it will have after Done.
+                    if App.editing: Sidebar {
+                        x: Theme.space-sm;
+                        y: Theme.space-sm;
+                        height: root.library-open ? parent.height - 2 * Theme.space-sm : Theme.control-height + 4px;
+                        open <=> root.library-open;
+                        panels: root.panel-list;
+                        categories: root.library-categories;
+                        open-panel(panel) => {
+                            root.open-panel(panel);
+                        }
+                        toggle(panel) => {
+                            root.toggle-panel(panel);
+                        }
+                        drag(panel, x, y) => {
+                            App.tab-drag(panel, x, y);
+                        }
+                        drop(panel, x, y) => {
+                            App.tab-drop(panel, x, y);
+                        }
+                        drag-cancel => {
+                            App.tab-drag-cancel();
+                        }
+                        move-panel(panel, name) => {
+                            root.library-move(panel, name);
+                        }
+                        rename-category(from, to) => {
+                            root.library-rename(from, to);
+                        }
+                        add-category => {
+                            root.library-add();
+                        }
+                        delete-category(name) => {
+                            root.library-delete(name);
+                        }
                     }
 
                     // Dropping here opens the panel in its own window: the

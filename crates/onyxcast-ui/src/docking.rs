@@ -14,12 +14,15 @@ use std::time::Duration;
 
 use onyxcast_core::{Command, PreviewWindow, client_origin, is_minimized, is_on_a_monitor};
 use slint::{
-    CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, Timer,
-    TimerMode, VecModel,
+    CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition,
+    SharedString, Timer, TimerMode, VecModel,
 };
 
-use crate::dock::{Drop, Frame, GroupRef, Layout, PanelId, Rect, Tabs, Target};
+use crate::dock::{
+    Arrange, Cells, Drop, Frame, GridMove, GroupRef, Layout, PanelId, Rect, Tabs, Target,
+};
 use crate::layouts::{DEFAULT_PRESET, Presets};
+use crate::library;
 use crate::{
     App, AppWindow, FloatWindow, GroupItem, MiniWindow, PanelEntry, PanelKind, PanelRef,
     PresetItem, Shell, SplitterItem, TabItem, current_shell, dark_theme, defer, init_window,
@@ -165,6 +168,9 @@ pub(crate) fn connect_main(shell: &Shell) {
     // The sidebar's eye: in the layout or out of it.
     main.on_toggle_panel(|kind| {
         defer(move |shell| {
+            if !editing(shell) {
+                return;
+            }
             let panel = panel_id(kind);
             change(shell, |l| {
                 if l.is_open(panel) {
@@ -176,6 +182,63 @@ pub(crate) fn connect_main(shell: &Shell) {
         });
     });
     main.on_cancel_drag(|| defer(cancel_drag));
+    main.on_library_move(|kind, to| {
+        defer(move |shell| {
+            change_library(shell, |c| library::move_panel(c, panel_id(kind), &to));
+        });
+    });
+    main.on_library_rename(|from, to| {
+        defer(move |shell| {
+            change_library(shell, |c| {
+                library::rename(c, &from, &to);
+            });
+        });
+    });
+    main.on_library_add(|| {
+        defer(|shell| {
+            change_library(shell, |c| {
+                library::add(c);
+            });
+        });
+    });
+    main.on_library_delete(|name| {
+        defer(move |shell| change_library(shell, |c| library::delete(c, &name)));
+    });
+    main.on_set_editing(|on| defer(move |shell| set_editing(shell, on)));
+    main.on_set_grid(|grid| {
+        defer(move |shell| {
+            let area = dock_area(shell);
+            let arrange = if grid { Arrange::Grid } else { Arrange::Docked };
+            change(shell, |l| l.set_arrange(arrange, area));
+        });
+    });
+    // 0: blocked, 1: fits, 2: swaps with a group of the same size.
+    main.on_grid_check(|index, x, y, w, h| {
+        let Some(shell) = current_shell() else {
+            return 0;
+        };
+        let layout = shell.dock.layout.borrow();
+        match grid_args(index, x, y, w, h).map(|(index, cells)| layout.grid_check(index, &cells)) {
+            Some(GridMove::Fits) => 1,
+            Some(GridMove::Swap(_)) => 2,
+            Some(GridMove::Blocked) | None => 0,
+        }
+    });
+    main.on_grid_place(|index, x, y, w, h| {
+        defer(move |shell| {
+            let Some((index, cells)) = grid_args(index, x, y, w, h) else {
+                return;
+            };
+            let check = shell.dock.layout.borrow().grid_check(index, &cells);
+            if check == GridMove::Blocked {
+                shell.notice("No room there: another panel is in the way.");
+            } else {
+                change(shell, |l| {
+                    l.grid_place(index, cells);
+                });
+            }
+        });
+    });
     main.on_mini_mode(|| defer(|shell| set_mini(shell, true)));
 }
 
@@ -198,6 +261,9 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     });
     app.on_close_panel(|kind| {
         defer(move |shell| {
+            if !editing(shell) {
+                return;
+            }
             change(shell, |l| {
                 l.close(panel_id(kind));
             });
@@ -269,12 +335,7 @@ fn apply_layout(shell: &Shell) {
 /// Lays the docked groups out in the main window's dock area.
 fn refresh_frame(shell: &Shell) {
     let dock = &shell.dock;
-    let area = Rect::new(
-        0.0,
-        0.0,
-        shell.main.get_dock_width(),
-        shell.main.get_dock_height(),
-    );
+    let area = dock_area(shell);
     let frame = dock.layout.borrow().frame(area);
     let groups: Vec<GroupItem> = frame
         .groups
@@ -290,6 +351,10 @@ fn refresh_frame(shell: &Shell) {
                 tabs: tabs_model(&group.tabs, old),
                 active: group.tabs.active as i32,
                 active_panel: panel_kind(group.tabs.active_panel().unwrap_or(PanelId::Preview)),
+                cells_x: group.cells.map_or(0, |c| i32::from(c.x)),
+                cells_y: group.cells.map_or(0, |c| i32::from(c.y)),
+                cells_w: group.cells.map_or(0, |c| i32::from(c.w)),
+                cells_h: group.cells.map_or(0, |c| i32::from(c.h)),
             }
         })
         .collect();
@@ -304,6 +369,7 @@ fn refresh_frame(shell: &Shell) {
             horizontal: s.axis == crate::dock::Axis::Row,
         })
         .collect();
+    shell.main.set_grid_mode(frame.grid);
     *dock.frame.borrow_mut() = frame;
     set_rows(&dock.groups, groups);
     set_rows(&dock.splitters, splitters);
@@ -321,18 +387,44 @@ fn refresh_lists(shell: &Shell) {
         })
         .collect();
     set_rows(&dock.preset_items, presets);
+    let categories = library::arrange(&shell.settings.borrow().library, &PanelId::all());
     let entries: Vec<PanelEntry> = {
         let layout = dock.layout.borrow();
-        (PanelId::all().into_iter())
-            .map(|p| PanelEntry {
+        let mut rows = Vec::new();
+        for category in &categories {
+            rows.push(PanelEntry {
+                panel: panel_kind(PanelId::Preview),
+                title: category.name.as_str().into(),
+                category: category.name.as_str().into(),
+                header: true,
+                open: false,
+                shown: false,
+            });
+            rows.extend(category.panels.iter().map(|&p| PanelEntry {
                 panel: panel_kind(p),
                 title: p.title().into(),
+                category: category.name.as_str().into(),
+                header: false,
                 open: layout.is_open(p),
                 shown: layout.is_shown(p),
-            })
-            .collect()
+            }));
+        }
+        rows
     };
     set_rows(&dock.panel_list, entries);
+    let names: Vec<SharedString> = categories.iter().map(|c| c.name.as_str().into()).collect();
+    shell
+        .main
+        .set_library_categories(ModelRc::new(VecModel::from(names)));
+}
+
+/// Changes the library's categories and saves them.
+fn change_library(shell: &Shell, f: impl FnOnce(&mut Vec<library::Category>)) {
+    let mut categories = library::arrange(&shell.settings.borrow().library, &PanelId::all());
+    f(&mut categories);
+    shell.settings.borrow_mut().library = library::to_saved(&categories);
+    shell.save_settings();
+    refresh_lists(shell);
 }
 
 /// Opens, updates and closes floating windows to match the layout.
@@ -524,7 +616,7 @@ fn group_ref(shell: &Shell, host: Host, group: i32) -> Option<GroupRef> {
         Host::Main => {
             let frame = shell.dock.frame.borrow();
             let group = frame.groups.get(usize::try_from(group).ok()?)?;
-            Some(GroupRef::Docked(group.path.clone()))
+            Some(group.group.clone())
         }
         Host::Float(id) => shell
             .dock
@@ -537,6 +629,9 @@ fn group_ref(shell: &Shell, host: Host, group: i32) -> Option<GroupRef> {
 }
 
 fn float_or_dock(shell: &Shell, host: Host, group: i32) {
+    if !editing(shell) {
+        return;
+    }
     match host {
         Host::Main => {
             let Some(group) = usize::try_from(group)
@@ -554,9 +649,7 @@ fn float_or_dock(shell: &Shell, host: Host, group: i32) {
             let x = ox + ((shell.main.get_dock_x() + group.rect.x) * scale) as i32;
             let y = oy + ((shell.main.get_dock_y() + group.rect.y) * scale) as i32;
             let rect = Rect::new(x as f32, y as f32, group.rect.width, group.rect.height);
-            change(shell, |l| {
-                l.float_group(&GroupRef::Docked(group.path), rect)
-            });
+            change(shell, |l| l.float_group(&group.group, rect));
         }
         Host::Float(id) => change(shell, |l| {
             if let Some(index) = l.floating_index(id) {
@@ -568,6 +661,9 @@ fn float_or_dock(shell: &Shell, host: Host, group: i32) {
 }
 
 fn splitter_moved(shell: &Shell, index: i32, delta: f32) {
+    if !editing(shell) {
+        return;
+    }
     let Some(splitter) = usize::try_from(index)
         .ok()
         .and_then(|i| shell.dock.frame.borrow().splitters.get(i).cloned())
@@ -694,7 +790,7 @@ fn pointer(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) -> O
 
 fn drag(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
     let dock = &shell.dock;
-    if dock.drag_cancelled.get() {
+    if dock.drag_cancelled.get() || !editing(shell) {
         return;
     }
     let main = &shell.main;
@@ -736,6 +832,42 @@ fn end_drag(shell: &Shell) {
     main.set_dragging(false);
     main.set_float_hot(false);
     main.set_drop_visible(false);
+    update_preview(shell);
+}
+
+/// The panel library's headings, in order.
+/// The main window's dock area, in its own coordinates.
+fn dock_area(shell: &Shell) -> Rect {
+    Rect::new(
+        0.0,
+        0.0,
+        shell.main.get_dock_width(),
+        shell.main.get_dock_height(),
+    )
+}
+
+/// A grid group index and cells from Slint's ints, if they make sense.
+fn grid_args(index: i32, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, Cells)> {
+    let cell = |v: i32| u16::try_from(v).ok();
+    Some((
+        usize::try_from(index).ok()?,
+        Cells::new(cell(x)?, cell(y)?, cell(w)?, cell(h)?),
+    ))
+}
+
+/// Whether the layout may change now (edit mode).
+fn editing(shell: &Shell) -> bool {
+    shell.main.global::<App>().get_editing()
+}
+
+/// Edit mode on or off, in every window.
+fn set_editing(shell: &Shell, on: bool) {
+    if !on {
+        cancel_drag(shell);
+    }
+    shell.each_app(|app| app.set_editing(on));
+    // Native windows draw over everything: the preview steps aside while
+    // the panels are being arranged.
     update_preview(shell);
 }
 
@@ -792,9 +924,11 @@ fn panel_size(shell: &Shell, panel: PanelId) -> (f32, f32) {
     let dock = &shell.dock;
     let layout = dock.layout.borrow();
     let size = match layout.find(panel) {
-        Some(GroupRef::Docked(path)) => (dock.frame.borrow().groups.iter())
-            .find(|g| g.path == path)
-            .map(|g| (g.rect.width, g.rect.height)),
+        Some(group @ (GroupRef::Docked(_) | GroupRef::Grid(_))) => {
+            (dock.frame.borrow().groups.iter())
+                .find(|g| g.group == group)
+                .map(|g| (g.rect.width, g.rect.height))
+        }
         Some(GroupRef::Floating(i)) => {
             let f = &layout.floating[i];
             Some((f.width, f.height))
@@ -1019,7 +1153,8 @@ pub(crate) fn update_preview(shell: &Shell) {
     let wanted = shell.engine_ready.get()
         && shown
         && !dock.mini_active.get()
-        && dock.dragging.get().is_none();
+        && dock.dragging.get().is_none()
+        && !editing(shell);
 
     if shown && host != dock.preview_host.get() {
         match host_handle(shell, host) {

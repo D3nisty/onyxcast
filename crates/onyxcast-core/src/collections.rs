@@ -181,10 +181,12 @@ impl CollectionFile {
     pub fn parse(text: &str) -> Result<Self, String> {
         let root: Value = serde_json::from_str(without_bom(text)).map_err(|e| e.to_string())?;
         let object = root.as_object().ok_or("not a JSON object")?;
-        let sources = object
+        let mut sources = object
             .get("sources")
             .filter(|s| s.is_array())
-            .ok_or("no sources list")?;
+            .ok_or("no sources list")?
+            .clone();
+        prefer_wgc(&mut sources);
         let groups = object
             .get("groups")
             .filter(|g| g.is_array())
@@ -254,9 +256,56 @@ fn write_atomically(path: &Path, value: &Value) -> std::io::Result<()> {
     std::fs::rename(&temp, path)
 }
 
+/// libobs's window capture method for Windows 10 1903 and later (WGC).
+pub(crate) const WINDOW_CAPTURE_WGC: i64 = 2;
+
+/// Window captures left on "Automatic" use Windows Graphics Capture.
+/// Automatic picks BitBlt for most windows, and BitBlt shows a frozen frame
+/// of DirectX games (e.g. Unreal Engine ones). A method chosen by hand stays.
+fn prefer_wgc(sources: &mut Value) {
+    let Some(list) = sources.as_array_mut() else {
+        return;
+    };
+    for source in list {
+        let is_window =
+            (source.get("id").and_then(Value::as_str)).is_some_and(|id| id == "window_capture");
+        if !is_window {
+            continue;
+        }
+        let Some(object) = source.as_object_mut() else {
+            continue;
+        };
+        let settings = object.entry("settings").or_insert_with(|| json!({}));
+        if let Some(settings) = settings.as_object_mut()
+            && !settings.contains_key("method")
+        {
+            settings.insert("method".into(), json!(WINDOW_CAPTURE_WGC));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_captures_default_to_wgc() {
+        let file = CollectionFile::parse(
+            r#"{"sources": [
+                {"id": "window_capture", "name": "A", "settings": {"window": "x"}},
+                {"id": "window_capture", "name": "B", "settings": {"method": 1}},
+                {"id": "window_capture", "name": "C"},
+                {"id": "game_capture", "name": "D", "settings": {}}
+            ]}"#,
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&file.sources).unwrap();
+        let method = |i: usize| v["sources"][i]["settings"].get("method").cloned();
+        assert_eq!(method(0), Some(json!(2)));
+        assert_eq!(method(1), Some(json!(1)));
+        assert_eq!(method(2), Some(json!(2)));
+        assert_eq!(method(3), None);
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir =

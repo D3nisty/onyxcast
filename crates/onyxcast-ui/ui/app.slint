@@ -153,6 +153,10 @@ export struct TabItem {
 export struct PanelEntry {
     panel: PanelRef,
     title: string,
+    // The panel library's heading: Production, Audio, Live, Community, Plugins.
+    category: string,
+    // A heading row: `title` is the category's name.
+    header: bool,
     open: bool,
     shown: bool,
 }
@@ -166,6 +170,11 @@ export struct GroupItem {
     tabs: [TabItem],
     active: int,
     active-panel: PanelRef,
+    // Its size on the grid, in cells (the grid arrangement; else 0).
+    cells-x: int,
+    cells-y: int,
+    cells-w: int,
+    cells-h: int,
 }
 
 // The handle between two docked groups. `horizontal`: between groups side
@@ -318,6 +327,9 @@ export global App {
     callback preview-geometry(int, int, int, int);
 
     // --- Docking -----------------------------------------------------------------
+    // The layout can only change in edit mode, so nothing moves by accident
+    // while live. Outside it tabs still switch.
+    in property <bool> editing;
     // `group` is the index of the group in this window.
     callback activate-tab(/* group */ int, /* tab */ int);
     callback close-panel(PanelRef);

@@ -19,6 +19,7 @@ mod chat_overlay;
 mod dock;
 mod docking;
 mod layouts;
+mod library;
 mod live;
 mod plugins;
 mod properties;
@@ -378,6 +379,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_recording_time(main.get_recording_time());
     app.set_notice(main.get_notice());
     app.set_theme_name(main.get_theme_name());
+    app.set_editing(main.get_editing());
     app.set_stream_state(main.get_stream_state());
     app.set_stream_time(main.get_stream_time());
     app.set_stream_health(main.get_stream_health());

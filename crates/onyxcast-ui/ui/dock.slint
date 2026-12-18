@@ -4,7 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "widgets.slint";
-import { PanelRef, TabItem } from "app.slint";
+import { App, PanelRef, TabItem } from "app.slint";
 import { PanelContent } from "panels.slint";
 
 // A small icon button for group headers.
@@ -41,11 +41,13 @@ component HeaderButton inherits Rectangle {
     }
 }
 
-// One tab. Pressing it shows its panel; dragging it moves the panel
-// (Rust follows the cursor and shows where it would dock).
+// One tab. Pressing it shows its panel. In edit mode dragging it moves the
+// panel (Rust follows the cursor and shows where it would go) and it can be
+// closed; outside edit mode the layout stays as it is.
 component DockTab inherits Rectangle {
     in property <string> text;
     in property <bool> active;
+    in property <bool> closable;
     callback activate();
     callback close();
     // x, y: the pointer in window coordinates.
@@ -68,7 +70,7 @@ component DockTab inherits Rectangle {
 
     touch := TouchArea {
         // A tab can be dragged: the hand says so.
-        mouse-cursor: root.dragging || self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        mouse-cursor: !App.editing ? MouseCursor.pointer : root.dragging || self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
         pointer-event(event) => {
             if event.button == PointerEventButton.left {
                 if event.kind == PointerEventKind.down {
@@ -84,7 +86,7 @@ component DockTab inherits Rectangle {
             }
         }
         moved => {
-            if self.pressed {
+            if self.pressed && App.editing {
                 if !root.dragging && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
                     root.dragging = true;
                 }
@@ -108,7 +110,8 @@ component DockTab inherits Rectangle {
             accessible-role: none;
         }
         close := Rectangle {
-            width: Theme.size-md + 8px;
+            visible: root.closable;
+            width: root.closable ? Theme.size-md + 8px : 0px;
             height: self.width;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.radius-sm;
@@ -121,6 +124,7 @@ component DockTab inherits Rectangle {
                 root.close();
             }
             close-touch := TouchArea {
+                enabled: root.closable;
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
                     root.close();
@@ -155,6 +159,8 @@ export component DockGroup inherits Rectangle {
     in property <PanelRef> active-panel;
     // In a floating window: the button docks the group back.
     in property <bool> floating;
+    // Under a grid edit box, which has its own controls.
+    in property <bool> boxed;
     callback activate(int);
     callback close(PanelRef);
     callback float-or-dock();
@@ -165,7 +171,8 @@ export component DockGroup inherits Rectangle {
     background: Theme.bg-panel;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: Theme.border;
+    // In edit mode every group shows it can be moved.
+    border-color: App.editing ? Theme.accent.with-alpha(0.55) : Theme.border;
     clip: true;
 
     VerticalLayout {
@@ -178,6 +185,7 @@ export component DockGroup inherits Rectangle {
             for tab[i] in root.tabs: DockTab {
                 text: tab.title;
                 active: i == root.active;
+                closable: App.editing && !root.boxed;
                 activate => {
                     root.activate(i);
                 }
@@ -197,7 +205,7 @@ export component DockGroup inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            VerticalLayout {
+            if App.editing && !root.boxed: VerticalLayout {
                 alignment: center;
                 HeaderButton {
                     icon: root.floating ? Icons.dock : Icons.float;
@@ -227,6 +235,8 @@ export component Splitter inherits Rectangle {
     callback moved(length);
 
     touch := TouchArea {
+        // Only in edit mode.
+        enabled: App.editing;
         mouse-cursor: root.horizontal ? MouseCursor.col-resize : MouseCursor.row-resize;
         moved => {
             root.moved(root.horizontal ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y);

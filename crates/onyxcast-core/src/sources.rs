@@ -149,11 +149,14 @@ impl SourceKind {
             SourceKind::AudioInput | SourceKind::AudioOutput => {
                 Data::new().set_string("device_id", "default")
             }
-            SourceKind::Display
-            | SourceKind::Window
-            | SourceKind::Camera
-            | SourceKind::Image
-            | SourceKind::Chat => Data::new(),
+            // Windows Graphics Capture: "Automatic" picks BitBlt for most
+            // windows, which freezes on DirectX games.
+            SourceKind::Window => {
+                Data::new().set_int("method", crate::collections::WINDOW_CAPTURE_WGC)
+            }
+            SourceKind::Display | SourceKind::Camera | SourceKind::Image | SourceKind::Chat => {
+                Data::new()
+            }
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

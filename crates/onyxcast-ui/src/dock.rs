@@ -23,6 +23,80 @@ pub const MIN_GROUP: f32 = 80.0;
 /// How close to the dock area's outer edge a drop docks along that whole edge.
 const ROOT_EDGE: f32 = 24.0;
 
+/// The grid arrangement's raster: columns and rows of the dock area.
+pub const GRID_COLS: u16 = 24;
+pub const GRID_ROWS: u16 = 16;
+/// The smallest a grid group gets, in cells.
+pub const GRID_MIN: u16 = 2;
+/// The size a panel gets when it joins the grid, in cells.
+const GRID_NEW: (u16, u16) = (6, 5);
+
+/// How the main window's panels are arranged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Arrange {
+    /// Splits and tab groups that fill the area (the docked tree).
+    #[default]
+    Docked,
+    /// Groups placed freely on a raster of cells, WoW style.
+    Grid,
+}
+
+impl Arrange {
+    fn is_docked(&self) -> bool {
+        *self == Self::Docked
+    }
+}
+
+/// A place on the grid, in cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cells {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+impl Cells {
+    pub fn new(x: u16, y: u16, w: u16, h: u16) -> Self {
+        Self { x, y, w, h }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        self.x < other.x + other.w
+            && other.x < self.x + self.w
+            && self.y < other.y + other.h
+            && other.y < self.y + self.h
+    }
+
+    /// Inside the grid and at least the minimum size.
+    fn clamped(self) -> Self {
+        let w = self.w.clamp(GRID_MIN, GRID_COLS);
+        let h = self.h.clamp(GRID_MIN, GRID_ROWS);
+        Self::new(self.x.min(GRID_COLS - w), self.y.min(GRID_ROWS - h), w, h)
+    }
+}
+
+/// What dropping a grid group somewhere does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridMove {
+    /// The cells are free.
+    Fits,
+    /// It lands on this group of the same size; they trade places.
+    Swap(usize),
+    /// Another group is in the way.
+    Blocked,
+}
+
+/// A tab group on the grid.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GridGroup {
+    #[serde(flatten)]
+    pub group: Tabs,
+    #[serde(flatten)]
+    pub cells: Cells,
+}
+
 /// Layout files name them `"preview"`, `"scenes"`, … and `"plugin:<id>"` or
 /// `"plugin:<id>/<panel>"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -187,7 +261,7 @@ impl PanelId {
     }
 
     /// The name in layout files.
-    fn key(self) -> String {
+    pub(crate) fn key(self) -> String {
         match self {
             Self::Plugin(_) => format!("plugin:{}", self.plugin_id().unwrap_or_default()),
             builtin => {
@@ -197,12 +271,23 @@ impl PanelId {
         }
     }
 
-    fn from_key(key: &str) -> Option<Self> {
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
         if let Some(id) = key.strip_prefix("plugin:") {
             return (!id.is_empty()).then(|| Self::plugin(id));
         }
         let index = Self::NAMES.iter().position(|&n| n == key)?;
         Some(Self::ALL[index])
+    }
+
+    /// The panel library's heading for this panel.
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::Preview | Self::Scenes | Self::Sources => "Production",
+            Self::Mixer => "Audio",
+            Self::Controls | Self::Stats => "Live",
+            Self::Chat | Self::Activity | Self::StreamInfo => "Community",
+            Self::Plugin(_) => "Plugins",
+        }
     }
 
     /// Where [`Layout::open`] puts the panel when it is reopened.
@@ -323,7 +408,13 @@ pub struct Layout {
     /// A theme to switch to with this layout (§5.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// Which arrangement the main window shows. Both are kept, so switching
+    /// back finds the other as it was.
+    #[serde(default, skip_serializing_if = "Arrange::is_docked")]
+    pub arrange: Arrange,
     pub root: Option<Node>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grid: Vec<GridGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub floating: Vec<Floating>,
 }
@@ -339,6 +430,8 @@ pub enum GroupRef {
     Docked(Vec<usize>),
     /// An index into [`Layout::floating`].
     Floating(usize),
+    /// An index into [`Layout::grid`].
+    Grid(usize),
 }
 
 /// Where in (or next to) a group a dropped panel goes.
@@ -379,6 +472,8 @@ pub enum Target {
     Tab { anchor: PanelId, index: usize },
     /// Into a new floating window.
     Float(Rect),
+    /// Onto these grid cells (the grid arrangement).
+    Cells(Cells),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -423,7 +518,9 @@ impl Layout {
             schema: LAYOUT_SCHEMA,
             name: name.into(),
             theme: None,
+            arrange: Arrange::Docked,
             root: None,
+            grid: Vec::new(),
             floating: Vec::new(),
         }
     }
@@ -447,8 +544,17 @@ impl Layout {
 
     /// Where `panel` is, if it is open.
     pub fn find(&self, panel: PanelId) -> Option<GroupRef> {
-        if let Some(path) = self.root.as_ref().and_then(|root| find_in(root, panel)) {
-            return Some(GroupRef::Docked(path));
+        match self.arrange {
+            Arrange::Docked => {
+                if let Some(path) = self.root.as_ref().and_then(|root| find_in(root, panel)) {
+                    return Some(GroupRef::Docked(path));
+                }
+            }
+            Arrange::Grid => {
+                if let Some(i) = self.grid.iter().position(|g| g.group.tabs.contains(&panel)) {
+                    return Some(GroupRef::Grid(i));
+                }
+            }
         }
         (self.floating.iter())
             .position(|f| f.group.tabs.contains(&panel))
@@ -478,6 +584,7 @@ impl Layout {
                 Node::Split { .. } => None,
             },
             GroupRef::Floating(index) => self.floating.get(*index).map(|f| &f.group),
+            GroupRef::Grid(index) => self.grid.get(*index).map(|g| &g.group),
         }
     }
 
@@ -488,6 +595,7 @@ impl Layout {
                 Node::Split { .. } => None,
             },
             GroupRef::Floating(index) => self.floating.get_mut(*index).map(|f| &mut f.group),
+            GroupRef::Grid(index) => self.grid.get_mut(*index).map(|g| &mut g.group),
         }
     }
 
@@ -530,6 +638,9 @@ impl Layout {
         if let Target::Tab { anchor, index } = target {
             return self.move_tab(panel, anchor, index);
         }
+        if let Target::Cells(cells) = target {
+            return self.move_to_cells(panel, cells);
+        }
         if let Target::Group { anchor, .. } = target {
             // A closed panel (dragged from the panel list) has no group yet.
             let Some(to) = self.find(anchor) else {
@@ -545,7 +656,7 @@ impl Layout {
                             ..
                         }
                     )
-                || !matches!(to, GroupRef::Docked(_))
+                || matches!(to, GroupRef::Floating(_))
             {
                 return;
             }
@@ -559,7 +670,7 @@ impl Layout {
     /// Puts `panel` into `anchor`'s docked group as tab number `index`
     /// (counted before the move) and shows it.
     fn move_tab(&mut self, panel: PanelId, anchor: PanelId, index: usize) {
-        let Some(to @ GroupRef::Docked(_)) = self.find(anchor) else {
+        let Some(to @ (GroupRef::Docked(_) | GroupRef::Grid(_))) = self.find(anchor) else {
             return;
         };
         if anchor == panel {
@@ -600,13 +711,12 @@ impl Layout {
 
     /// Moves a whole docked group into a floating window.
     pub fn float_group(&mut self, group: &GroupRef, rect: Rect) {
-        let GroupRef::Docked(path) = group else {
+        if matches!(group, GroupRef::Floating(_)) {
+            return;
+        }
+        let Some(tabs) = self.group(group).cloned() else {
             return;
         };
-        let Some(Node::Tabs(tabs)) = self.root.as_ref().and_then(|r| node_at(r, path)) else {
-            return;
-        };
-        let tabs = tabs.clone();
         for &panel in &tabs.tabs {
             self.close(panel);
         }
@@ -633,7 +743,14 @@ impl Layout {
         if tabs.tabs.is_empty() {
             return;
         }
+        if self.arrange == Arrange::Grid && !matches!(target, Target::Float(_)) {
+            self.insert_grid(tabs, target);
+            self.normalize();
+            return;
+        }
         match target {
+            // Cells mean nothing to the docked tree: along the right edge.
+            Target::Cells(_) => return self.insert(tabs, Target::Edge(Zone::Right)),
             Target::Float(rect) => self.floating.push(Floating {
                 id: 0,
                 group: tabs,
@@ -701,6 +818,185 @@ impl Layout {
         self.normalize();
     }
 
+    /// [`Self::insert`] for the grid arrangement: onto the cells, as a tab
+    /// of the anchor's group, or else on the first free spot.
+    fn insert_grid(&mut self, tabs: Tabs, target: Target) {
+        match target {
+            Target::Cells(cells) => self.grid.push(GridGroup {
+                group: tabs,
+                cells: cells.clamped(),
+            }),
+            Target::Tab { anchor, .. }
+            | Target::Group {
+                anchor,
+                zone: Zone::Center,
+            } if matches!(self.find(anchor), Some(GroupRef::Grid(_))) => {
+                let Some(GroupRef::Grid(i)) = self.find(anchor) else {
+                    unreachable!("checked above")
+                };
+                let group = &mut self.grid[i].group;
+                group.active = group.tabs.len();
+                group.tabs.extend(tabs.tabs);
+            }
+            _ => self.place_free(tabs),
+        }
+    }
+
+    /// Puts a group on the first free spot of the grid: the usual size if
+    /// it fits, else smaller, else as tabs of the largest group.
+    fn place_free(&mut self, tabs: Tabs) {
+        let (w, h) = GRID_NEW;
+        for (w, h) in [(w, h), (4, 4), (GRID_MIN, GRID_MIN)] {
+            if let Some(cells) = self.free_spot(w, h, None) {
+                self.grid.push(GridGroup { group: tabs, cells });
+                return;
+            }
+        }
+        match (self.grid.iter_mut()).max_by_key(|g| g.cells.w * g.cells.h) {
+            Some(largest) => {
+                largest.group.active = largest.group.tabs.len();
+                largest.group.tabs.extend(tabs.tabs);
+            }
+            None => self.grid.push(GridGroup {
+                group: tabs,
+                cells: Cells::new(0, 0, GRID_COLS, GRID_ROWS),
+            }),
+        }
+    }
+
+    /// The first spot (row by row) where a `w` × `h` group fits, ignoring
+    /// grid group `skip`.
+    fn free_spot(&self, w: u16, h: u16, skip: Option<usize>) -> Option<Cells> {
+        (0..=GRID_ROWS.saturating_sub(h))
+            .flat_map(|y| (0..=GRID_COLS.saturating_sub(w)).map(move |x| Cells::new(x, y, w, h)))
+            .find(|cells| self.grid_fits(cells, skip))
+    }
+
+    /// Whether `cells` are inside the grid and overlap no group but `skip`.
+    pub fn grid_fits(&self, cells: &Cells, skip: Option<usize>) -> bool {
+        cells.w >= GRID_MIN
+            && cells.h >= GRID_MIN
+            && cells.x + cells.w <= GRID_COLS
+            && cells.y + cells.h <= GRID_ROWS
+            && (self.grid.iter().enumerate())
+                .all(|(i, g)| Some(i) == skip || !g.cells.overlaps(cells))
+    }
+
+    /// Moves `panel` onto `cells`. Alone in its grid group, the group moves;
+    /// otherwise the panel leaves its group for a new one there. Nothing
+    /// happens if the cells are taken.
+    fn move_to_cells(&mut self, panel: PanelId, cells: Cells) {
+        if self.arrange != Arrange::Grid {
+            return;
+        }
+        let own = match self.find(panel) {
+            Some(GroupRef::Grid(i)) if self.grid[i].group.tabs.len() == 1 => Some(i),
+            _ => None,
+        };
+        if !self.grid_fits(&cells, own) {
+            return;
+        }
+        match own {
+            Some(i) => self.grid[i].cells = cells,
+            None => {
+                if self.find(panel).is_some() {
+                    self.close(panel);
+                }
+                self.grid.push(GridGroup {
+                    group: Tabs::new([panel]),
+                    cells,
+                });
+                self.normalize();
+            }
+        }
+    }
+
+    /// What putting grid group `index` onto `cells` would do.
+    pub fn grid_check(&self, index: usize, cells: &Cells) -> GridMove {
+        let Some(group) = self.grid.get(index) else {
+            return GridMove::Blocked;
+        };
+        if self.grid_fits(cells, Some(index)) {
+            return GridMove::Fits;
+        }
+        // Onto one group of the same size: the two trade places.
+        let same_size = |c: &Cells| (c.w, c.h) == (group.cells.w, group.cells.h);
+        if !same_size(cells) {
+            return GridMove::Blocked;
+        }
+        let mut hits =
+            (self.grid.iter().enumerate()).filter(|&(i, g)| i != index && g.cells.overlaps(cells));
+        match (hits.next(), hits.next()) {
+            (Some((other, g)), None) if same_size(&g.cells) => GridMove::Swap(other),
+            _ => GridMove::Blocked,
+        }
+    }
+
+    /// Moves and resizes grid group `index` (all its tabs) onto `cells`; onto
+    /// a group of the same size, the two swap places. Returns whether
+    /// anything changed.
+    pub fn grid_place(&mut self, index: usize, cells: Cells) -> bool {
+        if self.grid.get(index).is_none_or(|g| g.cells == cells) {
+            return false;
+        }
+        match self.grid_check(index, &cells) {
+            GridMove::Fits => self.grid[index].cells = cells,
+            GridMove::Swap(other) => {
+                let old = self.grid[index].cells;
+                self.grid[index].cells = self.grid[other].cells;
+                self.grid[other].cells = old;
+            }
+            GridMove::Blocked => return false,
+        }
+        true
+    }
+
+    /// Switches the main window's arrangement. The open panels stay open:
+    /// the first time, the grid copies the docked layout as laid out in
+    /// `area`; later, panels opened or closed in one are opened or closed in
+    /// the other.
+    pub fn set_arrange(&mut self, arrange: Arrange, area: Rect) {
+        if arrange == self.arrange {
+            return;
+        }
+        let open: Vec<PanelId> = (PanelId::all().into_iter())
+            .filter(|&p| self.is_open(p))
+            .collect();
+        if arrange == Arrange::Grid && self.grid.is_empty() {
+            let (cw, ch) = (
+                area.width / f32::from(GRID_COLS),
+                area.height / f32::from(GRID_ROWS),
+            );
+            let cell = |v: f32, size: f32, max: u16| ((v / size).round().max(0.0) as u16).min(max);
+            self.grid = (self.frame(area).groups.into_iter())
+                .map(|g| {
+                    let (x0, y0) = (
+                        cell(g.rect.x - area.x, cw, GRID_COLS),
+                        cell(g.rect.y - area.y, ch, GRID_ROWS),
+                    );
+                    let x1 = cell(g.rect.x - area.x + g.rect.width + GAP, cw, GRID_COLS);
+                    let y1 = cell(g.rect.y - area.y + g.rect.height + GAP, ch, GRID_ROWS);
+                    GridGroup {
+                        group: g.tabs,
+                        cells: Cells::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)),
+                    }
+                })
+                .collect();
+        }
+        self.arrange = arrange;
+        self.normalize();
+        for &panel in &open {
+            if !self.is_open(panel) {
+                self.open(panel);
+            }
+        }
+        for panel in PanelId::all() {
+            if self.is_open(panel) && !open.contains(&panel) {
+                self.close(panel);
+            }
+        }
+    }
+
     /// Moves the splitter between children `index` and `index + 1` of the
     /// split at `path` by `delta` logical pixels. `span` is the space the
     /// split's children share (see [`SplitterFrame::span`]).
@@ -723,8 +1019,14 @@ impl Layout {
     /// splits with at least two children and sizes summing to 1, valid
     /// active tabs and sensible floating sizes.
     pub fn normalize(&mut self) {
+        // The shown arrangement first, then the floating windows; the other
+        // arrangement only loses what floats.
         let mut seen = Vec::new();
-        self.root = self.root.take().and_then(|r| normalize(r, &mut seen));
+        match self.arrange {
+            Arrange::Docked => self.root = self.root.take().and_then(|r| normalize(r, &mut seen)),
+            Arrange::Grid => self.normalize_grid(&mut seen),
+        }
+        let shown = seen.len();
         self.floating.retain_mut(|f| {
             dedupe(&mut f.group, &mut seen);
             f.width = f.width.max(MIN_GROUP * 2.0);
@@ -734,18 +1036,70 @@ impl Layout {
             }
             !f.group.tabs.is_empty()
         });
+        let mut floating: Vec<PanelId> = seen.split_off(shown);
+        match self.arrange {
+            Arrange::Docked => self.normalize_grid(&mut floating),
+            Arrange::Grid => {
+                self.root = self.root.take().and_then(|r| normalize(r, &mut floating));
+            }
+        }
         self.schema = LAYOUT_SCHEMA;
+    }
+
+    /// Every grid group non-empty, inside the grid and on its own cells: a
+    /// group whose cells are taken moves to a free spot, or joins the group
+    /// it overlaps as tabs.
+    fn normalize_grid(&mut self, seen: &mut Vec<PanelId>) {
+        let groups = std::mem::take(&mut self.grid);
+        for mut g in groups {
+            dedupe(&mut g.group, seen);
+            if g.group.tabs.is_empty() {
+                continue;
+            }
+            let cells = g.cells.clamped();
+            if self.grid_fits(&cells, None) {
+                self.grid.push(GridGroup { cells, ..g });
+                continue;
+            }
+            let spot = [(cells.w, cells.h), (GRID_MIN, GRID_MIN)]
+                .into_iter()
+                .find_map(|(w, h)| self.free_spot(w, h, None));
+            match spot {
+                Some(cells) => self.grid.push(GridGroup { cells, ..g }),
+                None => {
+                    let host = (self.grid.iter_mut())
+                        .find(|other| other.cells.overlaps(&cells))
+                        .expect("no free spot means an overlap");
+                    host.group.tabs.extend(g.group.tabs);
+                }
+            }
+        }
     }
 
     /// Lays the docked tree out in `area`.
     pub fn frame(&self, area: Rect) -> Frame {
         let mut frame = Frame {
             area,
+            grid: self.arrange == Arrange::Grid,
             groups: Vec::new(),
             splitters: Vec::new(),
         };
-        if let Some(root) = &self.root {
-            lay_out(root, area, &mut Vec::new(), &mut frame);
+        match self.arrange {
+            Arrange::Docked => {
+                if let Some(root) = &self.root {
+                    lay_out(root, area, &mut Vec::new(), &mut frame);
+                }
+            }
+            Arrange::Grid => {
+                for (i, g) in self.grid.iter().enumerate() {
+                    frame.groups.push(GroupFrame {
+                        group: GroupRef::Grid(i),
+                        cells: Some(g.cells),
+                        rect: cells_rect(area, &g.cells),
+                        tabs: g.group.clone(),
+                    });
+                }
+            }
         }
         frame
     }
@@ -909,15 +1263,43 @@ fn node_at_mut<'a>(node: &'a mut Node, path: &[usize]) -> Option<&'a mut Node> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Frame {
     pub area: Rect,
+    /// The grid arrangement: groups on cells, no splitters.
+    pub grid: bool,
     pub groups: Vec<GroupFrame>,
     pub splitters: Vec<SplitterFrame>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupFrame {
-    pub path: Vec<usize>,
+    pub group: GroupRef,
+    /// Its place on the grid, in the grid arrangement.
+    pub cells: Option<Cells>,
     pub rect: Rect,
     pub tabs: Tabs,
+}
+
+/// Where grid `cells` are in `area`, a gap between neighbours.
+pub fn cells_rect(area: Rect, cells: &Cells) -> Rect {
+    let (cw, ch) = (
+        area.width / f32::from(GRID_COLS),
+        area.height / f32::from(GRID_ROWS),
+    );
+    let x0 = (area.x + cw * f32::from(cells.x)).round();
+    let y0 = (area.y + ch * f32::from(cells.y)).round();
+    let x1 = (area.x + cw * f32::from(cells.x + cells.w)).round();
+    let y1 = (area.y + ch * f32::from(cells.y + cells.h)).round();
+    // Half a gap on inner edges, none on the area's edges.
+    let inset = |at_edge: bool| if at_edge { 0.0 } else { GAP / 2.0 };
+    let left = inset(cells.x == 0);
+    let top = inset(cells.y == 0);
+    let right = inset(cells.x + cells.w >= GRID_COLS);
+    let bottom = inset(cells.y + cells.h >= GRID_ROWS);
+    Rect::new(
+        x0 + left,
+        y0 + top,
+        x1 - x0 - left - right,
+        y1 - y0 - top - bottom,
+    )
 }
 
 /// The handle between children `index` and `index + 1` of the split at `path`.
@@ -934,7 +1316,8 @@ pub struct SplitterFrame {
 fn lay_out(node: &Node, rect: Rect, path: &mut Vec<usize>, frame: &mut Frame) {
     match node {
         Node::Tabs(tabs) => frame.groups.push(GroupFrame {
-            path: path.clone(),
+            group: GroupRef::Docked(path.clone()),
+            cells: None,
             rect,
             tabs: tabs.clone(),
         }),
@@ -1013,7 +1396,28 @@ impl Drop {
             Target::Edge(Zone::Center) => "Dock here".to_string(),
             Target::Edge(zone) => format!("Dock along the {} edge", side(zone)),
             Target::Float(_) => "Open in its own window".to_string(),
+            Target::Cells(_) => "Place here".to_string(),
         }
+    }
+}
+
+/// Into `group` (which holds `anchor`) between the tabs nearest `x`.
+fn tab_drop(group: &GroupFrame, anchor: PanelId, x: f32) -> Drop {
+    let r = group.rect;
+    let mut left = r.x + TAB_INSET;
+    let mut index = group.tabs.tabs.len();
+    for (i, &tab) in group.tabs.tabs.iter().enumerate() {
+        let width = tab_width(tab);
+        if x < left + width / 2.0 {
+            index = i;
+            break;
+        }
+        left += width + TAB_SPACING;
+    }
+    let line = (left - TAB_SPACING / 2.0 - 1.0).max(r.x + 1.0);
+    Drop {
+        target: Target::Tab { anchor, index },
+        hint: Rect::new(line, r.y + 3.0, 3.0, TAB_STRIP - 6.0),
     }
 }
 
@@ -1030,6 +1434,56 @@ fn tab_width(panel: PanelId) -> f32 {
 }
 
 impl Frame {
+    /// [`Self::drop_at`] in the grid arrangement: as a tab over another
+    /// group's tab strip, else onto the free cells nearest the pointer, the
+    /// panel's group size if it is alone in one.
+    fn grid_drop(&self, panel: PanelId, x: f32, y: f32) -> Option<Drop> {
+        let area = self.area;
+        if let Some(group) = self.groups.iter().find(|g| g.rect.contains(x, y))
+            && y - group.rect.y < TAB_STRIP
+            && let Some(anchor) = group.tabs.tabs.iter().copied().find(|&p| p != panel)
+        {
+            return Some(tab_drop(group, anchor, x));
+        }
+        let own = self.groups.iter().position(|g| g.tabs.tabs == [panel]);
+        let (w, h) = (own.and_then(|i| self.groups[i].cells)).map_or(GRID_NEW, |c| (c.w, c.h));
+        let (cw, ch) = (
+            area.width / f32::from(GRID_COLS),
+            area.height / f32::from(GRID_ROWS),
+        );
+        // The group centred on the pointer, snapped to the raster.
+        let start = |v: f32, cell: f32, size: u16, max: u16| -> i32 {
+            ((v / cell - f32::from(size) / 2.0).round() as i32).clamp(0, i32::from(max - size))
+        };
+        let (sx, sy) = (
+            start(x - area.x, cw, w, GRID_COLS),
+            start(y - area.y, ch, h, GRID_ROWS),
+        );
+        let fits = |c: &Cells| {
+            (self.groups.iter().enumerate())
+                .all(|(i, g)| Some(i) == own || g.cells.is_none_or(|o| !o.overlaps(c)))
+        };
+        // There, or the nearest free spot up to three cells away.
+        let cells = (0..=3i32).find_map(|d| {
+            (-d..=d)
+                .flat_map(|dy| (-d..=d).map(move |dx| (dx, dy)))
+                .filter(|(dx, dy)| dx.abs().max(dy.abs()) == d)
+                .filter_map(|(dx, dy)| {
+                    let (cx, cy) = (sx + dx, sy + dy);
+                    let fits_grid = cx >= 0
+                        && cy >= 0
+                        && cx + i32::from(w) <= i32::from(GRID_COLS)
+                        && cy + i32::from(h) <= i32::from(GRID_ROWS);
+                    fits_grid.then(|| Cells::new(cx as u16, cy as u16, w, h))
+                })
+                .find(|c| fits(c))
+        })?;
+        Some(Drop {
+            target: Target::Cells(cells),
+            hint: cells_rect(area, &cells),
+        })
+    }
+
     /// The drop target under `x`, `y` (logical pixels, like the frame) for
     /// `panel`: an edge of the dock area, an edge or the centre of a group,
     /// or `None` over the panel's own lone group, a splitter, or outside the
@@ -1038,6 +1492,9 @@ impl Frame {
         let area = self.area;
         if !area.contains(x, y) {
             return None;
+        }
+        if self.grid {
+            return self.grid_drop(panel, x, y);
         }
         // Near the outer edge: along that whole edge.
         let edges = [
@@ -1071,21 +1528,7 @@ impl Frame {
         let r = group.rect;
         // Over the tab strip: between two tabs, as a tab of this group.
         if y - r.y < TAB_STRIP {
-            let mut left = r.x + TAB_INSET;
-            let mut index = group.tabs.tabs.len();
-            for (i, &tab) in group.tabs.tabs.iter().enumerate() {
-                let width = tab_width(tab);
-                if x < left + width / 2.0 {
-                    index = i;
-                    break;
-                }
-                left += width + TAB_SPACING;
-            }
-            let line = (left - TAB_SPACING / 2.0 - 1.0).max(r.x + 1.0);
-            return Some(Drop {
-                target: Target::Tab { anchor, index },
-                hint: Rect::new(line, r.y + 3.0, 3.0, TAB_STRIP - 6.0),
-            });
+            return Some(tab_drop(group, anchor, x));
         }
         // Relative position in the group, 0..1 on each axis.
         let (u, v) = ((x - r.x) / r.width, (y - r.y) / r.height);
@@ -1434,6 +1877,112 @@ mod tests {
             empty.drop_at(Scenes, 500.0, 300.0).unwrap().target,
             Target::Edge(Zone::Center)
         );
+    }
+
+    #[test]
+    fn grid_arrangement() {
+        let area = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let mut layout = streaming();
+        layout.set_arrange(Arrange::Grid, area);
+        all_open(&layout);
+        // The docked layout, copied onto the raster without overlaps.
+        assert_eq!(layout.grid.len(), 4);
+        let preview = layout.grid[0].cells;
+        assert_eq!((preview.x, preview.y, preview.w), (0, 0, GRID_COLS));
+        for (i, a) in layout.grid.iter().enumerate() {
+            for b in &layout.grid[i + 1..] {
+                assert!(!a.cells.overlaps(&b.cells), "{a:?} {b:?}");
+            }
+        }
+        let frame = layout.frame(area);
+        assert!(frame.grid && frame.splitters.is_empty());
+        assert_eq!(frame.groups[0].group, GroupRef::Grid(0));
+
+        // A new panel finds a free spot, or squeezes in as a tab.
+        layout.open(Mixer);
+        assert!(layout.is_open(Mixer));
+
+        // Moving onto taken cells does nothing; onto free ones moves.
+        layout.close(Mixer);
+        let scenes = layout.grid[1].cells;
+        layout.move_panel(Scenes, Target::Cells(Cells::new(0, 0, scenes.w, scenes.h)));
+        assert_eq!(layout.grid[1].cells, scenes);
+        layout.close(Controls);
+        let controls_spot = Cells::new(GRID_COLS - 4, scenes.y, 4, scenes.h);
+        layout.move_panel(Scenes, Target::Cells(controls_spot));
+        assert_eq!(layout.grid[1].cells, controls_spot);
+        // Resizing into a neighbour is refused.
+        let at = |w| Cells::new(controls_spot.x, controls_spot.y, w, scenes.h);
+        assert!(!layout.grid_place(1, Cells::new(0, 0, 20, scenes.h)));
+        assert!(layout.grid_place(1, at(3)));
+        // Onto a group of the same size: they swap.
+        let mut swap = Layout::empty("s");
+        swap.arrange = Arrange::Grid;
+        for (panel, x) in [(Chat, 0), (Mixer, 6)] {
+            swap.grid.push(GridGroup {
+                group: Tabs::new([panel]),
+                cells: Cells::new(x, 0, 6, 4),
+            });
+        }
+        swap.grid.push(GridGroup {
+            group: Tabs::new([Stats]),
+            cells: Cells::new(12, 0, 3, 4),
+        });
+        assert_eq!(
+            swap.grid_check(0, &Cells::new(5, 0, 6, 4)),
+            GridMove::Swap(1)
+        );
+        assert_eq!(
+            swap.grid_check(0, &Cells::new(8, 0, 6, 4)),
+            GridMove::Blocked
+        );
+        assert!(swap.grid_place(0, Cells::new(6, 1, 6, 4)));
+        assert_eq!(swap.grid[0].cells, Cells::new(6, 0, 6, 4));
+        assert_eq!(swap.grid[1].cells, Cells::new(0, 0, 6, 4));
+        // Not onto a group of another size.
+        assert_eq!(
+            swap.grid_check(2, &Cells::new(0, 0, 3, 4)),
+            GridMove::Blocked
+        );
+        // Off the grid is refused too.
+        assert!(!layout.grid_place(1, Cells::new(GRID_COLS - 2, 0, 3, 3)));
+
+        // Round trip, then back to docked with the same panels open.
+        let back = Layout::from_toml(&layout.to_toml()).unwrap();
+        assert_eq!(back, layout);
+        layout.set_arrange(Arrange::Docked, area);
+        assert!(!layout.is_open(Controls) && layout.is_open(Scenes));
+        layout.open(Controls);
+        layout.set_arrange(Arrange::Grid, area);
+        all_open(&layout);
+    }
+
+    #[test]
+    fn grid_drops_snap_to_free_cells() {
+        let area = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let mut layout = Layout::empty("g");
+        layout.arrange = Arrange::Grid;
+        layout.grid.push(GridGroup {
+            group: Tabs::new([Preview]),
+            cells: Cells::new(0, 0, 12, 16),
+        });
+        let frame = layout.frame(area);
+        // Over the preview, a new panel is pushed to the free half.
+        let drop = frame.drop_at(Chat, 590.0, 400.0).unwrap();
+        let Target::Cells(cells) = drop.target else {
+            panic!("{drop:?}")
+        };
+        assert!(cells.x >= 12, "{cells:?}");
+        assert_eq!((cells.w, cells.h), GRID_NEW);
+        assert_eq!(drop.hint, cells_rect(area, &cells));
+        // On the preview's tab strip: as a tab.
+        assert!(matches!(
+            frame.drop_at(Chat, 20.0, 10.0).unwrap().target,
+            Target::Tab {
+                anchor: Preview,
+                ..
+            }
+        ));
     }
 
     #[test]

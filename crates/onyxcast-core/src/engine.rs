@@ -1224,14 +1224,16 @@ impl<'a> Engine<'a> {
         self.publish_mixer();
     }
 
-    /// Puts the current scene's audio sources (audio capture, media) in
-    /// the mixer after the global ones, keeping entries that stay.
+    /// Puts the current scene's visible audio sources (audio capture,
+    /// media, captures with their audio) in the mixer after the global ones,
+    /// keeping entries that stay. Hidden ones leave it: libobs doesn't mix
+    /// their audio into the stream or recording either.
     fn sync_scene_audio(&mut self) {
         let wanted: Vec<(String, Source)> = self
             .current_scene()
             .map(|scene| {
                 (scene.items.iter().rev())
-                    .filter(|i| i.source.has_audio())
+                    .filter(|i| i.visible && i.source.has_audio())
                     .filter_map(|i| Some((i.name.clone(), i.source.new_ref()?)))
                     .collect()
             })
