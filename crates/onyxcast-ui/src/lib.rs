@@ -167,7 +167,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let main = MainWindow::new()?;
 
     let settings_path = Settings::default_path();
-    let settings = settings_path
+    let mut settings = settings_path
         .as_deref()
         .map(Settings::load)
         .unwrap_or_default();
@@ -213,7 +213,9 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let theme = themes.resolve();
     // Plugin panels need their slots before a layout names them.
     let (plugins, plugin_problems) = plugins::Plugins::load();
-    let browser_docks = browser_docks::BrowserDocks::load(&settings.browser_docks);
+    // Browser docks too; their addresses come from the Credential Manager.
+    let (browser_docks, dock_urls_moved) =
+        browser_docks::BrowserDocks::load(&mut settings.browser_docks);
     let dock = Dock::new(settings.layout.as_deref());
 
     let shell = Rc::new(Shell {
@@ -289,6 +291,10 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
             "Plugins not loaded: {}",
             plugin_problems.join("; ")
         ));
+    }
+    if dock_urls_moved {
+        // The addresses are in the Credential Manager now: off the disk.
+        shell.save_settings();
     }
     services::start(&shell);
     alerts::update_goal(&shell);

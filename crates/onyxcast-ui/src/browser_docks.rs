@@ -57,16 +57,23 @@ pub(crate) struct BrowserDocks {
 }
 
 impl BrowserDocks {
-    /// Registers the saved docks as panels. Must run before any layout is
-    /// loaded, so layouts find them.
-    pub(crate) fn load(saved: &[BrowserDockSettings]) -> Self {
+    /// Registers the saved docks as panels and reads their addresses from
+    /// the Credential Manager. Must run before any layout is loaded, so
+    /// layouts find them. An address still in `settings.toml` (saved by an
+    /// older version) moves to the Credential Manager; returns whether one
+    /// did, so the settings are saved without it.
+    pub(crate) fn load(saved: &mut [BrowserDockSettings]) -> (Self, bool) {
         let docks = Self::default();
-        for dock in saved {
-            if !dock.id.is_empty() {
-                docks.set_row(PanelId::register_browser(&dock.id, &dock.title), dock);
+        let mut moved = false;
+        for dock in saved.iter_mut().filter(|d| !d.id.is_empty()) {
+            if dock.url.is_empty() {
+                dock.url = load_url(&dock.id);
+            } else {
+                moved |= store_url(&dock.id, &dock.url);
             }
+            docks.set_row(PanelId::register_browser(&dock.id, &dock.title), dock);
         }
-        docks
+        (docks, moved)
     }
 
     fn set_row(&self, panel: PanelId, dock: &BrowserDockSettings) {
@@ -83,6 +90,33 @@ impl BrowserDocks {
                 url: dock.url.as_str().into(),
             },
         );
+    }
+}
+
+/// Where a dock's address is kept in the Windows Credential Manager.
+fn url_target(id: &str) -> String {
+    format!("Onyxcast/browser-dock/{id}")
+}
+
+/// A dock's address, or empty if none is stored (or it can't be read).
+fn load_url(id: &str) -> String {
+    onyxcast_core::load_secret(&url_target(id))
+        .unwrap_or_else(|err| {
+            log::warn!("cannot read the address of browser dock {id}: {err}");
+            None
+        })
+        .unwrap_or_default()
+}
+
+/// Stores a dock's address (an empty one deletes it); returns whether it
+/// worked. Only the error is logged, never the address.
+fn store_url(id: &str, url: &str) -> bool {
+    match onyxcast_core::store_secret(&url_target(id), url) {
+        Ok(()) => true,
+        Err(err) => {
+            log::warn!("cannot store the address of browser dock {id}: {err}");
+            false
+        }
     }
 }
 
@@ -392,7 +426,21 @@ fn save(shell: &Shell) {
         (title, normalize_url(&window.get_dock_url()))
     };
     let slot = docks.editing.get();
-    let dock = match slot.and_then(|slot| settings_of(shell, slot)) {
+    let existing = slot.and_then(|slot| settings_of(shell, slot));
+    let id = existing.as_ref().map_or_else(
+        || new_id(&shell.settings.borrow().browser_docks),
+        |d| d.id.clone(),
+    );
+    // The address goes to the Credential Manager, never into the settings.
+    if !store_url(&id, &url) {
+        if let Some(window) = &*docks.window.borrow() {
+            window.set_problem(
+                "Could not store the address in the Windows Credential Manager.".into(),
+            );
+        }
+        return;
+    }
+    let dock = match existing {
         Some(mut dock) => {
             let url_changed = dock.url != url;
             dock.title = title;
@@ -412,11 +460,7 @@ fn save(shell: &Shell) {
             dock
         }
         None => {
-            let dock = BrowserDockSettings {
-                id: new_id(&shell.settings.borrow().browser_docks),
-                title,
-                url,
-            };
+            let dock = BrowserDockSettings { id, title, url };
             shell.settings.borrow_mut().browser_docks.push(dock.clone());
             dock
         }
@@ -454,6 +498,9 @@ fn delete(shell: &Shell) {
     docks.rects.borrow_mut().remove(&slot);
     docks.pointers.borrow_mut().remove(&slot);
     shell.commands.send(Command::CloseBrowserDock(id.clone()));
+    if let Err(err) = onyxcast_core::delete_secret(&url_target(&id)) {
+        log::warn!("cannot delete the address of browser dock {id}: {err}");
+    }
     {
         let mut settings = shell.settings.borrow_mut();
         settings.browser_docks.retain(|d| d.id != id);

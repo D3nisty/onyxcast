@@ -58,13 +58,18 @@ pub struct LibraryCategory {
     pub panels: Vec<String>,
 }
 
-/// A browser dock. Layout files name its panel `browser:<id>`.
+/// A browser dock. Layout files name its panel `browser:<id>`. Its address
+/// is kept in the Windows Credential Manager (`Onyxcast/browser-dock/<id>`),
+/// not in the settings file, since some carry a token.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrowserDockSettings {
     /// Unique and fixed for the dock's life.
     pub id: String,
     pub title: String,
+    /// Filled in from the Credential Manager; read from the file only to
+    /// move an address saved by an older version, and never written.
+    #[serde(skip_serializing)]
     pub url: String,
 }
 
@@ -341,6 +346,34 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A browser dock's address is read (from older files) but never
+    /// written: it belongs in the Credential Manager.
+    #[test]
+    fn browser_dock_addresses_stay_off_the_disk() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-docks-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &path,
+            "[[browser_docks]]\nid = \"a1\"\ntitle = \"Feed\"\nurl = \"https://example.com/?token=x\"\n",
+        )
+        .unwrap();
+        let settings = Settings::load(&path);
+        assert_eq!(
+            settings.browser_docks[0].url,
+            "https://example.com/?token=x"
+        );
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("title = \"Feed\"") && !text.contains("example.com"),
+            "{text}"
+        );
+        assert_eq!(Settings::load(&path).browser_docks[0].url, "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn round_trip_and_bad_files() {
