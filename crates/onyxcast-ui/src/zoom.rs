@@ -50,7 +50,7 @@ pub(crate) fn connect(main: &MainWindow, need: impl Fn() -> Option<(f32, f32)> +
         // resizes the window item again.
         Timer::single_shot(Duration::ZERO, move || {
             if let Some(main) = weak.upgrade() {
-                fit(main.window(), &state, need());
+                fit(&main, &state, need());
             }
         });
     });
@@ -65,7 +65,9 @@ pub(crate) fn refit() {
     }
 }
 
-fn fit(window: &slint::Window, state: &Cell<Zoom>, need: Option<(f32, f32)>) {
+fn fit(main: &MainWindow, state: &Cell<Zoom>, need: Option<(f32, f32)>) {
+    let window = main.window();
+    let theme = main.global::<crate::Theme>();
     let size = window.size();
     if size.width == 0 || size.height == 0 || window.is_minimized() {
         return;
@@ -87,8 +89,23 @@ fn fit(window: &slint::Window, state: &Cell<Zoom>, need: Option<(f32, f32)>) {
             size: size.to_logical(target),
         });
     }
+    if (target - zoom.applied).abs() > 1e-3 {
+        theme.set_hairline(hairline(target));
+    }
     zoom.applied = target;
     state.set(zoom);
+}
+
+/// The logical width of a line that draws as one physical pixel at
+/// `scale`. Slint's software renderer truncates border widths to whole
+/// physical pixels, so below a scale of 1 a 1px border would vanish; a
+/// little over one physical pixel survives the cut and float error.
+pub(crate) fn hairline(scale: f32) -> f32 {
+    if scale > 0.0 {
+        (1.05 / scale).max(1.0)
+    } else {
+        1.0
+    }
 }
 
 /// How much of `design` (logical pixels) the UI gets in a window of
@@ -102,7 +119,21 @@ fn zoom_for((width, height): (u32, u32), native: f32, design: (f32, f32)) -> f32
 
 #[cfg(test)]
 mod tests {
-    use super::{DESIGN, zoom_for};
+    use super::{DESIGN, hairline, zoom_for};
+
+    #[test]
+    fn hairlines_stay_one_physical_pixel() {
+        // The renderer truncates: a line must never come out under 1.
+        for scale in [0.6_f32, 0.75, 0.96, 0.98, 1.0, 1.25, 1.5, 2.0] {
+            let physical = hairline(scale) * scale;
+            assert!(physical >= 1.0, "{scale}: {physical}");
+            assert!(hairline(scale) >= 1.0);
+        }
+        // Zoomed out it draws as one physical pixel, not two.
+        assert!(hairline(0.6) * 0.6 < 2.0);
+        assert_eq!(hairline(2.0), 1.0);
+        assert_eq!(hairline(0.0), 1.0);
+    }
 
     #[test]
     fn zooms_only_small_windows() {

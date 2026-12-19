@@ -37,7 +37,14 @@ pub(super) fn send_mouse(
             source.send_mouse_click(x, y, modifiers, button, false, clicks);
         }
         InteractMouse::Up { button } => source.send_mouse_click(x, y, modifiers, button, true, 1),
-        InteractMouse::Wheel { dx, dy } => source.send_mouse_wheel(x, y, modifiers, dx, dy),
+        InteractMouse::Wheel { dx, dy } => {
+            // The page scrolls what is under the pointer, which it knows
+            // from moves; the UI may coalesce or skip those (a wheel
+            // without a move first, e.g. after a window switch), so the
+            // pointer is put there first, as OBS' own events always are.
+            source.send_mouse_move(x, y, modifiers, false);
+            source.send_mouse_wheel(x, y, modifiers, dx, dy);
+        }
     }
 }
 

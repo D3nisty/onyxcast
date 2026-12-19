@@ -10,15 +10,31 @@ import { Theme } from "theme.slint";
 import { Button, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
 import { App, CropRow, PropRow } from "app.slint";
 
-// A one-line field that follows `value` while it doesn't have the focus,
-// so changes from elsewhere (a slider, a preset) show up in it.
+// A one-line field that follows `value` while it isn't being typed in, so
+// changes from elsewhere (a slider, a preset) show up in it. When it loses
+// the focus it shows `value` again, so text that was refused (or never
+// applied) doesn't stay behind looking like the real value.
 export component SyncedField inherits TextField {
     in property <string> value;
+    // The value last put into the field; while the text still equals it,
+    // nothing has been typed and a new value may replace it.
+    property <string> shown: root.value;
     text: root.value;
     changed value => {
-        if !root.has-focus {
-            root.text = root.value;
+        if !root.has-focus || root.text == root.shown {
+            root.resync();
         }
+    }
+    changed has-focus => {
+        if !root.has-focus {
+            root.resync();
+        }
+    }
+
+    // Shows `value` again at once, e.g. after the text was refused.
+    public function resync() {
+        root.text = root.value;
+        root.shown = root.value;
     }
 }
 
@@ -59,12 +75,19 @@ component MultiLineField inherits Rectangle {
 
     height: max(84px, input.preferred-height + 2 * Theme.space-xs);
     border-radius: Theme.radius-sm;
-    border-width: input.has-focus ? 2px : 1px;
+    border-width: input.has-focus ? 2px : Theme.hairline;
     border-color: input.has-focus ? Theme.focus : Theme.border;
     background: Theme.bg-app;
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: text-input;
     accessible-value: input.text;
+    // Screen readers and automation set the whole text, as typing would.
+    accessible-action-set-value(value) => {
+        if root.enabled {
+            input.text = value;
+            root.edited(value);
+        }
+    }
 
     input := TextInput {
         accessible-role: none;
@@ -86,7 +109,8 @@ component MultiLineField inherits Rectangle {
     }
 }
 
-// A drop-down list that opens inline, below itself.
+// A drop-down list that opens inline, below itself (taking room in the
+// layout, so it never covers the preview), and scrolls when it is short.
 export component Choice inherits VerticalLayout {
     in property <[string]> options;
     in property <int> current: -1;
@@ -100,7 +124,7 @@ export component Choice inherits VerticalLayout {
     header := Rectangle {
         height: Theme.control-height;
         border-radius: Theme.radius-sm;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: root.open ? Theme.accent : head-touch.has-hover ? Theme.fg-muted : Theme.border;
         background: Theme.bg-app;
         opacity: root.enabled ? 1 : 0.45;
@@ -146,10 +170,18 @@ export component Choice inherits VerticalLayout {
         }
     }
 
+    // In a short panel the parent layout shrinks the open list (down to two
+    // rows) instead of letting it run past the panel's bottom, where it
+    // would be cut off; the rest is reached by scrolling it (the wheel
+    // works). In a scrolling form it gets its full height, at most 240px.
     if root.open: Rectangle {
-        height: min(root.options.length * Theme.row-height + 6px, 240px);
+        property <length> full: min(root.options.length * Theme.row-height + 6px, 240px);
+        min-height: min(self.full, 2 * Theme.row-height + 6px);
+        preferred-height: self.full;
+        max-height: self.full;
+        vertical-stretch: 1;
         border-radius: Theme.radius-sm;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Theme.accent;
         background: Theme.bg-app;
         list-scroll := ScrollView {
@@ -306,6 +338,7 @@ export component PropEditor inherits VerticalLayout {
             value: root.data.fraction;
             enabled: root.data.enabled;
             label: root.data.label;
+            value-text: root.data.suffix != "" ? root.data.text + " " + root.data.suffix : root.data.text;
             changed(value) => {
                 root.fraction(value);
             }
@@ -338,7 +371,12 @@ export component PropEditor inherits VerticalLayout {
                 root.number(root.data.number + root.data.step);
             }
         }
-        if root.data.suffix != "": Text {
+        // A slider row keeps the same room for its unit whether it has one
+        // and however wide it is ("s", "px"), so its field lines up with
+        // the other sliders' fields.
+        if root.data.suffix != "" || root.data.slider: Text {
+            min-width: root.data.slider ? 24px : 0px;
+            horizontal-stretch: 0;
             text: root.data.suffix;
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
@@ -357,7 +395,7 @@ export component PropEditor inherits VerticalLayout {
                 width: Theme.control-height;
                 height: Theme.control-height;
                 border-radius: Theme.radius-sm;
-                border-width: 1px;
+                border-width: Theme.hairline;
                 border-color: Theme.border;
                 background: root.data.color;
             }
@@ -390,7 +428,7 @@ export component PropEditor inherits VerticalLayout {
                 width: 20px;
                 height: 20px;
                 border-radius: 3px;
-                border-width: swatch-touch.has-hover ? 2px : 1px;
+                border-width: swatch-touch.has-hover ? 2px : Theme.hairline;
                 border-color: swatch-touch.has-hover ? Theme.focus : Theme.border;
                 background: swatch.c;
                 accessible-role: button;

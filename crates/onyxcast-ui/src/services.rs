@@ -588,20 +588,49 @@ fn picture(shell: &Shell, image: &RemoteImage) -> Option<Picture> {
         frame_ms,
         aspect: frames.width as f32 / frames.height.max(1) as f32,
     };
-    if frame_ms > 0 && !services.animation_timer.running() {
-        services
-            .animation_timer
-            .start(TimerMode::Repeated, ANIMATION_TICK, || {
-                if let Some(shell) = current_shell() {
-                    let ms = shell.services.started.elapsed().as_millis();
-                    // Wraps after ~24 days; the animations just jump once.
-                    let ms = (ms % i32::MAX as u128) as i32;
-                    shell.each_app(|app| app.set_chat_ms(ms));
-                }
-            });
-    }
     (services.pictures.borrow_mut()).insert(image.url().to_owned(), picture.clone());
+    if frame_ms > 0 {
+        update_animation(shell);
+    }
     Some(picture)
+}
+
+/// Whether animated emotes should step: only while the chat panel is open
+/// and showing, and some picture is animated. Otherwise the timer would
+/// change `App.chat-ms` 20 times a second for nothing.
+fn animates(chat_shown: bool, any_animated: bool) -> bool {
+    chat_shown && any_animated
+}
+
+/// Starts or stops the emote animation; called when a picture loads and
+/// when panels open, close or move (`live::panels_changed`).
+pub(crate) fn update_animation(shell: &Shell) {
+    let services = &shell.services;
+    let any_animated = services.pictures.borrow().values().any(|p| p.frame_ms > 0);
+    let shown = crate::docking::panel_shown(shell, crate::dock::PanelId::Chat);
+    if !animates(shown, any_animated) {
+        services.animation_timer.stop();
+        return;
+    }
+    if services.animation_timer.running() {
+        return;
+    }
+    services
+        .animation_timer
+        .start(TimerMode::Repeated, ANIMATION_TICK, || {
+            let Some(shell) = current_shell() else {
+                return;
+            };
+            // Shown but out of sight (mini mode, a minimised window): no
+            // change, so nothing redraws.
+            if !crate::docking::panel_visible(&shell, crate::dock::PanelId::Chat) {
+                return;
+            }
+            let ms = shell.services.started.elapsed().as_millis();
+            // Wraps after ~24 days; the animations just jump once.
+            let ms = (ms % i32::MAX as u128) as i32;
+            shell.each_app(|app| app.set_chat_ms(ms));
+        });
 }
 
 /// Remakes the chat rows waiting for pictures, shortly after one loaded.
@@ -692,6 +721,15 @@ mod tests {
         assert_ne!(parse_color("#000000"), Some(Color::from_rgb_u8(0, 0, 0)));
         assert_eq!(badge_label("moderator"), Some("MOD"));
         assert_eq!(badge_label("glhf-pledge"), None);
+    }
+
+    #[test]
+    fn emotes_animate_only_in_an_open_chat() {
+        assert!(animates(true, true));
+        // A closed or hidden chat panel, or no animated emote: no timer.
+        assert!(!animates(false, true));
+        assert!(!animates(true, false));
+        assert!(!animates(false, false));
     }
 
     #[test]

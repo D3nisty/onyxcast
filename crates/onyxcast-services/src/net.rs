@@ -129,6 +129,10 @@ fn describe(error: &tungstenite::Error) -> String {
         tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => {
             "connection closed".into()
         }
+        // "Unable to connect to <the whole URL>": with Streamlabs' token.
+        tungstenite::Error::Url(tungstenite::error::UrlError::UnableToConnect(_)) => {
+            "unable to connect".into()
+        }
         other => other.to_string(),
     }
 }
@@ -158,5 +162,17 @@ mod tests {
         assert_eq!(delays, [1, 2, 4, 8, 16, 32, 60, 60]);
         b.reset();
         assert_eq!(b.next().as_secs(), 1);
+    }
+
+    #[test]
+    fn errors_leave_the_url_out() {
+        use tungstenite::error::UrlError;
+        let url = "wss://sockets.streamlabs.com/socket.io/?token=SECRET&EIO=3";
+        let error = tungstenite::Error::Url(UrlError::UnableToConnect(url.into()));
+        // tungstenite itself would print it.
+        assert!(error.to_string().contains("SECRET"));
+        let text = describe(&error);
+        assert!(!text.contains("SECRET") && !text.contains("://"), "{text}");
+        assert_eq!(text, "unable to connect");
     }
 }

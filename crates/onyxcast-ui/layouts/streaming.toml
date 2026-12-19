@@ -9,7 +9,7 @@ sizes = [0.8, 0.2]
 
 [[root.children]]
 split = "column"
-sizes = [0.7, 0.3]
+sizes = [0.6, 0.4]
 
 [[root.children.children]]
 tabs = ["preview"]

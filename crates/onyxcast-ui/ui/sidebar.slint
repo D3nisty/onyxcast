@@ -47,25 +47,32 @@ export global PanelIcons {
     }
 }
 
-// A small icon button for library rows.
+// A small icon button for library rows. `shown` only fades it in (rows
+// show their buttons on hover); whether it can be clicked is `enabled`
+// alone. Tying the click to the hover made a loop (the button's hover
+// lit the row that enabled the button) that could swallow clicks.
 component RowButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <bool> shown: true;
+    in property <bool> enabled: true;
     out property <bool> has-hover: touch.has-hover;
     callback clicked();
     width: Theme.row-height - 4px;
     height: self.width;
     border-radius: Theme.radius-sm;
     background: touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-panel : transparent;
-    opacity: root.shown ? 1 : 0;
+    opacity: root.enabled && (root.shown || touch.has-hover) ? 1 : 0;
     accessible-role: button;
     accessible-label: root.label;
+    accessible-enabled: root.enabled;
     accessible-action-default => {
-        root.clicked();
+        if root.enabled {
+            root.clicked();
+        }
     }
     touch := TouchArea {
-        enabled: root.shown;
+        enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => {
             root.clicked();
@@ -137,8 +144,9 @@ component PanelRow inherits Rectangle {
     callback move-to(string);
     // One place up (-1) or down (1) in its category.
     callback shift(int);
-    // Browser docks: change the name or address.
+    // Browser docks: change the name or address, or delete the dock.
     callback edit();
+    callback delete();
     // x, y: the pointer in window coordinates.
     callback drag(length, length);
     callback drop(length, length);
@@ -220,7 +228,8 @@ component PanelRow inherits Rectangle {
                 width: root.browser ? Theme.row-height - 4px : 0px;
                 icon: Icons.edit;
                 label: "Change " + root.entry.title;
-                shown: root.browser && root.hot;
+                enabled: root.browser;
+                shown: root.hot;
                 clicked => {
                     root.edit();
                 }
@@ -258,7 +267,7 @@ component PanelRow inherits Rectangle {
         Rectangle {
             background: Theme.bg-raised;
             border-radius: Theme.radius-md;
-            border-width: 1px;
+            border-width: Theme.hairline;
             border-color: Theme.border;
             drop-shadow-blur: 16px;
             drop-shadow-color: #00000080;
@@ -282,8 +291,25 @@ component PanelRow inherits Rectangle {
                         root.shift(1);
                     }
                 }
+                // Browser docks: change or delete them from here too.
+                if root.browser: MenuEntry {
+                    icon: Icons.edit;
+                    text: "Change…";
+                    clicked => {
+                        menu.close();
+                        root.edit();
+                    }
+                }
+                if root.browser: MenuEntry {
+                    icon: Icons.remove;
+                    text: "Delete dock";
+                    clicked => {
+                        menu.close();
+                        root.delete();
+                    }
+                }
                 Rectangle {
-                    height: 1px;
+                    height: Theme.hairline;
                     background: Theme.border;
                 }
                 Text {
@@ -369,7 +395,8 @@ component CategoryRow inherits Rectangle {
             pencil := RowButton {
                 icon: Icons.rename;
                 label: "Rename " + root.name;
-                shown: root.hot && !root.editing;
+                enabled: !root.editing;
+                shown: root.hot;
                 clicked => {
                     root.editing = true;
                     field.text = root.name;
@@ -382,7 +409,8 @@ component CategoryRow inherits Rectangle {
             bin := RowButton {
                 icon: Icons.remove;
                 label: "Delete the category " + root.name;
-                shown: root.hot && !root.editing && root.can-delete;
+                enabled: !root.editing && root.can-delete;
+                shown: root.hot;
                 clicked => {
                     root.delete();
                 }
@@ -431,7 +459,7 @@ component AddRow inherits Rectangle {
 }
 
 // The library itself. It floats over the layout's left side, so the layout
-// keeps the size it will have after Done; it folds into a small button.
+// keeps the size it will have after Done; folded, the top bar opens it again.
 export component Sidebar inherits Rectangle {
     in property <[PanelEntry]> panels;
     in property <[string]> categories;
@@ -448,53 +476,25 @@ export component Sidebar inherits Rectangle {
     callback delete-category(string);
     // Change a browser dock (its slot), or add one (-1).
     callback edit-browser-dock(int);
+    // Deletes a browser dock (its slot).
+    callback delete-browser-dock(int);
     // Adds OBS Studio's custom browser docks.
     callback import-browser-docks();
     // Adds our browser docks to OBS Studio's.
     callback export-browser-docks();
 
-    width: root.open ? 232px : fold.preferred-width;
+    width: 232px;
     background: Theme.bg-panel;
     border-radius: Theme.radius-lg;
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Theme.accent.with-alpha(0.5);
     drop-shadow-blur: 24px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: #000000a0;
     clip: true;
 
-    // Folded: one button to open it again.
-    fold := HorizontalLayout {
-        visible: !root.open;
-        padding-left: Theme.space-md;
-        padding-right: Theme.space-md;
-        spacing: Theme.space-sm;
-        Text {
-            text: Icons.add;
-            font-family: Theme.family-icon;
-            color: Theme.accent;
-            vertical-alignment: center;
-        }
-        Text {
-            text: "Panel library";
-            color: Theme.fg-primary;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    if !root.open: TouchArea {
-        accessible-role: button;
-        accessible-label: "Open the panel library";
-        accessible-action-default => {
-            root.open = true;
-        }
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.open = true;
-        }
-    }
-
-    if root.open: VerticalLayout {
+    // Folded, it is gone: the top bar's Panel library button opens it again.
+    VerticalLayout {
         padding: Theme.space-xs;
         padding-top: Theme.space-xs;
         spacing: Theme.space-xs;
@@ -541,6 +541,9 @@ export component Sidebar inherits Rectangle {
                     }
                     edit => {
                         root.edit-browser-dock(entry.panel.plugin);
+                    }
+                    delete => {
+                        root.delete-browser-dock(entry.panel.plugin);
                     }
                     shift(by) => {
                         root.shift-panel(entry.panel, by);

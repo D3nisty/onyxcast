@@ -23,7 +23,7 @@ pub struct Profile {
     pub video: VideoProfile,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StreamSettings {
     /// `rtmp://` / `rtmps://` (RTMP), `srt://` / `rist://` (MPEG-TS), or an
@@ -45,6 +45,22 @@ pub struct StreamSettings {
     pub delay_preserve: bool,
     /// The audio track (1–6) the stream sends; a stream has one.
     pub track: usize,
+}
+
+/// Leaves the server out: an SRT or RIST address, or a server someone
+/// pasted with the key in it, carries a secret.
+impl std::fmt::Debug for StreamSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamSettings")
+            .field("server", &crate::Redacted(&self.server))
+            .field("service", &self.service)
+            .field("reconnect_retries", &self.reconnect_retries)
+            .field("reconnect_delay_secs", &self.reconnect_delay_secs)
+            .field("delay_secs", &self.delay_secs)
+            .field("delay_preserve", &self.delay_preserve)
+            .field("track", &self.track)
+            .finish()
+    }
 }
 
 /// The longest stream delay, in seconds (30 minutes, like OBS).
@@ -278,61 +294,90 @@ impl StreamProtocol {
 }
 
 impl Profile {
-    /// Checks values a user could have typed in. Returns the first problem.
+    /// Checks values a user could have typed in. Returns every problem,
+    /// joined by "; ".
     pub fn validate(&self) -> Result<(), String> {
+        let problems = self.problems();
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("; "))
+        }
+    }
+
+    /// Every value a user could have typed in that is out of range, in the
+    /// settings form's order, each named as the form names its field.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut check = |ok: bool, problem: String| {
+            if !ok {
+                problems.push(problem);
+            }
+        };
+        let s = &self.stream;
+        if !s.server.trim().is_empty()
+            && let Err(why) = StreamProtocol::from_url(&s.server)
+        {
+            check(false, format!("Server: {why}"));
+        }
+        check(
+            s.delay_secs <= MAX_STREAM_DELAY_SECS,
+            format!("Stream delay must be 0–{MAX_STREAM_DELAY_SECS} s"),
+        );
         let e = &self.encoder;
-        if !(100..=100_000).contains(&e.video_bitrate_kbps) {
-            return Err("Video bitrate must be 100–100000 kbit/s".into());
-        }
-        if !(32..=512).contains(&e.audio_bitrate_kbps) {
-            return Err("Audio bitrate must be 32–512 kbit/s".into());
-        }
-        if !(1..=10).contains(&e.keyframe_secs) {
-            return Err("Keyframe interval must be 1–10 s".into());
-        }
-        if !(1..=51).contains(&self.recording.quality) {
-            return Err("Recording quality must be 1–51".into());
-        }
-        if !(5..=MAX_REPLAY_SECS).contains(&self.recording.replay_secs) {
-            return Err(format!(
-                "Replay buffer length must be 5–{MAX_REPLAY_SECS} s"
-            ));
-        }
+        check(
+            (100..=100_000).contains(&e.video_bitrate_kbps),
+            "Stream bitrate (video) must be 100–100000 kb/s".into(),
+        );
+        check(
+            (32..=512).contains(&e.audio_bitrate_kbps),
+            "Stream bitrate (audio) must be 32–512 kb/s".into(),
+        );
+        check(
+            (1..=TRACK_COUNT).contains(&s.track),
+            format!("Stream audio track must be 1–{TRACK_COUNT}"),
+        );
+        check(
+            (1..=10).contains(&e.keyframe_secs),
+            "Keyframe interval must be 1–10 s".into(),
+        );
+        let r = &self.recording;
+        check(
+            (1..=51).contains(&r.quality),
+            "Recording quality must be 1–51".into(),
+        );
+        check(
+            (5..=MAX_REPLAY_SECS).contains(&r.replay_secs),
+            format!("Replay buffer must be 5–{MAX_REPLAY_SECS} s"),
+        );
+        check(
+            r.split != SplitMode::Time || (1..=MAX_SPLIT_MINUTES).contains(&r.split_minutes),
+            format!("File splitting by time: split every 1–{MAX_SPLIT_MINUTES} minutes"),
+        );
+        check(
+            r.split != SplitMode::Size || (10..=MAX_SPLIT_MB).contains(&r.split_mb),
+            format!("File splitting by size: split at 10–{MAX_SPLIT_MB} MB"),
+        );
+        check(
+            !r.tracks.is_empty(),
+            "Recorded audio tracks: choose at least one track".into(),
+        );
         let v = &self.video;
         for (w, h, what) in [
             (v.base_width, v.base_height, "Canvas"),
-            (v.output_width, v.output_height, "Output"),
+            (v.output_width, v.output_height, "Output (scaled)"),
         ] {
             if !(32..=8192).contains(&w) || !(32..=8192).contains(&h) {
-                return Err(format!("{what} size must be 32–8192 pixels"));
+                check(false, format!("{what} size must be 32–8192 pixels"));
+            } else {
+                check(
+                    w % 2 == 0 && h % 2 == 0,
+                    format!("{what} width and height must be even"),
+                );
             }
-            if w % 2 != 0 || h % 2 != 0 {
-                return Err(format!("{what} width and height must be even"));
-            }
         }
-        if !(1..=240).contains(&v.fps) {
-            return Err("FPS must be 1–240".into());
-        }
-        if self.recording.tracks.is_empty() {
-            return Err("Choose at least one audio track to record".into());
-        }
-        let r = &self.recording;
-        if r.split == SplitMode::Time && !(1..=MAX_SPLIT_MINUTES).contains(&r.split_minutes) {
-            return Err(format!("Split time must be 1–{MAX_SPLIT_MINUTES} minutes"));
-        }
-        if r.split == SplitMode::Size && !(10..=MAX_SPLIT_MB).contains(&r.split_mb) {
-            return Err(format!("Split size must be 10–{MAX_SPLIT_MB} MB"));
-        }
-        if !(1..=TRACK_COUNT).contains(&self.stream.track) {
-            return Err(format!("The stream track must be 1–{TRACK_COUNT}"));
-        }
-        if self.stream.delay_secs > MAX_STREAM_DELAY_SECS {
-            return Err(format!("Stream delay must be 0–{MAX_STREAM_DELAY_SECS} s"));
-        }
-        if !self.stream.server.trim().is_empty() {
-            StreamProtocol::from_url(&self.stream.server)?;
-        }
-        Ok(())
+        check((1..=240).contains(&v.fps), "FPS must be 1–240".into());
+        problems
     }
 }
 
@@ -528,6 +573,29 @@ mod tests {
     }
 
     #[test]
+    fn every_problem_is_named_at_once() {
+        let mut p = Profile::default();
+        p.stream.server = "ftp://nope".into();
+        p.encoder.video_bitrate_kbps = 5;
+        p.encoder.keyframe_secs = 999;
+        p.video.output_width = 1281;
+        p.video.fps = 0;
+        let problems = p.problems();
+        assert_eq!(problems.len(), 5, "{problems:?}");
+        // In the form's order, named as the form names the fields.
+        assert!(problems[0].starts_with("Server: "));
+        assert_eq!(
+            problems[1],
+            "Stream bitrate (video) must be 100–100000 kb/s"
+        );
+        assert_eq!(problems[2], "Keyframe interval must be 1–10 s");
+        assert_eq!(problems[3], "Output (scaled) width and height must be even");
+        assert_eq!(problems[4], "FPS must be 1–240");
+        assert_eq!(p.validate(), Err(problems.join("; ")));
+        assert!(Profile::default().problems().is_empty());
+    }
+
+    #[test]
     fn stream_delay() {
         let s = StreamSettings::default();
         assert_eq!((s.delay_secs, s.delay_preserve), (0, true));
@@ -624,13 +692,13 @@ mod tests {
         p.recording.split = SplitMode::Size;
         assert_eq!(p.recording.split_limits(), (0, 2048));
         p.recording.split_mb = 5;
-        assert!(p.validate().unwrap_err().contains("Split size"));
+        assert!(p.validate().unwrap_err().contains("splitting by size"));
         // A wrong value only matters for the mode in use.
         p.recording.split = SplitMode::Off;
         assert_eq!(p.validate(), Ok(()));
         p.recording.split = SplitMode::Time;
         p.recording.split_minutes = 0;
-        assert!(p.validate().unwrap_err().contains("Split time"));
+        assert!(p.validate().unwrap_err().contains("splitting by time"));
 
         let dir = std::env::temp_dir().join(format!("onyxcast-split-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

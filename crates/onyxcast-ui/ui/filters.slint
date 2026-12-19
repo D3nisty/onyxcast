@@ -127,6 +127,7 @@ export component FiltersWindow inherits Window {
                         icon: Icons.add;
                         show-text: true;
                         primary: !root.adding;
+                        toggle: true;
                         checked: root.adding;
                         horizontal-stretch: 1;
                         clicked => {
@@ -134,7 +135,7 @@ export component FiltersWindow inherits Window {
                         }
                     }
                     Button {
-                        text: "Remove " + root.current.name;
+                        text: root.selected >= 0 && root.current.name != "" ? "Remove " + root.current.name : "Remove filter";
                         icon: Icons.remove;
                         enabled: root.selected >= 0;
                         clicked => {
@@ -161,7 +162,7 @@ export component FiltersWindow inherits Window {
             }
 
             Rectangle {
-                width: 1px;
+                width: Theme.hairline;
                 background: Theme.border;
             }
 

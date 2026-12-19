@@ -126,6 +126,11 @@ impl Engine<'_> {
         if recording.stop_requested.is_some() {
             return;
         }
+        // libobs cuts at the next keyframe, and none comes while paused.
+        if recording.paused_at.is_some() {
+            self.notice("Resume the recording first, then split");
+            return;
+        }
         if recording.output.split_file() {
             log::info!("splitting the recording at the next keyframe");
         } else {

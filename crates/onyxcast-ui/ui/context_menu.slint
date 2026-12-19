@@ -52,7 +52,7 @@ export component ContextMenu inherits Window {
     }
 
     Rectangle {
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Theme.border;
         background: Theme.bg-raised;
     }
@@ -101,7 +101,7 @@ export component ContextMenu inherits Window {
                 if row.separator: Rectangle {
                     x: Theme.space-xs;
                     width: parent.width - 2 * Theme.space-xs;
-                    height: 1px;
+                    height: Theme.hairline;
                     background: Theme.border;
                 }
                 if !row.separator: TouchArea {

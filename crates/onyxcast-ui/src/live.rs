@@ -239,6 +239,7 @@ pub(crate) fn panels_changed(shell: &Shell) {
         live.stats_watched.set(watch);
         shell.commands.send(Command::WatchStats(watch));
     }
+    crate::services::update_animation(shell);
     // The mixer panel and mini mode share one timer and one levels model.
     let meters_open = (crate::docking::panel_shown(shell, PanelId::Mixer)
         || crate::docking::mini_active(shell))

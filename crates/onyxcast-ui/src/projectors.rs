@@ -12,10 +12,12 @@ use std::cell::{Cell, RefCell};
 
 use onyxcast_core::{
     Command, Monitor, NativeWindow, ProjectorEvent, ProjectorSettings, ProjectorTarget,
-    ProjectorWindow, cursor_position, is_on_a_monitor, monitors, restored_rect, work_area,
+    ProjectorWindow, client_origin, is_on_a_monitor, monitors, restored_rect, work_area,
 };
 
-use crate::{Shell, defer};
+use slint::ComponentHandle;
+
+use crate::{Shell, defer, native_handle};
 
 /// Where a projector is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,12 +54,10 @@ pub(crate) struct Projectors {
 }
 
 impl Projectors {
-    /// Whether `window` is one of the open projectors' windows.
-    pub(crate) fn owns(&self, window: NativeWindow) -> bool {
-        self.open
-            .borrow()
-            .iter()
-            .any(|p| p.window.window() == window)
+    /// Projector `id`'s window.
+    pub(crate) fn window(&self, id: u64) -> Option<NativeWindow> {
+        let open = self.open.borrow();
+        open.iter().find(|p| p.id == id).map(|p| p.window.window())
     }
 
     /// The facts the projector's own menu needs: its placement and
@@ -109,6 +109,18 @@ pub(crate) fn choose_monitor(monitors: &[Monitor], index: u32, device: &str) -> 
             .or_else(|| monitors.iter().position(|m| m.primary))
             .unwrap_or(0),
     )
+}
+
+/// The point whose monitor a new projector window opens on: the click that
+/// opened the menu it was picked in, else (restored at start) the main
+/// window's centre (`main`: x, y, width, height), else the primary monitor.
+pub(crate) fn origin_point(
+    click: Option<(i32, i32)>,
+    main: Option<(i32, i32, i32, i32)>,
+) -> (i32, i32) {
+    click
+        .or_else(|| main.map(|(x, y, w, h)| (x + w / 2, y + h / 2)))
+        .unwrap_or((0, 0))
 }
 
 /// A new projector window: half the work area's width (left, top, right,
@@ -273,9 +285,11 @@ fn show(shell: &Shell, p: &mut Projector, placement: Placement) {
     p.window.set_title(&title(&p.target, fullscreen));
 }
 
-/// Where a new projector window goes: on the monitor under the cursor.
+/// Where a new projector window goes: on the monitor of the window the
+/// action came from (not where the mouse is by now).
 fn new_window_rect(shell: &Shell) -> (i32, i32, i32, i32) {
-    let (x, y) = cursor_position().unwrap_or((0, 0));
+    let main = native_handle(shell.main.window()).and_then(restored_rect);
+    let (x, y) = origin_point(crate::context_menu::last_click(shell), main);
     let area = work_area(x, y).unwrap_or((0, 0, 1920, 1040));
     default_window_rect(area, shell.canvas.get())
 }
@@ -401,9 +415,13 @@ fn on_event(shell: &Shell, id: u64, event: ProjectorEvent) {
                 close(shell, id);
             }
         }
-        ProjectorEvent::Menu => {
-            if let Some(at) = cursor_position() {
-                crate::context_menu::open_projector_menu(shell, id, at);
+        ProjectorEvent::Menu { at } => {
+            let Some(window) = shell.projectors.window(id) else {
+                return;
+            };
+            // The menu key: at the top left of the projector's picture.
+            if let Some(at) = at.or_else(|| client_origin(window)) {
+                crate::context_menu::open_projector_menu(shell, id, window, at);
             }
         }
     }
@@ -474,6 +492,21 @@ pub(crate) fn drop_windows(shell: &Shell) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_windows_open_where_the_action_came_from() {
+        // The click that opened the menu wins, even on a left monitor.
+        let main = Some((100, 100, 1280, 820));
+        assert_eq!(origin_point(Some((-1500, 300)), main), (-1500, 300));
+        // Restored at start: the main window's centre.
+        assert_eq!(origin_point(None, main), (740, 510));
+        assert_eq!(
+            origin_point(None, Some((-1920, 174, 1920, 1080))),
+            (-960, 714)
+        );
+        // Nothing known: the primary monitor.
+        assert_eq!(origin_point(None, None), (0, 0));
+    }
 
     fn monitor(device: &str, rect: (i32, i32, i32, i32), primary: bool) -> Monitor {
         Monitor {

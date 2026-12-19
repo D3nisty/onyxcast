@@ -51,8 +51,9 @@ pub enum ProjectorEvent {
     Close,
     /// Esc was pressed.
     Escape,
-    /// A right-click or the menu key: the window's menu.
-    Menu,
+    /// A right-click or the menu key: the window's menu, at the click
+    /// (physical screen pixels), or `None` for the menu key.
+    Menu { at: Option<(i32, i32)> },
 }
 
 type EventCallback = Rc<dyn Fn(ProjectorEvent)>;
@@ -327,6 +328,15 @@ fn words(value: isize) -> (u32, u32) {
     ((value & 0xFFFF) as u32, ((value >> 16) & 0xFFFF) as u32)
 }
 
+/// WM_CONTEXTMENU's point: the click in signed screen coordinates (left
+/// of or above the primary monitor is negative), or `None` for -1, -1,
+/// which the menu key and Shift+F10 send.
+fn menu_point(lparam: LPARAM) -> Option<(i32, i32)> {
+    let (x, y) = words(lparam);
+    let point = (i32::from(x as u16 as i16), i32::from(y as u16 as i16));
+    (point != (-1, -1)).then_some(point)
+}
+
 unsafe extern "system" fn projector_proc(
     hwnd: HWND,
     msg: u32,
@@ -364,7 +374,12 @@ unsafe extern "system" fn projector_proc(
             0
         }
         WM_CONTEXTMENU => {
-            notify(hwnd, ProjectorEvent::Menu);
+            notify(
+                hwnd,
+                ProjectorEvent::Menu {
+                    at: menu_point(lparam),
+                },
+            );
             0
         }
         WM_ACTIVATE => {
@@ -402,11 +417,24 @@ unsafe extern "system" fn projector_proc(
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::{menu_point, words};
 
     #[test]
     fn size_words() {
         assert_eq!(words(0x0438_0780), (1920, 1080));
         assert_eq!(words(0), (0, 0));
+    }
+
+    #[test]
+    fn context_menu_points() {
+        // A click at 100, 200.
+        assert_eq!(menu_point(0x00C8_0064), Some((100, 200)));
+        // On a monitor left of and above the primary one: -1920, -40.
+        let x = (-1920i16) as u16 as isize;
+        let y = (-40i16) as u16 as isize;
+        assert_eq!(menu_point((y << 16) | x), Some((-1920, -40)));
+        // The menu key: -1, -1.
+        assert_eq!(menu_point(0xFFFF_FFFF), None);
+        assert_eq!(menu_point(-1), None);
     }
 }

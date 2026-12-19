@@ -5,7 +5,7 @@
 //! Windows Credential Manager. Saving sends the profile to the core, which
 //! uses it for the next stream and recording.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::OnceLock;
@@ -61,6 +61,37 @@ pub(crate) fn collection_changed(shell: &Shell, name: String) {
     }
     *shell.collection.borrow_mut() = name;
     with_window(shell, |w| fill_collections(shell, w));
+    // The core switches away from a deleted collection first (one event)
+    // and then deletes its file (another), so wait until the file is gone.
+    let deleting = DELETING_COLLECTION.take();
+    match deleting {
+        Some(gone) if !shell.collections.exists(&gone) => with_window(shell, |w| {
+            say(w, &format!("Scene collection “{gone}” deleted"), false);
+        }),
+        other => DELETING_COLLECTION.set(other),
+    }
+}
+
+/// A notice from the core. The one about the collection this window asked
+/// to delete ("deleted", or why it couldn't be) shows in the window's
+/// status line too, so the line doesn't keep an older message that the
+/// chips contradict.
+pub(crate) fn core_notice(shell: &Shell, text: &str) {
+    let deleting = DELETING_COLLECTION.take();
+    match deleting {
+        Some(name) if text.contains(&format!("“{name}”")) || text.contains("can't be deleted") =>
+        {
+            let failed = shell.collections.exists(&name);
+            with_window(shell, |w| say(w, text, failed));
+        }
+        other => DELETING_COLLECTION.set(other),
+    }
+}
+
+thread_local! {
+    /// The scene collection this window asked the core to delete, until
+    /// the result is known.
+    static DELETING_COLLECTION: Cell<Option<String>> = const { Cell::new(None) };
 }
 
 fn fill_collections(shell: &Shell, w: &SettingsWindow) {
@@ -222,15 +253,23 @@ fn select_service(w: &SettingsWindow, index: Option<usize>) {
 }
 
 /// The user picked an entry of the service list (0 is "Custom"). A
-/// service's first server replaces a server that isn't one of its own.
+/// service's default server (its own, or one near the user's time zone,
+/// [`StreamService::default_server`]) replaces a server that isn't one of
+/// its own.
 fn choose_service(w: &SettingsWindow, choice: i32) {
     let index = usize::try_from(choice).ok().and_then(|i| i.checked_sub(1));
     select_service(w, index);
     if let Some(service) = chosen_service(w)
         && w.get_server_index() < 0
     {
-        choose_server(w, 0);
-        say(w, &format!("Server set for {}", service.name), false);
+        let server = service.default_server(onyxcast_core::utc_offset_minutes());
+        choose_server(w, i32::try_from(server).unwrap_or(0));
+        let name = &service.servers[server].name;
+        say(
+            w,
+            &format!("Server set to {name} for {}; change it above", service.name),
+            false,
+        );
     }
 }
 
@@ -412,6 +451,10 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     window.on_delete_collection(|| {
         defer(|shell| {
             let name = shell.collection.borrow().clone();
+            with_window(shell, |w| {
+                say(w, &format!("Deleting scene collection “{name}”…"), false);
+            });
+            DELETING_COLLECTION.set(Some(name.clone()));
             shell.commands.send(Command::DeleteCollection(name));
         });
     });
@@ -467,12 +510,16 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     window.on_browse(|what| defer(move |shell| browse(shell, &what)));
     window.on_test_alert(|| {
         defer(|shell| {
-            with_window(shell, |w| match read_overlay(w) {
-                Ok((alerts, _)) => {
-                    crate::alerts::test(shell, &alerts);
-                    say(w, "Test alert sent", false);
+            with_window(shell, |w| {
+                let mut bad = Problems::default();
+                let (alerts, _) = read_overlay(w, &mut bad);
+                match bad.check() {
+                    Ok(()) => {
+                        crate::alerts::test(shell, &alerts);
+                        say(w, "Test alert sent", false);
+                    }
+                    Err(why) => say(w, &why, true),
                 }
-                Err(why) => say(w, &why, true),
             });
         });
     });
@@ -679,8 +726,8 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
     w.set_goal_position(position_name(g.position).into());
 }
 
-/// Reads the alert and goal fields. The error names the field.
-fn read_overlay(w: &SettingsWindow) -> Result<(AlertSettings, GoalSettings), String> {
+/// Reads the alert and goal fields, noting each wrong one in `bad`.
+fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalSettings) {
     let file =
         |text: slint::SharedString, what: &str| -> Result<Option<std::path::PathBuf>, String> {
             let text = text.trim().trim_matches('"');
@@ -694,13 +741,20 @@ fn read_overlay(w: &SettingsWindow) -> Result<(AlertSettings, GoalSettings), Str
                 Err(format!("{what}: “{text}” is not a file"))
             }
         };
+    let d = AlertSettings::default();
     let alerts = AlertSettings {
         enabled: w.get_alerts_enabled() == "on",
-        duration_secs: number(&w.get_alert_duration(), "Alert duration")?,
+        duration_secs: bad.take(
+            number(&w.get_alert_duration(), "Alert duration"),
+            d.duration_secs,
+        ),
         position: position_from(&w.get_alert_position()),
-        image: file(w.get_alert_image(), "Alert image")?,
-        sound: file(w.get_alert_sound(), "Alert sound")?,
-        volume: number(&w.get_alert_volume(), "Sound volume")?.min(100) as f32 / 100.0,
+        image: bad.take(file(w.get_alert_image(), "Alert image"), None),
+        sound: bad.take(file(w.get_alert_sound(), "Alert sound"), None),
+        volume: bad
+            .take(number(&w.get_alert_volume(), "Sound volume"), 75)
+            .min(100) as f32
+            / 100.0,
         follows: w.get_alert_follows(),
         subs: w.get_alert_subs(),
         gifts: w.get_alert_gifts(),
@@ -712,6 +766,7 @@ fn read_overlay(w: &SettingsWindow) -> Result<(AlertSettings, GoalSettings), Str
         let text = text.trim().replace(',', ".");
         match text.parse::<f64>() {
             Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
+            Ok(n) if n < 0.0 => Err(format!("{what}: “{text}” can't be negative")),
             _ => Err(format!("{what}: “{text}” is not a number")),
         }
     };
@@ -722,18 +777,22 @@ fn read_overlay(w: &SettingsWindow) -> Result<(AlertSettings, GoalSettings), Str
         "tips" => GoalKind::Tips,
         _ => GoalKind::Off,
     };
-    let target = amount(w.get_goal_target(), "Goal")?;
-    if kind != GoalKind::Off && target <= 0.0 {
-        return Err("Goal: the target must be more than 0".into());
-    }
+    let current = bad.take(amount(w.get_goal_current(), "Goal progress"), 0.0);
+    let target = match amount(w.get_goal_target(), "Goal target") {
+        Ok(target) if kind != GoalKind::Off && target <= 0.0 => {
+            bad.note("Goal target must be more than 0".into());
+            target
+        }
+        result => bad.take(result, 0.0),
+    };
     let goal = GoalSettings {
         kind,
         title: w.get_goal_title().trim().chars().take(80).collect(),
         target,
-        current: amount(w.get_goal_current(), "Goal progress")?,
+        current,
         position: position_from(&w.get_goal_position()),
     };
-    Ok((alerts, goal))
+    (alerts, goal)
 }
 
 /// Fills the form from the active profile and settings.
@@ -808,22 +867,90 @@ fn stream_track(mask: i32) -> usize {
     tracks.numbers().first().copied().unwrap_or(1)
 }
 
-/// Reads the form into a profile. The error names the field.
-fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
+/// The problems found in the form, so Save can name them all at once
+/// (`docs/concept.md` §5.5). A field that can't be read keeps a valid
+/// stand-in, so it isn't named a second time as out of range.
+#[derive(Debug, Default)]
+struct Problems(Vec<String>);
+
+impl Problems {
+    fn note(&mut self, problem: String) {
+        self.0.push(problem);
+    }
+
+    /// The value, or `fallback` with the problem noted.
+    fn take<T>(&mut self, result: Result<T, String>, fallback: T) -> T {
+        result.unwrap_or_else(|why| {
+            self.note(why);
+            fallback
+        })
+    }
+
+    /// `text` as a whole number, or `fallback` with the problem noted.
+    fn number(&mut self, text: &str, what: &str, fallback: u32) -> u32 {
+        self.take(number(text, what), fallback)
+    }
+
+    /// Nothing wrong, or every problem, one per line.
+    fn check(self) -> Result<(), String> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(self.0.join("\n"))
+        }
+    }
+}
+
+/// Reads the form into a profile, noting each wrong field in `bad` by the
+/// name the form shows.
+fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
     let mut p = Profile::default();
     p.stream.server = w.get_server().trim().to_owned();
     p.stream.service = chosen_service(w).map(|s| s.name.clone());
-    p.stream.reconnect_retries = number(&w.get_reconnect_retries(), "Reconnect tries")?;
-    p.stream.reconnect_delay_secs = number(&w.get_reconnect_delay(), "Reconnect delay")?;
-    read_delay(w, &mut p.stream)?;
+    // In the form's order.
+    let s = &mut p.stream;
+    s.reconnect_retries = bad.number(
+        &w.get_reconnect_retries(),
+        "Reconnect tries",
+        s.reconnect_retries,
+    );
+    s.reconnect_delay_secs = bad.number(
+        &w.get_reconnect_delay(),
+        "Reconnect delay",
+        s.reconnect_delay_secs,
+    );
+    read_delay(w, s, bad);
+    let e = &mut p.encoder;
+    e.video_bitrate_kbps = bad.number(
+        &w.get_video_bitrate(),
+        "Stream bitrate (video)",
+        e.video_bitrate_kbps,
+    );
+    e.audio_bitrate_kbps = bad.number(
+        &w.get_audio_bitrate(),
+        "Stream bitrate (audio)",
+        e.audio_bitrate_kbps,
+    );
+    e.keyframe_secs = bad.number(&w.get_keyframe(), "Keyframe interval", e.keyframe_secs);
+    let r = &mut p.recording;
+    r.quality = bad.number(&w.get_rec_quality(), "Recording quality", r.quality);
+    r.replay_secs = bad.number(&w.get_rec_replay(), "Replay buffer", r.replay_secs);
+    read_split(w, r, bad);
+    let v = &mut p.video;
+    (v.base_width, v.base_height) = bad.take(
+        size(&w.get_canvas(), "Canvas"),
+        (v.base_width, v.base_height),
+    );
+    (v.output_width, v.output_height) = bad.take(
+        size(&w.get_output(), "Output (scaled)"),
+        (v.output_width, v.output_height),
+    );
+    v.fps = bad.number(&w.get_fps(), "FPS", v.fps);
     p.encoder.video = match w.get_encoder().as_str() {
         "nvenc" => VideoEncoder::Nvenc,
         "x264" => VideoEncoder::X264,
         _ => VideoEncoder::Auto,
     };
-    p.encoder.video_bitrate_kbps = number(&w.get_video_bitrate(), "Video bitrate")?;
-    p.encoder.audio_bitrate_kbps = number(&w.get_audio_bitrate(), "Audio bitrate")?;
-    p.encoder.keyframe_secs = number(&w.get_keyframe(), "Keyframe interval")?;
     let folder = w.get_rec_folder().trim().to_owned();
     p.recording.folder = (!folder.is_empty()).then(|| folder.into());
     p.recording.format = if w.get_rec_format() == "mp4" {
@@ -831,16 +958,12 @@ fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
     } else {
         RecordingFormat::Mkv
     };
-    p.recording.quality = number(&w.get_rec_quality(), "Recording quality")?;
-    p.recording.replay_secs = number(&w.get_rec_replay(), "Replay buffer length")?;
-    read_split(w, &mut p.recording)?;
     p.recording.tracks = Tracks::from_mask(u32::try_from(w.get_rec_tracks()).unwrap_or(0));
     p.stream.track = stream_track(w.get_stream_track());
-    (p.video.base_width, p.video.base_height) = size(&w.get_canvas(), "Canvas")?;
-    (p.video.output_width, p.video.output_height) = size(&w.get_output(), "Output")?;
-    p.video.fps = number(&w.get_fps(), "FPS")?;
-    p.validate()?;
-    Ok(p)
+    for problem in p.problems() {
+        bad.note(problem);
+    }
+    p
 }
 
 /// The stream delay fields. Off shows the usual 20 s, ready to switch on.
@@ -852,14 +975,13 @@ fn fill_delay(w: &SettingsWindow, s: &StreamSettings) {
 }
 
 /// Reads the stream delay fields; switched off, the delay is 0.
-fn read_delay(w: &SettingsWindow, s: &mut StreamSettings) -> Result<(), String> {
+fn read_delay(w: &SettingsWindow, s: &mut StreamSettings, bad: &mut Problems) {
     s.delay_preserve = w.get_delay_preserve();
     s.delay_secs = if w.get_delay_enabled() {
-        delay_secs(&w.get_delay_secs())?
+        bad.take(delay_secs(&w.get_delay_secs()), 0)
     } else {
         0
     };
-    Ok(())
 }
 
 /// The form's name for a split mode.
@@ -873,7 +995,7 @@ fn split_name(mode: SplitMode) -> &'static str {
 
 /// Reads the file splitting fields. Only the chosen mode's field must be a
 /// number; the other keeps its value if it is one.
-fn read_split(w: &SettingsWindow, r: &mut RecordingSettings) -> Result<(), String> {
+fn read_split(w: &SettingsWindow, r: &mut RecordingSettings, bad: &mut Problems) {
     r.split = match w.get_rec_split().as_str() {
         "time" => SplitMode::Time,
         "size" => SplitMode::Size,
@@ -882,14 +1004,13 @@ fn read_split(w: &SettingsWindow, r: &mut RecordingSettings) -> Result<(), Strin
     let minutes = w.get_rec_split_minutes();
     let mb = w.get_rec_split_mb();
     r.split_minutes = match r.split {
-        SplitMode::Time => number(&minutes, "Split time")?,
+        SplitMode::Time => bad.number(&minutes, "File splitting by time", r.split_minutes),
         _ => minutes.trim().parse().unwrap_or(r.split_minutes),
     };
     r.split_mb = match r.split {
-        SplitMode::Size => number(&mb, "Split size")?,
+        SplitMode::Size => bad.number(&mb, "File splitting by size", r.split_mb),
         _ => mb.trim().parse().unwrap_or(r.split_mb),
     };
-    Ok(())
 }
 
 /// A switched-on delay: 1 s up to [`MAX_STREAM_DELAY_SECS`].
@@ -902,19 +1023,37 @@ fn delay_secs(text: &str) -> Result<u32, String> {
     }
 }
 
+/// A whole number of 0 or more; the error names the field and says what
+/// is wrong with the text.
 fn number(text: &str, what: &str) -> Result<u32, String> {
-    text.trim()
-        .parse()
-        .map_err(|_| format!("{what}: “{}” is not a whole number", text.trim()))
+    let text = text.trim();
+    if let Ok(n) = text.parse() {
+        return Ok(n);
+    }
+    Err(if text.is_empty() {
+        format!("{what}: enter a number")
+    } else if text.parse::<i64>().is_ok_and(|n| n < 0) {
+        format!("{what}: “{text}” can't be negative")
+    } else if text.parse::<i64>().is_ok() {
+        format!("{what}: “{text}” is too large")
+    } else if text
+        .replace(',', ".")
+        .parse::<f64>()
+        .is_ok_and(f64::is_finite)
+    {
+        format!("{what}: “{text}” must be a whole number")
+    } else {
+        format!("{what}: “{text}” is not a number")
+    })
 }
 
 /// `"1920x1080"`, also with `×`, `*` or spaces.
 fn size(text: &str, what: &str) -> Result<(u32, u32), String> {
     let cleaned = text.replace(['×', '*', 'X'], "x");
-    let (w, h) = cleaned
+    cleaned
         .split_once('x')
-        .ok_or_else(|| format!("{what}: write the size like 1920x1080"))?;
-    Ok((number(w, what)?, number(h, what)?))
+        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
+        .ok_or_else(|| format!("{what}: write the size like 1920x1080"))
 }
 
 fn save(shell: &Shell) {
@@ -922,14 +1061,12 @@ fn save(shell: &Shell) {
     let Some(w) = &*slot else {
         return;
     };
-    let profile = match read_form(w) {
-        Ok(profile) => profile,
-        Err(why) => return say(w, &why, true),
-    };
-    let (alerts, goal) = match read_overlay(w) {
-        Ok(overlay) => overlay,
-        Err(why) => return say(w, &why, true),
-    };
+    let mut bad = Problems::default();
+    let profile = read_form(w, &mut bad);
+    let (alerts, goal) = read_overlay(w, &mut bad);
+    if let Err(why) = bad.check() {
+        return say(w, &why, true);
+    }
     let name = shell.profile_name.borrow().clone();
     if let Err(err) = shell.profiles.save(&name, &profile) {
         return say(w, &format!("Could not save the profile: {err}"), true);
@@ -970,7 +1107,9 @@ fn add_profile(shell: &Shell, name: &str) {
         }
         let mut profile = shell.profile.borrow().clone();
         if let Some(w) = &*shell.settings_window.borrow() {
-            profile = read_form(w)?;
+            let mut bad = Problems::default();
+            profile = read_form(w, &mut bad);
+            bad.check()?;
         }
         shell
             .profiles
@@ -1101,12 +1240,22 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
             }
         }
         HotkeyAction::ToggleRecordingPause => {
-            if app.get_recording() && !app.get_recording_stopping() {
-                let paused = !app.get_recording_paused();
-                shell.commands.send(Command::SetRecordingPaused(paused));
+            match pause_hotkey(
+                app.get_recording(),
+                app.get_recording_stopping(),
+                app.get_recording_paused(),
+            ) {
+                Ok(Some(paused)) => shell.commands.send(Command::SetRecordingPaused(paused)),
+                Ok(None) => {}
+                Err(why) => shell.notice(why),
             }
         }
-        HotkeyAction::SplitRecording => shell.commands.send(Command::SplitRecording),
+        HotkeyAction::SplitRecording => {
+            match split_hotkey(app.get_recording(), app.get_recording_paused()) {
+                Ok(()) => shell.commands.send(Command::SplitRecording),
+                Err(why) => shell.notice(why),
+            }
+        }
         HotkeyAction::ToggleReplayBuffer => match app.get_replay_state().as_str() {
             "idle" => shell.commands.send(Command::StartReplayBuffer),
             "stopping" => {}
@@ -1124,6 +1273,34 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
             }
         }
         HotkeyAction::Screenshot => shell.commands.send(Command::Screenshot),
+    }
+}
+
+/// What the pause hotkey does: `Ok(Some(paused))` sets the pause,
+/// `Ok(None)` does nothing (the recording is being saved), and `Err`
+/// is the notice when there is nothing to pause.
+fn pause_hotkey(
+    recording: bool,
+    stopping: bool,
+    paused: bool,
+) -> Result<Option<bool>, &'static str> {
+    if !recording {
+        Err("Not recording")
+    } else if stopping {
+        Ok(None)
+    } else {
+        Ok(Some(!paused))
+    }
+}
+
+/// Whether the split hotkey may ask the core to split. Not recording is
+/// left to the core, which says "Start recording first"; while paused no
+/// keyframe comes, so the split would never happen.
+fn split_hotkey(recording: bool, paused: bool) -> Result<(), &'static str> {
+    if recording && paused {
+        Err("Resume the recording first, then split")
+    } else {
+        Ok(())
     }
 }
 
@@ -1193,7 +1370,51 @@ mod tests {
         assert_eq!(size(" 1280 × 720 ", "C"), Ok((1280, 720)));
         assert_eq!(size("1280X720", "C"), Ok((1280, 720)));
         assert!(size("1280", "C").is_err());
+        assert!(size("1280x7.5", "C").unwrap_err().contains("1920x1080"));
         assert!(number("6k", "Bitrate").unwrap_err().contains("Bitrate"));
+    }
+
+    #[test]
+    fn number_problems_say_what_is_wrong() {
+        let err = |text| number(text, "Stream bitrate (video)").unwrap_err();
+        assert_eq!(number(" 6000 ", "X"), Ok(6000));
+        assert_eq!(err("-5"), "Stream bitrate (video): “-5” can't be negative");
+        assert_eq!(err("abc"), "Stream bitrate (video): “abc” is not a number");
+        assert_eq!(
+            err("2.5"),
+            "Stream bitrate (video): “2.5” must be a whole number"
+        );
+        assert_eq!(err(" "), "Stream bitrate (video): enter a number");
+        assert!(err("99999999999").contains("too large"));
+    }
+
+    #[test]
+    fn problems_are_collected_not_stopped_at() {
+        let mut bad = Problems::default();
+        assert_eq!(bad.number("abc", "Reconnect tries", 25), 25);
+        assert_eq!(bad.number("-5", "Stream bitrate (video)", 6000), 6000);
+        assert_eq!(bad.number("7", "Keyframe interval", 2), 7);
+        assert_eq!(bad.take(size("big", "Canvas"), (1920, 1080)), (1920, 1080));
+        bad.note("Keyframe interval must be 1–10 s".into());
+        let all = bad.check().unwrap_err();
+        let lines: Vec<&str> = all.lines().collect();
+        assert_eq!(lines.len(), 4, "{all}");
+        assert!(lines[0].starts_with("Reconnect tries:"));
+        assert!(lines[1].starts_with("Stream bitrate (video):"));
+        assert!(lines[2].starts_with("Canvas:"));
+        assert_eq!(Problems::default().check(), Ok(()));
+    }
+
+    #[test]
+    fn pause_and_split_hotkeys() {
+        assert_eq!(pause_hotkey(false, false, false), Err("Not recording"));
+        assert_eq!(pause_hotkey(true, true, false), Ok(None));
+        assert_eq!(pause_hotkey(true, false, false), Ok(Some(true)));
+        assert_eq!(pause_hotkey(true, false, true), Ok(Some(false)));
+        assert_eq!(split_hotkey(true, false), Ok(()));
+        // The core answers "Start recording first" itself.
+        assert_eq!(split_hotkey(false, false), Ok(()));
+        assert!(split_hotkey(true, true).unwrap_err().contains("Resume"));
     }
 
     #[test]

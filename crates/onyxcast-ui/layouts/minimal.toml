@@ -1,12 +1,14 @@
 # Built-in layout preset (docs/concept.md §5.3). Your changes are saved to
 # %APPDATA%\Onyxcast\layouts\minimal.toml; "Reset layout" restores this.
-# The other panels are closed; open them from the toolbar.
+# The other panels are closed; open them from the panel library.
+# Controls sits beside the preview at full height: a 16:9 preview fills the
+# width it leaves, and Controls keeps all its rows.
 schema = 1
 name = "Minimal"
 
 [root]
-split = "column"
-sizes = [0.8, 0.2]
+split = "row"
+sizes = [0.75, 0.25]
 
 [[root.children]]
 tabs = ["preview"]

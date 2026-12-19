@@ -294,6 +294,8 @@ export global App {
     callback reload-browser-dock(int);
     // Opens the dialog to change a browser dock (slot), or to add one (-1).
     callback edit-browser-dock(int);
+    // Deletes a browser dock (slot), from the panel library's row menu.
+    callback delete-browser-dock(int);
     // Adds the custom browser docks of OBS Studio on this PC.
     callback import-obs-docks();
     // Adds our browser docks to OBS Studio's custom browser docks.
@@ -362,7 +364,9 @@ export global App {
     in property <bool> transition-fixed;
     in property <[PropRow]> transition-props;
     callback set-transition(int);
-    callback set-transition-ms(float);
+    // The length field's text ("300", "300 ms"); refused with a notice
+    // unless it is a whole number of ms in range.
+    callback set-transition-ms(string);
     callback show-transition-settings();
     // The Transitions panel: the types that can be added, whether the
     // current transition can be removed (not the last one), and the quick
@@ -409,11 +413,13 @@ export global App {
     callback rename-source(int, string);
     // Right-clicks, which open a context menu (src/context_menu.rs): on the
     // preview at x, y in physical pixels of its area (width × height), on a
-    // scene or source row, on a mixer channel.
-    callback preview-menu(int, int, int, int);
-    callback scene-menu(int);
-    callback source-menu(int);
-    callback audio-menu(int);
+    // scene or source row, on a mixer channel. The last two arguments are
+    // where the click was in logical pixels of the window, so the menu
+    // opens there and not wherever the mouse is when it gets handled.
+    callback preview-menu(int, int, int, int, length, length);
+    callback scene-menu(int, length, length);
+    callback source-menu(int, length, length);
+    callback audio-menu(int, length, length);
     // Rename from a context menu, in place in the Scenes or Sources panel:
     // what to rename, and a count that changes with every request.
     in property <int> rename-scene-id: -1;

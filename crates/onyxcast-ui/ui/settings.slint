@@ -348,34 +348,6 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                // Stream delay (OBS: Advanced → Stream Delay).
-                FormRow {
-                    label: "Stream delay";
-                    Toggle {
-                        text: "Enable stream delay";
-                        checked <=> root.delay-enabled;
-                    }
-                    TextField {
-                        enabled: root.delay-enabled;
-                        text <=> root.delay-secs;
-                    }
-                    Text {
-                        text: "s";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-                if root.delay-enabled: FormRow {
-                    label: "";
-                    Toggle {
-                        text: "Preserve cut point when reconnecting";
-                        checked <=> root.delay-preserve;
-                    }
-                }
-                if root.delay-enabled: Hint {
-                    text: "Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent.";
-                }
-
                 Rectangle {
                     height: Theme.space-sm;
                 }
@@ -470,6 +442,34 @@ export component SettingsWindow inherits Window {
                         color: Theme.fg-muted;
                         vertical-alignment: center;
                     }
+                }
+
+                // Stream delay (OBS: Advanced → Stream Delay).
+                FormRow {
+                    label: "Stream delay";
+                    Toggle {
+                        text: "Enable stream delay";
+                        checked <=> root.delay-enabled;
+                    }
+                    TextField {
+                        enabled: root.delay-enabled;
+                        text <=> root.delay-secs;
+                    }
+                    Text {
+                        text: "s";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.delay-enabled: FormRow {
+                    label: "";
+                    Toggle {
+                        text: "Preserve cut point when reconnecting";
+                        checked <=> root.delay-preserve;
+                    }
+                }
+                if root.delay-enabled: Hint {
+                    text: "Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent.";
                 }
 
                 Rectangle {
@@ -988,10 +988,24 @@ export component SettingsWindow inherits Window {
                             text: "In studio mode, go live at once";
                             checked <=> root.scenes-go-live;
                         }
-                        if hotkey.shown: FormRow {
-                            label: hotkey.label;
-                            label-width: 170px;
+                        // The label takes the room the key field doesn't
+                        // need, so long ones ("Mute/unmute Desktop Audio 2")
+                        // stay whole; the fields still line up on the right.
+                        if hotkey.shown: HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: hotkey.label;
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                             HotkeyField {
+                                width: 180px;
+                                horizontal-stretch: 0;
+                                action: hotkey.label;
                                 value: hotkey.value;
                                 invalid: hotkey.invalid;
                                 captured(key, ctrl, alt, shift, meta) => {
@@ -1009,7 +1023,7 @@ export component SettingsWindow inherits Window {
 
         // --- Footer ------------------------------------------------------------------
         Rectangle {
-            height: 1px;
+            height: Theme.hairline;
             background: Theme.border;
         }
         HorizontalLayout {

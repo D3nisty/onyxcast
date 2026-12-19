@@ -8,7 +8,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+use windows_sys::Win32::System::Time::{
+    FileTimeToSystemTime, GetTimeZoneInformation, SystemTimeToTzSpecificLocalTime,
+    TIME_ZONE_ID_INVALID, TIME_ZONE_INFORMATION,
+};
 
 /// 100 ns intervals between 1601-01-01 (the FILETIME epoch) and 1970-01-01.
 const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
@@ -60,6 +63,16 @@ pub fn local_clock(time: SystemTime) -> Option<(u8, u8)> {
     local_time(time).map(|t| (t.hour, t.minute))
 }
 
+/// The user's time zone as minutes ahead of UTC, without daylight saving
+/// (e.g. 60 for Central Europe, -300 for US Eastern); `None` if Windows
+/// cannot tell. A rough hint of where the user is, with no network.
+pub fn utc_offset_minutes() -> Option<i32> {
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // SAFETY: the pointer is to a valid, initialised struct on the stack.
+    let result = unsafe { GetTimeZoneInformation(&mut zone) };
+    (result != TIME_ZONE_ID_INVALID).then(|| -(zone.Bias + zone.StandardBias))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,5 +84,11 @@ mod tests {
         let now = local_time(SystemTime::now()).unwrap();
         assert!(now.year >= 2024 && (1..=12).contains(&now.month) && (1..=31).contains(&now.day));
         assert!(now.second < 61);
+    }
+
+    #[test]
+    fn reads_the_time_zone() {
+        let offset = utc_offset_minutes().unwrap();
+        assert!((-12 * 60..=14 * 60).contains(&offset), "{offset}");
     }
 }

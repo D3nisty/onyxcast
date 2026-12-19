@@ -49,6 +49,32 @@ pub(crate) fn quick_label(state: &TransitionState, transition: &str, ms: u32) ->
     }
 }
 
+/// The shortest and longest transition length the field takes, in ms (as
+/// OBS's; the core caps at the same maximum).
+const MIN_LENGTH_MS: u32 = 50;
+const MAX_LENGTH_MS: u32 = 20_000;
+
+/// Reads the length field: a whole number of ms, with or without the
+/// " ms" it shows ("300", "300 ms", "300ms"). Anything else, or a length
+/// out of range, gives the notice to show instead.
+fn parse_length(text: &str) -> Result<u32, String> {
+    let text = text.trim();
+    let digits = (text.get(text.len().saturating_sub(2)..))
+        .filter(|unit| unit.eq_ignore_ascii_case("ms"))
+        .map_or(text, |_| text[..text.len() - 2].trim_end());
+    let range = format!("{MIN_LENGTH_MS}–{MAX_LENGTH_MS} ms");
+    match digits.parse::<u64>() {
+        Ok(ms) if (u64::from(MIN_LENGTH_MS)..=u64::from(MAX_LENGTH_MS)).contains(&ms) => {
+            Ok(u32::try_from(ms).unwrap_or(MAX_LENGTH_MS))
+        }
+        Ok(_) => Err(format!("Transition length must be {range}")),
+        Err(_) if digits.is_empty() => Err(format!("Transition length: write a length of {range}")),
+        Err(_) => Err(format!(
+            "Transition length: “{text}” is not a whole number of ms ({range})"
+        )),
+    }
+}
+
 /// Shows what the core sent in every window.
 pub(crate) fn show(shell: &Shell, state: TransitionState) {
     let rows: Vec<PropRow> = state.properties.iter().map(properties::row).collect();
@@ -178,9 +204,12 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
             })
         });
     });
-    app.on_set_transition_ms(|ms| {
-        if ms.is_finite() && ms >= 0.0 {
-            send(|_| Some(Command::SetTransitionDuration(ms.round() as u32)));
+    app.on_set_transition_ms(|text| match parse_length(&text) {
+        Ok(ms) => send(|t| (t.duration_ms != ms).then_some(Command::SetTransitionDuration(ms))),
+        Err(why) => {
+            if let Some(shell) = current_shell() {
+                shell.notice(&why);
+            }
         }
     });
     app.on_show_transition_settings(|| defer(open));
@@ -282,5 +311,26 @@ mod tests {
         assert_eq!(quick_label(&state, "Cut", 300), "Cut");
         assert_eq!(quick_label(&state, "Slow fade", 1500), "Slow fade 1500 ms");
         assert_eq!(quick_label(&state, "Gone", 300), "Gone 300 ms");
+    }
+
+    #[test]
+    fn lengths_take_the_unit_the_field_shows() {
+        assert_eq!(parse_length("300 ms"), Ok(300));
+        assert_eq!(parse_length(" 300ms "), Ok(300));
+        assert_eq!(parse_length("1500 MS"), Ok(1500));
+        assert_eq!(parse_length("50"), Ok(50));
+        assert_eq!(parse_length("20000"), Ok(20_000));
+    }
+
+    #[test]
+    fn bad_lengths_are_refused_not_zero() {
+        for text in ["", "ms", "abc", "Scene", "1.5", "-300", "300 s", "0x10"] {
+            let err = parse_length(text).unwrap_err();
+            assert!(err.starts_with("Transition length"), "{text}: {err}");
+        }
+        assert!(parse_length("0").unwrap_err().contains("50–20000 ms"));
+        assert!(parse_length("0 ms").is_err());
+        assert!(parse_length("20001").is_err());
+        assert!(parse_length("99999999999").unwrap_err().contains("must be"));
     }
 }

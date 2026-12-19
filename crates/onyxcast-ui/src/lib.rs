@@ -26,6 +26,7 @@ mod interact;
 mod layouts;
 mod library;
 mod live;
+mod notices;
 mod plugins;
 mod projectors;
 mod properties;
@@ -116,6 +117,8 @@ pub(crate) struct Shell {
     selection: Cell<Option<onyxcast_core::Rect>>,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
+    /// The status line notice's clock.
+    notices: notices::Notices,
     /// Projector windows (`docs/concept.md` §5.16).
     projectors: projectors::Projectors,
 }
@@ -311,6 +314,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
         menus: context_menu::Menus::default(),
+        notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
     });
     SHELL.set(Some(shell.clone()));
@@ -482,8 +486,9 @@ impl Shell {
         self.each_window(|w| f(&w.app()));
     }
 
+    /// Shows a notice in the status line for a while (`notices`).
     pub(crate) fn notice(&self, text: &str) {
-        self.each_app(|app| app.set_notice(text.into()));
+        notices::show(self, text);
     }
 
     pub(crate) fn save_settings(&self) {
@@ -581,7 +586,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     services::bind_app(shell, app);
     browser_docks::bind_app(shell, app, host);
     properties::bind_app(shell, app);
-    context_menu::bind_app(app);
+    context_menu::bind_app(app, host);
 
     let commands = &shell.commands;
     let send = |command: fn(i32) -> Command| {
@@ -948,7 +953,10 @@ fn apply(shell: &Shell, event: Event) {
             settings_window::audio_devices_listed(shell, desktop, mic);
         }
         Event::Stats(stats) => live::stats_changed(shell, &stats),
-        Event::Notice(text) => shell.notice(&text),
+        Event::Notice(text) => {
+            settings_window::core_notice(shell, &text);
+            shell.notice(&text);
+        }
         Event::Collection(name) => {
             plugins::event(shell, HostEvent::Collection(name.clone()));
             settings_window::collection_changed(shell, name);

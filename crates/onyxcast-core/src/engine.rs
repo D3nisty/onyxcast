@@ -3,13 +3,13 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 use onyxcast_obs::{
-    AsSource, AudioSettings, Context, CpuUsage, Crop, Data, Display, Encoder, NativeWindow, Order,
-    Output, PropertyValue, Rect, RuntimePaths, Scene, SceneItem, Service, Source, StartupOptions,
-    VideoSettings, VolMeter, outstanding_allocations,
+    AsSource, AudioActivityWatch, AudioSettings, Context, CpuUsage, Crop, Data, Display, Encoder,
+    NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene, SceneItem, Service,
+    Source, StartupOptions, VideoSettings, VolMeter, outstanding_allocations,
 };
 
 use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
@@ -57,11 +57,17 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest scene or source name, in characters.
 const MAX_NAME_CHARS: usize = 100;
 
-pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(Event)) {
+pub(crate) fn run(
+    config: &CoreConfig,
+    rx: &Receiver<Message>,
+    wake: SyncSender<Message>,
+    events: &dyn Fn(Event),
+) {
     let started = Instant::now();
     let mut engine = match Engine::start(config, events) {
         Ok(engine) => engine,
         Err(err) => {
+            drop(wake);
             log::error!("libobs failed to start: {err}");
             events(Event::Failed(err));
             // Keep the channel open until the UI shuts down.
@@ -74,6 +80,12 @@ pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(E
         }
     };
     log::info!("core ready in {} ms", started.elapsed().as_millis());
+    // A source's audio turning on or off (a window capture's "Capture
+    // Audio", say) changes who is in the mixer; libobs tells us from its
+    // own threads, so this only wakes the loop. A full queue already will.
+    let audio_watch = AudioActivityWatch::new(move || {
+        let _ = wake.try_send(Message::AudioActivity);
+    });
 
     loop {
         let msg = if engine.needs_polling() {
@@ -91,15 +103,17 @@ pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(E
         engine.poll();
         match msg {
             Some(Message::Command(command)) => {
-                log::debug!("command: {command:?}");
+                log::debug!("command: {}", command.for_log());
                 engine.handle(command);
                 engine.sync_projectors();
                 engine.send_selection();
             }
+            Some(Message::AudioActivity) => engine.sync_scene_audio(),
             Some(Message::Shutdown) => break,
             None => {}
         }
     }
+    drop(audio_watch);
     engine.shutdown();
 }
 
@@ -1341,10 +1355,18 @@ impl<'a> Engine<'a> {
         let Some(entry) = self.find_item(id) else {
             return;
         };
+        let sized = entry.kind.is_some_and(|k| k.is_size_property(name));
+        if sized {
+            entry.item.drop_bounds();
+        }
         entry.source.set_property(name, value);
         if self.selected == Some(id) {
             self.publish_properties();
         }
+        if sized {
+            self.publish_transforms();
+        }
+        self.sync_scene_audio();
         self.save_collection();
         self.check_game_capture();
     }
@@ -1533,9 +1555,10 @@ impl<'a> Engine<'a> {
             None => false,
         };
         if !loaded {
+            // One empty scene, as OBS starts: no capture shows the screen
+            // before the user has chosen what to show.
             self.load_transitions(&crate::collections::SavedTransitions::default());
             self.add_scene();
-            self.add_source(SourceKind::Display);
         }
         self.emit(Event::Collection(self.collection.clone()));
         self.save_collection();
@@ -1762,13 +1785,16 @@ impl<'a> Engine<'a> {
     /// Puts the current scene's visible audio sources (audio capture,
     /// media, captures with their audio) in the mixer after the global ones,
     /// keeping entries that stay. Hidden ones leave it: libobs doesn't mix
-    /// their audio into the stream or recording either.
+    /// their audio into the stream or recording either. So do sources whose
+    /// audio is off in their settings (see [`carries_sound`]); the global
+    /// devices are always listed. Runs again when libobs signals a source's
+    /// audio turning on or off.
     fn sync_scene_audio(&mut self) {
         let wanted: Vec<(String, Source)> = self
             .current_scene()
             .map(|scene| {
                 (scene.items.iter().rev())
-                    .filter(|i| i.visible && i.source.has_audio())
+                    .filter(|i| i.visible && carries_sound(&i.source))
                     .filter_map(|i| Some((i.name.clone(), i.source.new_ref()?)))
                     .collect()
             })
@@ -2089,7 +2115,15 @@ impl<'a> Engine<'a> {
         };
         if stream.stop_requested.is_none() {
             stream.stop_requested = Some(Instant::now());
-            stream.output.stop();
+            let sent = stream.output.stats().total_bytes;
+            if stops_at_once(stream.live_since.is_some(), sent) {
+                // Nothing went out, so there is no delayed part to send.
+                log::info!("stream cancelled before it went live");
+                stream.output.force_stop();
+                stream.delay = Duration::ZERO;
+            } else {
+                stream.output.stop();
+            }
             stream.state = StreamState::Stopping;
             let delay = stream.delay.as_secs();
             self.emit(Event::Stream(StreamState::Stopping));
@@ -2354,6 +2388,21 @@ fn snap(pos: f32, size: f32, canvas: f32, reach: f32) -> f32 {
     }
 }
 
+/// Whether a scene source belongs in the mixer: it outputs audio and that
+/// audio is on (see [`in_mixer`]).
+fn carries_sound(source: &Source) -> bool {
+    in_mixer(source.has_audio(), source.audio_active())
+}
+
+/// A source with audio output (`OBS_SOURCE_AUDIO`) is in the mixer only
+/// while its audio is active: libobs' flag, which sources turn off when
+/// their settings leave the sound out (a window capture without "Capture
+/// Audio", a browser that doesn't let OBS control its audio), as OBS'
+/// mixer does.
+fn in_mixer(has_audio: bool, audio_active: bool) -> bool {
+    has_audio && audio_active
+}
+
 fn video_settings(video: &VideoProfile) -> VideoSettings {
     VideoSettings {
         base_width: video.base_width,
@@ -2372,6 +2421,14 @@ fn encoder_label(id: &str) -> &'static str {
         X264 => "x264",
         _ => "unknown encoder",
     }
+}
+
+/// Whether a stop request ends the stream at once (`obs_output_force_stop`)
+/// rather than after its delay: a stream that never went live and sent no
+/// bytes has no held-back part to send, so cancelling it while it connects
+/// shouldn't wait out the delay.
+fn stops_at_once(went_live: bool, sent_bytes: u64) -> bool {
+    !went_live && sent_bytes == 0
 }
 
 /// A user-facing reason for an output's `OBS_OUTPUT_*` stop code.
@@ -2457,8 +2514,18 @@ mod virtualcam;
 mod tests {
     use super::{
         Crop, Drag, Order, Rect, Tracks, cropped, delay_changed, dragged, file_tracks, game_exe,
-        list_position, stop_reason, unique_name,
+        in_mixer, list_position, stop_reason, stops_at_once, unique_name,
     };
+
+    #[test]
+    fn mixer_takes_sources_whose_audio_is_on() {
+        assert!(in_mixer(true, true));
+        // A window capture without "Capture Audio", a browser source
+        // without "Control audio via OBS".
+        assert!(!in_mixer(true, false));
+        // A colour source: no audio at all.
+        assert!(!in_mixer(false, true));
+    }
 
     #[test]
     fn file_outputs_write_the_chosen_tracks() {
@@ -2591,5 +2658,15 @@ mod tests {
             "could not connect to the server (check the address and your connection) (timed out)"
         );
         assert_eq!(stop_reason(-99, Some("")), "an error occurred");
+    }
+
+    #[test]
+    fn a_stream_that_never_went_live_stops_at_once() {
+        // Cancelled while connecting: nothing to send, force stop.
+        assert!(stops_at_once(false, 0));
+        // Live, or bytes already out: send the delayed rest first.
+        assert!(!stops_at_once(true, 0));
+        assert!(!stops_at_once(true, 4096));
+        assert!(!stops_at_once(false, 4096));
     }
 }

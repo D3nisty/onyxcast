@@ -85,6 +85,118 @@ impl StreamService {
         let url = plain(url);
         self.servers.iter().position(|s| plain(&s.url) == url)
     }
+
+    /// The server to start with when the service is picked: the one the
+    /// service marks as its default ("Default", "Auto", "Autodetect",
+    /// "Primary", "… Recommended", "Closest server - Automatic"); without
+    /// one, the first whose name points at the region of the user's time
+    /// zone (`utc_offset_minutes`, e.g. 60 for Central Europe), so a user
+    /// in Europe who just picks Twitch gets a European server and not the
+    /// first in the list (Mumbai); without a match, the first server.
+    /// Twitch's own "auto" (an API lookup) isn't in the file.
+    pub fn default_server(&self, utc_offset_minutes: Option<i32>) -> usize {
+        let words: Vec<Vec<String>> = (self.servers.iter()).map(|s| words(&s.name)).collect();
+        let find = |phrases: &[&str]| {
+            phrases
+                .iter()
+                .find_map(|p| words.iter().position(|name| has_phrase(name, p)))
+        };
+        find(&DEFAULT_SERVER_WORDS)
+            .or_else(|| find(region_phrases(utc_offset_minutes?)))
+            .unwrap_or(0)
+    }
+}
+
+/// Words that mark a service's own default server; the last word of each
+/// may start a longer one ("auto" in "Autodetect", "Automatic").
+const DEFAULT_SERVER_WORDS: [&str; 6] = [
+    "default",
+    "auto",
+    "recommended",
+    "primary",
+    "closest",
+    "fastest",
+];
+
+/// What server names near a time zone say, best first. Rough on purpose:
+/// it only picks a starting server, and the list is there to change it.
+fn region_phrases(utc_offset_minutes: i32) -> &'static [&'static str] {
+    match utc_offset_minutes {
+        // Pacific, Mountain, Alaska, Hawaii.
+        ..=-390 => &[
+            "us west",
+            "west coast",
+            "north america",
+            "united states",
+            "us",
+            "canada",
+        ],
+        // Central, Eastern, Atlantic.
+        -389..=-210 => &[
+            "us east",
+            "us central",
+            "east coast",
+            "north america",
+            "united states",
+            "us",
+            "canada",
+        ],
+        // Brazil, Argentina.
+        -209..=-90 => &[
+            "south america",
+            "brazil",
+            "são paulo",
+            "sao paulo",
+            "latam",
+            "argentina",
+            "us east",
+        ],
+        // Europe, Africa, the Middle East.
+        -89..=270 => &[
+            "europe",
+            "eu",
+            "uk",
+            "germany",
+            "frankfurt",
+            "amsterdam",
+            "london",
+            "paris",
+        ],
+        // India, Pakistan, Bangladesh.
+        271..=390 => &["india", "mumbai", "asia"],
+        // Southeast Asia, China, Western Australia.
+        391..=510 => &["singapore", "southeast asia", "hong kong", "asia"],
+        // Japan, Korea.
+        511..=569 => &["tokyo", "japan", "seoul", "korea", "asia"],
+        // Eastern Australia, New Zealand.
+        _ => &[
+            "australia",
+            "sydney",
+            "oceania",
+            "new zealand",
+            "asia pacific",
+        ],
+    }
+}
+
+/// A server name's words, in lower case ("US East (N. Virginia)" →
+/// us, east, n, virginia).
+fn words(name: &str) -> Vec<String> {
+    (name.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether `phrase`'s words follow each other in `name`; its last word may
+/// start a longer one.
+fn has_phrase(name: &[String], phrase: &str) -> bool {
+    let phrase = words(phrase);
+    let Some((last, first)) = phrase.split_last() else {
+        return false;
+    };
+    name.windows(phrase.len())
+        .any(|w| w[..first.len()] == *first && w[first.len()].starts_with(last.as_str()))
 }
 
 /// The `services.json` of the libobs runtime this process uses.
@@ -280,6 +392,72 @@ mod tests {
         assert_eq!(services[0].server_index("rtmp://other/app"), None);
     }
 
+    fn service(names: &[&str]) -> StreamService {
+        StreamService {
+            name: "Test".into(),
+            servers: (names.iter())
+                .map(|n| ServiceServer {
+                    name: (*n).into(),
+                    url: format!("rtmp://{}/app", n.len()),
+                })
+                .collect(),
+            recommended: Recommended::default(),
+        }
+    }
+
+    #[test]
+    fn default_servers_come_first() {
+        let cet = Some(60);
+        for (names, want) in [
+            (&["Europe", "Default"][..], 1),
+            (&["Backup", "Autodetect"], 1),
+            (&["Asia", "Closest server - Automatic"], 1),
+            (&["Global Backup", "Global Main Fastest - Recommended"], 1),
+            (&["Primary YouTube ingest server", "Backup"], 0),
+            (&["Asia", "Automatic / Default"], 1),
+        ] {
+            assert_eq!(service(names).default_server(cet), want, "{names:?}");
+        }
+        // "Australia" is no "Auto".
+        assert_eq!(service(&["Australia", "Europe"]).default_server(cet), 1);
+    }
+
+    #[test]
+    fn otherwise_a_server_near_the_time_zone() {
+        let twitch = service(&[
+            "Asia Pacific (Mumbai)",
+            "Asia Pacific (Seoul)",
+            "Asia Pacific (Singapore)",
+            "Asia Pacific (Sydney)",
+            "Asia Pacific (Tokyo)",
+            "Europe (Frankfurt)",
+            "Europe (Ireland)",
+            "South America (São Paulo)",
+            "US East (N. Virginia)",
+            "US West (Oregon)",
+        ]);
+        let pick = |hours: f32| {
+            let server = twitch.default_server(Some((hours * 60.0) as i32));
+            twitch.servers[server].name.as_str()
+        };
+        assert_eq!(pick(1.0), "Europe (Frankfurt)");
+        assert_eq!(pick(0.0), "Europe (Frankfurt)");
+        assert_eq!(pick(-5.0), "US East (N. Virginia)");
+        assert_eq!(pick(-6.0), "US East (N. Virginia)");
+        assert_eq!(pick(-8.0), "US West (Oregon)");
+        assert_eq!(pick(-3.0), "South America (São Paulo)");
+        assert_eq!(pick(5.5), "Asia Pacific (Mumbai)");
+        assert_eq!(pick(8.0), "Asia Pacific (Singapore)");
+        assert_eq!(pick(9.0), "Asia Pacific (Tokyo)");
+        assert_eq!(pick(10.0), "Asia Pacific (Sydney)");
+        // No time zone, or nothing near it: the first server.
+        assert_eq!(twitch.default_server(None), 0);
+        assert_eq!(service(&["Alpha", "Beta"]).default_server(Some(60)), 0);
+        // "us" is a word of its own, not part of "Vilnius".
+        let names = service(&["Vilnius", "US (Chicago)"]);
+        assert_eq!(names.default_server(Some(-300)), 1);
+    }
+
     /// The file shipped with the pinned libobs, if it was fetched.
     #[test]
     fn shipped_file() {
@@ -305,5 +483,8 @@ mod tests {
         let twitch = &services[0];
         assert_eq!(twitch.recommended.max_video_kbps, Some(6000));
         assert_eq!(twitch.recommended.keyframe_secs, Some(2));
+        // Twitch has no default entry: Europe for a user in Europe.
+        let europe = twitch.default_server(Some(60));
+        assert!(twitch.servers[europe].name.starts_with("Europe"));
     }
 }

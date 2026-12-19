@@ -236,10 +236,51 @@ fn draw_loop(feed: &ChatFeed, styles: &Receiver<Style>, sink: &FrameSink) {
 
 // --- Fonts ---------------------------------------------------------------------
 
+/// The regular font first, then fallbacks for other scripts and symbols.
+const REGULAR_FONTS: [&str; 7] = [
+    "segoeui.ttf",
+    "seguisym.ttf",
+    "seguiemj.ttf",
+    "msyh.ttc",
+    "YuGothR.ttc",
+    "malgun.ttf",
+    "Nirmala.ttc",
+];
+
+/// The fonts, each loaded on first use. fontdue turns every glyph of a
+/// font into outlines when it loads it, so the CJK fallbacks alone took
+/// hundreds of MB; loading them all at the first chat source made that the
+/// app's biggest share of private memory at idle (QA F40). A fallback now
+/// loads only when a character the fonts before it lack shows up.
 struct Fonts {
-    /// Regular first, then fallbacks for other scripts and symbols.
-    regular: Vec<fontdue::Font>,
-    bold: Option<fontdue::Font>,
+    dir: PathBuf,
+    regular: [OnceLock<Option<fontdue::Font>>; REGULAR_FONTS.len()],
+    bold: OnceLock<Option<fontdue::Font>>,
+}
+
+impl Fonts {
+    fn load(&self, file: &str) -> Option<fontdue::Font> {
+        let bytes = std::fs::read(self.dir.join(file)).ok()?;
+        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok();
+        log::info!("chat on stream: loaded {file}");
+        font
+    }
+
+    /// The `i`th regular font, if it exists.
+    fn regular(&self, i: usize) -> Option<&fontdue::Font> {
+        let file = REGULAR_FONTS.get(i)?;
+        self.regular[i].get_or_init(|| self.load(file)).as_ref()
+    }
+
+    fn bold(&self) -> Option<&fontdue::Font> {
+        self.bold.get_or_init(|| self.load("segoeuib.ttf")).as_ref()
+    }
+
+    /// The first regular font that exists: draws "missing" boxes and gives
+    /// the line metrics.
+    fn first(&self) -> Option<(usize, &fontdue::Font)> {
+        (0..REGULAR_FONTS.len()).find_map(|i| self.regular(i).map(|f| (i, f)))
+    }
 }
 
 fn fonts() -> &'static Fonts {
@@ -248,46 +289,35 @@ fn fonts() -> &'static Fonts {
         let dir = std::env::var_os("WINDIR")
             .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
             .join("Fonts");
-        let load = |file: &str| -> Option<fontdue::Font> {
-            let bytes = std::fs::read(dir.join(file)).ok()?;
-            fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
+        let fonts = Fonts {
+            dir,
+            regular: Default::default(),
+            bold: OnceLock::new(),
         };
-        let regular: Vec<fontdue::Font> = [
-            "segoeui.ttf",
-            "seguisym.ttf",
-            "seguiemj.ttf",
-            "msyh.ttc",
-            "YuGothR.ttc",
-            "malgun.ttf",
-            "Nirmala.ttc",
-        ]
-        .into_iter()
-        .filter_map(load)
-        .collect();
-        if regular.is_empty() {
-            log::warn!("chat on stream: no fonts found in {}", dir.display());
+        if fonts.first().is_none() {
+            log::warn!("chat on stream: no fonts found in {}", fonts.dir.display());
         }
-        Fonts {
-            regular,
-            bold: load("segoeuib.ttf"),
-        }
+        fonts
     })
 }
 
 /// Which font draws `ch`: 0 is bold (if wanted and it has the glyph),
-/// 1.. the regular list.
+/// 1.. the regular list. Fallbacks load only as far as needed.
 fn font_for(fonts: &Fonts, ch: char, bold: bool) -> Option<(usize, &fontdue::Font)> {
     if bold
-        && let Some(font) = &fonts.bold
+        && let Some(font) = fonts.bold()
         && font.lookup_glyph_index(ch) != 0
     {
         return Some((0, font));
     }
+    let found = (0..REGULAR_FONTS.len()).find_map(|i| {
+        fonts
+            .regular(i)
+            .filter(|f| f.lookup_glyph_index(ch) != 0)
+            .map(|f| (i, f))
+    });
     // No font has it: the first one draws its "missing" box.
-    let index = (fonts.regular.iter())
-        .position(|f| f.lookup_glyph_index(ch) != 0)
-        .unwrap_or(0);
-    fonts.regular.get(index).map(|f| (index + 1, f))
+    found.or_else(|| fonts.first()).map(|(i, f)| (i + 1, f))
 }
 
 // --- Layout and drawing ----------------------------------------------------------
@@ -519,9 +549,8 @@ impl Painter {
         shadow: bool,
     ) {
         let Some(metrics) = fonts()
-            .regular
             .first()
-            .and_then(|f| f.horizontal_line_metrics(px))
+            .and_then(|(_, f)| f.horizontal_line_metrics(px))
         else {
             return;
         };
@@ -753,13 +782,35 @@ mod tests {
         assert!(!moving);
         // The emote: a block of opaque red.
         assert!(count(&frame, |p| p == [255, 0, 0, 255]) > 200);
-        if !fonts().regular.is_empty() {
+        if fonts().first().is_some() {
             // The green name and white text.
             assert!(count(&frame, |p| p[1] > 200 && p[0] < 50 && p[3] > 200) > 10);
             assert!(count(&frame, |p| p[..3] == [255, 255, 255] && p[3] > 200) > 10);
         }
         // Nothing else: the background stays transparent.
         assert!(count(&frame, |p| p[3] == 0) > 50_000);
+    }
+
+    #[test]
+    fn fallback_fonts_load_only_when_needed() {
+        let fonts = Fonts {
+            dir: fonts().dir.clone(),
+            regular: Default::default(),
+            bold: OnceLock::new(),
+        };
+        if fonts.regular(0).is_none() {
+            return; // No Segoe UI here.
+        }
+        // Latin text needs only Segoe UI: the CJK fallbacks stay unloaded.
+        assert_eq!(font_for(&fonts, 'a', false).map(|(i, _)| i), Some(1));
+        assert!(fonts.regular[1..].iter().all(|f| f.get().is_none()));
+        assert!(fonts.bold.get().is_none());
+        // A character Segoe UI lacks loads fallbacks up to one that has it.
+        if let Some((i, _)) = font_for(&fonts, '漢', false)
+            && i > 1
+        {
+            assert!(fonts.regular[i..].iter().all(|f| f.get().is_none()));
+        }
     }
 
     #[test]

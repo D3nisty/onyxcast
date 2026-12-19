@@ -302,13 +302,17 @@ pub(crate) fn wheel(
     control: bool,
     alt: bool,
 ) -> (InteractMouse, Modifiers) {
-    // Slint reports about 60 logical pixels a notch; pages expect 120.
+    // Slint reports 60 logical pixels a notch, up (away from the user)
+    // positive; pages expect 120 a notch, up positive, as OBS sends them.
     let notch = |d: f32| (d * 2.0).round() as i32;
+    let (mut dx, mut dy) = (notch(dx), notch(dy));
+    // Shift turns the wheel sideways, as in a browser on Windows (an
+    // embedded page doesn't do that itself).
+    if shift && dx == 0 {
+        (dx, dy) = (dy, 0);
+    }
     (
-        InteractMouse::Wheel {
-            dx: notch(dx),
-            dy: notch(dy),
-        },
+        InteractMouse::Wheel { dx, dy },
         Modifiers {
             shift,
             control,
@@ -370,7 +374,30 @@ fn bind_window(window: &InteractWindow) {
 
 #[cfg(test)]
 mod tests {
-    use super::key_event;
+    use onyxcast_core::InteractMouse;
+
+    use super::{key_event, wheel};
+
+    #[test]
+    fn wheel_notches_as_obs_sends_them() {
+        // One notch towards the user (Slint: -60 px) scrolls down: -120.
+        let (action, keys) = wheel(0.0, -60.0, false, false, false);
+        assert_eq!(action, InteractMouse::Wheel { dx: 0, dy: -120 });
+        assert!(!keys.shift);
+        assert_eq!(
+            wheel(0.0, 180.0, false, true, false).0,
+            InteractMouse::Wheel { dx: 0, dy: 360 }
+        );
+        // Shift scrolls sideways; a sideways wheel stays as it is.
+        assert_eq!(
+            wheel(0.0, -60.0, true, false, false).0,
+            InteractMouse::Wheel { dx: -120, dy: 0 }
+        );
+        assert_eq!(
+            wheel(30.0, 0.0, true, false, false).0,
+            InteractMouse::Wheel { dx: 60, dy: 0 }
+        );
+    }
 
     #[test]
     fn keys_type_text_and_carry_virtual_keys() {

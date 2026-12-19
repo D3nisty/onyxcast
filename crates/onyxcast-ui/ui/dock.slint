@@ -170,7 +170,7 @@ export component DockGroup inherits Rectangle {
 
     background: Theme.bg-panel;
     border-radius: Theme.radius-lg;
-    border-width: 1px;
+    border-width: Theme.hairline;
     // In edit mode every group shows it can be moved.
     border-color: App.editing ? Theme.accent.with-alpha(0.55) : Theme.border;
     clip: true;
@@ -229,7 +229,7 @@ export component DockGroup inherits Rectangle {
             }
         }
         Rectangle {
-            height: 1px;
+            height: Theme.hairline;
             background: Theme.border;
         }
         PanelContent {

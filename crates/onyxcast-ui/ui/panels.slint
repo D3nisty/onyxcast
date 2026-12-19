@@ -62,7 +62,7 @@ export component PreviewPanel inherits Rectangle {
     property <length> view-height: root.height - root.view-y - 1px;
 
     min-height: 120px;
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Theme.preview-frame;
     border-radius: 0px;
     background: Theme.preview-background;
@@ -86,8 +86,9 @@ export component PreviewPanel inherits Rectangle {
     callback key(string, bool) -> bool;
     // A double click: opens the clicked source's properties.
     callback double-clicked();
-    // A right-click at x, y (physical pixels of the area): the context menu.
-    callback context-menu(int, int);
+    // A right-click at x, y (physical pixels of the area), and the same point
+    // in logical pixels of the window: the context menu.
+    callback context-menu(int, int, length, length);
     property <bool> free;
     property <bool> crop;
 
@@ -104,6 +105,7 @@ export component PreviewPanel inherits Rectangle {
             // A mode, not a held key: stays on until clicked again.
             Button {
                 flat: !root.studio;
+                toggle: true;
                 checked: root.studio;
                 icon: Icons.studio;
                 text: "Studio mode";
@@ -116,6 +118,7 @@ export component PreviewPanel inherits Rectangle {
             // A mode too: the guides stay until clicked again.
             Button {
                 flat: !root.safe-areas;
+                toggle: true;
                 checked: root.safe-areas;
                 icon: Icons.safe-areas;
                 text: "Safe areas";
@@ -127,6 +130,7 @@ export component PreviewPanel inherits Rectangle {
             // A mode too, like OBS's Lock Preview.
             Button {
                 flat: !root.lock-preview;
+                toggle: true;
                 checked: root.lock-preview;
                 icon: root.lock-preview ? Icons.lock : Icons.unlock;
                 text: "Lock preview";
@@ -259,7 +263,7 @@ export component PreviewPanel inherits Rectangle {
                     root.mouse("release", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
                 } else if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && !self.pressed {
                     keys.focus();
-                    root.context-menu(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
+                    root.context-menu(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 } else if event.kind == PointerEventKind.move && !self.pressed {
                     root.hover(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
                 }
@@ -366,8 +370,11 @@ component TransitionRow inherits HorizontalLayout {
             placeholder: App.transition-fixed ? "fixed" : "ms";
             enabled: root.engine-ready && !App.transition-fixed;
             accessible-label: "Transition length in milliseconds";
+            // The core answers with the new length; until then (and after
+            // a refusal) the field shows the length in use.
             accepted(text) => {
-                App.set-transition-ms(text.to-float());
+                App.set-transition-ms(text);
+                self.resync();
             }
         }
     }
@@ -394,8 +401,8 @@ export component ScenesPanel inherits Panel {
     callback rename-scene(int, string);
     // The name of a scene, by id.
     callback scene-name(int) -> string;
-    // A right-click on a scene's row.
-    callback scene-menu(int);
+    // A right-click on a scene's row, at x, y in logical pixels of the window.
+    callback scene-menu(int, length, length);
     // Rename asked for elsewhere (the context menu): starts when the count changes.
     in property <int> rename-request-id: -1;
     in property <int> rename-request-count;
@@ -426,8 +433,8 @@ export component ScenesPanel inherits Panel {
             double-clicked => {
                 root.start-rename(scene.id);
             }
-            context-menu => {
-                root.scene-menu(scene.id);
+            context-menu(mx, my) => {
+                root.scene-menu(scene.id, mx, my);
             }
             // The scene the audience sees right now (in studio mode, while the
             // preview shows another).
@@ -647,8 +654,9 @@ export component SourcesPanel inherits Panel {
     callback move-source(int, string);
     // The name of a source, by item id.
     callback source-name(int) -> string;
-    // A right-click on a source's row (it is selected first).
-    callback source-menu(int);
+    // A right-click on a source's row (it is selected first), at x, y in
+    // logical pixels of the window.
+    callback source-menu(int, length, length);
     // Rename asked for elsewhere (the context menu): starts when the count changes.
     in property <int> rename-request-id: -1;
     in property <int> rename-request-count;
@@ -660,6 +668,17 @@ export component SourcesPanel inherits Panel {
     // The item being renamed, or -1.
     property <int> renaming: -1;
     property <string> rename-text;
+    property <bool> can-edit: root.engine-ready && root.selected-source >= 0;
+    // The selection is the top-most or bottom-most source, so it can't
+    // move further that way (the list is top-most first).
+    property <bool> is-top: root.sources.length > 0 && root.sources[0].id == root.selected-source;
+    property <bool> is-bottom: root.sources.length > 0 && root.sources[root.sources.length - 1].id == root.selected-source;
+    property <bool> interactive: root.selected-source >= 0 && App.source-interactive(root.selected-source);
+    // Every button fits in one row (else the "More" button holds some).
+    property <int> row-buttons: root.interactive ? 8 : 7;
+    property <bool> roomy: root.width >= 2 * Theme.space-sm + root.row-buttons * Theme.control-height + (root.row-buttons - 1) * Theme.space-xs;
+    // The "More" list is open.
+    property <bool> more-open;
 
     title: root.adding-source ? "ADD SOURCE" : "SOURCES";
 
@@ -677,7 +696,11 @@ export component SourcesPanel inherits Panel {
         for kind in root.source-kinds: ListRow {
             text: kind.label;
             selectable: false;
+            // The kind's name wins the room; the description elides first.
+            text-first: true;
             Text {
+                min-width: 0px;
+                horizontal-stretch: 1;
                 text: kind.hint;
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
@@ -706,10 +729,10 @@ export component SourcesPanel inherits Panel {
                 root.select-source(source.id);
                 root.show-properties();
             }
-            context-menu => {
+            context-menu(mx, my) => {
                 root.selected-source = source.id;
                 root.select-source(source.id);
-                root.source-menu(source.id);
+                root.source-menu(source.id, mx, my);
             }
             Toggle {
                 hint: "Visible";
@@ -725,9 +748,10 @@ export component SourcesPanel inherits Panel {
                     height: Theme.row-height - 4px;
                     width: self.height;
                     flat: true;
+                    toggle: true;
                     checked: source.locked;
                     icon: source.locked ? Icons.lock : Icons.unlock;
-                    text: source.locked ? "Unlock " + source.name : "Lock " + source.name;
+                    text: "Lock " + source.name;
                     clicked => {
                         root.set-source-locked(source.id, !source.locked);
                     }
@@ -754,6 +778,44 @@ export component SourcesPanel inherits Panel {
             }
         }
     }
+    // Less-used actions (Rename, Move up, Move down) sit in the row while
+    // it has room for every button; in a narrow panel a "More" button
+    // shows them as an inline list under the row instead (inline, not a
+    // popup: a popup over the preview would be hidden behind it).
+    if root.renaming < 0 && !root.adding-source && !root.roomy && root.more-open: VerticalLayout {
+        spacing: 2px;
+        Button {
+            text: "Rename";
+            icon: Icons.rename;
+            show-text: true;
+            flat: true;
+            enabled: root.can-edit;
+            clicked => {
+                root.more-open = false;
+                root.start-rename(root.selected-source);
+            }
+        }
+        Button {
+            text: "Move up";
+            icon: Icons.up;
+            show-text: true;
+            flat: true;
+            enabled: root.can-edit && !root.is-top;
+            clicked => {
+                root.move-source(root.selected-source, "up");
+            }
+        }
+        Button {
+            text: "Move down";
+            icon: Icons.down;
+            show-text: true;
+            flat: true;
+            enabled: root.can-edit && !root.is-bottom;
+            clicked => {
+                root.move-source(root.selected-source, "down");
+            }
+        }
+    }
     if root.renaming < 0 && !root.adding-source: HorizontalLayout {
         spacing: Theme.space-xs;
         alignment: start;
@@ -770,40 +832,16 @@ export component SourcesPanel inherits Panel {
         Button {
             text: "Remove";
             icon: Icons.remove;
-            enabled: root.engine-ready && root.selected-source >= 0;
+            enabled: root.can-edit;
             clicked => {
                 root.remove-source(root.selected-source);
                 root.selected-source = -1;
             }
         }
         Button {
-            text: "Rename";
-            icon: Icons.rename;
-            enabled: root.engine-ready && root.selected-source >= 0;
-            clicked => {
-                root.start-rename(root.selected-source);
-            }
-        }
-        Button {
-            text: "Move up";
-            icon: Icons.up;
-            enabled: root.engine-ready && root.selected-source >= 0;
-            clicked => {
-                root.move-source(root.selected-source, "up");
-            }
-        }
-        Button {
-            text: "Move down";
-            icon: Icons.down;
-            enabled: root.engine-ready && root.selected-source >= 0;
-            clicked => {
-                root.move-source(root.selected-source, "down");
-            }
-        }
-        Button {
             text: "Properties";
             icon: Icons.settings;
-            enabled: root.engine-ready && root.selected-source >= 0;
+            enabled: root.can-edit;
             clicked => {
                 root.show-properties();
             }
@@ -811,18 +849,50 @@ export component SourcesPanel inherits Panel {
         Button {
             text: "Filters";
             icon: Icons.filter;
-            enabled: root.engine-ready && root.selected-source >= 0;
+            enabled: root.can-edit;
             clicked => {
                 root.show-filters();
             }
         }
         // Only for sources that take input (browser sources).
-        if root.selected-source >= 0 && App.source-interactive(root.selected-source): Button {
+        if root.interactive: Button {
             text: "Interact";
             icon: Icons.interact;
             enabled: root.engine-ready;
             clicked => {
                 App.show-interact(root.selected-source);
+            }
+        }
+        if root.roomy: Button {
+            text: "Rename";
+            icon: Icons.rename;
+            enabled: root.can-edit;
+            clicked => {
+                root.start-rename(root.selected-source);
+            }
+        }
+        if root.roomy: Button {
+            text: "Move up";
+            icon: Icons.up;
+            enabled: root.can-edit && !root.is-top;
+            clicked => {
+                root.move-source(root.selected-source, "up");
+            }
+        }
+        if root.roomy: Button {
+            text: "Move down";
+            icon: Icons.down;
+            enabled: root.can-edit && !root.is-bottom;
+            clicked => {
+                root.move-source(root.selected-source, "down");
+            }
+        }
+        if !root.roomy: Button {
+            text: root.more-open ? "Fewer actions" : "More actions: rename, move up, move down";
+            icon: Icons.more;
+            checked: root.more-open;
+            clicked => {
+                root.more-open = !root.more-open;
             }
         }
     }
@@ -835,6 +905,7 @@ export component PauseRecordingButton inherits Button {
 
     icon: App.recording-paused ? Icons.play : Icons.pause;
     text: App.recording-paused ? "Resume recording" : "Pause recording";
+    toggle: true;
     checked: App.recording-paused;
     enabled: root.engine-ready && App.recording && !App.recording-stopping && App.recording-can-pause;
     tooltip: !App.recording-can-pause ? "This recording can't pause: its output or encoder doesn't allow it" : App.recording-paused ? "Resume recording" : "Pause recording";
@@ -849,8 +920,9 @@ export component SplitRecordingButton inherits Button {
 
     icon: Icons.cut;
     text: "Split recording";
-    enabled: root.engine-ready && App.recording && !App.recording-stopping && App.recording-can-split;
-    tooltip: !App.recording-can-split ? "This recording can't be split" : "Split recording: finish this file and go on in a new one";
+    // No keyframe comes while paused, so a split would never happen.
+    enabled: root.engine-ready && App.recording && !App.recording-stopping && !App.recording-paused && App.recording-can-split;
+    tooltip: !App.recording-can-split ? "This recording can't be split" : App.recording-paused ? "Resume the recording to split it" : "Split recording: finish this file and go on in a new one";
     clicked => {
         App.split-recording();
     }
@@ -877,135 +949,145 @@ export component ControlsPanel inherits Panel {
 
     title: "CONTROLS";
 
-    // The two big switches. While on they take the live or recording colour,
-    // so the state reads from across the room.
-    Button {
-        height: Theme.control-height + 10px;
-        icon: root.streaming ? Icons.stop : Icons.stream;
-        show-text: true;
-        text: root.stream-state == "stopping" ? "Ending stream…" : root.stream-state == "connecting" ? "Connecting… (click to cancel)" : root.streaming ? "End stream" : "Go live";
-        primary: !root.streaming;
-        tone: root.streaming ? "live" : "";
-        enabled: root.engine-ready && root.stream-state != "stopping";
-        clicked => {
-            if root.streaming {
-                root.stop-streaming();
-            } else {
-                root.start-streaming();
-            }
-        }
-    }
-    // Record, with Pause (a mode button) and Split next to it.
-    HorizontalLayout {
-        spacing: Theme.space-xs;
-        Button {
-            horizontal-stretch: 1;
-            height: Theme.control-height + 4px;
-            icon: root.recording ? Icons.stop : Icons.record;
-            show-text: true;
-            text: root.recording-stopping ? "Saving recording…" : root.recording ? "Stop recording" : "Start recording";
-            tone: root.recording && !root.recording-stopping ? "rec" : "";
-            enabled: root.engine-ready && !root.recording-stopping;
-            clicked => {
-                if root.recording {
-                    root.stop-recording();
-                } else {
-                    root.start-recording();
+    // Scrolls when the group is too short for it: nothing gets cut off.
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: Theme.space-sm;
+
+            // The two big switches. While on they take the live or recording colour,
+            // so the state reads from across the room.
+            Button {
+                height: Theme.control-height + 10px;
+                icon: root.streaming ? Icons.stop : Icons.stream;
+                show-text: true;
+                text: root.stream-state == "stopping" ? "Ending stream…" : root.stream-state == "connecting" ? "Connecting… (click to cancel)" : root.streaming ? "End stream" : "Go live";
+                primary: !root.streaming;
+                tone: root.streaming ? "live" : "";
+                enabled: root.engine-ready && root.stream-state != "stopping";
+                clicked => {
+                    if root.streaming {
+                        root.stop-streaming();
+                    } else {
+                        root.start-streaming();
+                    }
                 }
             }
-        }
-        PauseRecordingButton {
-            height: Theme.control-height + 4px;
-            engine-ready: root.engine-ready;
-        }
-        SplitRecordingButton {
-            height: Theme.control-height + 4px;
-            engine-ready: root.engine-ready;
-        }
-    }
-    // The replay buffer keeps the last seconds; Save replay writes them.
-    HorizontalLayout {
-        spacing: Theme.space-xs;
-        Button {
-            horizontal-stretch: 1;
-            icon: Icons.replay;
-            show-text: true;
-            text: App.replay-state == "stopping" ? "Stopping replay buffer…" : App.replay-state == "idle" ? "Start replay buffer" : "Stop replay buffer";
-            checked: App.replay-state == "active" || App.replay-state == "saving";
-            enabled: root.engine-ready && App.replay-state != "stopping";
-            accessible-description: "Keeps the last seconds of the program so you can save them";
-            clicked => {
-                App.toggle-replay();
+            // Record, with Pause (a mode button) and Split next to it.
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    horizontal-stretch: 1;
+                    height: Theme.control-height + 4px;
+                    icon: root.recording ? Icons.stop : Icons.record;
+                    show-text: true;
+                    text: root.recording-stopping ? "Saving recording…" : root.recording ? "Stop recording" : "Start recording";
+                    tone: root.recording && !root.recording-stopping ? "rec" : "";
+                    enabled: root.engine-ready && !root.recording-stopping;
+                    clicked => {
+                        if root.recording {
+                            root.stop-recording();
+                        } else {
+                            root.start-recording();
+                        }
+                    }
+                }
+                PauseRecordingButton {
+                    height: Theme.control-height + 4px;
+                    engine-ready: root.engine-ready;
+                }
+                SplitRecordingButton {
+                    height: Theme.control-height + 4px;
+                    engine-ready: root.engine-ready;
+                }
             }
-        }
-        Button {
-            icon: Icons.save;
-            show-text: true;
-            text: App.replay-state == "saving" ? "Saving…" : "Save replay";
-            enabled: App.replay-state == "active";
-            clicked => {
-                App.save-replay();
+            // The replay buffer keeps the last seconds; Save replay writes them.
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    horizontal-stretch: 1;
+                    icon: Icons.replay;
+                    show-text: true;
+                    text: App.replay-state == "stopping" ? "Stopping replay buffer…" : App.replay-state == "idle" ? "Start replay buffer" : "Stop replay buffer";
+                    toggle: true;
+                    checked: App.replay-state == "active" || App.replay-state == "saving";
+                    enabled: root.engine-ready && App.replay-state != "stopping";
+                    accessible-description: "Keeps the last seconds of the program so you can save them";
+                    clicked => {
+                        App.toggle-replay();
+                    }
+                }
+                Button {
+                    icon: Icons.save;
+                    show-text: true;
+                    text: App.replay-state == "saving" ? "Saving…" : "Save replay";
+                    enabled: App.replay-state == "active";
+                    clicked => {
+                        App.save-replay();
+                    }
+                }
             }
-        }
-    }
-    // The program as a webcam for other apps. Installing it once needs
-    // administrator rights, which Windows asks for.
-    Button {
-        icon: Icons.camera;
-        show-text: true;
-        text: App.vcam-installing ? "Installing virtual camera…" : !App.vcam-installed ? "Install virtual camera" : App.vcam-restart-needed ? "Restart to use the virtual camera" : App.vcam-active ? "Stop virtual camera" : "Start virtual camera";
-        checked: App.vcam-active;
-        enabled: root.engine-ready && !App.vcam-installing && !App.vcam-restart-needed;
-        accessible-description: App.vcam-installed ? "Shows the program as a webcam (OBS Virtual Camera) in other apps" : "Windows asks for administrator rights once";
-        clicked => {
-            App.toggle-virtual-camera();
-        }
-    }
-    HorizontalLayout {
-        spacing: Theme.space-sm;
-        Text {
-            text: root.stream-state == "live" ? "Live " + root.stream-time : root.stream-state == "connecting" ? "Connecting…" : root.stream-state == "reconnecting" ? "Reconnecting…" : root.stream-state == "stopping" ? "Ending stream…" : "Offline";
-            color: root.stream-state == "live" ? Theme.live : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
-            font-size: Theme.size-md;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-        Text {
-            horizontal-stretch: 1;
-            text: App.recording-paused ? "Paused " + root.recording-time : root.recording ? "Rec " + root.recording-time : "";
-            color: Theme.rec;
-            font-size: Theme.size-md;
-            font-weight: 600;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-        }
-    }
-    if root.streaming && root.stream-health != "": Text {
-        text: root.stream-health;
-        color: Theme.fg-muted;
-        font-family: Theme.family-mono;
-        font-size: Theme.size-sm;
-        overflow: elide;
-    }
-    Rectangle {
-        vertical-stretch: 1;
-    }
-    HorizontalLayout {
-        spacing: Theme.space-sm;
-        Text {
-            horizontal-stretch: 1;
-            text: root.profile-name + (root.encoder != "" ? " · " + root.encoder : "");
-            color: Theme.fg-muted;
-            font-size: Theme.size-sm;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Button {
-            text: "Output settings";
-            icon: Icons.settings;
-            flat: true;
-            clicked => {
-                root.open-settings();
+            // The program as a webcam for other apps. Installing it once needs
+            // administrator rights, which Windows asks for.
+            Button {
+                icon: Icons.camera;
+                show-text: true;
+                text: App.vcam-installing ? "Installing virtual camera…" : !App.vcam-installed ? "Install virtual camera" : App.vcam-restart-needed ? "Restart to use the virtual camera" : App.vcam-active ? "Stop virtual camera" : "Start virtual camera";
+                toggle: true;
+                checked: App.vcam-active;
+                enabled: root.engine-ready && !App.vcam-installing && !App.vcam-restart-needed;
+                accessible-description: App.vcam-installed ? "Shows the program as a webcam (OBS Virtual Camera) in other apps" : "Windows asks for administrator rights once";
+                clicked => {
+                    App.toggle-virtual-camera();
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Text {
+                    text: root.stream-state == "live" ? "Live " + root.stream-time : root.stream-state == "connecting" ? "Connecting…" : root.stream-state == "reconnecting" ? "Reconnecting…" : root.stream-state == "stopping" ? "Ending stream…" : "Offline";
+                    color: root.stream-state == "live" ? Theme.live : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
+                    font-size: Theme.size-md;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: App.recording-paused ? "Paused " + root.recording-time : root.recording ? "Rec " + root.recording-time : "";
+                    color: Theme.rec;
+                    font-size: Theme.size-md;
+                    font-weight: 600;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+            if root.streaming && root.stream-health != "": Text {
+                text: root.stream-health;
+                color: Theme.fg-muted;
+                font-family: Theme.family-mono;
+                font-size: Theme.size-sm;
+                overflow: elide;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.profile-name + (root.encoder != "" ? " · " + root.encoder : "");
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: "Output settings";
+                    icon: Icons.settings;
+                    flat: true;
+                    clicked => {
+                        root.open-settings();
+                    }
+                }
             }
         }
     }
@@ -1020,8 +1102,8 @@ export component MixerPanel inherits Panel {
     callback show-filters(int);
     // A channel's audio tracks: its id and the new mask (bit 0: track 1).
     callback set-tracks(int, int);
-    // A right-click on a channel.
-    callback channel-menu(int);
+    // A right-click on a channel, at x, y in logical pixels of the window.
+    callback channel-menu(int, length, length);
     // Hidden channels (OBS's "Hide") stay in `audio`, so rows keep their
     // place in `levels`, but aren't shown; this brings them back.
     in property <int> hidden-count;
@@ -1037,7 +1119,7 @@ export component MixerPanel inherits Panel {
                 TouchArea {
                     pointer-event(event) => {
                         if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
-                            root.channel-menu(channel.id);
+                            root.channel-menu(channel.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
                     }
                 }
@@ -1087,7 +1169,8 @@ export component MixerPanel inherits Panel {
                             }
                         }
                         Button {
-                            text: channel.muted ? "Unmute " + channel.name : "Mute " + channel.name;
+                            text: "Mute " + channel.name;
+                            toggle: true;
                             icon: channel.muted ? Icons.muted : Icons.volume;
                             checked: channel.muted;
                             clicked => {
@@ -1104,6 +1187,7 @@ export component MixerPanel inherits Panel {
                         Button {
                             text: "Tracks for " + channel.name;
                             icon: Icons.tracks;
+                            toggle: true;
                             checked: show-tracks;
                             clicked => {
                                 show-tracks = !show-tracks;
@@ -1701,8 +1785,8 @@ export component PanelContent inherits Rectangle {
                 App.show-properties();
             }
         }
-        context-menu(x, y) => {
-            App.preview-menu(x, y, self.px-width, self.px-height);
+        context-menu(x, y, wx, wy) => {
+            App.preview-menu(x, y, self.px-width, self.px-height, wx, wy);
         }
         key(name, shift) => {
             if App.selected-source < 0 {
@@ -1734,8 +1818,8 @@ export component PanelContent inherits Rectangle {
         scene-name(id) => {
             App.scene-name(id)
         }
-        scene-menu(id) => {
-            App.scene-menu(id);
+        scene-menu(id, mx, my) => {
+            App.scene-menu(id, mx, my);
         }
         rename-request-id: App.rename-scene-id;
         rename-request-count: App.rename-scene-count;
@@ -1778,8 +1862,8 @@ export component PanelContent inherits Rectangle {
         move-source(id, to) => {
             App.move-source(id, to);
         }
-        source-menu(id) => {
-            App.source-menu(id);
+        source-menu(id, mx, my) => {
+            App.source-menu(id, mx, my);
         }
         rename-request-id: App.rename-source-id;
         rename-request-count: App.rename-source-count;
@@ -1831,8 +1915,8 @@ export component PanelContent inherits Rectangle {
         set-tracks(id, mask) => {
             App.set-audio-tracks(id, mask);
         }
-        channel-menu(id) => {
-            App.audio-menu(id);
+        channel-menu(id, mx, my) => {
+            App.audio-menu(id, mx, my);
         }
         hidden-count: App.hidden-audio;
         unhide-all => {

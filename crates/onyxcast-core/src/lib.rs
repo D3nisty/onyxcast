@@ -28,6 +28,7 @@ mod settings;
 mod sources;
 mod stream_services;
 
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
@@ -35,8 +36,8 @@ use std::time::{Duration, Instant};
 
 pub use collections::{
     Collections, DEFAULT_COLLECTION, ExportReport, ObsAudioDevice, ObsBrowserDock, ObsCollection,
-    check_collection_name, export_obs_browser_docks, obs_audio_devices, obs_browser_docks,
-    obs_collections,
+    check_collection_name, export_obs_browser_docks, has_scheme, obs_audio_devices,
+    obs_browser_docks, obs_collections,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,
@@ -46,7 +47,8 @@ pub use onyxcast_obs::{
     Accelerator, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats, PreviewWindow,
     ProjectorEvent, ProjectorWindow, client_origin, cursor_position, delete_secret, is_minimized,
     is_on_a_monitor, is_process_running, load_secret, local_clock, make_popup, monitors,
-    restored_rect, set_dark_title_bar, store_secret, window_at, work_area, z_depth,
+    restored_rect, set_dark_title_bar, store_secret, utc_offset_minutes, window_at, work_area,
+    z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
@@ -315,7 +317,7 @@ pub enum Command {
     /// recording; otherwise the core sleeps between commands.
     WatchStats(bool),
     /// Saves the current scene collection and switches to `name`, creating
-    /// it (one scene with a display capture) if it has no file yet.
+    /// it (one empty scene) if it has no file yet.
     SwitchCollection(String),
     /// Deletes a scene collection's file. Deleting the current one first
     /// switches to another (without saving the deleted one).
@@ -679,11 +681,84 @@ pub enum InteractMouse {
 
 /// What a browser dock shows: its address, its CSS zoom (the app's scale
 /// times the dock's own zoom) and the user's CSS for it.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct BrowserPage {
     pub url: String,
     pub zoom: f64,
     pub css: String,
+}
+
+/// Leaves the address out: it may carry a token (§5.15). The CSS too, as
+/// it can name addresses.
+impl fmt::Debug for BrowserPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BrowserPage")
+            .field("zoom", &self.zoom)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Text that may carry a secret, as logs show it.
+pub(crate) struct Redacted<'a>(pub(crate) &'a str);
+
+impl fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            f.write_str("\"\"")
+        } else {
+            write!(f, "<{} chars>", self.0.chars().count())
+        }
+    }
+}
+
+/// A property value as logs show it: text left out, since a browser
+/// source's address or a text field can carry a token.
+struct LoggedValue<'a>(&'a PropertyValue);
+
+impl fmt::Debug for LoggedValue<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            PropertyValue::Text(text) => f.debug_tuple("Text").field(&Redacted(text)).finish(),
+            other => other.fmt(f),
+        }
+    }
+}
+
+impl Command {
+    /// The command as the log shows it: its `Debug` form without anything
+    /// that can carry a secret (addresses, keys, tokens, source settings,
+    /// text values). `Debug` itself already leaves out browser dock
+    /// addresses and the stream server.
+    pub fn for_log(&self) -> String {
+        match self {
+            Self::CreateSource {
+                scene,
+                kind,
+                name,
+                settings,
+            } => format!(
+                "CreateSource {{ scene: {scene:?}, kind: {kind:?}, name: {name:?}, settings: {:?} }}",
+                Redacted(settings)
+            ),
+            Self::SetProperty { item, name, value } => format!(
+                "SetProperty {{ item: {item}, name: {name:?}, value: {:?} }}",
+                LoggedValue(value)
+            ),
+            Self::SetFilterProperty {
+                filter,
+                name,
+                value,
+            } => format!(
+                "SetFilterProperty {{ filter: {filter:?}, name: {name:?}, value: {:?} }}",
+                LoggedValue(value)
+            ),
+            Self::SetTransitionProperty { name, value } => format!(
+                "SetTransitionProperty {{ name: {name:?}, value: {:?} }}",
+                LoggedValue(value)
+            ),
+            other => format!("{other:?}"),
+        }
+    }
 }
 
 /// The source the Interact window works with.
@@ -887,6 +962,8 @@ pub struct CommandSender(SyncSender<Message>);
 
 pub(crate) enum Message {
     Command(Command),
+    /// Some source's audio turned on or off (libobs signals it).
+    AudioActivity,
     Shutdown,
 }
 
@@ -899,7 +976,7 @@ impl CommandSender {
         match self.0.try_send(Message::Command(command)) {
             Ok(()) => {}
             Err(TrySendError::Full(Message::Command(command))) => {
-                log::warn!("core is busy, dropping {command:?}");
+                log::warn!("core is busy, dropping {}", command.for_log());
             }
             Err(_) => log::debug!("core has shut down; command ignored"),
         }
@@ -916,7 +993,10 @@ impl Core {
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let thread = std::thread::Builder::new()
             .name("onyxcast-core".into())
-            .spawn(move || engine::run(&config, &rx, &events))?;
+            .spawn({
+                let wake = tx.clone();
+                move || engine::run(&config, &rx, wake, &events)
+            })?;
         Ok(Self {
             commands: CommandSender(tx),
             thread: Some(thread),
@@ -958,6 +1038,82 @@ impl Drop for Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logged_commands_carry_no_address_or_secret() {
+        const SECRET: &str = "s3cr3t";
+        let url = format!("https://streamlabs.com/alert-box/v3/{SECRET}?token={SECRET}");
+        let page = BrowserPage {
+            url: url.clone(),
+            zoom: 1.25,
+            css: format!("body {{ background: url({url}); }}"),
+        };
+        let mut profile = Profile::default();
+        profile.stream.server = format!("srt://ingest.example:9000?passphrase={SECRET}");
+        profile.stream.service = Some("Custom".into());
+        let commands = [
+            Command::AttachBrowserDock {
+                id: "dock".into(),
+                page: page.clone(),
+                window: NativeWindow(1),
+                width: 400,
+                height: 300,
+            },
+            Command::SetBrowserDockPage {
+                id: "dock".into(),
+                page,
+            },
+            Command::ApplyProfile {
+                name: "Twitch".into(),
+                profile: Box::new(profile),
+            },
+            Command::CreateSource {
+                scene: None,
+                kind: SourceKind::Browser,
+                name: "Alerts".into(),
+                settings: format!(r#"{{"url":"{url}","width":800}}"#),
+            },
+            Command::SetProperty {
+                item: 1,
+                name: "url".into(),
+                value: PropertyValue::Text(url.clone()),
+            },
+            Command::SetFilterProperty {
+                filter: "Mask".into(),
+                name: "image_path".into(),
+                value: PropertyValue::Text(url.clone()),
+            },
+            Command::SetTransitionProperty {
+                name: "path".into(),
+                value: PropertyValue::Text(url.clone()),
+            },
+        ];
+        for command in &commands {
+            let line = command.for_log();
+            for leak in ["://", SECRET, "streamlabs"] {
+                assert!(!line.contains(leak), "{leak} in {line}");
+            }
+        }
+        // Debug alone already leaves out dock addresses and the server.
+        for command in &commands[..3] {
+            let debug = format!("{command:?}");
+            assert!(!debug.contains("://") && !debug.contains(SECRET), "{debug}");
+        }
+        // What is left still says what happened.
+        assert!(commands[0].for_log().contains("zoom: 1.25"));
+        assert!(commands[2].for_log().contains("Custom"));
+        assert!(commands[4].for_log().contains("name: \"url\""));
+        let other = Command::SetProperty {
+            item: 1,
+            name: "width".into(),
+            value: PropertyValue::Int(800),
+        };
+        assert!(other.for_log().contains("Int(800)"));
+        assert_eq!(
+            Command::RenameScene(3, "Main".into()).for_log(),
+            r#"RenameScene(3, "Main")"#
+        );
+    }
 
     #[test]
     fn transform_changes_keep_what_they_leave_out() {

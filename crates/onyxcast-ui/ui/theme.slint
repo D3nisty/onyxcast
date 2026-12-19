@@ -52,6 +52,13 @@ export global Theme {
     // The safe-area guides; libobs draws them over the preview.
     in property <color> preview-safe-areas: #FFFFFF99;
 
+    // The width of outlines and divider lines; not part of theme files.
+    // Slint's software renderer cuts border widths down to whole physical
+    // pixels, so a 1px border vanished once the UI zoom put the scale
+    // factor below 1 (fields and panels lost their outlines). zoom.rs sets
+    // it to a little over one physical pixel there (`zoom::hairline`).
+    in property <length> hairline: 1px;
+
     // Derived: rows and buttons grow with the text size.
     out property <length> row-height: max(28px, size-md * 2 + 2px);
     out property <length> control-height: max(30px, size-md * 2 + 4px);

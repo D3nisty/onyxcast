@@ -1,10 +1,13 @@
 //! Onyxcast, a themeable streaming and recording client.
 //!
 //! Without arguments it opens the main window (phase 2). `onyxcast record`
-//! is the headless proof of concept from phase 1.
+//! is the headless proof of concept from phase 1. The window runs once per
+//! settings folder and logs to `%APPDATA%\Onyxcast\logs` as well as stderr.
 
 #[cfg(windows)]
 mod record;
+
+mod logs;
 
 use std::process::ExitCode;
 
@@ -24,10 +27,12 @@ Options for `record`:
 Log detail: set RUST_LOG, e.g. RUST_LOG=libobs=info.
 ";
 
-// Per-monitor DPI awareness, which DXGI desktop duplication requires, comes
-// from the manifest that build.rs embeds.
-fn main() -> ExitCode {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,libobs=warn"))
+/// Sets up logging to stderr and, with `file`, to that log file too.
+fn init_logging(file: Option<logs::Tee>) {
+    let mut builder = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,libobs=warn"),
+    );
+    builder
         .format_timestamp_millis()
         // Whatever RUST_LOG says: the HTTP and WebSocket libraries log
         // request URLs and headers at debug level, which carry tokens
@@ -35,19 +40,89 @@ fn main() -> ExitCode {
         // never do (docs/concept.md §5.6).
         .filter_module("ureq", log::LevelFilter::Info)
         .filter_module("ureq_proto", log::LevelFilter::Info)
-        .filter_module("tungstenite", log::LevelFilter::Info)
-        .init();
+        .filter_module("tungstenite", log::LevelFilter::Info);
+    if let Some(tee) = file {
+        builder.target(env_logger::Target::Pipe(Box::new(tee)));
+    }
+    builder.init();
+}
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        #[cfg(windows)]
-        None => match onyxcast_ui::run(onyxcast_core::CoreConfig::default()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("error: {err}");
-                ExitCode::FAILURE
+/// `%APPDATA%\Onyxcast`, where the settings live.
+#[cfg(windows)]
+fn settings_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("Onyxcast"))
+}
+
+/// The local time as log file names have it: `YYYY-MM-DD_HH-MM-SS`.
+#[cfg(windows)]
+fn stamp() -> String {
+    match onyxcast_obs::local_time(std::time::SystemTime::now()) {
+        Some(t) => format!(
+            "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
+            t.year, t.month, t.day, t.hour, t.minute, t.second
+        ),
+        None => "unknown-time".into(),
+    }
+}
+
+/// Opens the window, once per settings folder: a second start brings the
+/// running one forward and ends (docs/concept.md §3).
+#[cfg(windows)]
+fn run_window() -> ExitCode {
+    let dir = settings_dir();
+    let key = dir
+        .as_ref()
+        .map_or_else(String::new, |d| d.display().to_string());
+    let _lock = match onyxcast_obs::claim_instance(&onyxcast_obs::instance_name(&key)) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            // Restoring it is the user's own action: they started us.
+            if !onyxcast_obs::bring_instance_forward(&["Onyxcast", "Onyxcast Mini"]) {
+                eprintln!("Onyxcast is already running.");
             }
-        },
+            return ExitCode::SUCCESS;
+        }
+        Err(err) => {
+            // Better two copies than none.
+            eprintln!("warning: cannot check for a running Onyxcast: {err}");
+            None
+        }
+    };
+    // Only now: rotating would delete the running copy's logs otherwise.
+    let file = dir.and_then(|d| match logs::open(&d.join("logs"), &stamp()) {
+        Ok((tee, _)) => Some(tee),
+        Err(err) => {
+            eprintln!("warning: no log file: {err}");
+            None
+        }
+    });
+    init_logging(file);
+    log::info!("Onyxcast {}", env!("CARGO_PKG_VERSION"));
+    // A panic's message goes to the log file too, not only to stderr.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        default_hook(info);
+    }));
+    match onyxcast_ui::run(onyxcast_core::CoreConfig::default()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            log::error!("{err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// Per-monitor DPI awareness, which DXGI desktop duplication requires, comes
+// from the manifest that build.rs embeds.
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args.is_empty() {
+        return run_window();
+    }
+    init_logging(None);
+    match args.first().map(String::as_str) {
         Some("version" | "--version" | "-V") => {
             print_version();
             ExitCode::SUCCESS
@@ -64,7 +139,6 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             ExitCode::SUCCESS
         }
-        #[cfg(not(windows))]
         None => {
             print!("{USAGE}");
             ExitCode::SUCCESS

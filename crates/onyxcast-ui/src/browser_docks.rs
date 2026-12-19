@@ -179,14 +179,31 @@ fn show_zoom(window: &BrowserDockWindow, percent: u32) {
     window.set_zoom_max(percent >= ZOOM_STEPS[ZOOM_STEPS.len() - 1]);
 }
 
-/// An address as typed, made loadable: a scheme is added if there is none.
+/// An address as typed, made loadable: "https://" is added only when there
+/// is no scheme (`example.com/x`, `localhost:8080`); `data:`, `about:`,
+/// `file:` and the like stay as they are.
 fn normalize_url(url: &str) -> String {
     let url = url.trim();
-    if url.is_empty() || url.contains("://") || url.starts_with("about:") {
+    if url.is_empty() || onyxcast_core::has_scheme(url) {
         url.to_owned()
+    } else if is_this_pc(url) {
+        // Local servers (overlay tools) rarely have a certificate.
+        format!("http://{url}")
     } else {
         format!("https://{url}")
     }
+}
+
+/// Whether an address without a scheme points at this PC.
+fn is_this_pc(url: &str) -> bool {
+    let host = url.split([':', '/', '?', '#']).next().unwrap_or_default();
+    url.starts_with("[::1]") || host.eq_ignore_ascii_case("localhost") || host.starts_with("127.")
+}
+
+/// Whether an OBS dock id can be ours too (a credential and panel key
+/// part): OBS' UUIDs are hex digits and dashes.
+fn plain_id(uuid: &str) -> bool {
+    !uuid.is_empty() && (uuid.chars()).all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// A new dock id, unique among `taken`.
@@ -408,6 +425,11 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
         }
     });
     app.on_edit_browser_dock(|slot| defer(move |shell| open(shell, usize::try_from(slot).ok())));
+    app.on_delete_browser_dock(|slot| {
+        if let Ok(slot) = usize::try_from(slot) {
+            defer(move |shell| delete_slot(shell, slot));
+        }
+    });
     app.on_import_obs_docks(|| defer(import_obs));
     app.on_export_obs_docks(|| defer(export_obs));
 }
@@ -540,7 +562,7 @@ fn save(shell: &Shell) {
     log::info!("browser dock {} saved", dock.id);
     close(shell);
     if slot.is_none() {
-        docking::change(shell, |l| l.open(panel));
+        docking::show_panel(shell, panel);
     } else {
         docking::change(shell, |_| {});
     }
@@ -569,9 +591,8 @@ fn import_obs(shell: &Shell) {
                 continue;
             }
             // OBS' id is kept when it is a plain one, so a second import
-            // finds the dock.
-            let plain = !obs.uuid.is_empty() && obs.uuid.chars().all(|c| c.is_ascii_alphanumeric());
-            if plain {
+            // finds the dock and an export knows OBS has it.
+            if plain_id(&obs.uuid) {
                 obs.uuid.clone()
             } else {
                 new_id(docks)
@@ -663,17 +684,28 @@ fn export_text(report: onyxcast_core::ExportReport) -> String {
 /// Delete: takes the dock out of the layouts, the library and the
 /// settings, and closes its page.
 fn delete(shell: &Shell) {
+    if let Some(slot) = shell.browser_docks.editing.get() {
+        delete_slot(shell, slot);
+    }
+}
+
+/// Deletes the dock in `slot` (the dialog's Delete, or the library row's
+/// menu).
+fn delete_slot(shell: &Shell, slot: usize) {
     let docks = &shell.browser_docks;
-    let Some(slot) = docks.editing.get() else {
+    if settings_of(shell, slot).is_none() {
         return;
-    };
+    }
     let Some(panel) = PanelId::from_browser_slot(slot) else {
         return;
     };
     let Some(id) = panel.extra_id() else {
         return;
     };
-    close(shell);
+    if docks.editing.get() == Some(slot) {
+        docks.editing.set(None);
+        close(shell);
+    }
     if let Some(view) = docks.views.borrow_mut().remove(&slot) {
         view.view.set_visible(false);
         docks.retired.borrow_mut().push(view.view);
@@ -706,7 +738,7 @@ fn delete(shell: &Shell) {
 mod tests {
     use onyxcast_core::BrowserDockSettings;
 
-    use super::{export_text, new_id, normalize_url, page_zoom, step_zoom};
+    use super::{export_text, new_id, normalize_url, page_zoom, plain_id, step_zoom};
 
     #[test]
     fn export_notices() {
@@ -728,6 +760,39 @@ mod tests {
         );
         assert_eq!(normalize_url("about:blank"), "about:blank");
         assert_eq!(normalize_url(""), "");
+        // Addresses with a scheme stay as they are.
+        for url in [
+            "data:text/html,<h1>QA dock</h1>",
+            "file:C:/overlay.html",
+            "file:///C:/overlay.html",
+            "view-source:https://x.example",
+        ] {
+            assert_eq!(normalize_url(url), url);
+        }
+        // Hosts with a port get one; local servers plain http.
+        assert_eq!(
+            normalize_url("localhost:8080/overlay"),
+            "http://localhost:8080/overlay"
+        );
+        assert_eq!(normalize_url("127.0.0.1:4455"), "http://127.0.0.1:4455");
+        assert_eq!(normalize_url("localhost"), "http://localhost");
+        assert_eq!(
+            normalize_url("localhostel.example/x"),
+            "https://localhostel.example/x"
+        );
+        assert_eq!(
+            normalize_url("example.com:8443/x"),
+            "https://example.com:8443/x"
+        );
+    }
+
+    #[test]
+    fn obs_ids_kept_when_plain() {
+        assert!(plain_id("6f1c2a3e-1111-2222-3333-444455556666"));
+        assert!(plain_id("1a28eba80e9"));
+        assert!(!plain_id(""));
+        assert!(!plain_id("{6f1c}"));
+        assert!(!plain_id("a/b"));
     }
 
     #[test]

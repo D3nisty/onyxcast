@@ -31,6 +31,11 @@ pub const GRID_MIN: u16 = 2;
 /// The size a panel gets when it joins the grid, in cells.
 const GRID_NEW: (u16, u16) = (6, 5);
 
+/// The main window's dock area at its default size of 1280 × 820 (logical
+/// pixels): what [`Layout::open`] places panels in when the layout was never
+/// arranged, and what the built-in presets are made for.
+pub const DEFAULT_AREA: (f32, f32) = (1264.0, 708.0);
+
 /// How the main window's panels are arranged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -432,6 +437,20 @@ impl PanelId {
         }
     }
 
+    /// The smallest group (logical pixels, its tab strip included) in which
+    /// the panel is still usable. [`Layout::show`] never makes a group
+    /// smaller than this, and the built-in presets give every panel at least
+    /// this in [`DEFAULT_AREA`]. Smaller groups still work: panels scroll.
+    pub fn min_size(self) -> (f32, f32) {
+        match self {
+            Self::Preview => (320.0, 200.0),
+            // Go live, Record, the replay buffer, the virtual camera, the
+            // status and the output line.
+            Self::Controls => (220.0, 280.0),
+            _ => (180.0, 140.0),
+        }
+    }
+
     /// Where [`Layout::open`] puts the panel when it is reopened.
     fn reopen_zone(self) -> Zone {
         match self {
@@ -658,6 +677,10 @@ impl Rect {
         x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
     }
 
+    fn area(&self) -> f32 {
+        self.width.max(0.0) * self.height.max(0.0)
+    }
+
     /// The part of the rect on the `zone` side, `share` of it.
     fn part(&self, zone: Zone, share: f32) -> Self {
         let (w, h) = (self.width * share, self.height * share);
@@ -793,15 +816,193 @@ impl Layout {
         true
     }
 
-    /// Opens a closed panel at its usual edge, or shows it if it is open.
+    /// [`Self::show`] in the dock area the layout was arranged at (or that
+    /// of a 1280 × 820 window), with the library's default categories.
     pub fn open(&mut self, panel: PanelId) {
-        match self.find(panel) {
-            Some(group) => {
-                if let Some(tabs) = self.group_mut(&group) {
-                    tabs.active = tabs.tabs.iter().position(|&p| p == panel).unwrap_or(0);
-                }
+        let [width, height] = self.designed.unwrap_or([DEFAULT_AREA.0, DEFAULT_AREA.1]);
+        self.show(panel, Rect::new(0.0, 0.0, width, height), &|p| {
+            p.category().to_owned()
+        });
+    }
+
+    /// Shows `panel`: brings its tab to the front if it is open, otherwise
+    /// adds it where it fits without squeezing anything (§5.2). `area` is the
+    /// main window's dock area; `category` gives a panel's library category.
+    ///
+    /// Docked: a reopened preview goes along the top. Any other panel joins
+    /// the largest group with a panel of its category as a tab, else splits
+    /// the largest group in two where both halves keep their panels'
+    /// [`PanelId::min_size`] (the preview's group only if it is the only
+    /// one), else becomes a tab of the largest group but the preview's.
+    /// Grid: free cells of at least the panel's minimum size, else the same
+    /// steps on the boxes.
+    pub fn show(&mut self, panel: PanelId, area: Rect, category: &dyn Fn(PanelId) -> String) {
+        if let Some(group) = self.find(panel) {
+            if let Some(tabs) = self.group_mut(&group) {
+                tabs.active = tabs.tabs.iter().position(|&p| p == panel).unwrap_or(0);
             }
-            None => self.insert(Tabs::new([panel]), Target::Edge(panel.reopen_zone())),
+            return;
+        }
+        match self.arrange {
+            Arrange::Grid => self.show_grid(panel, area, category),
+            Arrange::Docked if panel == PanelId::Preview => {
+                self.insert(Tabs::new([panel]), Target::Edge(panel.reopen_zone()));
+            }
+            Arrange::Docked => {
+                let target = self.show_target(panel, area, category);
+                self.insert(Tabs::new([panel]), target);
+            }
+        }
+    }
+
+    /// Where [`Self::show`] puts a closed panel in the docked arrangement.
+    fn show_target(
+        &self,
+        panel: PanelId,
+        area: Rect,
+        category: &dyn Fn(PanelId) -> String,
+    ) -> Target {
+        let frame = self.frame(area);
+        let tab_of = |tabs: &Tabs| Target::Group {
+            anchor: tabs.tabs[0],
+            zone: Zone::Center,
+        };
+        let has_preview = |tabs: &Tabs| tabs.tabs.contains(&PanelId::Preview);
+        // Largest first; the preview's group after all others.
+        let mut groups: Vec<&GroupFrame> = frame
+            .groups
+            .iter()
+            .filter(|g| !g.tabs.tabs.is_empty())
+            .collect();
+        groups.sort_by(|a, b| {
+            (has_preview(&a.tabs).cmp(&has_preview(&b.tabs)))
+                .then(b.rect.area().total_cmp(&a.rect.area()))
+        });
+
+        // A group of the same category, in the main window or a floating one.
+        let kind = category(panel);
+        let same =
+            |tabs: &Tabs| !has_preview(tabs) && tabs.tabs.iter().any(|&p| category(p) == kind);
+        if let Some(group) = groups.iter().find(|g| same(&g.tabs)) {
+            return tab_of(&group.tabs);
+        }
+        let mut floating = Vec::new();
+        for f in &self.floating {
+            tab_groups(&f.root, &mut floating);
+        }
+        if let Some(tabs) = floating.into_iter().find(|t| same(t)) {
+            return tab_of(tabs);
+        }
+
+        // Split a group where both halves stay usable. The preview's group
+        // only when there is no other: the preview is the main thing.
+        let others = groups.iter().any(|g| !has_preview(&g.tabs));
+        for group in groups.iter().filter(|g| !(others && has_preview(&g.tabs))) {
+            if let Some(zone) = split_zone(group.rect, &group.tabs.tabs, panel) {
+                return Target::Group {
+                    anchor: group.tabs.tabs[0],
+                    zone,
+                };
+            }
+        }
+
+        // No room anywhere: a tab of the largest group.
+        match groups.first() {
+            Some(group) => tab_of(&group.tabs),
+            None => Target::Edge(Zone::Bottom),
+        }
+    }
+
+    /// [`Self::show`] for the grid arrangement.
+    fn show_grid(&mut self, panel: PanelId, area: Rect, category: &dyn Fn(PanelId) -> String) {
+        let (cw, ch) = (
+            (area.width / f32::from(GRID_COLS)).max(1.0),
+            (area.height / f32::from(GRID_ROWS)).max(1.0),
+        );
+        // The cells a set of panels needs to stay usable.
+        let need = |panels: &[PanelId]| {
+            let (w, h) = min_size_of(panels);
+            let cells =
+                |v: f32, cell: f32, max: u16| ((v / cell).ceil() as u16).clamp(GRID_MIN, max);
+            (cells(w, cw, GRID_COLS), cells(h, ch, GRID_ROWS))
+        };
+        let (nw, nh) = need(&[panel]);
+        let push = |layout: &mut Self, cells| {
+            layout.grid.push(GridGroup {
+                group: Tabs::new([panel]),
+                cells,
+            });
+            layout.normalize();
+        };
+
+        // Free cells: the usual size if there is room, else the minimum.
+        for (w, h) in [(nw.max(GRID_NEW.0), nh.max(GRID_NEW.1)), (nw, nh)] {
+            if let Some(cells) = self.free_spot(w, h, None) {
+                return push(self, cells);
+            }
+        }
+
+        let has_preview = |g: &GridGroup| g.group.tabs.contains(&PanelId::Preview);
+        let px = |c: &Cells| f32::from(c.w) * cw * f32::from(c.h) * ch;
+        let mut order: Vec<usize> = (0..self.grid.len()).collect();
+        order.sort_by(|&a, &b| {
+            let (a, b) = (&self.grid[a], &self.grid[b]);
+            (has_preview(a).cmp(&has_preview(b))).then(px(&b.cells).total_cmp(&px(&a.cells)))
+        });
+        let add_tab = |layout: &mut Self, index: usize| {
+            let group = &mut layout.grid[index].group;
+            group.active = group.tabs.len();
+            group.tabs.push(panel);
+            layout.normalize();
+        };
+
+        // A box of the same category.
+        let kind = category(panel);
+        let same = order.iter().copied().find(|&i| {
+            !has_preview(&self.grid[i])
+                && self.grid[i].group.tabs.iter().any(|&p| category(p) == kind)
+        });
+        if let Some(i) = same {
+            return add_tab(self, i);
+        }
+
+        // Halve a box where both halves stay usable, along its longer side;
+        // the preview's only if it is the only box.
+        let others = self.grid.iter().any(|g| !has_preview(g));
+        let candidates: Vec<usize> = (order.iter().copied())
+            .filter(|&i| !(others && has_preview(&self.grid[i])))
+            .collect();
+        for i in candidates {
+            let c = self.grid[i].cells;
+            let (ew, eh) = need(&self.grid[i].group.tabs);
+            let wide = f32::from(c.w) * cw >= f32::from(c.h) * ch;
+            let across = (c.w - c.w / 2 >= ew && c.w / 2 >= nw && c.h >= nh).then(|| {
+                (
+                    Cells::new(c.x, c.y, c.w - c.w / 2, c.h),
+                    Cells::new(c.x + c.w - c.w / 2, c.y, c.w / 2, c.h),
+                )
+            });
+            let down = (c.h - c.h / 2 >= eh && c.h / 2 >= nh && c.w >= nw).then(|| {
+                (
+                    Cells::new(c.x, c.y, c.w, c.h - c.h / 2),
+                    Cells::new(c.x, c.y + c.h - c.h / 2, c.w, c.h / 2),
+                )
+            });
+            let split = if wide {
+                across.or(down)
+            } else {
+                down.or(across)
+            };
+            if let Some((old, new)) = split {
+                self.grid[i].cells = old;
+                return push(self, new);
+            }
+        }
+
+        // No room anywhere: a tab of the largest box, or the whole grid.
+        match order.first() {
+            Some(&i) => add_tab(self, i),
+            None => push(self, Cells::new(0, 0, GRID_COLS, GRID_ROWS)),
         }
     }
 
@@ -1441,6 +1642,39 @@ impl Layout {
     }
 }
 
+/// The size a group of `panels` needs: the largest minimum of each side.
+pub fn min_size_of(panels: &[PanelId]) -> (f32, f32) {
+    panels.iter().fold((0.0, 0.0), |(w, h), p| {
+        let (pw, ph) = p.min_size();
+        (f32::max(w, pw), f32::max(h, ph))
+    })
+}
+
+/// Which side of a group at `rect` holding `panels` gets `new` when the group
+/// is halved, if both halves stay at least their panels' minimum size: across
+/// the longer side first.
+fn split_zone(rect: Rect, panels: &[PanelId], new: PanelId) -> Option<Zone> {
+    let (ew, eh) = min_size_of(panels);
+    let (nw, nh) = new.min_size();
+    let half_w = (rect.width - GAP) / 2.0;
+    let half_h = (rect.height - GAP) / 2.0;
+    let right = half_w >= ew.max(nw) && rect.height >= nh;
+    let bottom = half_h >= eh.max(nh) && rect.width >= nw;
+    match (rect.width >= rect.height, right, bottom) {
+        (true, true, _) | (false, true, false) => Some(Zone::Right),
+        (_, _, true) => Some(Zone::Bottom),
+        _ => None,
+    }
+}
+
+/// The tab groups of a tree.
+fn tab_groups<'a>(node: &'a Node, out: &mut Vec<&'a Tabs>) {
+    match node {
+        Node::Tabs(tabs) => out.push(tabs),
+        Node::Split { children, .. } => children.iter().for_each(|c| tab_groups(c, out)),
+    }
+}
+
 /// A tree (the main window's or a floating window's) with `tabs` added along
 /// its `zone` edge. The centre means the root group if the tree is one,
 /// otherwise the right edge.
@@ -1768,14 +2002,16 @@ fn lay_out(
             };
             let gaps = GAP * (children.len() - 1) as f32;
             let span = (length - gaps).max(0.0);
+            let mut lens: Vec<f32> = sizes.iter().map(|size| (span * size).round()).collect();
+            keep_min(&mut lens, MIN_GROUP);
             let mut offset = 0.0;
-            for (i, (child, size)) in children.iter().zip(sizes).enumerate() {
+            for (i, (child, &len)) in children.iter().zip(&lens).enumerate() {
                 // The last child takes what is left, so rounding never leaves
                 // a gap at the end.
                 let len = if i + 1 == children.len() {
                     (length - offset).max(0.0)
                 } else {
-                    (span * size).round()
+                    len
                 };
                 let child_rect = match split {
                     Axis::Row => Rect::new(rect.x + offset, rect.y, len, rect.height),
@@ -1800,6 +2036,26 @@ fn lay_out(
                 }
             }
         }
+    }
+}
+
+/// Raises every length under `min` to `min`, taking the space from the
+/// longer ones in proportion to what they have over `min`, so that a split
+/// with many children (or a layout saved that way) never shows a sliver.
+/// Leaves the lengths alone if they can't all have `min`.
+fn keep_min(lens: &mut [f32], min: f32) {
+    let total: f32 = lens.iter().sum();
+    let short: f32 = lens.iter().map(|&l| (min - l).max(0.0)).sum();
+    if short <= 0.0 || total < min * lens.len() as f32 {
+        return;
+    }
+    let spare: f32 = lens.iter().map(|&l| (l - min).max(0.0)).sum();
+    for len in lens.iter_mut() {
+        *len = if *len <= min {
+            min
+        } else {
+            (*len - (*len - min) * short / spare).round()
+        };
     }
 }
 
@@ -3188,5 +3444,180 @@ mod tests {
         assert!(!PanelId::all().contains(&dock));
         assert!(!Layout::from_toml(&text).unwrap().is_open(dock));
         all_open(&Layout::from_toml(&text).unwrap());
+    }
+
+    fn default_area() -> Rect {
+        Rect::new(0.0, 0.0, DEFAULT_AREA.0, DEFAULT_AREA.1)
+    }
+
+    fn default_category(panel: PanelId) -> String {
+        panel.category().to_owned()
+    }
+
+    /// Every group of `layout` in `area` is at least its panels' minimum size.
+    fn all_usable(layout: &Layout, area: Rect) {
+        for group in layout.frame(area).groups {
+            let (w, h) = min_size_of(&group.tabs.tabs);
+            assert!(
+                group.rect.width + 0.5 >= w && group.rect.height + 0.5 >= h,
+                "{:?} is {}×{}, needs {w}×{h}",
+                group.tabs.tabs,
+                group.rect.width,
+                group.rect.height,
+            );
+        }
+    }
+
+    /// QA F33: panels shown from the library used to stack up as full-width
+    /// rows at the bottom until every panel was a sliver.
+    #[test]
+    fn shown_panels_join_their_category_or_split_a_group() {
+        let area = default_area();
+        let mut layout = crate::layouts::Presets::built_in("streaming").unwrap();
+        all_usable(&layout, area);
+        let preview = layout.frame(area).groups[0].rect;
+        let Some(Node::Split { children, .. }) = &layout.root else {
+            panic!()
+        };
+        let rows = children.len();
+
+        // Same category: a tab of that group (never of the preview's).
+        layout.show(Transitions, area, &default_category);
+        let group = layout.find(Transitions).unwrap();
+        let tabs = &layout.group(&group).unwrap().tabs;
+        assert!(
+            tabs.contains(&Sources) || tabs.contains(&Scenes),
+            "{tabs:?}"
+        );
+        assert!(layout.is_shown(Transitions));
+
+        // New categories split a group in two, the preview's last.
+        let plugin = PanelId::register_plugin("test-shown", "Shown");
+        let dock = PanelId::register_browser("test-shown-dock", "Shown dock");
+        let other = PanelId::register_browser("test-shown-dock-2", "Shown dock 2");
+        for panel in [plugin, dock, other, Stats] {
+            layout.close(panel);
+            layout.show(panel, area, &default_category);
+            assert!(layout.is_shown(panel), "{panel:?}");
+            all_usable(&layout, area);
+        }
+        // Browser docks share a group; Stats went to Controls.
+        assert_eq!(layout.find(dock), layout.find(other));
+        assert_eq!(layout.find(Stats), layout.find(Controls));
+        // No new rows, and the preview kept its place and size.
+        let Some(Node::Split { children, .. }) = &layout.root else {
+            panic!()
+        };
+        assert_eq!(children.len(), rows);
+        assert_eq!(layout.frame(area).groups[0].rect, preview);
+
+        // Showing an open panel only brings its tab to the front.
+        let before = layout.clone();
+        layout.show(Sources, area, &default_category);
+        assert!(layout.is_shown(Sources));
+        assert_eq!(layout.find(Sources), before.find(Sources));
+
+        // The library's own categories count, not the built-in ones.
+        layout.close(Mixer);
+        let custom = |p: PanelId| {
+            if p == Mixer || p == Scenes {
+                "Mine".to_owned()
+            } else {
+                p.category().to_owned()
+            }
+        };
+        layout.show(Mixer, area, &custom);
+        assert_eq!(layout.find(Mixer), layout.find(Scenes));
+        dock.unregister_browser();
+        other.unregister_browser();
+    }
+
+    #[test]
+    fn shown_panels_without_room_become_tabs() {
+        // Too small to split anything: a tab of the largest group that
+        // isn't the preview's.
+        let area = Rect::new(0.0, 0.0, 600.0, 400.0);
+        let mut layout = streaming();
+        layout.show(Mixer, area, &default_category);
+        assert_eq!(layout.find(Mixer), layout.find(Sources));
+        // Only the preview, with room beside it: a split, not a tab.
+        let mut layout = Layout {
+            root: Some(tabs(&[Preview])),
+            ..Layout::empty("p")
+        };
+        layout.show(Scenes, default_area(), &default_category);
+        assert_eq!(
+            layout.root,
+            Some(Node::Split {
+                split: Axis::Row,
+                sizes: vec![0.5, 0.5],
+                children: vec![tabs(&[Preview]), tabs(&[Scenes])],
+            })
+        );
+        // Nothing open: the panel is the layout.
+        let mut layout = Layout::empty("e");
+        layout.show(Mixer, default_area(), &default_category);
+        assert_eq!(layout.root, Some(tabs(&[Mixer])));
+        // A reopened preview still goes along the top.
+        layout.show(Preview, default_area(), &default_category);
+        assert_eq!(layout.find(Preview), Some(GroupRef::Docked(vec![0])));
+    }
+
+    #[test]
+    fn shown_panels_in_the_grid() {
+        let area = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let mut layout = Layout::empty("g");
+        layout.arrange = Arrange::Grid;
+        // Free cells of at least the panel's minimum size (50 px cells).
+        layout.show(Controls, area, &default_category);
+        assert_eq!(layout.grid[0].cells, Cells::new(0, 0, 6, 6));
+        layout.show(Stats, area, &default_category);
+        assert_eq!(layout.grid.len(), 2, "free cells come first");
+
+        // A full grid: the same category as a tab, else a box halved.
+        let mut layout = Layout::empty("g");
+        layout.arrange = Arrange::Grid;
+        layout.grid.push(GridGroup {
+            group: Tabs::new([Preview]),
+            cells: Cells::new(0, 0, GRID_COLS, GRID_ROWS),
+        });
+        layout.show(Mixer, area, &default_category);
+        assert_eq!(layout.grid[0].cells, Cells::new(0, 0, 12, GRID_ROWS));
+        assert_eq!(layout.grid[1].cells, Cells::new(12, 0, 12, GRID_ROWS));
+        layout.show(Chat, area, &default_category);
+        assert_eq!(layout.grid[1].cells, Cells::new(12, 0, 12, 8));
+        assert_eq!(layout.grid[2].cells, Cells::new(12, 8, 12, 8));
+        layout.show(Activity, area, &default_category);
+        assert_eq!(layout.find(Activity), layout.find(Chat));
+        all_usable(&layout, area);
+    }
+
+    #[test]
+    fn splits_keep_a_minimum() {
+        let mut lens = vec![600.0, 30.0, 30.0, 40.0];
+        keep_min(&mut lens, MIN_GROUP);
+        assert!(lens[1..].iter().all(|&l| l == MIN_GROUP), "{lens:?}");
+        assert!((lens.iter().sum::<f32>() - 700.0).abs() <= 1.0, "{lens:?}");
+        // Not enough room for everyone: as it was.
+        let mut lens = vec![100.0, 50.0, 50.0];
+        keep_min(&mut lens, MIN_GROUP);
+        assert_eq!(lens, vec![100.0, 50.0, 50.0]);
+
+        // Six rows saved by the old library: none is a sliver.
+        let mut layout = Layout {
+            root: Some(Node::Split {
+                split: Axis::Column,
+                sizes: vec![0.5, 0.25, 0.0625, 0.0625, 0.0625, 0.0625],
+                children: [Preview, Scenes, Sources, Mixer, Controls, Stats]
+                    .iter()
+                    .map(|&p| tabs(&[p]))
+                    .collect(),
+            }),
+            ..Layout::empty("rows")
+        };
+        layout.normalize();
+        for group in layout.frame(default_area()).groups {
+            assert!(group.rect.height >= MIN_GROUP, "{group:?}");
+        }
     }
 }

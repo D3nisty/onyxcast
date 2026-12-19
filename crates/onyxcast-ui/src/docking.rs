@@ -181,7 +181,7 @@ pub(crate) fn connect_main(shell: &Shell) {
         });
     });
     main.on_reset_layout(|| defer(reset_layout));
-    main.on_open_panel(|kind| defer(move |shell| change(shell, |l| l.open(panel_id(kind)))));
+    main.on_open_panel(|kind| defer(move |shell| show_panel(shell, panel_id(kind))));
     // The sidebar's eye: in the layout or out of it.
     main.on_toggle_panel(|kind| {
         defer(move |shell| {
@@ -189,13 +189,13 @@ pub(crate) fn connect_main(shell: &Shell) {
                 return;
             }
             let panel = panel_id(kind);
-            change(shell, |l| {
-                if l.is_open(panel) {
+            if shell.dock.layout.borrow().is_open(panel) {
+                change(shell, |l| {
                     l.close(panel);
-                } else {
-                    l.open(panel);
-                }
-            });
+                });
+            } else {
+                show_panel(shell, panel);
+            }
         });
     });
     main.on_library_move(|kind, to| {
@@ -421,6 +421,27 @@ pub(crate) fn change(shell: &Shell, f: impl FnOnce(&mut Layout)) {
         remember_arranged_size(shell);
     }
     apply_layout(shell);
+}
+
+/// Shows `panel` (§5.2): brings it to the front where it is open, or adds
+/// it where it fits in the dock area as it is now, next to the panels of its
+/// library category.
+pub(crate) fn show_panel(shell: &Shell, panel: PanelId) {
+    let area = dock_area(shell);
+    let categories = library::arrange(&shell.settings.borrow().library, &PanelId::all());
+    let category = move |p: PanelId| {
+        (categories.iter())
+            .find(|c| c.panels.contains(&p))
+            .map_or_else(String::new, |c| c.name.clone())
+    };
+    change(shell, |l| {
+        if area.width > 0.0 && area.height > 0.0 {
+            l.show(panel, area, &category);
+        } else {
+            // The main window is hidden (mini mode): its usual size.
+            l.open(panel);
+        }
+    });
 }
 
 /// What the dock area looks like now is how the layout is meant to look: a
@@ -1420,6 +1441,25 @@ fn preview_host(layout: &Layout) -> Host {
     match layout.find(PanelId::Preview) {
         Some(GroupRef::Floating(i, _)) => Host::Float(layout.floating[i].id),
         _ => Host::Main,
+    }
+}
+
+/// A host window's native handle, the screen position of its client area
+/// (physical pixels) and its scale factor.
+pub(crate) fn host_geometry(
+    shell: &Shell,
+    host: Host,
+) -> Option<(onyxcast_core::NativeWindow, (i32, i32), f32)> {
+    let of = |window: &slint::Window| {
+        let handle = native_handle(window)?;
+        Some((handle, client_origin(handle)?, window.scale_factor()))
+    };
+    match host {
+        Host::Main => of(shell.main.window()),
+        Host::Float(id) => (shell.dock.floats.borrow().iter())
+            .find(|e| e.id == id)
+            .and_then(|e| of(e.window.window())),
+        Host::Mini => (shell.dock.mini.borrow().as_ref()).and_then(|m| of(m.window())),
     }
 }
 

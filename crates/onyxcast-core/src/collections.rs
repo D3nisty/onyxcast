@@ -616,6 +616,8 @@ const OBS_MISSING: &str = "OBS Studio isn't set up on this PC.";
 
 /// Writes the docks into `user.ini` and `global.ini` in `dir`, each that
 /// exists; a file that changes is first copied to `<file>.onyxcast.bak`.
+/// A dock OBS has in either file (one imported from OBS, say) is written
+/// to neither, so OBS never gets a second copy of its own dock.
 pub(crate) fn export_obs_browser_docks_in(
     dir: &Path,
     docks: &[ObsBrowserDock],
@@ -628,13 +630,23 @@ pub(crate) fn export_obs_browser_docks_in(
     if files.is_empty() {
         return Err(OBS_MISSING.into());
     }
-    let mut added = vec![false; docks.len()];
+    let known = obs_browser_docks_in(dir);
+    let fresh: Vec<ObsBrowserDock> = docks
+        .iter()
+        .filter(|d| {
+            !known
+                .iter()
+                .any(|k| same_obs_dock(&k.uuid, &k.title, &k.url, d))
+        })
+        .cloned()
+        .collect();
+    let mut added = vec![false; fresh.len()];
     for path in files {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let text = std::fs::read_to_string(&path)
             .map_err(|e| format!("Cannot read OBS Studio's {name}: {e}"))?;
         let old = ini_value(&text, "BasicWindow", "ExtraBrowserDocks");
-        let (list, added_here) = merge_obs_browser_docks(old, docks);
+        let (list, added_here) = merge_obs_browser_docks(old, &fresh);
         if !added_here.contains(&true) {
             continue;
         }
@@ -674,10 +686,12 @@ fn merge_obs_browser_docks(json: Option<&str>, ours: &[ObsBrowserDock]) -> (Vec<
     let mut added = Vec::with_capacity(ours.len());
     for dock in ours {
         let clash = list.iter().any(|item| {
-            let (uuid, title) = (field(item, "uuid"), field(item, "title"));
-            (!dock.uuid.is_empty() && uuid == dock.uuid)
-                || (title == dock.title && field(item, "url") == dock.url)
-                || title.to_lowercase() == dock.title.to_lowercase()
+            same_obs_dock(
+                &field(item, "uuid"),
+                &field(item, "title"),
+                &field(item, "url"),
+                dock,
+            )
         });
         if !clash {
             list.push(json!({ "title": dock.title, "url": dock.url, "uuid": dock.uuid }));
@@ -690,6 +704,48 @@ fn merge_obs_browser_docks(json: Option<&str>, ours: &[ObsBrowserDock]) -> (Vec<
         }
     }
     (list, added)
+}
+
+/// Whether OBS' dock (`uuid`, `title`, `url`) is `dock`: the same id, the
+/// same name and address, or the same name in any case (OBS wants names
+/// unique). Addresses are compared without a "https://" an older
+/// Onyxcast put in front of an address that had a scheme already
+/// (`https://data:text/html,…`).
+fn same_obs_dock(uuid: &str, title: &str, url: &str, dock: &ObsBrowserDock) -> bool {
+    let plain = |url: &str| -> String {
+        let url = url.trim();
+        match url.strip_prefix("https://") {
+            Some(rest) if has_scheme(rest) => rest.to_owned(),
+            _ => url.to_owned(),
+        }
+    };
+    (!dock.uuid.is_empty() && uuid == dock.uuid)
+        || (title == dock.title && plain(url) == plain(&dock.url))
+        || title.to_lowercase() == dock.title.to_lowercase()
+}
+
+/// Whether `url` starts with a scheme (`https:`, `data:`, `about:`, …)
+/// rather than a host. `localhost:8080` and `example.com:443/x` are hosts
+/// with a port: a scheme followed by digits only (and a path) is not
+/// counted as one.
+pub fn has_scheme(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !valid {
+        return false;
+    }
+    if rest.starts_with("//") {
+        return true;
+    }
+    // host:port[/path]: a port is digits up to the path, query or end.
+    let port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let is_port = !port.is_empty() && port.chars().all(|c| c.is_ascii_digit());
+    !is_port && !scheme.contains('.')
 }
 
 /// `text` (an ini file) with `key=value` in `[section]`: the key's line is
@@ -951,8 +1007,8 @@ mod tests {
         assert_eq!(
             report,
             ExportReport {
-                added: 2,
-                skipped: 0
+                added: 1,
+                skipped: 1
             }
         );
 
@@ -967,8 +1023,13 @@ mod tests {
         );
         let titles = |d: Vec<ObsBrowserDock>| d.into_iter().map(|d| d.title).collect::<Vec<_>>();
         assert_eq!(titles(obs_browser_docks_in(&dir)), ["Feed", "Chat"]);
+        // global.ini gets the chat only: OBS has the feed (in user.ini).
         let global = std::fs::read_to_string(dir.join("global.ini")).unwrap();
-        assert!(global.starts_with("[General]\nName=x\n\n[BasicWindow]\nExtraBrowserDocks=[{"));
+        assert_eq!(
+            global,
+            "[General]\nName=x\n\n[BasicWindow]\nExtraBrowserDocks=\
+             [{\"title\":\"Chat\",\"url\":\"https://chat.example/?token=t\",\"uuid\":\"aa11\"}]\n"
+        );
         // The files as they were are kept.
         let backup =
             |f: &str| std::fs::read_to_string(dir.join(format!("{f}.onyxcast.bak"))).unwrap();
@@ -988,6 +1049,77 @@ mod tests {
         );
         assert!(!dir.join("user.ini.onyxcast.bak").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_dock_round_trips_without_a_copy() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-obs-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // OBS 31: the dock is in user.ini; global.ini has none.
+        let url = "data:text/html,<h1>QA dock</h1>";
+        let user = format!(
+            "[BasicWindow]\nExtraBrowserDocks=[{{\"title\":\"OBS QA Dock\",\"url\":\"{url}\",\
+             \"uuid\":\"6f1c2a3e-1111-2222-3333-444455556666\"}}]\n"
+        );
+        std::fs::write(dir.join("user.ini"), &user).unwrap();
+        std::fs::write(dir.join("global.ini"), "[General]\nName=x\n").unwrap();
+
+        // Import keeps the address as it is.
+        let found = obs_browser_docks_in(&dir);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].url, url);
+
+        // Export it back, under OBS' id, under another id, and (as an
+        // older Onyxcast stored it) with "https://" in front: OBS has it,
+        // so neither file changes.
+        for ours in [
+            found[0].clone(),
+            dock("1a28eba80e9", "OBS QA Dock", url),
+            dock("1a28eba80e9", "OBS QA Dock", &format!("https://{url}")),
+        ] {
+            let report = export_obs_browser_docks_in(&dir, &[ours]).unwrap();
+            assert_eq!(
+                report,
+                ExportReport {
+                    added: 0,
+                    skipped: 1
+                }
+            );
+            assert_eq!(std::fs::read_to_string(dir.join("user.ini")).unwrap(), user);
+            assert_eq!(
+                std::fs::read_to_string(dir.join("global.ini")).unwrap(),
+                "[General]\nName=x\n"
+            );
+            assert!(!dir.join("global.ini.onyxcast.bak").exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn schemes_and_hosts() {
+        for url in [
+            "https://x.example",
+            "data:text/html,<h1>x</h1>",
+            "about:blank",
+            "file:C:/page.html",
+            "file:///C:/page.html",
+            "view-source:https://x.example",
+            "chrome://gpu",
+        ] {
+            assert!(has_scheme(url), "{url}");
+        }
+        for url in [
+            "example.com/x",
+            "localhost",
+            "localhost:8080",
+            "localhost:8080/overlay?x=1",
+            "example.com:443/x",
+            "127.0.0.1:4455",
+            "",
+        ] {
+            assert!(!has_scheme(url), "{url}");
+        }
     }
 
     #[test]

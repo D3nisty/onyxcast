@@ -17,6 +17,8 @@ export global Icons {
     out property <string> volume: "\u{E767}";
     out property <string> muted: "\u{E74F}";
     out property <string> mic: "\u{E720}";
+    // A crossed-out mic (MicOff2; in Segoe Fluent Icons and MDL2 Assets).
+    out property <string> mic-off: "\u{F781}";
     out property <string> close: "\u{E711}";
     out property <string> check: "\u{E73E}";
     // Pop a panel out into its own window, and put it back.
@@ -35,6 +37,8 @@ export global Icons {
     out property <string> money: "\u{E8C7}";
     // The sidebar: its toggle, the panels, and showing or hiding one.
     out property <string> menu: "\u{E700}";
+    // An overflow of less-used actions.
+    out property <string> more: "\u{E712}";
     out property <string> edit: "\u{E70F}";
     out property <string> move-to: "\u{E8DE}";
     out property <string> collapse: "\u{E76B}";
@@ -91,6 +95,9 @@ export component Button inherits Rectangle {
     // A chosen option among several (e.g. the current scene): tinted with
     // the accent colour.
     in property <bool> checked;
+    // A mode button (on until clicked again): screen readers get its on/off
+    // state from `checked` (UI Automation's Toggle pattern).
+    in property <bool> toggle;
     in property <bool> enabled: true;
     // A glyph from `Icons`: the button shows it instead of `text`, which
     // screen readers still announce; with `show-text` it shows both.
@@ -125,6 +132,8 @@ export component Button inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
+    accessible-checkable: root.toggle;
+    accessible-checked: root.toggle && root.checked;
     accessible-action-default => {
         if root.enabled {
             root.clicked();
@@ -181,7 +190,7 @@ export component Button inherits Rectangle {
         Rectangle {
             background: Theme.bg-raised;
             border-radius: Theme.radius-sm;
-            border-width: 1px;
+            border-width: Theme.hairline;
             border-color: Theme.border;
             VerticalLayout {
                 padding: Theme.space-xs + 2px;
@@ -216,7 +225,7 @@ export component Lamp inherits Rectangle {
     preferred-width: row.preferred-width + 2 * Theme.space-md;
     border-radius: Theme.radius-md;
     background: root.on ? root.tint : root.pending ? root.tint.with-alpha(0.16) : Theme.bg-panel;
-    border-width: root.on ? 0px : 1px;
+    border-width: root.on ? 0px : Theme.hairline;
     border-color: root.pending ? root.tint.with-alpha(0.6) : Theme.border;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text + " " + root.detail;
@@ -300,7 +309,7 @@ export component Toggle inherits Rectangle {
                 width: Theme.size-md + 5px;
                 height: self.width;
                 border-radius: Theme.radius-sm;
-                border-width: 1px;
+                border-width: Theme.hairline;
                 border-color: root.checked ? Theme.accent : touch.has-hover ? Theme.fg-muted : Theme.border;
                 background: root.checked ? Theme.accent : Theme.bg-app;
                 Text {
@@ -343,6 +352,8 @@ export component TrackButtons inherits HorizontalLayout {
         property <bool> on: Math.mod(Math.floor(root.mask / bit), 2) == 1;
         width: Theme.control-height;
         text: "\{i + 1}";
+        accessible-label: "Track \{i + 1}";
+        toggle: true;
         checked: self.on;
         clicked => {
             root.changed(root.single ? bit : self.on ? root.mask - bit : root.mask + bit);
@@ -358,7 +369,7 @@ export component Panel inherits Rectangle {
     in property <bool> chrome: true;
     background: root.chrome ? Theme.bg-panel : transparent;
     border-radius: Theme.radius-md;
-    border-width: root.chrome ? 1px : 0px;
+    border-width: root.chrome ? Theme.hairline : 0px;
     border-color: Theme.border;
 
     VerticalLayout {
@@ -381,10 +392,15 @@ export component ListRow inherits Rectangle {
     in property <bool> dimmed;
     // List entries that select something; false for entries that act like buttons.
     in property <bool> selectable: true;
+    // Keeps the text whole while the extra children (e.g. a description)
+    // still have room to give: they shrink and elide first.
+    in property <bool> text-first;
     callback clicked();
     callback double-clicked();
     // A right-click (on release, as Windows does): opens its context menu.
-    callback context-menu();
+    // Where it happened, in logical pixels of the window, so the menu opens
+    // at the click even if the mouse has moved on since.
+    callback context-menu(length, length);
 
     height: Theme.row-height;
     border-radius: Theme.radius-md;
@@ -406,7 +422,7 @@ export component ListRow inherits Rectangle {
         }
         pointer-event(event) => {
             if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
-                root.context-menu();
+                root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
     }
@@ -422,7 +438,7 @@ export component ListRow inherits Rectangle {
             font-weight: root.selected ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
-            horizontal-stretch: 1;
+            horizontal-stretch: root.text-first ? 0 : 1;
             accessible-role: none;
         }
         @children
@@ -461,7 +477,7 @@ export component TextField inherits Rectangle {
     min-width: 60px;
     horizontal-stretch: 1;
     border-radius: Theme.radius-sm;
-    border-width: input.has-focus ? 2px : 1px;
+    border-width: input.has-focus ? 2px : Theme.hairline;
     border-color: root.invalid ? Theme.live : input.has-focus ? Theme.focus : Theme.border;
     background: Theme.bg-app;
     opacity: root.enabled ? 1 : 0.45;
@@ -512,22 +528,37 @@ export component Slider inherits Rectangle {
     in-out property <float> value;
     in property <bool> enabled: true;
     in property <string> label;
+    // What a screen reader hears as the value (e.g. "8 px"); a percentage
+    // of the range when empty.
+    in property <string> value-text;
     callback changed(float);
 
     height: Theme.control-height * 0.7;
     min-width: 60px;
     horizontal-stretch: 1;
+    // A plain number (percent of the travel), so UI Automation offers the
+    // RangeValue pattern and screen readers and automation can set it.
     accessible-role: slider;
     accessible-label: root.label;
-    accessible-value: round(root.value * 100) + " %";
+    accessible-enabled: root.enabled;
+    accessible-value: root.value-text != "" ? root.value-text : round(root.value * 100) + " %";
     accessible-value-minimum: 0;
-    accessible-value-maximum: 1;
-    accessible-value-step: 0.05;
+    accessible-value-maximum: 100;
+    accessible-value-step: 5;
     accessible-action-increment => {
-        root.set(root.value + 0.05);
+        if root.enabled {
+            root.set(root.value + 0.05);
+        }
     }
     accessible-action-decrement => {
-        root.set(root.value - 0.05);
+        if root.enabled {
+            root.set(root.value - 0.05);
+        }
+    }
+    accessible-action-set-value(text) => {
+        if root.enabled && text.is-float() {
+            root.set(text.to-float() / 100);
+        }
     }
 
     function set(v: float) {
@@ -554,7 +585,7 @@ export component Slider inherits Rectangle {
         x: (parent.width - self.width) * root.value;
         y: (parent.height - self.height) / 2;
         border-radius: self.width / 2;
-        border-width: focus.has-focus ? 2px : 1px;
+        border-width: focus.has-focus ? 2px : Theme.hairline;
         border-color: focus.has-focus ? Theme.focus : Theme.border;
         background: touch.pressed || touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
     }
@@ -653,6 +684,9 @@ export component MeterBar inherits Rectangle {
 export component HotkeyField inherits Rectangle {
     in property <string> value;
     in property <bool> invalid;
+    // The action it triggers, e.g. "Split recording": part of the name
+    // screen readers announce, so a list of "Not set" fields can be told apart.
+    in property <string> action;
     // A key went down with these modifiers while recording. Rust turns it
     // into an accelerator (or ignores lone modifiers).
     callback captured(/* key */ string, /* ctrl */ bool, /* alt */ bool, /* shift */ bool, /* meta */ bool);
@@ -662,11 +696,12 @@ export component HotkeyField inherits Rectangle {
     min-width: 120px;
     horizontal-stretch: 1;
     border-radius: Theme.radius-sm;
-    border-width: focus.has-focus ? 2px : 1px;
+    border-width: focus.has-focus ? 2px : Theme.hairline;
     border-color: root.invalid ? Theme.live : focus.has-focus ? Theme.focus : Theme.border;
     background: focus.has-focus ? Theme.accent.with-alpha(0.15) : Theme.bg-app;
     accessible-role: button;
-    accessible-label: root.value == "" ? "Not set" : root.value;
+    accessible-label: (root.action != "" ? root.action + ": " : "") + (root.value == "" ? "Not set" : root.value);
+    accessible-description: "Click, then press the keys; Delete clears";
 
     TouchArea {
         clicked => {

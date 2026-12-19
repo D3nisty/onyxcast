@@ -29,6 +29,7 @@ mod data;
 mod display;
 mod filters;
 mod hotkeys;
+mod instance;
 mod interact;
 mod logging;
 mod meter;
@@ -49,7 +50,7 @@ use std::fmt;
 
 use onyxcast_obs_sys as sys;
 
-pub use clock::{LocalTime, local_clock, local_time};
+pub use clock::{LocalTime, local_clock, local_time, utc_offset_minutes};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
 pub use credentials::{delete_secret, load_secret, store_secret};
 pub use custom::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView};
@@ -57,12 +58,13 @@ pub use data::Data;
 pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
 pub use hotkeys::{Accelerator, GlobalHotkeys};
+pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instance_name};
 pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{
-    AsSource, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect,
-    Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,
+    AsSource, AudioActivityWatch, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats,
+    OutputStopped, Rect, Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,
 };
 pub use process::{is_process_out_of_reach, is_process_running};
 pub use projector::{ProjectorEvent, ProjectorWindow};

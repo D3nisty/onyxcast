@@ -70,7 +70,7 @@ component EditChip inherits Rectangle {
     max-width: label.preferred-width + Theme.size-md + 8px + Theme.space-sm + 2px + 2 * Theme.space-xs + 16px;
     horizontal-stretch: 1;
     border-radius: Theme.radius-sm;
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: root.dragging || touch.has-hover ? Theme.accent : Theme.border;
     background: root.dragging ? Theme.accent.with-alpha(0.3) : touch.has-hover ? Theme.bg-raised : Theme.bg-panel;
     accessible-role: button;
@@ -261,18 +261,32 @@ component GridEditBox inherits Rectangle {
         }
     }
 
-    // What it is, and its size while it changes.
+    // What it is, and its size while it changes: below the chips, and only
+    // what fits. The chips go first (they are the drag handles), then the
+    // title, then the hint, then the icon.
+    property <length> body-top: root.edge + 2px + Theme.row-height + Theme.space-xs;
+    property <length> room: root.height - root.body-top - root.edge;
+    property <length> title-height: Theme.size-lg * 1.4;
+    property <length> hint-height: Theme.size-sm * 1.4;
+    property <length> icon-height: (Theme.size-lg + 6px) * 1.3;
+    property <bool> show-title: root.room >= root.title-height;
+    property <bool> show-hint: root.room >= root.title-height + root.hint-height + Theme.space-xs;
+    property <bool> show-icon: root.room >= root.title-height + root.hint-height + root.icon-height + 2 * Theme.space-xs;
     VerticalLayout {
+        x: root.edge;
+        y: root.body-top;
+        width: max(0px, parent.width - 2 * root.edge);
+        height: max(0px, root.room);
         alignment: center;
         spacing: Theme.space-xs;
-        Text {
+        if root.show-icon: Text {
             text: root.icon;
             font-family: Theme.family-icon;
             font-size: Theme.size-lg + 6px;
             color: !root.ok ? Theme.live : Theme.accent;
             horizontal-alignment: center;
         }
-        Text {
+        if root.show-title: Text {
             text: root.title;
             color: Theme.fg-primary;
             font-size: Theme.size-lg;
@@ -280,7 +294,7 @@ component GridEditBox inherits Rectangle {
             horizontal-alignment: center;
             overflow: elide;
         }
-        Text {
+        if root.show-hint: Text {
             text: !root.ok ? "No room here" : root.swapping ? "Release to swap places" : root.held ? root.nw + " × " + root.nh + " cells" : root.selected ? "Arrows move · Shift+arrows resize" : "Drag to move · pull an edge to resize";
             color: !root.ok ? Theme.live : root.swapping ? Theme.rec : Theme.fg-muted;
             font-size: Theme.size-sm;
@@ -291,16 +305,19 @@ component GridEditBox inherits Rectangle {
 
     // Its panels as chips: drag one onto another box to move it there,
     // or onto free cells to give it a box of its own.
-    HorizontalLayout {
+    Rectangle {
         x: root.edge + 2px;
         y: root.edge + 2px;
-        width: parent.width - 2 * (root.edge + 2px);
-        height: Theme.row-height;
-        alignment: start;
-        spacing: Theme.space-xs;
-        for tab in root.tabs: EditChip {
-            panel: tab.panel;
-            text: tab.title;
+        width: max(0px, parent.width - 2 * (root.edge + 2px));
+        height: min(Theme.row-height, max(0px, parent.height - 2 * (root.edge + 2px)));
+        clip: true;
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-xs;
+            for tab in root.tabs: EditChip {
+                panel: tab.panel;
+                text: tab.title;
+            }
         }
     }
 
@@ -435,7 +452,7 @@ component DragGhost inherits Rectangle {
     height: ghost.preferred-height;
     background: Theme.bg-raised;
     border-radius: Theme.radius-md;
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: root.hot ? Theme.accent : Theme.border;
     drop-shadow-blur: 20px;
     drop-shadow-offset-y: 8px;
@@ -672,9 +689,87 @@ export component MainWindow inherits Window {
                     font-weight: 700;
                     vertical-alignment: center;
                 }
+                // Edit mode: how to move things, the panel library, the
+                // arrangement and Reset. It takes the stream line's place in
+                // the top bar, so the dock area keeps its size (Done is the
+                // Edit layout button further right).
+                if App.editing: Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    background: Theme.accent.with-alpha(0.16);
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.accent.with-alpha(0.5);
+                    HorizontalLayout {
+                        padding-left: Theme.space-sm;
+                        padding-right: 2px;
+                        padding-top: 2px;
+                        padding-bottom: 2px;
+                        spacing: Theme.space-sm;
+                        Button {
+                            height: Theme.control-height - 4px;
+                            text: root.library-open ? "Hide the panel library" : "Panel library";
+                            icon: Icons.add;
+                            show-text: !root.library-open;
+                            checked: root.library-open;
+                            flat: true;
+                            clicked => {
+                                root.library-open = !root.library-open;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: root.grid-mode ? "Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize." : "Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.";
+                            color: Theme.fg-muted;
+                            font-size: Theme.size-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Rectangle {
+                            background: Theme.bg-panel;
+                            border-radius: Theme.radius-md;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            width: arrange-row.preferred-width;
+                            arrange-row := HorizontalLayout {
+                                padding: 2px;
+                                spacing: 2px;
+                                Button {
+                                    height: Theme.control-height - 8px;
+                                    text: "Grid";
+                                    checked: root.grid-mode;
+                                    flat: true;
+                                    clicked => {
+                                        root.set-grid(true);
+                                    }
+                                }
+                                Button {
+                                    height: Theme.control-height - 8px;
+                                    text: "Docked";
+                                    checked: !root.grid-mode;
+                                    flat: true;
+                                    clicked => {
+                                        root.set-grid(false);
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            height: Theme.control-height - 4px;
+                            text: "Reset layout";
+                            icon: Icons.reset;
+                            show-text: true;
+                            flat: true;
+                            clicked => {
+                                root.reset-layout();
+                            }
+                        }
+                    }
+                }
                 // The stream's path: scene → encoder → Twitch. It lights up
                 // in the live colour while the stream is on.
-                stream-line := HorizontalLayout {
+                if !App.editing: stream-line := HorizontalLayout {
                     horizontal-stretch: 1;
                     min-width: 0px;
                     spacing: Theme.space-xs;
@@ -729,7 +824,7 @@ export component MainWindow inherits Window {
                 Rectangle {
                     background: Theme.bg-panel;
                     border-radius: Theme.radius-md;
-                    border-width: 1px;
+                    border-width: Theme.hairline;
                     border-color: Theme.border;
                     width: presets-row.preferred-width;
                     presets-row := HorizontalLayout {
@@ -755,10 +850,11 @@ export component MainWindow inherits Window {
                     }
                 }
                 Button {
+                    // The only Done: edit mode has no banner of its own.
                     text: App.editing ? "Done" : "Edit layout";
-                    icon: Icons.edit;
+                    icon: App.editing ? Icons.check : Icons.edit;
                     show-text: true;
-                    checked: App.editing;
+                    primary: App.editing;
                     clicked => {
                         root.set-editing(!App.editing);
                     }
@@ -776,90 +872,6 @@ export component MainWindow inherits Window {
                     show-text: true;
                     clicked => {
                         App.open-settings();
-                    }
-                }
-            }
-
-            // --- Edit mode: how to move things, the arrangement and Done.
-            if App.editing: Rectangle {
-                height: Theme.control-height + 2 * Theme.space-xs;
-                background: Theme.accent.with-alpha(0.16);
-                border-radius: Theme.radius-lg;
-                border-width: 1px;
-                border-color: Theme.accent.with-alpha(0.5);
-                HorizontalLayout {
-                    padding-left: Theme.space-md;
-                    padding-right: Theme.space-xs;
-                    padding-top: Theme.space-xs;
-                    padding-bottom: Theme.space-xs;
-                    spacing: Theme.space-sm;
-                    Text {
-                        text: Icons.edit;
-                        font-family: Theme.family-icon;
-                        color: Theme.accent;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: "Editing layout";
-                        color: Theme.fg-primary;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        text: root.grid-mode ? "Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize." : "Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.";
-                        color: Theme.fg-muted;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    Rectangle {
-                        background: Theme.bg-panel;
-                        border-radius: Theme.radius-md;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        width: arrange-row.preferred-width;
-                        arrange-row := HorizontalLayout {
-                            padding: 2px;
-                            spacing: 2px;
-                            Button {
-                                height: Theme.control-height - 4px;
-                                text: "Grid";
-                                checked: root.grid-mode;
-                                flat: true;
-                                clicked => {
-                                    root.set-grid(true);
-                                }
-                            }
-                            Button {
-                                height: Theme.control-height - 4px;
-                                text: "Docked";
-                                checked: !root.grid-mode;
-                                flat: true;
-                                clicked => {
-                                    root.set-grid(false);
-                                }
-                            }
-                        }
-                    }
-                    Button {
-                        text: "Reset layout";
-                        icon: Icons.reset;
-                        show-text: true;
-                        flat: true;
-                        clicked => {
-                            root.reset-layout();
-                        }
-                    }
-                    Button {
-                        text: "Done";
-                        icon: Icons.check;
-                        show-text: true;
-                        primary: true;
-                        clicked => {
-                            root.set-editing(false);
-                        }
                     }
                 }
             }
@@ -997,11 +1009,13 @@ export component MainWindow inherits Window {
                     if App.drop-visible: DropHint { }
 
                     // The panel library floats over the layout, so the layout
-                    // keeps the size it will have after Done.
-                    if App.editing: Sidebar {
+                    // keeps the size it will have after Done. Folded, it is
+                    // the Panel library button in the top bar, so nothing
+                    // covers a group's tabs.
+                    if App.editing && root.library-open: Sidebar {
                         x: Theme.space-sm;
                         y: Theme.space-sm;
-                        height: root.library-open ? parent.height - 2 * Theme.space-sm : Theme.control-height + 4px;
+                        height: parent.height - 2 * Theme.space-sm;
                         open <=> root.library-open;
                         panels: root.panel-list;
                         categories: root.library-categories;
@@ -1038,6 +1052,9 @@ export component MainWindow inherits Window {
                         edit-browser-dock(slot) => {
                             App.edit-browser-dock(slot);
                         }
+                        delete-browser-dock(slot) => {
+                            App.delete-browser-dock(slot);
+                        }
                         import-browser-docks => {
                             App.import-obs-docks();
                         }
@@ -1056,7 +1073,7 @@ export component MainWindow inherits Window {
                         y: 10px;
                         border-radius: self.height / 2;
                         background: root.float-hot ? Theme.accent : Theme.bg-raised;
-                        border-width: 1px;
+                        border-width: Theme.hairline;
                         border-color: root.float-hot ? Theme.accent : Theme.border;
                         drop-shadow-blur: 18px;
                         drop-shadow-offset-y: 6px;
@@ -1088,7 +1105,7 @@ export component MainWindow inherits Window {
                 height: Theme.control-height + 2 * Theme.space-sm;
                 background: Theme.bg-panel;
                 border-radius: Theme.radius-lg;
-                border-width: 1px;
+                border-width: Theme.hairline;
                 border-color: root.live ? Theme.live.with-alpha(0.55) : Theme.border;
                 HorizontalLayout {
                     padding: Theme.space-sm;
@@ -1123,7 +1140,7 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle {
-                        width: 1px;
+                        width: Theme.hairline;
                         background: Theme.border;
                     }
                     Lamp {
@@ -1274,6 +1291,8 @@ component MiniAudio inherits HorizontalLayout {
     in property <int> audio-row: -1;
     in property <string> label;
     in property <string> icon;
+    // Its own crossed-out glyph, so two muted rows still look different.
+    in property <string> muted-icon;
 
     property <bool> present: root.audio-row >= 0;
     property <AudioRow> channel: App.audio[max(0, root.audio-row)];
@@ -1281,17 +1300,19 @@ component MiniAudio inherits HorizontalLayout {
 
     spacing: Theme.space-sm;
     Button {
-        text: !root.present ? "No " + root.label : root.muted ? "Unmute " + root.label : "Mute " + root.label;
-        icon: root.muted ? Icons.muted : root.icon;
+        text: !root.present ? "No " + root.label : "Mute " + root.label;
+        icon: root.muted ? root.muted-icon : root.icon;
+        toggle: root.present;
         checked: root.muted;
         enabled: root.present && App.engine-ready;
         clicked => {
             App.set-audio-muted(root.channel.id, !root.channel.muted);
         }
     }
+    // The name stays, so the rows can be told apart while both are muted.
     Text {
-        width: 4.5 * Theme.size-sm;
-        text: !root.present ? "No " + root.label : root.muted ? "Muted" : root.label;
+        width: 7 * Theme.size-sm;
+        text: !root.present ? "No " + root.label : root.muted ? root.label + " muted" : root.label;
         color: root.muted ? Theme.live : Theme.fg-muted;
         font-size: Theme.size-sm;
         vertical-alignment: center;
@@ -1321,7 +1342,14 @@ export component MiniWindow inherits Window {
     preferred-width: 360px;
     preferred-height: 280px;
     min-width: 280px;
-    min-height: 240px;
+    min-height: 260px;
+    // Explicit, so the window's maximum never follows its content's: Slint
+    // clamps a window to its maximum whenever the constraints change, and a
+    // maximum that dips below the minimum (an empty stretch row, such as
+    // the scene buttons with no scenes, has a maximum of 0) left the window
+    // at its 280 px minimum for good (QA F27).
+    max-width: 4096px;
+    max-height: 4096px;
     always-on-top: true;
     background: Theme.bg-app;
     default-font-family: Theme.family-ui;
@@ -1358,8 +1386,16 @@ export component MiniWindow inherits Window {
                         font-size: Theme.size-lg;
                         overflow: elide;
                     }
+                    // The stream's health and the recording on lines of their
+                    // own, so neither cuts the other off in a narrow window.
+                    if App.stream-state != "idle" && App.stream-health != "": Text {
+                        text: App.stream-health;
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        overflow: elide;
+                    }
                     Text {
-                        text: (App.stream-state != "idle" && App.stream-health != "" ? App.stream-health + "  ·  " : "") + (App.recording-stopping ? "Saving recording…" : App.recording-paused ? "Paused " + App.recording-time : App.recording ? "● REC " + App.recording-time : "Not recording");
+                        text: App.recording-stopping ? "Saving recording…" : App.recording-paused ? "Paused " + App.recording-time : App.recording ? "● REC " + App.recording-time : "Not recording";
                         color: App.recording ? Theme.rec : Theme.fg-muted;
                         font-size: Theme.size-sm;
                         overflow: elide;
@@ -1375,6 +1411,15 @@ export component MiniWindow inherits Window {
 
             HorizontalLayout {
                 spacing: Theme.space-xs;
+                // Never empty: an empty row would cap the window's width.
+                if root.scenes.length == 0: Text {
+                    height: Theme.control-height;
+                    text: "No scenes yet";
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
                 for scene in root.scenes: Button {
                     horizontal-stretch: 1;
                     min-width: 40px;
@@ -1397,11 +1442,13 @@ export component MiniWindow inherits Window {
                     audio-row: root.desktop-row;
                     label: "Desktop";
                     icon: Icons.volume;
+                    muted-icon: Icons.muted;
                 }
                 MiniAudio {
                     audio-row: root.mic-row;
                     label: "Mic";
                     icon: Icons.mic;
+                    muted-icon: Icons.mic-off;
                 }
             }
 

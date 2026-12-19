@@ -256,6 +256,15 @@ impl Source {
         unsafe { sys::obs_source_get_output_flags(self.as_ptr()) & sys::OBS_SOURCE_AUDIO != 0 }
     }
 
+    /// Whether the source's audio is on: false for one that could carry
+    /// sound but has it off in its settings (a window capture without
+    /// "Capture Audio", a browser source that doesn't let OBS control its
+    /// audio). Such sources stay out of OBS' mixer, and ours.
+    pub fn audio_active(&self) -> bool {
+        // SAFETY: the source is live; this only reads a flag.
+        unsafe { sys::obs_source_audio_active(self.as_ptr()) }
+    }
+
     /// Whether the source outputs video (and so can be placed on the canvas).
     pub fn has_video(&self) -> bool {
         // SAFETY: the source is live.
@@ -1425,6 +1434,73 @@ unsafe extern "C" fn on_stop(data: *mut c_void, cd: *mut sys::calldata_t) {
         );
         let _ = (*data.cast::<mpsc::Sender<i64>>()).send(code);
     }
+}
+
+/// Calls a function whenever any source's audio turns on or off (libobs'
+/// global `source_audio_activate` and `source_audio_deactivate` signals),
+/// e.g. when a window capture's "Capture Audio" is ticked. The function
+/// runs on whichever libobs thread signals, so it must be quick; it
+/// typically wakes the thread that owns the mixer. Disconnects on drop.
+pub struct AudioActivityWatch {
+    generation: u64,
+    /// Owned by the signal connections; freed after disconnecting in Drop.
+    callback: *mut AudioActivityCallback,
+}
+
+type AudioActivityCallback = Box<dyn Fn() + Send + Sync>;
+
+const AUDIO_ACTIVITY_SIGNALS: [&CStr; 2] = [c"source_audio_activate", c"source_audio_deactivate"];
+
+impl AudioActivityWatch {
+    /// Starts watching. libobs must be running.
+    pub fn new(on_change: impl Fn() + Send + Sync + 'static) -> Self {
+        let callback: *mut AudioActivityCallback = Box::into_raw(Box::new(Box::new(on_change)));
+        // SAFETY: libobs is running, so its global signal handler is live;
+        // callback stays valid until Drop disconnects both connections.
+        unsafe {
+            let handler = sys::obs_get_signal_handler();
+            for signal in AUDIO_ACTIVITY_SIGNALS {
+                sys::signal_handler_connect(
+                    handler,
+                    signal.as_ptr(),
+                    Some(on_audio_activity),
+                    callback.cast(),
+                );
+            }
+        }
+        Self {
+            generation: current_generation(),
+            callback,
+        }
+    }
+}
+
+impl Drop for AudioActivityWatch {
+    fn drop(&mut self) {
+        let callback = self.callback;
+        release_if_alive(self.generation, "AudioActivityWatch", || {
+            // SAFETY: libobs is still running; we disconnect exactly what
+            // we connected, after which no thread calls the callback, so
+            // its box can be freed.
+            unsafe {
+                let handler = sys::obs_get_signal_handler();
+                for signal in AUDIO_ACTIVITY_SIGNALS {
+                    sys::signal_handler_disconnect(
+                        handler,
+                        signal.as_ptr(),
+                        Some(on_audio_activity),
+                        callback.cast(),
+                    );
+                }
+                drop(Box::from_raw(callback));
+            }
+        });
+    }
+}
+
+unsafe extern "C" fn on_audio_activity(data: *mut c_void, _cd: *mut sys::calldata_t) {
+    // SAFETY: data is the callback we registered, alive until disconnected.
+    unsafe { (*data.cast::<AudioActivityCallback>())() };
 }
 
 /// Copies a string libobs owns; empty for null.

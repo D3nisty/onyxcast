@@ -5,7 +5,7 @@
 //! for every menu: the preview's native window draws over anything inside
 //! its parent, so a menu drawn in the window would hide behind it. The menu
 //! is owned by the window it opened from (no taskbar button, always above
-//! that window), opens at the cursor inside the monitor's work area, and
+//! that window), opens at the click inside the monitor's work area, and
 //! closes on a pick, Esc, or when it loses activation (a click outside it).
 //!
 //! What a menu offers is decided by pure functions ([`preview_menu`],
@@ -18,8 +18,7 @@ use std::time::Duration;
 
 use onyxcast_core::{
     Arrange, AudioId, Command, FilterOwner, ItemId, ItemTransform, NativeWindow, Order,
-    ProjectorTarget, SceneId, Transform, cursor_position, make_popup, monitors, window_at,
-    work_area,
+    ProjectorTarget, SceneId, Transform, make_popup, monitors, work_area,
 };
 use slint::platform::WindowEvent;
 use slint::{
@@ -28,7 +27,7 @@ use slint::{
 };
 
 use crate::dock::PanelId;
-use crate::docking::panel_visible;
+use crate::docking::{Host, panel_visible};
 use crate::{
     App, AppWindow, ContextMenu, MenuRow, RenameWindow, Shell, current_shell, defer, native_handle,
     style_window,
@@ -527,16 +526,14 @@ pub(crate) struct Menus {
     /// The unfolded submenu.
     expanded: Cell<Option<usize>>,
     subject: Cell<Option<Subject>>,
-    /// The cursor where it opened (physical screen pixels), and the scale
-    /// factor of the window it opened from, so it zooms with it.
-    anchor: Cell<(i32, i32)>,
-    scale: Cell<f32>,
+    /// The click it opened at and the window it opened from.
+    anchor: Cell<Option<Anchor>>,
     /// Counts openings, so losing activation late closes no newer menu.
     serial: Cell<u64>,
     shown: Cell<bool>,
     /// A right-click on the preview, waiting for the core to select what is
-    /// under it: the cursor.
-    pending: Cell<Option<(i32, i32)>>,
+    /// under it.
+    pending: Cell<Option<Anchor>>,
     pending_timer: Timer,
     rename_window: RefCell<Option<RenameWindow>>,
     rename_target: Cell<Option<RenameTarget>>,
@@ -569,18 +566,56 @@ impl Menus {
 /// source under it. Nothing comes when the selection stays as it is.
 const SELECT_WAIT: Duration = Duration::from_millis(150);
 
-/// Connects a window's right-clicks.
-pub(crate) fn bind_app(app: &App) {
-    app.on_preview_menu(|x, y, width, height| {
-        let Some(at) = cursor_position() else {
-            return;
-        };
-        defer(move |shell| preview_clicked(shell, (x, y), (width, height), at));
+/// Where a menu opens and which window owns it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Anchor {
+    /// The click, in physical pixels of the virtual screen.
+    at: (i32, i32),
+    owner: NativeWindow,
+    /// The owner's scale factor, so the menu zooms with it.
+    scale: f32,
+}
+
+/// A point at `(x, y)` logical pixels of a window whose client area starts
+/// at `origin` (physical screen pixels) and that zooms by `scale`: the same
+/// point in physical pixels of the virtual screen.
+pub(crate) fn window_to_screen(origin: (i32, i32), scale: f32, (x, y): (f32, f32)) -> (i32, i32) {
+    (
+        origin.0 + (x * scale).round() as i32,
+        origin.1 + (y * scale).round() as i32,
+    )
+}
+
+/// The anchor of a right-click at `(x, y)` logical pixels of `host`'s
+/// window: the click itself, not where the mouse is by now (it may have
+/// moved on to another monitor, over another app).
+fn click_anchor(shell: &Shell, host: Host, point: (f32, f32)) -> Option<Anchor> {
+    let (owner, origin, scale) = crate::docking::host_geometry(shell, host)?;
+    Some(Anchor {
+        at: window_to_screen(origin, scale, point),
+        owner,
+        scale,
+    })
+}
+
+/// Connects a window's right-clicks. `host` is the window this `App`
+/// global belongs to: the click positions are in its coordinates.
+pub(crate) fn bind_app(app: &App, host: Host) {
+    app.on_preview_menu(move |x, y, width, height, wx, wy| {
+        defer(move |shell| {
+            if let Some(anchor) = click_anchor(shell, host, (wx, wy)) {
+                preview_clicked(shell, (x, y), (width, height), anchor);
+            }
+        });
     });
-    let subject_menu = |subject: fn(u64) -> Subject| {
-        move |id: i32| {
-            if let (Some(at), Ok(id)) = (cursor_position(), u64::try_from(id)) {
-                defer(move |shell| open(shell, subject(id), at));
+    let subject_menu = move |subject: fn(u64) -> Subject| {
+        move |id: i32, x: f32, y: f32| {
+            if let Ok(id) = u64::try_from(id) {
+                defer(move |shell| {
+                    if let Some(anchor) = click_anchor(shell, host, (x, y)) {
+                        open(shell, subject(id), anchor);
+                    }
+                });
             }
         }
     };
@@ -591,7 +626,7 @@ pub(crate) fn bind_app(app: &App) {
 
 /// A right-click on the preview: selects what is under it, as OBS does,
 /// then opens the menu once the core has answered.
-fn preview_clicked(shell: &Shell, point: (i32, i32), area: (i32, i32), at: (i32, i32)) {
+fn preview_clicked(shell: &Shell, point: (i32, i32), area: (i32, i32), at: Anchor) {
     if !shell.engine_ready.get() {
         open(shell, Subject::Preview, at);
         return;
@@ -621,8 +656,11 @@ pub(crate) fn selection_changed(shell: &Shell) {
     let menus = &shell.menus;
     if menus.pending.get().is_some() {
         open_pending(shell);
-    } else if menus.shown.get() && menus.subject.get() == Some(Subject::Preview) {
-        open(shell, Subject::Preview, menus.anchor.get());
+    } else if menus.shown.get()
+        && menus.subject.get() == Some(Subject::Preview)
+        && let Some(anchor) = menus.anchor.get()
+    {
+        open(shell, Subject::Preview, anchor);
     }
 }
 
@@ -721,26 +759,10 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
     })
 }
 
-/// Our window at a screen point and its scale factor; the main window if
-/// the point is on none of ours.
-fn owner_at(shell: &Shell, at: (i32, i32)) -> Option<(NativeWindow, f32)> {
-    let target = window_at(at.0, at.1);
-    // A projector owns its menu, so the menu shows above it even while
-    // the projector is on top. It zooms like the main window.
-    if let Some(projector) = target.filter(|&w| shell.projectors.owns(w)) {
-        return Some((projector, shell.main.window().scale_factor()));
-    }
-    let found = Cell::new(None);
-    shell.each_window(|w| {
-        let handle = native_handle(w.slint_window());
-        if found.get().is_none() && handle.is_some() && handle == target {
-            found.set(handle.map(|h| (h, w.slint_window().scale_factor())));
-        }
-    });
-    found.get().or_else(|| {
-        let main = shell.main.window();
-        Some((native_handle(main)?, main.scale_factor()))
-    })
+/// The click the last menu opened at (physical screen pixels), e.g. to open
+/// a projector picked in it on that monitor.
+pub(crate) fn last_click(shell: &Shell) -> Option<(i32, i32)> {
+    shell.menus.anchor.get().map(|a| a.at)
 }
 
 /// Before a projector window goes: the menu, which may be owned by it
@@ -754,29 +776,34 @@ pub(crate) fn release_projector(shell: &Shell) {
     }
 }
 
-/// Opens projector `id`'s own menu at the cursor `at`.
-pub(crate) fn open_projector_menu(shell: &Shell, id: u64, at: (i32, i32)) {
-    open(shell, Subject::Projector(id), at);
+/// Opens projector `id`'s own menu at `at` (physical screen pixels), the
+/// right-click on `window`, the projector's window. A projector owns its
+/// menu, so the menu shows above it even while the projector is on top. It
+/// zooms like the main window.
+pub(crate) fn open_projector_menu(shell: &Shell, id: u64, window: NativeWindow, at: (i32, i32)) {
+    let anchor = Anchor {
+        at,
+        owner: window,
+        scale: shell.main.window().scale_factor(),
+    };
+    open(shell, Subject::Projector(id), anchor);
 }
 
-/// Opens the menu for `subject` at the cursor `at`, or builds it again in
-/// place if it is open.
-fn open(shell: &Shell, subject: Subject, at: (i32, i32)) {
+/// Opens the menu for `subject` at `anchor`, or builds it again in place if
+/// it is open.
+fn open(shell: &Shell, subject: Subject, anchor: Anchor) {
     let Some(entries) = entries_for(shell, subject) else {
         close(shell);
         return;
     };
-    let Some((owner, scale)) = owner_at(shell, at) else {
-        return;
-    };
+    let owner = anchor.owner;
     if !ensure_window(shell) {
         return;
     }
     let menus = &shell.menus;
     menus.serial.set(menus.serial.get() + 1);
     menus.subject.set(Some(subject));
-    menus.anchor.set(at);
-    menus.scale.set(scale);
+    menus.anchor.set(Some(anchor));
     menus.expanded.set(None);
     *menus.entries.borrow_mut() = entries;
     fill_rows(shell);
@@ -866,10 +893,12 @@ fn fill_rows(shell: &Shell) {
 }
 
 /// Sizes the window to its rows at the owner's zoom and places it at the
-/// cursor, inside the work area.
+/// click, inside the work area.
 fn fit(shell: &Shell, window: &ContextMenu) {
     let menus = &shell.menus;
-    let scale = menus.scale.get();
+    let Some(Anchor { at, scale, .. }) = menus.anchor.get() else {
+        return;
+    };
     let slint_window = window.window();
     if (slint_window.scale_factor() - scale).abs() > 1e-3 {
         slint_window.dispatch_event(WindowEvent::ScaleFactorChanged {
@@ -878,7 +907,6 @@ fn fit(shell: &Shell, window: &ContextMenu) {
     }
     let width = (window.get_content_width() * scale).ceil().max(1.0) as i32;
     let height = (window.get_content_height() * scale).ceil().max(1.0) as i32;
-    let at = menus.anchor.get();
     let area = work_area(at.0, at.1).unwrap_or((at.0, at.1, at.0 + width, at.1 + height));
     let (x, y) = place(at, (width, height), area);
     slint_window.set_size(PhysicalSize::new(width as u32, height as u32));
@@ -1170,12 +1198,14 @@ fn open_rename(shell: &Shell, target: RenameTarget) {
     });
     window.set_name(name.into());
     // Where the menu was, inside the work area.
-    let (at, scale) = (menus.anchor.get(), menus.scale.get().max(0.5));
-    let size = (
-        (RENAME_SIZE.0 * scale) as i32,
-        (RENAME_SIZE.1 * scale) as i32,
-    );
-    if let Some(area) = work_area(at.0, at.1) {
+    if let Some(Anchor { at, scale, .. }) = menus.anchor.get()
+        && let Some(area) = work_area(at.0, at.1)
+    {
+        let scale = scale.max(0.5);
+        let size = (
+            (RENAME_SIZE.0 * scale) as i32,
+            (RENAME_SIZE.1 * scale) as i32,
+        );
         let (x, y) = place(at, size, area);
         window.window().set_position(PhysicalPosition::new(x, y));
     }
@@ -1551,5 +1581,21 @@ mod tests {
         let left = (-1280, 40, 0, 1024);
         assert_eq!(place((-100, 50), (200, 300), left), (-300, 50));
         assert_eq!(place((-1280, 1000), (200, 300), left), (-1280, 700));
+    }
+
+    #[test]
+    fn clicks_map_to_the_screen() {
+        // A window on a monitor left of the primary one, at 100 %.
+        assert_eq!(
+            window_to_screen((-1920, 174), 1.0, (300.0, 40.0)),
+            (-1620, 214)
+        );
+        // Zoomed to 150 % (or a 150 % monitor): logical pixels grow.
+        assert_eq!(window_to_screen((100, 50), 1.5, (200.0, 100.5)), (400, 201));
+        // Zoomed down to 0.6.
+        assert_eq!(window_to_screen((0, 0), 0.6, (1000.0, 500.0)), (600, 300));
+        // The menu opens at the click, not where the mouse is now.
+        let at = window_to_screen((-1920, 174), 1.0, (300.0, 40.0));
+        assert_eq!(place(at, (200, 300), (-1920, 0, 0, 1040)), (-1620, 214));
     }
 }

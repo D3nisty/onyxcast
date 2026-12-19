@@ -165,15 +165,13 @@ fn scenes_sources_and_recording() {
     )
     .unwrap();
 
-    // Startup: one scene with a display capture.
+    // Startup: one empty scene, as in OBS (nothing captures the screen
+    // before the user chose it).
     wait_for(&rx, |e| matches!(e, Event::Ready { .. }).then_some(()));
     let (all, first) = scenes(&rx);
     assert_eq!(all.len(), 1);
     let first = first.expect("a current scene");
     assert!(sources(&rx).is_empty(), "the new scene starts empty");
-    let items = sources(&rx);
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].kind, Some(SourceKind::Display));
     let audio = mixer(&rx);
     assert_eq!(
         audio.iter().filter_map(|a| a.channel).collect::<Vec<_>>(),
@@ -187,6 +185,20 @@ fn scenes_sources_and_recording() {
         .id;
     assert_eq!(recording(&rx), RecordingState::Idle);
     assert_eq!(stream(&rx), StreamState::Idle);
+    assert!(
+        !std::fs::read_to_string(scenes_dir.join("Default.json"))
+            .unwrap()
+            .contains("monitor_capture"),
+        "no display capture in a new collection"
+    );
+
+    core.send(Command::AddSource(SourceKind::Display));
+    let items = wait_for(&rx, |e| match e {
+        Event::Sources(items) if !items.is_empty() => Some(items),
+        _ => None,
+    });
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].kind, Some(SourceKind::Display));
 
     // Sources are listed top-most first.
     core.send(Command::AddSource(SourceKind::Color));
@@ -435,6 +447,9 @@ fn scenes_sources_and_recording() {
         other => panic!("expected a pause, got {other:?}"),
     };
     assert!(paused >= Duration::from_millis(1900), "{paused:?}");
+    // No keyframe comes while paused, so a split is refused, not queued.
+    core.send(Command::SplitRecording);
+    assert!(notice(&rx).contains("Resume"));
     std::thread::sleep(Duration::from_millis(500));
     core.send(Command::SetRecordingPaused(false));
     match recording(&rx) {
@@ -579,13 +594,33 @@ fn scenes_sources_and_recording() {
     store_stream_key(PROFILE, "test-key").unwrap();
     core.send(Command::ApplyProfile {
         name: PROFILE.into(),
-        profile: Box::new(profile),
+        profile: Box::new(profile.clone()),
     });
     core.send(Command::StartStreaming);
     assert_eq!(stream(&rx), StreamState::Connecting);
     let why = notice(&rx);
     assert!(why.contains("could not connect"), "{why}");
     assert_eq!(stream(&rx), StreamState::Idle);
+
+    // A delayed stream cancelled while it connects has sent nothing, so it
+    // ends at once instead of waiting out the delay.
+    profile.stream.delay_secs = 5;
+    core.send(Command::ApplyProfile {
+        name: PROFILE.into(),
+        profile: Box::new(profile),
+    });
+    core.send(Command::StartStreaming);
+    assert_eq!(stream(&rx), StreamState::Connecting);
+    let cancelled = Instant::now();
+    core.send(Command::StopStreaming);
+    assert_eq!(stream(&rx), StreamState::Stopping);
+    assert_eq!(notice(&rx), "Stream ended");
+    assert_eq!(stream(&rx), StreamState::Idle);
+    assert!(
+        cancelled.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        cancelled.elapsed()
+    );
     store_stream_key(PROFILE, "").unwrap();
 
     frame_source(&core, &rx);
@@ -1534,6 +1569,21 @@ fn browser_source(core: &Core, rx: &mpsc::Receiver<Event>) {
     );
     assert!(items[0].interactive);
 
+    // The mixer lists the browser only while OBS controls its audio
+    // (libobs signals the change; the mixer follows by itself).
+    let in_mixer = |entries: &[AudioInfo]| entries.iter().any(|a| a.name == items[0].name);
+    for reroute in [true, false] {
+        core.send(Command::SetProperty {
+            item: items[0].id,
+            name: "reroute_audio".into(),
+            value: PropertyValue::Bool(reroute),
+        });
+        wait_for(rx, |e| match e {
+            Event::Mixer(entries) if in_mixer(&entries) == reroute => Some(()),
+            _ => None,
+        });
+    }
+
     // Interact: the window's source, input passed on, gone with the source.
     core.send(Command::ShowInteract(Some(items[0].id)));
     let info = interact(rx).expect("the browser to interact with");
@@ -1572,6 +1622,20 @@ fn browser_source(core: &Core, rx: &mpsc::Receiver<Event>) {
     core.send(Command::ShowInteract(Some(items[0].id)));
     assert!(notice(rx).contains("Only browser sources"));
     assert_eq!(interact(rx), None);
+
+    // A colour keeps its own size, as in OBS: no box fits it to the
+    // canvas, so its Width and Height show.
+    core.send(Command::SetProperty {
+        item: items[0].id,
+        name: "width".into(),
+        value: PropertyValue::Int(960),
+    });
+    let color = transform_of(&transforms(rx), &items[0].name);
+    assert_eq!(color.bounds, BoundsKind::None);
+    assert_eq!(
+        (color.x, color.y, color.scale_x, color.scale_y),
+        (0.0, 0.0, 1.0, 1.0)
+    );
     core.send(Command::RemoveSource(items[0].id));
     sources(rx);
 }

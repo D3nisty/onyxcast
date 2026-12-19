@@ -113,16 +113,26 @@ impl SourceKind {
     }
 
     /// Whether new sources of this kind are scaled to fit the canvas.
-    /// Text, images and audio keep their natural size in the top-left corner.
+    /// Text, images and audio keep their natural size in the top-left
+    /// corner; so do colours (they start at the canvas size, and their
+    /// Width and Height then size them, as in OBS).
     pub(crate) fn fills_canvas(self) -> bool {
         !matches!(
             self,
             SourceKind::Text
                 | SourceKind::Image
+                | SourceKind::Color
                 | SourceKind::AudioInput
                 | SourceKind::AudioOutput
                 | SourceKind::Chat
         )
+    }
+
+    /// Whether the property `name` sets the source's own size, which a
+    /// bounding box would hide: the item's box gives way to a plain scale
+    /// first (a colour fitted to the canvas by an older version, say).
+    pub(crate) fn is_size_property(self, name: &str) -> bool {
+        self == SourceKind::Color && matches!(name, "width" | "height")
     }
 
     /// The kind whose libobs type is `type_id` (unversioned), if any.
@@ -215,36 +225,12 @@ impl SourceKind {
                 let first = devices.first().ok_or("no video capture device found")?;
                 source.update(&Data::new().set_string("video_device_id", &first.1));
             }
-            SourceKind::Window => {
-                // Start with the first real app window, so something shows;
-                // the user picks the right one in Properties.
-                let windows = list_choices(&source, "window");
-                if let Some(first) = windows
-                    .iter()
-                    .find(|(_, value)| is_app_window(value))
-                    .or_else(|| windows.first())
-                {
-                    source.update(&Data::new().set_string("window", &first.1));
-                }
-            }
+            // A window capture starts with no window chosen, so nothing
+            // private shows before the user picks one in Properties.
             _ => {}
         }
         Ok(source)
     }
-}
-
-/// Whether a window_capture value (`title:class:exe`) is an ordinary app
-/// window: not Onyxcast itself and not a hidden shell window such as the
-/// Windows search box, which captures as nothing.
-fn is_app_window(value: &str) -> bool {
-    let mut parts = value.rsplitn(3, ':');
-    let exe = parts.next().unwrap_or_default().to_ascii_lowercase();
-    let class = parts.next().unwrap_or_default();
-    class != "Windows.UI.Core.CoreWindow"
-        && !matches!(
-            exe.as_str(),
-            "onyxcast.exe" | "searchhost.exe" | "shellexperiencehost.exe" | "textinputhost.exe"
-        )
 }
 
 /// `(label, value)` of a list property, without placeholder entries.
@@ -259,7 +245,18 @@ fn list_choices(source: &Source, property: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourceKind, is_app_window};
+    use super::SourceKind;
+
+    #[test]
+    fn colours_keep_their_own_size() {
+        assert!(!SourceKind::Color.fills_canvas());
+        assert!(SourceKind::Display.fills_canvas());
+        assert!(SourceKind::Browser.fills_canvas());
+        assert!(SourceKind::Color.is_size_property("width"));
+        assert!(SourceKind::Color.is_size_property("height"));
+        assert!(!SourceKind::Color.is_size_property("color"));
+        assert!(!SourceKind::Browser.is_size_property("width"));
+    }
 
     #[test]
     fn kind_ids_round_trip() {
@@ -267,17 +264,5 @@ mod tests {
             assert_eq!(SourceKind::from_id(kind.id()), Some(kind));
         }
         assert_eq!(SourceKind::from_id("Display"), None);
-    }
-
-    #[test]
-    fn app_windows() {
-        assert!(is_app_window("Steam:SDL_app:steamwebhelper.exe"));
-        assert!(is_app_window(
-            "a: title with: colons:Chrome_WidgetWin_1:opera.exe"
-        ));
-        assert!(!is_app_window(
-            "Suche:Windows.UI.Core.CoreWindow:SearchHost.exe"
-        ));
-        assert!(!is_app_window("Onyxcast:Window Class:onyxcast.exe"));
     }
 }

@@ -168,6 +168,34 @@ mod tests {
         }
     }
 
+    /// QA F19: at the default window size every built-in preset gives each
+    /// group at least its panels' minimum size (Controls all its rows).
+    #[test]
+    fn built_ins_fit_the_default_window() {
+        use crate::dock::{DEFAULT_AREA, Rect, min_size_of};
+        let area = Rect::new(0.0, 0.0, DEFAULT_AREA.0, DEFAULT_AREA.1);
+        for (id, _) in BUILT_IN {
+            let layout = Presets::built_in(id).unwrap();
+            for group in layout.frame(area).groups {
+                let (w, h) = min_size_of(&group.tabs.tabs);
+                assert!(
+                    group.rect.width >= w && group.rect.height >= h,
+                    "{id}: {:?} is {}×{}, needs {w}×{h}",
+                    group.tabs.tabs,
+                    group.rect.width,
+                    group.rect.height,
+                );
+            }
+        }
+        // Minimal: Controls beside the preview, at full height.
+        let minimal = Presets::built_in("minimal").unwrap();
+        let frame = minimal.frame(area);
+        let controls = (frame.groups.iter())
+            .find(|g| g.tabs.tabs.contains(&PanelId::Controls))
+            .unwrap();
+        assert_eq!(controls.rect.height, area.height);
+    }
+
     #[test]
     fn user_versions_and_reset() {
         let dir = std::env::temp_dir().join(format!("onyxcast-layouts-{}", std::process::id()));
