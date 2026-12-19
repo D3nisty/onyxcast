@@ -53,10 +53,11 @@ impl Catalog {
             Some(account) => catalog.add_seventv(&account["emote_set"]),
             None => log::info!("7TV: no emotes for this channel"),
         }
+        let (badges, emotes) = (catalog.badges.len(), catalog.seventv.len());
         log::info!(
-            "chat: {} badges, {} 7TV emotes",
-            catalog.badges.len(),
-            catalog.seventv.len()
+            "chat: {badges} badge{}, {emotes} 7TV emote{}",
+            if badges == 1 { "" } else { "s" },
+            if emotes == 1 { "" } else { "s" }
         );
         catalog
     }

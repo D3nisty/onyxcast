@@ -36,6 +36,7 @@ style  = "segmented"
 green  = "#2FD58A"
 yellow = "#FFD34A"
 red    = "#FF4A5C"
+trough = "#04070F"
 
 [preview]
 background = "#0D1528"

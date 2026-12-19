@@ -1635,9 +1635,9 @@ impl<'a> Engine<'a> {
             ));
         }
         log::info!(
-            "scene collection “{}” loaded: {} scenes",
+            "scene collection “{}” loaded: {}",
             self.collection,
-            self.scenes.len()
+            crate::plural(self.scenes.len(), "scene")
         );
         Ok(())
     }
@@ -2248,8 +2248,8 @@ impl<'a> Engine<'a> {
         self.cpu = None;
         drop(self);
         log::info!(
-            "libobs shut down with {} outstanding allocations",
-            outstanding_allocations()
+            "libobs shut down with {}",
+            crate::plural(outstanding_allocations(), "outstanding allocation")
         );
     }
 }

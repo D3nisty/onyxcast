@@ -76,10 +76,13 @@ export struct PanelRef {
     plugin: int,
 }
 
-// A browser dock: its name and address.
+// A browser dock: its name and, for the placeholder shown while its page
+// is hidden, only the host of its address (`page_host` in
+// browser_docks.rs): addresses often carry tokens (§5.15), so the full
+// address never reaches the main UI.
 export struct BrowserDockData {
     title: string,
-    url: string,
+    host: string,
 }
 
 // One row of a plugin panel (see onyxcast-plugins). `kind`: "heading",

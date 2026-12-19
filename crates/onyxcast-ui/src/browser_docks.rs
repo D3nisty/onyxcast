@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use onyxcast_core::{BrowserDockSettings, BrowserPage, Command, NativeView};
+use onyxcast_core::{BrowserDockSettings, BrowserPage, Command, NativeView, plural};
 use slint::{CloseRequestResponse, ComponentHandle, Model, Timer, VecModel};
 
 use crate::dock::PanelId;
@@ -87,10 +87,58 @@ impl BrowserDocks {
             slot,
             BrowserDockData {
                 title: dock.title.as_str().into(),
-                url: dock.url.as_str().into(),
+                host: page_host(&dock.url).into(),
             },
         );
     }
+}
+
+/// What the main window may show of a dock's address (edit mode's
+/// placeholder, screen readers): only its host, without user, password,
+/// port, path, query or fragment, which can carry tokens (§5.15). An
+/// address without a host shows only its kind ("data: page", "Local file").
+/// Empty for no address.
+fn page_host(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() {
+        return String::new();
+    }
+    let Some((scheme, rest)) = url
+        .split_once(':')
+        .filter(|_| onyxcast_core::has_scheme(url))
+    else {
+        // Not loadable as it is; at most the part before the first path.
+        return host_of(url);
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    match rest.strip_prefix("//") {
+        Some(rest) => match host_of(rest) {
+            host if !host.is_empty() => host,
+            _ if scheme == "file" => "Local file".to_owned(),
+            _ => format!("{scheme}: page"),
+        },
+        None => format!("{scheme}: page"),
+    }
+}
+
+/// The host at the start of `authority` (what follows `scheme://`).
+fn host_of(authority: &str) -> String {
+    let authority = authority
+        .split(['/', '?', '#', '\\'])
+        .next()
+        .unwrap_or_default();
+    // Without "user:password@".
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    // Without the port; an IPv6 address keeps its brackets.
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6
+            .split_once(']')
+            .map_or(host, |(ip, _)| &host[..ip.len() + 2]),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    host.to_ascii_lowercase()
 }
 
 /// Where a dock's address is kept in the Windows Credential Manager.
@@ -206,15 +254,48 @@ fn plain_id(uuid: &str) -> bool {
     !uuid.is_empty() && (uuid.chars()).all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// A new dock id, unique among `taken`.
+/// A new dock id, unique among `taken`: a random (version 4) UUID written
+/// as OBS writes its browser docks' uuids, 32 lowercase hex digits without
+/// braces or dashes, since an export hands our id to OBS as its uuid.
+/// Docks made by older versions keep their short ids.
 fn new_id(taken: &[BrowserDockSettings]) -> String {
-    let stamp = std::time::SystemTime::now()
+    loop {
+        let id = random_uuid();
+        if !taken.iter().any(|d| d.id == id) {
+            return id;
+        }
+    }
+}
+
+/// 128 random bits as a version 4 UUID in OBS' form (see [`new_id`]).
+/// The bits come from std's randomly keyed hasher, fed the time and a
+/// counter, so no two calls give the same id.
+fn random_uuid() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
-    (0..)
-        .map(|n| format!("{:x}", stamp + n))
-        .find(|id| !taken.iter().any(|d| &d.id == id))
-        .expect("an unused id")
+        .map_or(0, |d| d.as_nanos());
+    let half = |part: u8| {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u8(part);
+        hasher.write_u64(call);
+        hasher.write_u128(nanos);
+        hasher.finish()
+    };
+    let mut bits = (u128::from(half(0)) << 64) | u128::from(half(1));
+    // Version 4 (random) and the RFC 4122 variant, as any UUID generator.
+    bits = (bits & !(0xF << 76)) | (0x4 << 76);
+    bits = (bits & !(0x3 << 62)) | (0x2 << 62);
+    format!("{bits:032x}")
+}
+
+/// Whether `id` has the form of OBS' dock uuids that [`new_id`] makes.
+#[cfg(test)]
+fn is_obs_uuid(id: &str) -> bool {
+    id.len() == 32 && id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
 // --- Views ------------------------------------------------------------------------
@@ -437,7 +518,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
 // --- The dialog -------------------------------------------------------------------
 
 /// Opens the Browser Dock dialog for the dock in `slot`, or for a new one.
-fn open(shell: &Shell, slot: Option<usize>) {
+pub(crate) fn open(shell: &Shell, slot: Option<usize>) {
     let docks = &shell.browser_docks;
     let existing = slot.and_then(|slot| settings_of(shell, slot));
     if slot.is_some() && existing.is_none() {
@@ -618,7 +699,10 @@ fn import_obs(shell: &Shell) {
         // The library lists them now.
         docking::change(shell, |_| {});
     }
-    log::info!("imported {added} browser docks from OBS ({failed} failed)");
+    log::info!(
+        "imported {} from OBS ({failed} failed)",
+        plural(added, "browser dock")
+    );
     let mut text = match added {
         0 => "OBS Studio's browser docks are all here already.".to_owned(),
         1 => "Imported 1 browser dock from OBS; it's in the panel library.".to_owned(),
@@ -660,8 +744,8 @@ fn export_obs(shell: &Shell) {
         }
     };
     log::info!(
-        "exported {} browser docks to OBS ({} already there)",
-        report.added,
+        "exported {} to OBS ({} already there)",
+        plural(report.added, "browser dock"),
         report.skipped
     );
     shell.notice(&export_text(report));
@@ -691,7 +775,7 @@ fn delete(shell: &Shell) {
 
 /// Deletes the dock in `slot` (the dialog's Delete, or the library row's
 /// menu).
-fn delete_slot(shell: &Shell, slot: usize) {
+pub(crate) fn delete_slot(shell: &Shell, slot: usize) {
     let docks = &shell.browser_docks;
     if settings_of(shell, slot).is_none() {
         return;
@@ -738,7 +822,55 @@ fn delete_slot(shell: &Shell, slot: usize) {
 mod tests {
     use onyxcast_core::BrowserDockSettings;
 
-    use super::{export_text, new_id, normalize_url, page_zoom, plain_id, step_zoom};
+    use super::{
+        export_text, is_obs_uuid, new_id, normalize_url, page_host, page_zoom, plain_id, step_zoom,
+    };
+
+    /// New ids look like OBS' dock uuids (QA F36): 32 lowercase hex
+    /// digits, a version 4 UUID, no braces or dashes. Older short ids
+    /// still pass as plain ids.
+    #[test]
+    fn new_ids_are_obs_uuids() {
+        for _ in 0..100 {
+            let id = new_id(&[]);
+            assert!(is_obs_uuid(&id), "{id}");
+            assert_eq!(&id[12..13], "4", "version: {id}");
+            assert!(
+                matches!(&id[16..17], "8" | "9" | "a" | "b"),
+                "variant: {id}"
+            );
+            assert!(plain_id(&id));
+        }
+        assert!(!is_obs_uuid("1a28ea61a4f"));
+        assert!(!is_obs_uuid("6f1c2a3e-1111-2222-3333-444455556666"));
+        assert!(plain_id("1a28ea61a4f"));
+    }
+
+    #[test]
+    fn only_the_host_is_shown() {
+        assert_eq!(page_host(""), "");
+        assert_eq!(
+            page_host("https://streamlabs.com/alert-box/v3/SECRETTOKEN?x=1#y"),
+            "streamlabs.com"
+        );
+        assert_eq!(
+            page_host("https://user:pass@Dashboard.Example.com:8443/?token=abc"),
+            "dashboard.example.com"
+        );
+        assert_eq!(page_host("http://localhost:8080/overlay"), "localhost");
+        assert_eq!(page_host("http://[::1]:59650/chat?key=k"), "[::1]");
+        assert_eq!(page_host("data:text/html,<h1>secret</h1>"), "data: page");
+        assert_eq!(page_host("about:blank"), "about: page");
+        assert_eq!(page_host("file:///C:/overlays/a.html"), "Local file");
+        assert_eq!(page_host("twitch.tv/popout/x/chat"), "twitch.tv");
+        for url in [
+            "https://a.example/alert?token=SECRETTOKEN",
+            "data:text/html,SECRETTOKEN",
+            "https://SECRETTOKEN@a.example/",
+        ] {
+            assert!(!page_host(url).contains("secrettoken"), "{url}");
+        }
+    }
 
     #[test]
     fn export_notices() {

@@ -188,13 +188,17 @@ impl Activity {
             ActivityKind::Follow => format!("{who} followed"),
             ActivityKind::Subscription { tier } => format!("{who} subscribed (Tier {tier})"),
             ActivityKind::Resubscription { tier, months } => {
-                format!("{who} resubscribed for {months} months (Tier {tier})")
+                let unit = if *months == 1 { "month" } else { "months" };
+                format!("{who} resubscribed for {months} {unit} (Tier {tier})")
             }
             ActivityKind::GiftSubs { tier, count } => {
                 let subs = if *count == 1 { "sub" } else { "subs" };
                 format!("{who} gifted {count} Tier {tier} {subs}")
             }
-            ActivityKind::Cheer { bits } => format!("{who} cheered {bits} bits"),
+            ActivityKind::Cheer { bits } => {
+                let unit = if *bits == 1 { "bit" } else { "bits" };
+                format!("{who} cheered {bits} {unit}")
+            }
             ActivityKind::Raid { viewers } => {
                 let people = if *viewers == 1 { "viewer" } else { "viewers" };
                 format!("{who} raided with {viewers} {people}")
@@ -332,6 +336,19 @@ mod tests {
         assert_eq!(
             a(ActivityKind::Raid { viewers: 1 }, Some("Bo")).summary(),
             "Bo raided with 1 viewer"
+        );
+        // One of a thing takes the singular (QA F36).
+        assert_eq!(
+            a(ActivityKind::Cheer { bits: 1 }, Some("Di")).summary(),
+            "Di cheered 1 bit"
+        );
+        assert_eq!(
+            a(
+                ActivityKind::Resubscription { tier: 2, months: 1 },
+                Some("Ed")
+            )
+            .summary(),
+            "Ed resubscribed for 1 month (Tier 2)"
         );
         let tip = ActivityKind::Tip {
             amount: "$5.00".into(),

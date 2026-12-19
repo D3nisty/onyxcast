@@ -485,7 +485,10 @@ export component ScenesPanel inherits Panel {
         }
     }
     // The scene transition: its type, its length, and its settings.
+    // Stretch 0: with the inline list open, the scene list gives up its
+    // room first (QA F45).
     if root.renaming < 0: VerticalLayout {
+        vertical-stretch: 0;
         spacing: 2px;
         Text {
             text: "Transition";
@@ -556,7 +559,10 @@ export component TransitionsPanel inherits Panel {
             root.mode = "";
         }
     }
+    // Stretch 0: with the inline list open, the quick transitions give up
+    // their room first (QA F45).
     if root.mode == "": TransitionRow {
+        vertical-stretch: 0;
         engine-ready: root.engine-ready;
     }
     if root.mode == "": HorizontalLayout {
@@ -674,11 +680,72 @@ export component SourcesPanel inherits Panel {
     property <bool> is-top: root.sources.length > 0 && root.sources[0].id == root.selected-source;
     property <bool> is-bottom: root.sources.length > 0 && root.sources[root.sources.length - 1].id == root.selected-source;
     property <bool> interactive: root.selected-source >= 0 && App.source-interactive(root.selected-source);
-    // Every button fits in one row (else the "More" button holds some).
-    property <int> row-buttons: root.interactive ? 8 : 7;
-    property <bool> roomy: root.width >= 2 * Theme.space-sm + root.row-buttons * Theme.control-height + (root.row-buttons - 1) * Theme.space-xs;
-    // The "More" list is open.
-    property <bool> more-open;
+    // The toolbar (QA F43): one row of icon buttons that always fits the
+    // panel's width and never grows taller. The actions, most used first:
+    // 0 Add, 1 Remove, 2 Properties, 3 Filters, 4 Interact (browser
+    // sources only), 5 Rename, 6 Move up, 7 Move down.
+    property <[int]> actions: root.interactive ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3, 5, 6, 7];
+    // How many buttons fit in the row (at least two).
+    property <int> slots: max(2, floor((root.width - 2 * Theme.space-sm + Theme.space-xs) / (Theme.control-height + Theme.space-xs)));
+    property <bool> roomy: root.actions.length <= root.slots;
+    // Too narrow for all: the row shows a page of them and a "More" button
+    // that turns to the next page (and from the last back to the first).
+    property <int> per-page: root.roomy ? root.actions.length : root.slots - 1;
+    property <int> pages: root.roomy ? 1 : ceil(root.actions.length / root.per-page);
+    property <int> page;
+    property <int> shown-page: min(root.page, root.pages - 1);
+    property <int> first: root.shown-page * root.per-page;
+    changed selected-source => {
+        root.page = 0;
+    }
+
+    pure function action-text(a: int) -> string {
+        if a == 0 { return "Add"; }
+        if a == 1 { return "Remove"; }
+        if a == 2 { return "Properties"; }
+        if a == 3 { return "Filters"; }
+        if a == 4 { return "Interact"; }
+        if a == 5 { return "Rename"; }
+        if a == 6 { return "Move up"; }
+        "Move down"
+    }
+    pure function action-icon(a: int) -> string {
+        if a == 0 { return Icons.add; }
+        if a == 1 { return Icons.remove; }
+        if a == 2 { return Icons.settings; }
+        if a == 3 { return Icons.filter; }
+        if a == 4 { return Icons.interact; }
+        if a == 5 { return Icons.rename; }
+        if a == 6 { return Icons.up; }
+        Icons.down
+    }
+    pure function action-enabled(a: int) -> bool {
+        if a == 0 || a == 4 { return root.engine-ready; }
+        if a == 6 { return root.can-edit && !root.is-top; }
+        if a == 7 { return root.can-edit && !root.is-bottom; }
+        root.can-edit
+    }
+    function run(a: int) {
+        if a == 0 {
+            root.renaming = -1;
+            root.adding-source = true;
+        } else if a == 1 {
+            root.remove-source(root.selected-source);
+            root.selected-source = -1;
+        } else if a == 2 {
+            root.show-properties();
+        } else if a == 3 {
+            root.show-filters();
+        } else if a == 4 {
+            App.show-interact(root.selected-source);
+        } else if a == 5 {
+            root.start-rename(root.selected-source);
+        } else if a == 6 {
+            root.move-source(root.selected-source, "up");
+        } else if a == 7 {
+            root.move-source(root.selected-source, "down");
+        }
+    }
 
     title: root.adding-source ? "ADD SOURCE" : "SOURCES";
 
@@ -778,121 +845,31 @@ export component SourcesPanel inherits Panel {
             }
         }
     }
-    // Less-used actions (Rename, Move up, Move down) sit in the row while
-    // it has room for every button; in a narrow panel a "More" button
-    // shows them as an inline list under the row instead (inline, not a
-    // popup: a popup over the preview would be hidden behind it).
-    if root.renaming < 0 && !root.adding-source && !root.roomy && root.more-open: VerticalLayout {
-        spacing: 2px;
-        Button {
-            text: "Rename";
-            icon: Icons.rename;
-            show-text: true;
-            flat: true;
-            enabled: root.can-edit;
-            clicked => {
-                root.more-open = false;
-                root.start-rename(root.selected-source);
-            }
-        }
-        Button {
-            text: "Move up";
-            icon: Icons.up;
-            show-text: true;
-            flat: true;
-            enabled: root.can-edit && !root.is-top;
-            clicked => {
-                root.move-source(root.selected-source, "up");
-            }
-        }
-        Button {
-            text: "Move down";
-            icon: Icons.down;
-            show-text: true;
-            flat: true;
-            enabled: root.can-edit && !root.is-bottom;
-            clicked => {
-                root.move-source(root.selected-source, "down");
-            }
-        }
-    }
+    // One row, always (QA F43): with room for every action it shows them
+    // all; else a page of them and "More", which turns to the next page in
+    // the same row (nothing opens above or below it, so the list keeps its
+    // height and the row stays at the panel's bottom). A new selection
+    // goes back to the first page.
     if root.renaming < 0 && !root.adding-source: HorizontalLayout {
         spacing: Theme.space-xs;
         alignment: start;
-        Button {
-            text: "Add";
-            icon: Icons.add;
-            primary: root.sources.length == 0;
-            enabled: root.engine-ready;
+        for i in min(root.per-page, root.actions.length - root.first): Button {
+            property <int> action: root.actions[root.first + i];
+            text: root.action-text(self.action);
+            icon: root.action-icon(self.action);
+            primary: self.action == 0 && root.sources.length == 0;
+            enabled: root.action-enabled(self.action);
             clicked => {
-                root.renaming = -1;
-                root.adding-source = true;
-            }
-        }
-        Button {
-            text: "Remove";
-            icon: Icons.remove;
-            enabled: root.can-edit;
-            clicked => {
-                root.remove-source(root.selected-source);
-                root.selected-source = -1;
-            }
-        }
-        Button {
-            text: "Properties";
-            icon: Icons.settings;
-            enabled: root.can-edit;
-            clicked => {
-                root.show-properties();
-            }
-        }
-        Button {
-            text: "Filters";
-            icon: Icons.filter;
-            enabled: root.can-edit;
-            clicked => {
-                root.show-filters();
-            }
-        }
-        // Only for sources that take input (browser sources).
-        if root.interactive: Button {
-            text: "Interact";
-            icon: Icons.interact;
-            enabled: root.engine-ready;
-            clicked => {
-                App.show-interact(root.selected-source);
-            }
-        }
-        if root.roomy: Button {
-            text: "Rename";
-            icon: Icons.rename;
-            enabled: root.can-edit;
-            clicked => {
-                root.start-rename(root.selected-source);
-            }
-        }
-        if root.roomy: Button {
-            text: "Move up";
-            icon: Icons.up;
-            enabled: root.can-edit && !root.is-top;
-            clicked => {
-                root.move-source(root.selected-source, "up");
-            }
-        }
-        if root.roomy: Button {
-            text: "Move down";
-            icon: Icons.down;
-            enabled: root.can-edit && !root.is-bottom;
-            clicked => {
-                root.move-source(root.selected-source, "down");
+                root.run(self.action);
             }
         }
         if !root.roomy: Button {
-            text: root.more-open ? "Fewer actions" : "More actions: rename, move up, move down";
+            property <bool> last: root.shown-page >= root.pages - 1;
+            text: self.last ? "Back to the first actions" : "More actions";
             icon: Icons.more;
-            checked: root.more-open;
+            checked: root.shown-page > 0;
             clicked => {
-                root.more-open = !root.more-open;
+                root.page = self.last ? 0 : root.shown-page + 1;
             }
         }
     }
@@ -1639,7 +1616,8 @@ export component PluginPanel inherits Panel {
 // it shows.
 export component BrowserDockPanel inherits Rectangle {
     in property <string> title;
-    in property <string> url;
+    // Only the host of its address, never the full address (§5.15).
+    in property <string> host;
     out property <int> px-x: round(area.absolute-position.x / 1phx);
     out property <int> px-y: round(area.absolute-position.y / 1phx);
     out property <int> px-width: round(area.width / 1phx);
@@ -1693,7 +1671,7 @@ export component BrowserDockPanel inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: root.url != "" ? root.url : "No address yet";
+                text: root.host != "" ? root.host : "No address yet";
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 horizontal-alignment: center;
@@ -1980,7 +1958,7 @@ export component PanelContent inherits Rectangle {
         width: parent.width;
         height: parent.height;
         title: App.browser-docks[root.panel.plugin].title;
-        url: App.browser-docks[root.panel.plugin].url;
+        host: App.browser-docks[root.panel.plugin].host;
         geometry-changed => {
             App.browser-geometry(root.panel.plugin, self.px-x, self.px-y, self.px-width, self.px-height);
         }

@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use onyxcast_core::{AlertSettings, AlertView, Command, GoalKind, GoalSettings, GoalView};
+use onyxcast_core::{AlertSettings, AlertView, Command, GoalKind, GoalSettings, GoalView, plural};
 use onyxcast_services::{Activity, ActivityKind};
 use slint::Timer;
 
@@ -113,12 +113,14 @@ fn view(settings: &AlertSettings, activity: &Activity) -> AlertView {
         ActivityKind::Follow => format!("{who} followed!"),
         ActivityKind::Subscription { .. } => format!("{who} subscribed!"),
         ActivityKind::Resubscription { months, .. } => {
-            format!("{who} resubscribed for {months} months!")
+            format!("{who} resubscribed for {}!", plural(months, "month"))
         }
         ActivityKind::GiftSubs { count: 1, .. } => format!("{who} gifted a sub!"),
         ActivityKind::GiftSubs { count, .. } => format!("{who} gifted {count} subs!"),
-        ActivityKind::Cheer { bits } => format!("{who} cheered {bits} bits!"),
-        ActivityKind::Raid { viewers } => format!("{who} is raiding with {viewers} viewers!"),
+        ActivityKind::Cheer { bits } => format!("{who} cheered {}!", plural(bits, "bit")),
+        ActivityKind::Raid { viewers } => {
+            format!("{who} is raiding with {}!", plural(viewers, "viewer"))
+        }
         ActivityKind::Tip { amount, .. } => format!("{who} tipped {amount}!"),
     };
     AlertView {
@@ -255,5 +257,23 @@ mod tests {
         assert_eq!(alert.message, "Great stream!");
         assert!(wanted(&settings, &activity.kind));
         assert_eq!(clean(&"x".repeat(300), 10).chars().count(), 10);
+
+        // One of a thing takes the singular (QA F36).
+        let title = |kind| {
+            let activity = Activity {
+                kind,
+                ..activity.clone()
+            };
+            view(&settings, &activity).title
+        };
+        assert_eq!(title(ActivityKind::Cheer { bits: 1 }), "Ada cheered 1 bit!");
+        assert_eq!(
+            title(ActivityKind::Raid { viewers: 1 }),
+            "Ada is raiding with 1 viewer!"
+        );
+        assert_eq!(
+            title(ActivityKind::Resubscription { tier: 1, months: 2 }),
+            "Ada resubscribed for 2 months!"
+        );
     }
 }

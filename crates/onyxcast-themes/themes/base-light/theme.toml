@@ -18,3 +18,6 @@ border     = "#D0D0D6"
 
 [shadow]
 popup = "0 8 24 #00000033"
+
+[meter]
+trough = "#E4E4E9"   # the empty part of a meter, on the white panels

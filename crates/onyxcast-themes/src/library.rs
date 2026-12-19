@@ -491,6 +491,27 @@ mod tests {
     }
 
     #[test]
+    fn meter_troughs_stand_out() {
+        let library = Library::built_in();
+        for info in library.themes() {
+            let t = library.resolve(&info.id).tokens;
+            // High contrast: WCAG's 3:1 for parts of controls (QA F38: black
+            // on black). The others: a quiet but visible step.
+            let min = if info.id == "high-contrast" {
+                3.0
+            } else {
+                1.15
+            };
+            let ratio = t.meter_trough.contrast(t.bg_panel);
+            assert!(
+                ratio >= min,
+                "{}: meter.trough on bg.panel is {ratio:.2}:1, needs {min}:1",
+                info.id
+            );
+        }
+    }
+
+    #[test]
     fn inherits_and_references() {
         let library = library_with(&[(
             "mine",

@@ -784,6 +784,125 @@ pub fn restored_rect(window: NativeWindow) -> Option<(i32, i32, i32, i32)> {
     Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
 }
 
+/// Where a top-level window is when neither minimised nor maximised, and
+/// whether it is maximised: what is saved to open it there again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowPlacement {
+    /// The outer top-left corner on the virtual screen, in physical pixels
+    /// (where a window's position is set).
+    pub x: i32,
+    pub y: i32,
+    /// The client area's size in physical pixels (how a window's size is
+    /// set).
+    pub width: i32,
+    pub height: i32,
+    /// The window's scale factor (its DPI / 96), for the size in logical
+    /// pixels.
+    pub scale: f32,
+    /// Maximised, or minimised from maximised.
+    pub maximized: bool,
+}
+
+/// The scale factor (DPI / 96) of the monitor nearest to a point of the
+/// virtual screen (physical pixels); 1 if Windows doesn't say.
+pub fn monitor_scale(x: i32, y: i32) -> f32 {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
+    // SAFETY: plain queries; the out parameters are valid, and a null
+    // monitor only makes GetDpiForMonitor fail.
+    let ok = unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) >= 0
+    };
+    if ok && dpi_x > 0 {
+        dpi_x as f32 / 96.0
+    } else {
+        1.0
+    }
+}
+
+/// `window`'s [`WindowPlacement`], also while it is maximised, minimised or
+/// hidden. `None` if it is not a window.
+pub fn window_placement(window: NativeWindow) -> Option<WindowPlacement> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::MONITOR_DEFAULTTOPRIMARY;
+    use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsZoomed, WPF_RESTORETOMAXIMIZED, WS_MAXIMIZE, WS_MINIMIZE,
+    };
+
+    let hwnd = window.0 as HWND;
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `placement` is a valid out parameter with its length set; an
+    // invalid handle only makes the call fail.
+    if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
+        return None;
+    }
+    // SAFETY: plain queries; an invalid handle gives 0.
+    let (style, ex_style, zoomed, iconic, dpi) = unsafe {
+        (
+            GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
+            GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
+            IsZoomed(hwnd) != 0,
+            IsIconic(hwnd) != 0,
+            GetDpiForWindow(hwnd),
+        )
+    };
+    let mut r = placement.rcNormalPosition;
+    // The normal rect is in workspace coordinates (relative to the primary
+    // monitor's work area) unless the window is a tool window.
+    if ex_style & WS_EX_TOOLWINDOW == 0 {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: plain queries; `info` is a valid out parameter with its
+        // size set.
+        let found = unsafe {
+            let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            GetMonitorInfoW(primary, &mut info) != 0
+        };
+        if found {
+            let (dx, dy) = (
+                info.rcWork.left - info.rcMonitor.left,
+                info.rcWork.top - info.rcMonitor.top,
+            );
+            r.left += dx;
+            r.right += dx;
+            r.top += dy;
+            r.bottom += dy;
+        }
+    }
+    // The frame around the client area of the restored window.
+    let mut frame = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let normal_style = style & !(WS_MAXIMIZE | WS_MINIMIZE);
+    // SAFETY: `frame` is a valid in/out parameter.
+    let framed =
+        unsafe { AdjustWindowRectExForDpi(&mut frame, normal_style, 0, ex_style, dpi.max(96)) }
+            != 0;
+    let (frame_w, frame_h) = if framed {
+        (frame.right - frame.left, frame.bottom - frame.top)
+    } else {
+        (0, 0)
+    };
+    Some(WindowPlacement {
+        x: r.left,
+        y: r.top,
+        width: (r.right - r.left - frame_w).max(1),
+        height: (r.bottom - r.top - frame_h).max(1),
+        scale: dpi.max(96) as f32 / 96.0,
+        maximized: zoomed || (iconic && placement.flags & WPF_RESTORETOMAXIMIZED != 0),
+    })
+}
+
 /// How many windows are above top-level `window` in the Z-order (0: it is
 /// on top of everything), or `None` if it is not a window. Of two windows
 /// over the same point, the one with the smaller depth is the one seen.

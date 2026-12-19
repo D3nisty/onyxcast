@@ -140,6 +140,7 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_meter_yellow(color(t.meter_yellow));
     g.set_meter_red(color(t.meter_red));
     g.set_meter_peak_hold(t.meter_peak_hold);
+    g.set_meter_trough(color(t.meter_trough));
 
     g.set_preview_frame(color(t.preview_frame));
     g.set_preview_background(color(t.preview_background));

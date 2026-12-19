@@ -142,11 +142,11 @@ component PanelRow inherits Rectangle {
     callback open();
     callback toggle();
     callback move-to(string);
-    // One place up (-1) or down (1) in its category.
-    callback shift(int);
-    // Browser docks: change the name or address, or delete the dock.
+    // An entry of the row's menu: "up", "down", and for browser docks
+    // "change" or "delete".
+    callback menu-picked(string);
+    // Browser docks: the pencil, to change the name or address.
     callback edit();
-    callback delete();
     // x, y: the pointer in window coordinates.
     callback drag(length, length);
     callback drop(length, length);
@@ -273,13 +273,17 @@ component PanelRow inherits Rectangle {
             drop-shadow-color: #00000080;
             VerticalLayout {
                 padding: Theme.space-xs;
+                // Each entry reports first and closes the menu after:
+                // closing it first dropped the click of the entries that
+                // were inside an `if` (F34). Rust maps the keys
+                // (`library::row_menu_action`).
                 MenuEntry {
                     icon: Icons.up;
                     text: "Move up";
                     enabled: !root.entry.first;
                     clicked => {
+                        root.menu-picked("up");
                         menu.close();
-                        root.shift(-1);
                     }
                 }
                 MenuEntry {
@@ -287,25 +291,32 @@ component PanelRow inherits Rectangle {
                     text: "Move down";
                     enabled: !root.entry.last;
                     clicked => {
+                        root.menu-picked("down");
                         menu.close();
-                        root.shift(1);
                     }
                 }
                 // Browser docks: change or delete them from here too.
-                if root.browser: MenuEntry {
+                // Always there, folded away for other panels.
+                MenuEntry {
                     icon: Icons.edit;
                     text: "Change…";
+                    visible: root.browser;
+                    enabled: root.browser;
+                    height: root.browser ? Theme.row-height : 0px;
                     clicked => {
+                        root.menu-picked("change");
                         menu.close();
-                        root.edit();
                     }
                 }
-                if root.browser: MenuEntry {
+                MenuEntry {
                     icon: Icons.remove;
                     text: "Delete dock";
+                    visible: root.browser;
+                    enabled: root.browser;
+                    height: root.browser ? Theme.row-height : 0px;
                     clicked => {
+                        root.menu-picked("delete");
                         menu.close();
-                        root.delete();
                     }
                 }
                 Rectangle {
@@ -470,14 +481,13 @@ export component Sidebar inherits Rectangle {
     callback drop(PanelRef, length, length);
     callback drag-cancel();
     callback move-panel(PanelRef, string);
-    callback shift-panel(PanelRef, int);
+    // An entry of a panel row's menu (see PanelRow.menu-picked).
+    callback panel-menu(PanelRef, string);
     callback rename-category(string, string);
     callback add-category();
     callback delete-category(string);
     // Change a browser dock (its slot), or add one (-1).
     callback edit-browser-dock(int);
-    // Deletes a browser dock (its slot).
-    callback delete-browser-dock(int);
     // Adds OBS Studio's custom browser docks.
     callback import-browser-docks();
     // Adds our browser docks to OBS Studio's.
@@ -542,11 +552,8 @@ export component Sidebar inherits Rectangle {
                     edit => {
                         root.edit-browser-dock(entry.panel.plugin);
                     }
-                    delete => {
-                        root.delete-browser-dock(entry.panel.plugin);
-                    }
-                    shift(by) => {
-                        root.shift-panel(entry.panel, by);
+                    menu-picked(key) => {
+                        root.panel-menu(entry.panel, key);
                     }
                     move-to(name) => {
                         root.move-panel(entry.panel, name);

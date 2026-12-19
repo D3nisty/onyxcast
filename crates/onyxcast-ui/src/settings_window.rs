@@ -394,7 +394,37 @@ fn choose_audio_device(shell: &Shell, channel: AudioChannel, row: usize) {
 
 // --- Window -----------------------------------------------------------------------
 
+/// Where the settings open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scroll {
+    Top,
+    /// The AUDIO section, with this channel's device row in view.
+    Audio(AudioChannel),
+}
+
+/// The row of `channel`'s device picker in the AUDIO section.
+pub(crate) fn audio_row(channel: AudioChannel) -> usize {
+    (AudioChannel::ALL.iter())
+        .position(|c| *c == channel)
+        .unwrap_or(0)
+}
+
+fn scroll(window: &SettingsWindow, to: Scroll) {
+    match to {
+        Scroll::Top => window.invoke_scroll_to_top(),
+        Scroll::Audio(channel) => {
+            window.invoke_scroll_to_audio(i32::try_from(audio_row(channel)).unwrap_or(0));
+        }
+    }
+}
+
+/// Opens the settings at the top.
 pub(crate) fn open(shell: &Shell) {
+    open_at(shell, Scroll::Top);
+}
+
+/// Opens the settings scrolled to `to`.
+pub(crate) fn open_at(shell: &Shell, to: Scroll) {
     if shell.settings_window.borrow().is_none() {
         let Some(window) = create(shell) else {
             return;
@@ -414,8 +444,15 @@ pub(crate) fn open(shell: &Shell) {
     if let Some(window) = &*slot {
         fill(shell, window);
         window.set_message("".into());
-        window.invoke_scroll_to_top();
+        scroll(window, to);
         show(shell, window);
+        // Once shown, the layout has the window's real size.
+        scroll(window, to);
+    }
+    drop(slot);
+    if to != Scroll::Top {
+        // And again once the window has been laid out at that size.
+        defer(move |shell| with_window(shell, |w| scroll(w, to)));
     }
 }
 
@@ -1307,6 +1344,14 @@ fn split_hotkey(recording: bool, paused: bool) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_rows_follow_the_channels() {
+        assert_eq!(audio_row(AudioChannel::Desktop), 0);
+        assert_eq!(audio_row(AudioChannel::Desktop2), 1);
+        assert_eq!(audio_row(AudioChannel::Mic), 2);
+        assert_eq!(audio_row(AudioChannel::Mic4), 5);
+    }
 
     #[test]
     fn audio_device_rows() {

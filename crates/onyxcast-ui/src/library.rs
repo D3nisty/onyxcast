@@ -112,6 +112,30 @@ pub(crate) fn shift(categories: &mut [Category], panel: PanelId, by: i32) -> boo
     false
 }
 
+/// What an entry of a panel row's menu in the library does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowMenuAction {
+    /// One place up (-1) or down (1) in its category.
+    Shift(i32),
+    /// Opens the Browser Dock dialog for the dock in this slot.
+    ChangeDock(usize),
+    /// Deletes the browser dock in this slot.
+    DeleteDock(usize),
+}
+
+/// The action of row menu entry `key` ("up", "down", "change", "delete")
+/// for a panel that is the browser dock in `browser_slot`, if it is one.
+/// Change and delete are for browser docks only.
+pub(crate) fn row_menu_action(key: &str, browser_slot: Option<usize>) -> Option<RowMenuAction> {
+    match key {
+        "up" => Some(RowMenuAction::Shift(-1)),
+        "down" => Some(RowMenuAction::Shift(1)),
+        "change" => browser_slot.map(RowMenuAction::ChangeDock),
+        "delete" => browser_slot.map(RowMenuAction::DeleteDock),
+        _ => None,
+    }
+}
+
 /// Renames a category. An empty or taken name changes nothing; returns
 /// whether it was renamed.
 pub(crate) fn rename(categories: &mut [Category], from: &str, to: &str) -> bool {
@@ -168,6 +192,23 @@ mod tests {
 
     fn names(categories: &[Category]) -> Vec<&str> {
         categories.iter().map(|c| c.name.as_str()).collect()
+    }
+
+    #[test]
+    fn row_menu_entries() {
+        use RowMenuAction::*;
+        // Any panel moves up and down.
+        assert_eq!(row_menu_action("up", None), Some(Shift(-1)));
+        assert_eq!(row_menu_action("down", None), Some(Shift(1)));
+        assert_eq!(row_menu_action("up", Some(2)), Some(Shift(-1)));
+        // A browser dock is changed or deleted by its slot.
+        assert_eq!(row_menu_action("change", Some(2)), Some(ChangeDock(2)));
+        assert_eq!(row_menu_action("delete", Some(0)), Some(DeleteDock(0)));
+        // Other panels have no such entries.
+        assert_eq!(row_menu_action("change", None), None);
+        assert_eq!(row_menu_action("delete", None), None);
+        assert_eq!(row_menu_action("", Some(1)), None);
+        assert_eq!(row_menu_action("rename", Some(1)), None);
     }
 
     #[test]

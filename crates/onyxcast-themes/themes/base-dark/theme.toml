@@ -46,6 +46,7 @@ green     = "#3DDC84"
 yellow    = "#FFD23F"
 red       = "#FF3B4E"
 peak_hold = true
+trough    = "#0A0A0C"          # the empty part of a meter; must stand out from bg.panel
 
 [preview]
 frame      = "{color.border}"

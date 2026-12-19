@@ -470,6 +470,53 @@ pub(crate) fn pick(entries: &[Entry], row: RowPath) -> Pick {
     }
 }
 
+// --- Size -------------------------------------------------------------------------
+
+/// The heights a menu is drawn with, in logical pixels, as
+/// ui/context_menu.slint lays its rows out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MenuMetrics {
+    /// A row (`Theme.row-height`).
+    pub row: f32,
+    /// A separator: `2 * space-xs + 1px`.
+    pub separator: f32,
+    /// The column's padding, above and below (`space-xs`).
+    pub padding: f32,
+    /// The window's border, above and below (`content-height` adds 2px).
+    pub border: f32,
+}
+
+impl MenuMetrics {
+    /// From the theme's text size and smallest spacing.
+    pub(crate) fn new(size_md: f32, space_xs: f32) -> Self {
+        Self {
+            row: 28f32.max(size_md * 2.0 + 2.0),
+            separator: 2.0 * space_xs + 1.0,
+            padding: space_xs,
+            border: 1.0,
+        }
+    }
+}
+
+/// The logical height of a menu of `entries` with submenu `expanded`
+/// unfolded. Computed here rather than read from the window, whose layout
+/// lags a change of the rows (it gave only the padding right after a
+/// submenu unfolded).
+pub(crate) fn menu_height(entries: &[Entry], expanded: Option<usize>, m: MenuMetrics) -> f32 {
+    let rows: f32 = (row_paths(entries, expanded).into_iter())
+        .filter_map(|path| entry_at(entries, path))
+        .map(|e| if e.separator { m.separator } else { m.row })
+        .sum();
+    rows + 2.0 * (m.padding + m.border)
+}
+
+/// A logical size at `scale`, in whole physical pixels (rounded up, so no
+/// row is cut).
+pub(crate) fn physical_size((width, height): (f32, f32), scale: f32) -> (i32, i32) {
+    let px = |v: f32| (v * scale).ceil().max(1.0) as i32;
+    (px(width), px(height))
+}
+
 // --- Placement --------------------------------------------------------------------
 
 /// Where a menu of `size` opens for the cursor at `anchor`, inside the work
@@ -845,6 +892,7 @@ fn ensure_window(shell: &Shell) -> bool {
     window.set_rows(ModelRc::from(menus.rows.clone()));
     window.on_picked(|row| defer(move |shell| pick_row(shell, row)));
     window.on_key(|key| defer(move |shell| on_key(shell, &key)));
+    window.on_relayout(|| defer(relayout));
     window.window().on_close_requested(|| {
         defer(close);
         CloseRequestResponse::HideWindow
@@ -893,7 +941,9 @@ fn fill_rows(shell: &Shell) {
 }
 
 /// Sizes the window to its rows at the owner's zoom and places it at the
-/// click, inside the work area.
+/// click, inside the work area: a menu that grows (a submenu unfolds) flips
+/// up where it would run off the bottom, and comes back down when it
+/// shrinks again.
 fn fit(shell: &Shell, window: &ContextMenu) {
     let menus = &shell.menus;
     let Some(Anchor { at, scale, .. }) = menus.anchor.get() else {
@@ -905,12 +955,28 @@ fn fit(shell: &Shell, window: &ContextMenu) {
             scale_factor: scale,
         });
     }
-    let width = (window.get_content_width() * scale).ceil().max(1.0) as i32;
-    let height = (window.get_content_height() * scale).ceil().max(1.0) as i32;
+    let metrics = {
+        let theme = shell.theme.borrow();
+        MenuMetrics::new(theme.tokens.size_md, theme.tokens.space_xs)
+    };
+    let height = menu_height(&menus.entries.borrow(), menus.expanded.get(), metrics);
+    let (width, height) = physical_size((window.get_content_width(), height), scale);
     let area = work_area(at.0, at.1).unwrap_or((at.0, at.1, at.0 + width, at.1 + height));
     let (x, y) = place(at, (width, height), area);
     slint_window.set_size(PhysicalSize::new(width as u32, height as u32));
     slint_window.set_position(PhysicalPosition::new(x, y));
+}
+
+/// The menu laid its rows out anew or its scale changed (Slint gives a new
+/// native window its monitor's scale, after the first show): size and place
+/// it again, at the owner's zoom.
+fn relayout(shell: &Shell) {
+    if !shell.menus.shown.get() {
+        return;
+    }
+    if let Some(window) = &*shell.menus.window.borrow() {
+        fit(shell, window);
+    }
 }
 
 /// Hides the menu.
@@ -1102,8 +1168,9 @@ fn audio_properties(shell: &Shell, id: AudioId) {
     let Some(entry) = shell.live.audio_entry(id) else {
         return;
     };
-    if entry.channel.is_some() {
-        crate::settings_window::open(shell);
+    if let Some(channel) = entry.channel {
+        use crate::settings_window::{Scroll, open_at};
+        open_at(shell, Scroll::Audio(channel));
         return;
     }
     let item = (shell.sources.iter())
@@ -1581,6 +1648,55 @@ mod tests {
         let left = (-1280, 40, 0, 1024);
         assert_eq!(place((-100, 50), (200, 300), left), (-300, 50));
         assert_eq!(place((-1280, 1000), (200, 300), left), (-1280, 700));
+    }
+
+    #[test]
+    fn menu_height_follows_the_rows() {
+        let m = MenuMetrics::new(13.0, 4.0);
+        assert_eq!(m.row, 28.0);
+        assert_eq!(m.separator, 9.0);
+        // Bigger text makes taller rows.
+        assert_eq!(MenuMetrics::new(16.0, 4.0).row, 34.0);
+        // Padding and border only, for no rows.
+        assert_eq!(menu_height(&[], None, m), 10.0);
+
+        let entries = source_entries(source(1, 3, true), false);
+        let separators = entries.iter().filter(|e| e.separator).count() as f32;
+        let rows = entries.len() as f32 - separators;
+        let folded = menu_height(&entries, None, m);
+        assert_eq!(folded, rows * 28.0 + separators * 9.0 + 10.0);
+
+        // Unfolding Order adds its four rows; folding takes them away again.
+        let order = entries.iter().position(|e| e.label == "Order").unwrap();
+        let unfolded = menu_height(&entries, Some(order), m);
+        assert_eq!(unfolded, folded + 4.0 * 28.0);
+        // A row that is no submenu unfolds nothing.
+        assert_eq!(menu_height(&entries, Some(0), m), folded);
+        assert_eq!(menu_height(&entries, Some(999), m), folded);
+    }
+
+    #[test]
+    fn physical_sizes_round_up() {
+        assert_eq!(physical_size((180.0, 338.0), 1.0), (180, 338));
+        // Zoomed down to 0.93: whole pixels, never cutting a row.
+        assert_eq!(physical_size((180.0, 338.0), 0.93), (168, 315));
+        assert_eq!(physical_size((180.0, 100.5), 1.5), (270, 151));
+        assert_eq!(physical_size((0.0, 0.0), 1.0), (1, 1));
+    }
+
+    #[test]
+    fn placing_after_a_resize() {
+        let area = (0, 0, 1920, 1040);
+        let at = (500, 700);
+        // Folded, it fits below the click.
+        assert_eq!(place(at, (200, 300), area), (500, 700));
+        // Unfolded, it would run off the bottom: it flips up, its bottom at
+        // the click.
+        assert_eq!(place(at, (200, 420), area), (500, 280));
+        // Folded again, it goes back below the click.
+        assert_eq!(place(at, (200, 300), area), (500, 700));
+        // Taller than either side: pushed inside, bottom on the work area's.
+        assert_eq!(place((500, 500), (200, 900), area), (500, 140));
     }
 
     #[test]

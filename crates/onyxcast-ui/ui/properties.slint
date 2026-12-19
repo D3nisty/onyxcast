@@ -117,6 +117,8 @@ export component Choice inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <string> label;
     in-out property <bool> open;
+    // The most rows the open list shows before it scrolls.
+    in property <int> max-rows: 10;
     callback chosen(int);
 
     spacing: 2px;
@@ -170,16 +172,20 @@ export component Choice inherits VerticalLayout {
         }
     }
 
-    // In a short panel the parent layout shrinks the open list (down to two
-    // rows) instead of letting it run past the panel's bottom, where it
-    // would be cut off; the rest is reached by scrolling it (the wheel
-    // works). In a scrolling form it gets its full height, at most 240px.
+    // The open list shows every entry, at most `max-rows` (QA F45). In a
+    // short panel the parent layout shrinks it (down to two rows; panels
+    // shrink their other lists first) instead of letting it run past the
+    // panel's bottom, where it would be cut off; the rest is reached by
+    // scrolling it (the wheel works). Forms in a ScrollView must size their
+    // content by its preferred height (not the default, the minimum), or
+    // the list gets only those two rows.
     if root.open: Rectangle {
-        property <length> full: min(root.options.length * Theme.row-height + 6px, 240px);
+        property <length> full: min(root.options.length, root.max-rows) * Theme.row-height + 6px;
         min-height: min(self.full, 2 * Theme.row-height + 6px);
         preferred-height: self.full;
         max-height: self.full;
-        vertical-stretch: 1;
+        // Keeps its height while the panel's other lists can give some up.
+        vertical-stretch: 0;
         border-radius: Theme.radius-sm;
         border-width: Theme.hairline;
         border-color: Theme.accent;
@@ -187,6 +193,10 @@ export component Choice inherits VerticalLayout {
         list-scroll := ScrollView {
             content-width: self.visible-width;
             content-height: list.preferred-height;
+            // Opens with the chosen entry in view, in the middle where the
+            // list allows. Only a binding: the first wheel turn or drag sets
+            // the position itself and replaces it.
+            content-y: root.current <= 0 ? 0px : -max(0px, min(self.content-height - self.visible-height, 2px + root.current * Theme.row-height - (self.visible-height - Theme.row-height) / 2));
             list := VerticalLayout {
                 width: list-scroll.visible-width;
                 padding: 2px;

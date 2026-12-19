@@ -17,6 +17,11 @@ live         = "#FF6B6B"
 rec          = "#FFA040"
 border       = "#FFFFFF"
 
+[meter]
+# The empty part of a meter: grey, at least 3:1 against the black panels
+# (a test checks it), so a silent or muted meter still shows its trough.
+trough = "#6E6E6E"
+
 [preview]
 background = "#000000"
 safe_areas = "#FFD400"        # opaque guides

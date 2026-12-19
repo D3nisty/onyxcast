@@ -559,8 +559,8 @@ export component MainWindow inherits Window {
     in property <[string]> library-categories;
     in-out property <bool> library-open: true;
     callback library-move(PanelRef, string);
-    // One place up (-1) or down (1) in its category.
-    callback library-shift(PanelRef, int);
+    // An entry of a panel row's menu: "up", "down", "change", "delete".
+    callback library-panel-menu(PanelRef, string);
     callback library-rename(string, string);
     callback library-add();
     callback library-delete(string);
@@ -1037,8 +1037,8 @@ export component MainWindow inherits Window {
                         move-panel(panel, name) => {
                             root.library-move(panel, name);
                         }
-                        shift-panel(panel, by) => {
-                            root.library-shift(panel, by);
+                        panel-menu(panel, key) => {
+                            root.library-panel-menu(panel, key);
                         }
                         rename-category(from, to) => {
                             root.library-rename(from, to);
@@ -1051,9 +1051,6 @@ export component MainWindow inherits Window {
                         }
                         edit-browser-dock(slot) => {
                             App.edit-browser-dock(slot);
-                        }
-                        delete-browser-dock(slot) => {
-                            App.delete-browser-dock(slot);
                         }
                         import-browser-docks => {
                             App.import-obs-docks();

@@ -3,8 +3,9 @@
 //
 // A menu is its own borderless top-level window, because the preview's
 // native window draws over everything inside its parent. Rust builds the
-// entries (src/context_menu.rs), sizes the window to `content-width` ×
-// `content-height`, places it at the cursor and closes it again.
+// entries (src/context_menu.rs), sizes the window to `content-width` × the
+// height it computes from the rows (`menu_height`, which must follow the
+// row heights here), places it at the cursor and closes it again.
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -31,10 +32,27 @@ export component ContextMenu inherits Window {
     // The size the rows need, in logical pixels; Rust sizes the window to it.
     out property <length> content-width: max(180px, column.preferred-width + 2px);
     out property <length> content-height: column.preferred-height + 2px;
+    // The window's scale factor. Slint sets the monitor's when it creates
+    // the native window (after the first show), so Rust must apply the
+    // owner's zoom again then.
+    out property <float> device-scale: 1px / 1phx;
     // A row was clicked (or Enter): run it, or fold its submenu in or out.
     callback picked(int);
     // "up", "down", "left", "right", "enter" or "escape".
     callback key(string);
+    // The rows were laid out anew or the scale changed: Rust sizes and
+    // places the window again.
+    callback relayout();
+
+    changed device-scale => {
+        root.relayout();
+    }
+    changed content-width => {
+        root.relayout();
+    }
+    changed content-height => {
+        root.relayout();
+    }
 
     title: "Menu";
     no-frame: true;

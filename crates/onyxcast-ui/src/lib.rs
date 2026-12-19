@@ -34,6 +34,7 @@ mod services;
 mod settings_window;
 mod theming;
 mod transition;
+mod window_places;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -359,6 +360,12 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // Where it was at the last exit (QA F47). Set before the first show,
+    // so the window is created there and shown once, as before.
+    let saved = shell.settings.borrow().main_window.clone();
+    if let Some(saved) = saved {
+        window_places::apply(shell.main.window(), &saved);
+    }
     shell.main.show()?;
     docking::start(&shell);
     drop(shell);
@@ -375,9 +382,11 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         docking::save_now(shell);
     }
     if let Some(core) = core.borrow_mut().take() {
-        // Open projectors open again at the next start, where they are now.
+        // Open projectors open again at the next start, where they are now;
+        // so do the main and mini windows.
         if let Some(shell) = &shell {
             projectors::save(shell);
+            window_places::save(shell);
         }
         log::info!("shutting down");
         core.shutdown();

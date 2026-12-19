@@ -308,6 +308,8 @@ tokens! {
     meter_yellow: Color = "meter.yellow",
     meter_red: Color = "meter.red",
     meter_peak_hold: bool = "meter.peak_hold",
+    /// The empty part of a meter (it must stand out from `color.bg.panel`).
+    meter_trough: Color = "meter.trough",
     /// The line around the preview.
     preview_frame: Color = "preview.frame",
     /// Around the letterboxed canvas inside the preview.

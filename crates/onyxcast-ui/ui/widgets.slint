@@ -638,27 +638,33 @@ export component MeterBar inherits Rectangle {
 
     height: 5px;
     border-radius: 1px;
-    background: Theme.bg-app;
-    opacity: root.dimmed ? 0.4 : 1;
+    // The trough stays at full strength while muted (only the bars dim), so
+    // a muted, silent meter still shows where it is (QA F38).
+    background: Theme.meter-trough;
     accessible-role: none;
 
     // The bars and the peak marker always exist and only change width or
     // position: `if` elements would be created and destroyed whenever the
     // level crosses a colour boundary, which with real audio is all the time.
+    // While muted the bars dim (each on its own: no layer for the meter).
+    property <float> bar-opacity: root.dimmed ? 0.4 : 1;
     Rectangle {
         x: 0;
         width: parent.width * min(root.level, root.yellow-from);
         background: Theme.meter-green;
+        opacity: root.bar-opacity;
     }
     Rectangle {
         x: parent.width * root.yellow-from;
         width: parent.width * max(0, min(root.level, root.red-from) - root.yellow-from);
         background: Theme.meter-yellow;
+        opacity: root.bar-opacity;
     }
     Rectangle {
         x: parent.width * root.red-from;
         width: parent.width * max(0, root.level - root.red-from);
         background: Theme.meter-red;
+        opacity: root.bar-opacity;
     }
     // Segment gaps, every 3 dB.
     if Theme.meter-segmented: HorizontalLayout {
@@ -676,6 +682,7 @@ export component MeterBar inherits Rectangle {
         x: max(0, parent.width * root.peak - 2px);
         width: Theme.meter-peak-hold && root.peak > 0.01 ? 2px : 0;
         background: root.peak > root.red-from ? Theme.meter-red : Theme.fg-primary;
+        opacity: root.bar-opacity;
     }
 }
 

@@ -45,10 +45,10 @@ pub use mixer::{
 };
 pub use onyxcast_obs::{
     Accelerator, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats, PreviewWindow,
-    ProjectorEvent, ProjectorWindow, client_origin, cursor_position, delete_secret, is_minimized,
-    is_on_a_monitor, is_process_running, load_secret, local_clock, make_popup, monitors,
-    restored_rect, set_dark_title_bar, store_secret, utc_offset_minutes, window_at, work_area,
-    z_depth,
+    ProjectorEvent, ProjectorWindow, WindowPlacement, client_origin, cursor_position,
+    delete_secret, is_minimized, is_on_a_monitor, is_process_running, load_secret, local_clock,
+    make_popup, monitor_scale, monitors, restored_rect, set_dark_title_bar, store_secret,
+    utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
@@ -65,7 +65,8 @@ pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AudioSettings, BrowserDockSettings,
     DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeyGroup,
     HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind, ProjectorSettings,
-    ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir, default_device,
+    ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, WindowSettings, app_dir,
+    default_device,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 pub use stream_services::{
@@ -1035,9 +1036,37 @@ impl Drop for Core {
     }
 }
 
+/// A count and its noun for logs and notices: "1 browser dock", "0 browser
+/// docks", "2 browser docks". For nouns that take a plain "s"; `count` is
+/// any integer.
+pub fn plural(count: impl fmt::Display, noun: &str) -> String {
+    let count = count.to_string();
+    if count == "1" {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_have_the_right_noun() {
+        assert_eq!(plural(1, "browser dock"), "1 browser dock");
+        assert_eq!(plural(0, "browser dock"), "0 browser docks");
+        assert_eq!(plural(2, "scene"), "2 scenes");
+        assert_eq!(
+            plural(1_i64, "outstanding allocation"),
+            "1 outstanding allocation"
+        );
+        assert_eq!(
+            plural(-1_i64, "outstanding allocation"),
+            "-1 outstanding allocations"
+        );
+        assert_eq!(plural(11_u32, "month"), "11 months");
+    }
 
     #[test]
     fn logged_commands_carry_no_address_or_secret() {

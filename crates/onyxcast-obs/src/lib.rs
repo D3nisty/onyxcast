@@ -75,9 +75,9 @@ pub use sys::PINNED_VERSION;
 pub use transitions::TransitionType;
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use window::{
-    Monitor, NativeView, PreviewWindow, client_origin, cursor_position, is_minimized,
-    is_on_a_monitor, make_popup, monitors, restored_rect, set_dark_title_bar, window_at, work_area,
-    z_depth,
+    Monitor, NativeView, PreviewWindow, WindowPlacement, client_origin, cursor_position,
+    is_minimized, is_on_a_monitor, make_popup, monitor_scale, monitors, restored_rect,
+    set_dark_title_bar, window_at, window_placement, work_area, z_depth,
 };
 
 /// Errors from the libobs wrapper.

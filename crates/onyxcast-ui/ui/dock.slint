@@ -97,16 +97,26 @@ component DockTab inherits Rectangle {
         }
     }
 
+    // Its natural width, but in a crowded strip every tab gives up the same
+    // amount of its title (which elides), never its close button, so each
+    // tab and the group's float button stay reachable (QA F44). dock.rs
+    // (`strip_widths`) follows this to place the drop line between tabs.
+    horizontal-stretch: 0;
+
     HorizontalLayout {
         padding-left: Theme.space-sm;
         padding-right: 2px;
         spacing: 2px;
         Text {
+            // About a letter and the ellipsis stay.
+            min-width: Theme.size-md;
+            horizontal-stretch: 1;
             text: root.text;
             color: root.active ? Theme.fg-primary : Theme.fg-muted;
             font-size: Theme.size-md;
             font-weight: root.active ? 600 : 500;
             vertical-alignment: center;
+            overflow: elide;
             accessible-role: none;
         }
         close := Rectangle {

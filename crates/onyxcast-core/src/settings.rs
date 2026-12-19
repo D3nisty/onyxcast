@@ -57,6 +57,32 @@ pub struct Settings {
     /// (`docs/concept.md` §5.16).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub projectors: Vec<ProjectorSettings>,
+    /// Where the main window was at the last exit, opened there again
+    /// (`docs/concept.md` §5.2). `None` until the first exit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_window: Option<WindowSettings>,
+    /// Where the mini window was at the last exit (`docs/concept.md` §5.4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mini_window: Option<WindowSettings>,
+}
+
+/// A window's place between sessions, as `[main_window]` keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowSettings {
+    /// The restored (not maximised) window's outer top-left corner on the
+    /// virtual screen, in physical pixels.
+    pub x: i32,
+    pub y: i32,
+    /// Its client area's size in logical pixels, so it keeps its size on a
+    /// monitor with another scale.
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+    /// The device name of the monitor it was on (`\\.\DISPLAY2`). When no
+    /// monitor has this name any more, the window opens on the primary one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub monitor: String,
 }
 
 /// What a projector shows.
@@ -589,6 +615,8 @@ impl Default for Settings {
             library: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),
+            main_window: None,
+            mini_window: None,
         }
     }
 }
@@ -900,6 +928,49 @@ mod tests {
         // A scene projector without a name can't be opened again.
         std::fs::write(&path, "[[projectors]]\nkind = \"source\"\n").unwrap();
         assert_eq!(Settings::load(&path).projectors[0].target(), None);
+    }
+
+    /// The main and mini windows' places round-trip (QA F47); files
+    /// without them open the windows where Windows puts them.
+    #[test]
+    fn window_places_round_trip() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-windows-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "studio_mode = true\n").unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.main_window, None);
+        assert_eq!(old.mini_window, None);
+        old.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("_window"));
+
+        let settings = Settings {
+            main_window: Some(WindowSettings {
+                x: -1880,
+                y: 200,
+                width: 1280,
+                height: 820,
+                maximized: true,
+                monitor: r"\\.\DISPLAY2".into(),
+            }),
+            mini_window: Some(WindowSettings {
+                x: 1500,
+                y: 60,
+                width: 360,
+                height: 280,
+                ..WindowSettings::default()
+            }),
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[main_window]"), "{text}");
+        assert!(text.contains("maximized = true"), "{text}");
+        assert!(text.contains("x = -1880"), "{text}");
+        assert!(text.contains("DISPLAY2"), "{text}");
+        assert_eq!(Settings::load(&path), settings);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

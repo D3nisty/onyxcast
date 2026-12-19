@@ -243,10 +243,23 @@ export component SettingsWindow inherits Window {
         scroll.content-y = 0;
     }
 
+    // Scrolls to the AUDIO section, its heading at the top, or further
+    // down if device row `row` would be out of view.
+    public function scroll-to-audio(row: int) {
+        let top = audio-heading.y - Theme.space-sm;
+        let row-bottom = audio-hint.y + audio-hint.height + (row + 1) * (Theme.control-height + Theme.space-sm);
+        let wanted = max(top, row-bottom - scroll.visible-height);
+        let most = max(0px, scroll.content-height - scroll.visible-height);
+        scroll.content-y = -clamp(wanted, 0px, most);
+    }
+
     VerticalLayout {
         scroll := ScrollView {
             vertical-stretch: 1;
-            VerticalLayout {
+            // The preferred height, not the default (the minimum one): at
+            // its minimum an open drop-down list got only two rows (QA F45).
+            content-height: max(self.visible-height, form.preferred-height);
+            form := VerticalLayout {
                 padding: Theme.space-lg;
                 spacing: Theme.space-sm;
                 alignment: start;
@@ -922,10 +935,10 @@ export component SettingsWindow inherits Window {
                 Rectangle {
                     height: Theme.space-sm;
                 }
-                Section {
+                audio-heading := Section {
                     text: "AUDIO";
                 }
-                Hint {
+                audio-hint := Hint {
                     text: "The mixer's global devices, for this PC (not per profile). Changes apply at once; Disabled takes the channel out of the mixer.";
                 }
                 for channel in root.audio-devices: PickerRow {

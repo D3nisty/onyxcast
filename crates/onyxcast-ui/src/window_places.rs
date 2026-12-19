@@ -1,0 +1,280 @@
+//! The main and mini windows open where they were at the last exit
+//! (`docs/concept.md` §5.2 and §5.4): their restored rect, whether they
+//! were maximised and the monitor they were on are saved in
+//! `settings.toml` at exit.
+//!
+//! The place is set before a window is first shown, so restoring it adds
+//! no move, no extra show and no activation: a game in front keeps the
+//! focus as much as with a window that Windows places itself. A saved
+//! place that is no longer on screen (the monitor is gone or moved) gives
+//! way to the primary monitor's work area.
+
+use onyxcast_core::{
+    Monitor, WindowSettings, monitor_scale, monitors, window_placement, work_area,
+};
+use slint::{ComponentHandle, LogicalSize, PhysicalPosition};
+
+use crate::{Shell, native_handle};
+
+/// Left, top, right, bottom in physical pixels.
+type Area = (i32, i32, i32, i32);
+
+/// Where a window opens: the outer top-left corner (physical pixels) and
+/// the client size (logical pixels).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Place {
+    pub x: i32,
+    pub y: i32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Whether a point (physical pixels) is on one of `monitors`.
+fn on_a_monitor(monitors: &[Monitor], x: i32, y: i32) -> bool {
+    (monitors.iter()).any(|m| {
+        let (left, top, right, bottom) = m.rect;
+        x >= left && x < right && y >= top && y < bottom
+    })
+}
+
+/// The monitor that holds the centre of a rect (x, y, width, height in
+/// physical pixels).
+pub(crate) fn monitor_of(rect: (i32, i32, i32, i32), monitors: &[Monitor]) -> Option<&Monitor> {
+    let (x, y, width, height) = rect;
+    let (cx, cy) = (x + width / 2, y + height / 2);
+    (monitors.iter()).find(|m| on_a_monitor(std::slice::from_ref(m), cx, cy))
+}
+
+/// Where a saved window opens, with `monitors` as they are now, the
+/// primary monitor's work area `primary` and its scale factor
+/// `primary_scale`.
+///
+/// The saved place is kept when its monitor is still there (by device
+/// name) and both its centre and the middle of its title bar are on a
+/// monitor. Otherwise the window keeps its size, at most the work area's,
+/// centred in the primary monitor's work area. `None` when nothing usable
+/// was saved: Windows places the window.
+pub(crate) fn restore_place(
+    saved: &WindowSettings,
+    monitors: &[Monitor],
+    primary: Area,
+    primary_scale: f32,
+) -> Option<Place> {
+    if saved.width == 0 || saved.height == 0 {
+        return None;
+    }
+    let (width, height) = (saved.width as f32, saved.height as f32);
+    let monitor_there =
+        saved.monitor.is_empty() || monitors.iter().any(|m| m.device == saved.monitor);
+    // The size in physical pixels is roughly the logical one, enough to
+    // find the window's centre.
+    let (w, h) = (saved.width as i32, saved.height as i32);
+    let centre = (saved.x + w / 2, saved.y + h / 2);
+    let title_bar = (saved.x + w / 2, saved.y + 16.min(h / 2));
+    let on_screen = on_a_monitor(monitors, centre.0, centre.1)
+        && on_a_monitor(monitors, title_bar.0, title_bar.1);
+    if monitor_there && on_screen {
+        return Some(Place {
+            x: saved.x,
+            y: saved.y,
+            width,
+            height,
+        });
+    }
+    let (left, top, right, bottom) = primary;
+    let scale = if primary_scale > 0.0 {
+        primary_scale
+    } else {
+        1.0
+    };
+    let (area_w, area_h) = ((right - left).max(1) as f32, (bottom - top).max(1) as f32);
+    let (phys_w, phys_h) = ((width * scale).min(area_w), (height * scale).min(area_h));
+    Some(Place {
+        x: left + ((area_w - phys_w) / 2.0) as i32,
+        y: top + ((area_h - phys_h) / 2.0) as i32,
+        width: phys_w / scale,
+        height: phys_h / scale,
+    })
+}
+
+/// A window's place now, for saving; `None` before it has a native window.
+pub(crate) fn capture(window: &slint::Window) -> Option<WindowSettings> {
+    let placement = native_handle(window).and_then(window_placement)?;
+    let rect = (placement.x, placement.y, placement.width, placement.height);
+    let monitor = monitor_of(rect, &monitors()).map(|m| m.device.clone());
+    let scale = placement.scale.max(0.1);
+    Some(WindowSettings {
+        x: placement.x,
+        y: placement.y,
+        width: (placement.width as f32 / scale).round() as u32,
+        height: (placement.height as f32 / scale).round() as u32,
+        maximized: placement.maximized,
+        monitor: monitor.unwrap_or_default(),
+    })
+}
+
+/// Puts a window that has not been shown yet where `saved` says. Only
+/// sets what the window is created with; showing it stays with the
+/// caller.
+pub(crate) fn apply(window: &slint::Window, saved: &WindowSettings) {
+    let primary = work_area(0, 0).unwrap_or((0, 0, 1920, 1040));
+    let Some(place) = restore_place(saved, &monitors(), primary, monitor_scale(0, 0)) else {
+        return;
+    };
+    window.set_position(PhysicalPosition::new(place.x, place.y));
+    window.set_size(LogicalSize::new(place.width, place.height));
+    if saved.maximized {
+        window.set_maximized(true);
+    }
+}
+
+/// Saves where the main window is, and the mini window if it was opened,
+/// when that changed. At exit, while the windows still exist.
+pub(crate) fn save(shell: &Shell) {
+    let main = capture(shell.main.window());
+    let mini = crate::docking::mini_place(shell);
+    let changed = {
+        let mut settings = shell.settings.borrow_mut();
+        let mut changed = false;
+        if main.is_some() && settings.main_window != main {
+            settings.main_window = main;
+            changed = true;
+        }
+        if mini.is_some() && settings.mini_window != mini {
+            settings.mini_window = mini;
+            changed = true;
+        }
+        changed
+    };
+    if changed {
+        shell.save_settings();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(device: &str, rect: Area, primary: bool) -> Monitor {
+        Monitor {
+            device: device.into(),
+            name: String::new(),
+            rect,
+            primary,
+        }
+    }
+
+    /// A primary 1920×1080 monitor and a second one to its left.
+    fn two_monitors() -> Vec<Monitor> {
+        vec![
+            monitor(r"\\.\DISPLAY1", (0, 0, 1920, 1080), true),
+            monitor(r"\\.\DISPLAY2", (-1920, 0, 0, 1080), false),
+        ]
+    }
+
+    const PRIMARY_WORK: Area = (0, 0, 1920, 1040);
+
+    fn saved(x: i32, y: i32, width: u32, height: u32, device: &str) -> WindowSettings {
+        WindowSettings {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+            monitor: device.into(),
+        }
+    }
+
+    #[test]
+    fn a_place_on_screen_is_kept() {
+        let window = saved(-1880, 200, 1280, 820, r"\\.\DISPLAY2");
+        assert_eq!(
+            restore_place(&window, &two_monitors(), PRIMARY_WORK, 1.0),
+            Some(Place {
+                x: -1880,
+                y: 200,
+                width: 1280.0,
+                height: 820.0
+            })
+        );
+        // Older or odd saves without a monitor name count by position.
+        let window = saved(100, 100, 800, 600, "");
+        let place = restore_place(&window, &two_monitors(), PRIMARY_WORK, 1.0).unwrap();
+        assert_eq!((place.x, place.y), (100, 100));
+    }
+
+    /// QA F47: the second monitor is unplugged.
+    #[test]
+    fn a_missing_monitor_falls_back_to_the_primary_one() {
+        let window = saved(-1880, 200, 1280, 820, r"\\.\DISPLAY2");
+        let primary_only = &two_monitors()[..1];
+        let place = restore_place(&window, primary_only, PRIMARY_WORK, 1.0).unwrap();
+        assert_eq!(
+            place,
+            Place {
+                x: (1920 - 1280) / 2,
+                y: (1040 - 820) / 2,
+                width: 1280.0,
+                height: 820.0
+            }
+        );
+        // The monitor's name is gone even if another one now covers the
+        // spot: the primary monitor, too.
+        let renamed = [
+            monitor(r"\\.\DISPLAY1", (0, 0, 1920, 1080), true),
+            monitor(r"\\.\DISPLAY3", (-1920, 0, 0, 1080), false),
+        ];
+        let place = restore_place(&window, &renamed, PRIMARY_WORK, 1.0).unwrap();
+        assert!(place.x >= 0, "{place:?}");
+    }
+
+    #[test]
+    fn an_off_screen_place_falls_back_to_the_primary_one() {
+        // Right of every monitor.
+        let window = saved(4000, 100, 800, 600, r"\\.\DISPLAY1");
+        let place = restore_place(&window, &two_monitors(), PRIMARY_WORK, 1.0).unwrap();
+        assert_eq!((place.x, place.y), ((1920 - 800) / 2, (1040 - 600) / 2));
+        // The centre is on screen but the title bar is above every
+        // monitor: it couldn't be dragged back.
+        let window = saved(100, -500, 800, 1200, r"\\.\DISPLAY1");
+        let place = restore_place(&window, &two_monitors(), PRIMARY_WORK, 1.0).unwrap();
+        assert!(place.y >= 0, "{place:?}");
+    }
+
+    #[test]
+    fn the_fallback_fits_the_work_area() {
+        // Bigger than the primary monitor at 150 %: as big as its work area.
+        let window = saved(5000, 0, 1600, 1000, "");
+        let place = restore_place(&window, &two_monitors(), PRIMARY_WORK, 1.5).unwrap();
+        assert_eq!((place.x, place.y), (0, 0));
+        assert!((place.width - 1280.0).abs() < 0.01, "{place:?}");
+        assert!((place.height - 1040.0 / 1.5).abs() < 0.01, "{place:?}");
+        // A work area that doesn't start at 0, 0 (taskbar at the top).
+        let place = restore_place(&window, &[], (0, 48, 1920, 1080), 1.0).unwrap();
+        assert_eq!((place.x, place.y), (160, 48 + 16));
+    }
+
+    #[test]
+    fn nothing_saved_leaves_it_to_windows() {
+        let window = saved(0, 0, 0, 600, "");
+        assert_eq!(
+            restore_place(&window, &two_monitors(), PRIMARY_WORK, 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn the_monitor_is_the_one_under_the_centre() {
+        let monitors = two_monitors();
+        assert_eq!(
+            monitor_of((-1880, 200, 1280, 820), &monitors).map(|m| m.device.as_str()),
+            Some(r"\\.\DISPLAY2")
+        );
+        // Mostly on the primary monitor.
+        assert_eq!(
+            monitor_of((-200, 0, 1000, 600), &monitors).map(|m| m.device.as_str()),
+            Some(r"\\.\DISPLAY1")
+        );
+        assert_eq!(monitor_of((5000, 0, 100, 100), &monitors), None);
+    }
+}

@@ -203,11 +203,23 @@ pub(crate) fn connect_main(shell: &Shell) {
             change_library(shell, |c| library::move_panel(c, panel_id(kind), &to));
         });
     });
-    main.on_library_shift(|kind, by| {
+    main.on_library_panel_menu(|panel, key| {
         defer(move |shell| {
-            change_library(shell, |c| {
-                library::shift(c, panel_id(kind), by);
-            });
+            let slot = (panel.kind == PanelKind::Browser)
+                .then(|| usize::try_from(panel.plugin).ok())
+                .flatten();
+            match library::row_menu_action(&key, slot) {
+                Some(library::RowMenuAction::Shift(by)) => change_library(shell, |c| {
+                    library::shift(c, panel_id(panel), by);
+                }),
+                Some(library::RowMenuAction::ChangeDock(slot)) => {
+                    crate::browser_docks::open(shell, Some(slot));
+                }
+                Some(library::RowMenuAction::DeleteDock(slot)) => {
+                    crate::browser_docks::delete_slot(shell, slot);
+                }
+                None => log::warn!("unknown panel menu entry {key:?}"),
+            }
         });
     });
     main.on_library_rename(|from, to| {
@@ -1327,14 +1339,24 @@ fn open_mini(shell: &Shell) -> Option<MiniWindow> {
         defer(|shell| set_mini(shell, false));
         CloseRequestResponse::KeepWindowShown
     });
-    // Top right of the main window, the first time.
-    place_near_main(shell, mini.window(), |(x, y, width, _), scale| {
-        (
-            x + width - (400.0 * scale) as i32,
-            y + (60.0 * scale) as i32,
-        )
-    });
+    // Where it was at the last exit; else top right of the main window.
+    let saved = shell.settings.borrow().mini_window.clone();
+    match saved {
+        Some(saved) => crate::window_places::apply(mini.window(), &saved),
+        None => place_near_main(shell, mini.window(), |(x, y, width, _), scale| {
+            (
+                x + width - (400.0 * scale) as i32,
+                y + (60.0 * scale) as i32,
+            )
+        }),
+    }
     Some(mini)
+}
+
+/// Where the mini window is, if it was opened in this session.
+pub(crate) fn mini_place(shell: &Shell) -> Option<onyxcast_core::WindowSettings> {
+    let mini = shell.dock.mini.borrow();
+    crate::window_places::capture(mini.as_ref()?.window())
 }
 
 // --- Preview ----------------------------------------------------------------------
