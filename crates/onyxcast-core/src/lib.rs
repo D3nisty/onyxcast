@@ -31,7 +31,7 @@ mod stream_services;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub use collections::{
     Collections, DEFAULT_COLLECTION, ExportReport, ObsAudioDevice, ObsBrowserDock, ObsCollection,
@@ -43,10 +43,10 @@ pub use mixer::{
     TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_obs::{
-    Accelerator, GlobalHotkeys, NativeView, NativeWindow, OutputStats, PreviewWindow,
-    client_origin, cursor_position, delete_secret, is_minimized, is_on_a_monitor,
-    is_process_running, load_secret, local_clock, make_popup, restored_rect, set_dark_title_bar,
-    store_secret, window_at, work_area, z_depth,
+    Accelerator, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats, PreviewWindow,
+    ProjectorEvent, ProjectorWindow, client_origin, cursor_position, delete_secret, is_minimized,
+    is_on_a_monitor, is_process_running, load_secret, local_clock, make_popup, monitors,
+    restored_rect, set_dark_title_bar, store_secret, window_at, work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
@@ -56,14 +56,14 @@ pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile, Profiles,
-    RecordingFormat, RecordingSettings, StreamProtocol, StreamSettings, VideoEncoder, VideoProfile,
-    check_name, delete_stream_key, load_stream_key, store_stream_key,
+    RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings, VideoEncoder,
+    VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AudioSettings, BrowserDockSettings,
-    DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeySettings,
-    LibraryCategory, OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
-    default_device,
+    DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeyGroup,
+    HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind, ProjectorSettings,
+    ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir, default_device,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 pub use stream_services::{
@@ -97,6 +97,9 @@ pub enum Command {
     /// Shows or hides the safe-area guides over the preview's canvas
     /// (`docs/concept.md` §3.3). Never on studio mode's program view.
     SetSafeAreas(bool),
+    /// Lock Preview: sources can still be selected, but not moved or
+    /// resized with the mouse or the arrow keys.
+    SetPreviewLocked(bool),
     /// The safe-area guides' colour (RGBA), from the theme.
     SetSafeAreaColor([u8; 4]),
     /// Turns preview rendering on or off (off while minimised or hidden).
@@ -199,9 +202,35 @@ pub enum Command {
         id: String,
         focus: bool,
     },
+    /// Projector `id` (`docs/concept.md` §5.16): renders `target` into its
+    /// view, letterboxed, replacing an earlier view of that id. The window
+    /// must stay alive until [`Event::ProjectorClosed`] for it.
+    AttachProjector {
+        id: u64,
+        target: ProjectorTarget,
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    ResizeProjector {
+        id: u64,
+        width: u32,
+        height: u32,
+    },
+    /// Renders the projector only while it can be seen (not minimised).
+    SetProjectorEnabled {
+        id: u64,
+        enabled: bool,
+    },
+    /// Drops the projector's display; answered with [`Event::ProjectorClosed`].
+    CloseProjector(u64),
     /// Adds an empty scene and makes it current.
     AddScene,
     RemoveScene(SceneId),
+    /// Copies a scene with its items (showing the same sources, as OBS's
+    /// "Duplicate" does) under a free name, puts it after the original and
+    /// makes it current.
+    DuplicateScene(SceneId),
     SelectScene(SceneId),
     /// Moves a scene in the scene list: `Up` is towards the first scene.
     MoveScene(SceneId, Order),
@@ -209,6 +238,9 @@ pub enum Command {
     /// and sources (libobs finds both by name); a taken or empty name is
     /// refused with a notice.
     RenameScene(SceneId, String),
+    /// Sets or clears a scene's "Switch to scene" hotkey (an accelerator
+    /// like `"Ctrl+F1"`). Saved with the collection; the UI registers it.
+    SetSceneHotkey(SceneId, Option<String>),
     /// Renames the source behind an item, in every scene that shows it.
     RenameSource(ItemId, String),
     /// Adds a new source of this kind on top of the current scene.
@@ -225,13 +257,25 @@ pub enum Command {
     },
     RemoveSource(ItemId),
     SetSourceVisible(ItemId, bool),
+    /// Locks or unlocks a source (OBS's padlock): a locked one can be
+    /// selected but not moved or resized in the preview. Saved as `locked`.
+    SetSourceLocked(ItemId, bool),
     StartRecording,
     StopRecording,
+    /// Pauses (`true`) or resumes the recording. The replay buffer and the
+    /// stream go on.
+    SetRecordingPaused(bool),
+    /// Finishes the recording's file and goes on in a new one, at the
+    /// next keyframe.
+    SplitRecording,
     /// Keeps the last seconds of video in memory (the profile's
     /// `replay_secs`) until [`Command::SaveReplay`] writes them to a file.
     StartReplayBuffer,
     StopReplayBuffer,
     SaveReplay,
+    /// Saves a PNG of the program to the recordings folder
+    /// (`Screenshot YYYY-MM-DD hh-mm-ss.png`); a notice names the file.
+    Screenshot,
     /// Shows the program as a webcam other apps can pick ("OBS Virtual
     /// Camera"). Needs [`Command::InstallVirtualCamera`] once.
     StartVirtualCamera,
@@ -259,6 +303,9 @@ pub enum Command {
     /// The audio tracks a mixer entry is mixed into (OBS's Advanced Audio
     /// Properties). A scene's source keeps them in the collection.
     SetAudioTracks(AudioId, Tracks),
+    /// Hides a mixer entry (OBS's "Hide") or shows it again. A hidden
+    /// one keeps working. A scene's source keeps it in the collection.
+    SetAudioHidden(AudioId, bool),
     /// Sets a global channel's mute, fader and tracks, also while it is
     /// disabled (it starts with them when enabled), e.g. from an OBS import.
     SetAudioChannelState(AudioChannel, AudioState),
@@ -317,6 +364,9 @@ pub enum Command {
     SetCrop(ItemId, Crop),
     /// Changes parts of a source's transform, like OBS's "Edit Transform".
     SetTransform(ItemId, TransformChange),
+    /// Gives a source a copied transform, as OBS's "Paste Transform":
+    /// position, alignment, scale, rotation, bounding box and crop.
+    PasteTransform(ItemId, Transform),
     /// Shows the filters of a source or mixer channel ([`Event::Filters`]),
     /// or stops (`None`). The filter commands below act on this one.
     ShowFilters(Option<FilterOwner>),
@@ -330,6 +380,14 @@ pub enum Command {
     MoveFilter(String, Order),
     /// Renames a filter; names are unique per source.
     RenameFilter(String, String),
+    /// Copies the filters of the source called `from` (with their settings)
+    /// onto the source behind `to`, after its own, as OBS's "Paste
+    /// Filters". Names taken on `to` get a number; types that don't fit it
+    /// are skipped with a notice.
+    PasteFilters {
+        from: String,
+        to: ItemId,
+    },
     /// Changes one setting of a filter.
     SetFilterProperty {
         filter: String,
@@ -366,6 +424,8 @@ pub enum Command {
     /// live through it; otherwise it becomes the transition and length that
     /// scene switches use.
     QuickTransition(u32),
+    /// Sets or clears a quick transition's hotkey (by id).
+    SetQuickTransitionHotkey(u32, Option<String>),
     /// How long a transition takes, in milliseconds (not for fixed ones
     /// like Cut or Stinger).
     SetTransitionDuration(u32),
@@ -460,6 +520,8 @@ pub struct QuickTransition {
     pub id: u32,
     pub transition: String,
     pub duration_ms: u32,
+    /// Its global hotkey, an accelerator like `"Ctrl+F5"`.
+    pub hotkey: Option<String>,
 }
 
 /// The scene transition ([`Event::Transition`]).
@@ -547,6 +609,8 @@ pub struct SourceProperties {
 pub struct SceneInfo {
     pub id: SceneId,
     pub name: String,
+    /// Its "Switch to scene" hotkey, an accelerator like `"Ctrl+F1"`.
+    pub hotkey: Option<String>,
 }
 
 /// A source of the current scene as the UI lists it.
@@ -565,6 +629,8 @@ pub struct SourceInfo {
     /// Takes mouse and keyboard input (browser sources): see
     /// [`Command::ShowInteract`].
     pub interactive: bool,
+    /// Locked (OBS's padlock): it can't be moved or resized in the preview.
+    pub locked: bool,
 }
 
 /// The recording output's state.
@@ -572,8 +638,21 @@ pub struct SourceInfo {
 pub enum RecordingState {
     Idle,
     Recording {
+        /// The file being written (a new one after each split).
         path: PathBuf,
+        /// When recording started, moved on by the time spent paused, so
+        /// `since.elapsed()` is the recorded time.
         since: Instant,
+        /// The output can pause ([`Command::SetRecordingPaused`]).
+        can_pause: bool,
+        /// The output can start a new file ([`Command::SplitRecording`]).
+        can_split: bool,
+    },
+    /// Paused: nothing is written and the recorded time stands still.
+    Paused {
+        path: PathBuf,
+        /// The recorded time so far.
+        elapsed: Duration,
     },
     /// Asked to stop; waiting for the file to be finished.
     Stopping,
@@ -733,6 +812,14 @@ pub enum Event {
     /// Where the selected source is, in canvas pixels, while it shows in
     /// the preview; sent when it changes (for the mouse cursor there).
     SelectionRect(Option<Rect>),
+    /// A projector's display is gone, asked for or because its scene or
+    /// source was removed (with a notice): its window may go now.
+    ProjectorClosed(u64),
+    /// A projector's scene or source was renamed; it shows it still.
+    ProjectorRenamed {
+        id: u64,
+        target: ProjectorTarget,
+    },
 }
 
 /// Settings for starting the core.

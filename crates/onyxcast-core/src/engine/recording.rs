@@ -1,0 +1,208 @@
+//! Pausing and splitting the recording, and naming its files as OBS does.
+//!
+//! Every recording is an `ffmpeg_muxer` started with `split_file`, so a
+//! manual split always works; the profile's split time or size makes
+//! libobs split by itself. libobs names each new file from `directory`,
+//! `format` and `extension` and reports it with the "file_changed" signal.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use onyxcast_obs::{Data, formatted_file_name};
+
+use super::Engine;
+use crate::profile::RecordingSettings;
+use crate::{Event, RecordingState};
+
+/// OBS's file names: `2026-12-19 14-03-27.mkv`.
+const FILE_NAME_FORMAT: &str = "%CCYY-%MM-%DD %hh-%mm-%ss";
+
+/// The first file of a recording started now in `dir`.
+pub(super) fn first_path(dir: &Path, extension: &str) -> PathBuf {
+    let mut name = formatted_file_name(FILE_NAME_FORMAT, extension, true);
+    if name.is_empty() {
+        name = format!("Recording.{extension}");
+    }
+    free_path(dir.join(name), Path::exists)
+}
+
+/// `path` if it is free, else the first free `name (2).ext`, `name (3).ext`
+/// and so on, as libobs picks the names of split files.
+fn free_path(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    if !exists(&path) {
+        return path;
+    }
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let extension = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| path.with_file_name(format!("{stem} ({n}){extension}")))
+        .find(|p| !exists(p))
+        .unwrap_or(path)
+}
+
+/// libobs wants forward slashes in paths.
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// The recording output's settings: the first file, where and how to name
+/// the next ones, and when to split.
+pub(super) fn output_settings(path: &Path, dir: &Path, recording: &RecordingSettings) -> Data {
+    let (max_time_sec, max_size_mb) = recording.split_limits();
+    Data::new()
+        .set_string("path", &slashed(path))
+        .set_string("directory", &slashed(dir))
+        .set_string("format", FILE_NAME_FORMAT)
+        .set_string("extension", recording.format.extension())
+        .set_bool("allow_spaces", true)
+        .set_bool("split_file", true)
+        .set_int("max_time_sec", max_time_sec)
+        .set_int("max_size_mb", max_size_mb)
+}
+
+impl Engine<'_> {
+    /// Tells the UI the recording's file, time and whether it is paused.
+    pub(super) fn emit_recording_state(&self) {
+        let Some(recording) = &self.recording else {
+            return;
+        };
+        let path = recording.path.clone();
+        let state = match recording.paused_at {
+            Some(at) => RecordingState::Paused {
+                path,
+                elapsed: at.duration_since(recording.since),
+            },
+            None => RecordingState::Recording {
+                path,
+                since: recording.since,
+                can_pause: recording.output.can_pause(),
+                // Every recording is started with `split_file`.
+                can_split: true,
+            },
+        };
+        self.emit(Event::Recording(state));
+    }
+
+    pub(super) fn set_recording_paused(&mut self, paused: bool) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        if recording.stop_requested.is_some() || recording.paused_at.is_some() == paused {
+            return;
+        }
+        if !recording.output.can_pause() {
+            self.notice("This recording can't be paused");
+            return;
+        }
+        if !recording.output.set_paused(paused) {
+            self.notice(if paused {
+                "The recording could not be paused; try again in a moment"
+            } else {
+                "The recording could not be resumed; try again in a moment"
+            });
+            return;
+        }
+        let now = Instant::now();
+        if paused {
+            recording.paused_at = Some(now);
+        } else if let Some(at) = recording.paused_at.take() {
+            recording.since += now.duration_since(at);
+        }
+        log::info!("recording {}", if paused { "paused" } else { "resumed" });
+        self.emit_recording_state();
+    }
+
+    pub(super) fn split_recording(&mut self) {
+        let Some(recording) = &self.recording else {
+            self.notice("Start recording first");
+            return;
+        };
+        if recording.stop_requested.is_some() {
+            return;
+        }
+        if recording.output.split_file() {
+            log::info!("splitting the recording at the next keyframe");
+        } else {
+            self.notice("This recording can't be split");
+        }
+    }
+
+    /// Follows the files a split started: the one before is finished.
+    pub(super) fn poll_recording_files(&mut self) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        let mut finished = Vec::new();
+        while let Some(next) = recording.output.next_file() {
+            let next = PathBuf::from(next.replace('/', "\\"));
+            finished.push(std::mem::replace(&mut recording.path, next));
+        }
+        if finished.is_empty() {
+            return;
+        }
+        for path in finished {
+            self.notice(format!("Recording part saved to {}", path.display()));
+        }
+        self.emit_recording_state();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::SplitMode;
+
+    #[test]
+    fn free_names_count_up_like_libobs() {
+        let taken = [
+            PathBuf::from(r"C:\rec\2026-12-19 14-03-27.mkv"),
+            PathBuf::from(r"C:\rec\2026-12-19 14-03-27 (2).mkv"),
+        ];
+        let exists = |p: &Path| taken.iter().any(|t| t == p);
+        assert_eq!(
+            free_path(PathBuf::from(r"C:\rec\new.mkv"), exists),
+            PathBuf::from(r"C:\rec\new.mkv")
+        );
+        assert_eq!(
+            free_path(taken[0].clone(), exists),
+            PathBuf::from(r"C:\rec\2026-12-19 14-03-27 (3).mkv")
+        );
+    }
+
+    #[test]
+    fn output_settings_split_as_the_profile_says() {
+        let mut recording = RecordingSettings {
+            split: SplitMode::Time,
+            split_minutes: 10,
+            ..RecordingSettings::default()
+        };
+        let path = Path::new(r"C:\rec\a.mkv");
+        let json = output_settings(path, Path::new(r"C:\rec"), &recording).to_json();
+        for part in [
+            r#""path":"C:/rec/a.mkv""#,
+            r#""directory":"C:/rec""#,
+            r#""format":"%CCYY-%MM-%DD %hh-%mm-%ss""#,
+            r#""extension":"mkv""#,
+            r#""split_file":true"#,
+            r#""max_time_sec":600"#,
+            r#""max_size_mb":0"#,
+        ] {
+            assert!(
+                json.replace(' ', "").contains(&part.replace(' ', "")),
+                "{part} in {json}"
+            );
+        }
+        recording.split = SplitMode::Off;
+        let json = output_settings(path, Path::new(r"C:\rec"), &recording).to_json();
+        assert!(
+            json.replace(' ', "").contains(r#""max_time_sec":0"#),
+            "{json}"
+        );
+    }
+}

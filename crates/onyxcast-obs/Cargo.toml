@@ -10,6 +10,7 @@ publish.workspace = true
 log = "0.4.35"
 object = { version = "0.41.1", default-features = false, features = ["read_core", "pe", "std"] }
 onyxcast-obs-sys.workspace = true
+png = "0.18.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [

@@ -120,6 +120,40 @@ pub struct RecordingSettings {
     /// The audio tracks recordings and replays write, one audio stream
     /// each (track 1 by default).
     pub tracks: Tracks,
+    /// Automatic file splitting, like OBS's: off, or a new file every
+    /// `split_minutes` or every `split_mb`.
+    pub split: SplitMode,
+    pub split_minutes: u32,
+    pub split_mb: u32,
+}
+
+/// When a recording starts a new file by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SplitMode {
+    /// One file (a manual split still starts a new one).
+    #[default]
+    Off,
+    /// After `split_minutes` of recording.
+    Time,
+    /// Once the file reaches `split_mb`.
+    Size,
+}
+
+/// The longest split time (a day) and the largest split size (1 TB).
+pub const MAX_SPLIT_MINUTES: u32 = 1440;
+pub const MAX_SPLIT_MB: u32 = 1_048_576;
+
+impl RecordingSettings {
+    /// libobs' `max_time_sec` and `max_size_mb` for the recording output:
+    /// 0 where that kind of splitting is off.
+    pub fn split_limits(&self) -> (i64, i64) {
+        match self.split {
+            SplitMode::Off => (0, 0),
+            SplitMode::Time => (i64::from(self.split_minutes) * 60, 0),
+            SplitMode::Size => (0, i64::from(self.split_mb)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +217,10 @@ impl Default for RecordingSettings {
             quality: 20,
             replay_secs: DEFAULT_REPLAY_SECS,
             tracks: Tracks::FIRST,
+            // OBS's defaults.
+            split: SplitMode::Off,
+            split_minutes: 15,
+            split_mb: 2048,
         }
     }
 }
@@ -277,6 +315,13 @@ impl Profile {
         }
         if self.recording.tracks.is_empty() {
             return Err("Choose at least one audio track to record".into());
+        }
+        let r = &self.recording;
+        if r.split == SplitMode::Time && !(1..=MAX_SPLIT_MINUTES).contains(&r.split_minutes) {
+            return Err(format!("Split time must be 1–{MAX_SPLIT_MINUTES} minutes"));
+        }
+        if r.split == SplitMode::Size && !(10..=MAX_SPLIT_MB).contains(&r.split_mb) {
+            return Err(format!("Split size must be 10–{MAX_SPLIT_MB} MB"));
         }
         if !(1..=TRACK_COUNT).contains(&self.stream.track) {
             return Err(format!("The stream track must be 1–{TRACK_COUNT}"));
@@ -560,6 +605,53 @@ mod tests {
         assert_eq!(loaded.stream.track, 1);
         std::fs::write(&file, "[recording]\ntracks = []\n").unwrap();
         assert_eq!(profiles.load("Tracks").0.recording.tracks, Tracks::FIRST);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_splitting() {
+        // Off by default, with OBS's 15 minutes and 2048 MB ready.
+        let r = RecordingSettings::default();
+        assert_eq!(
+            (r.split, r.split_minutes, r.split_mb),
+            (SplitMode::Off, 15, 2048)
+        );
+        assert_eq!(r.split_limits(), (0, 0));
+        let mut p = Profile::default();
+        p.recording.split = SplitMode::Time;
+        p.recording.split_minutes = 30;
+        assert_eq!(p.recording.split_limits(), (1800, 0));
+        p.recording.split = SplitMode::Size;
+        assert_eq!(p.recording.split_limits(), (0, 2048));
+        p.recording.split_mb = 5;
+        assert!(p.validate().unwrap_err().contains("Split size"));
+        // A wrong value only matters for the mode in use.
+        p.recording.split = SplitMode::Off;
+        assert_eq!(p.validate(), Ok(()));
+        p.recording.split = SplitMode::Time;
+        p.recording.split_minutes = 0;
+        assert!(p.validate().unwrap_err().contains("Split time"));
+
+        let dir = std::env::temp_dir().join(format!("onyxcast-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = Profiles::new(&dir);
+        let mut p = Profile::default();
+        p.recording.split = SplitMode::Size;
+        p.recording.split_mb = 4096;
+        profiles.save("Split", &p).unwrap();
+        let file = dir.join("Split").join("profile.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("split = \"size\""), "{text}");
+        assert_eq!(profiles.load("Split"), (p, None));
+        // Old files don't split.
+        std::fs::write(&file, "[recording]\nquality = 22\n").unwrap();
+        let (loaded, problem) = profiles.load("Split");
+        assert_eq!(problem, None);
+        assert_eq!(loaded.recording.split, SplitMode::Off);
+        assert_eq!(loaded.recording.split_minutes, 15);
+        std::fs::write(&file, "[recording]\nsplit = \"time\"\nsplit_minutes = 5\n").unwrap();
+        let (loaded, _) = profiles.load("Split");
+        assert_eq!(loaded.recording.split_limits(), (300, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

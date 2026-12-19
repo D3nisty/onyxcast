@@ -35,9 +35,11 @@ mod meter;
 mod modules;
 mod objects;
 mod process;
+mod projector;
 mod properties;
 mod runtime;
 mod safe_areas;
+mod screenshot;
 mod transitions;
 mod virtualcam;
 mod window;
@@ -47,7 +49,7 @@ use std::fmt;
 
 use onyxcast_obs_sys as sys;
 
-pub use clock::local_clock;
+pub use clock::{LocalTime, local_clock, local_time};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
 pub use credentials::{delete_secret, load_secret, store_secret};
 pub use custom::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView};
@@ -60,17 +62,20 @@ pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{
     AsSource, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats, OutputStopped, Rect,
-    Scene, SceneItem, Service, Source, Transform, align,
+    Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,
 };
 pub use process::{is_process_out_of_reach, is_process_running};
+pub use projector::{ProjectorEvent, ProjectorWindow};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use runtime::RuntimePaths;
+pub use screenshot::Screenshot;
 pub use sys::PINNED_VERSION;
 pub use transitions::TransitionType;
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use window::{
-    NativeView, PreviewWindow, client_origin, cursor_position, is_minimized, is_on_a_monitor,
-    make_popup, restored_rect, set_dark_title_bar, window_at, work_area, z_depth,
+    Monitor, NativeView, PreviewWindow, client_origin, cursor_position, is_minimized,
+    is_on_a_monitor, make_popup, monitors, restored_rect, set_dark_title_bar, window_at, work_area,
+    z_depth,
 };
 
 /// Errors from the libobs wrapper.
@@ -97,6 +102,8 @@ pub enum Error {
     InvalidJson,
     /// An empty name for a source or scene.
     InvalidName,
+    /// A screenshot could not be taken, and why.
+    Screenshot(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -125,6 +132,7 @@ impl fmt::Display for Error {
             }
             Error::OutputStart(Some(msg)) => write!(f, "output failed to start: {msg}"),
             Error::OutputStart(None) => f.write_str("output failed to start"),
+            Error::Screenshot(why) => write!(f, "no screenshot: {why}"),
         }
     }
 }

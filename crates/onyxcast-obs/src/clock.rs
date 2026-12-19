@@ -1,4 +1,5 @@
-//! Local wall-clock time, for timestamps the user reads (chat, activity).
+//! Local wall-clock time, for timestamps the user reads (chat, activity,
+//! file names).
 //!
 //! The standard library has no time zones; Windows converts with the
 //! user's current zone and daylight saving rules. OS plumbing kept here so
@@ -12,9 +13,21 @@ use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpeci
 /// 100 ns intervals between 1601-01-01 (the FILETIME epoch) and 1970-01-01.
 const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
 
-/// The local hour (0–23) and minute of `time`; `None` if Windows cannot
-/// convert it.
-pub fn local_clock(time: SystemTime) -> Option<(u8, u8)> {
+/// A local date and time, to the second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LocalTime {
+    pub year: u16,
+    /// 1–12.
+    pub month: u8,
+    /// 1–31.
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+/// The local date and time of `time`; `None` if Windows cannot convert it.
+pub fn local_time(time: SystemTime) -> Option<LocalTime> {
     let since_unix = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
     let ticks = u64::try_from(since_unix.as_nanos() / 100).ok()? + UNIX_EPOCH_AS_FILETIME;
     let file_time = FILETIME {
@@ -31,7 +44,20 @@ pub fn local_clock(time: SystemTime) -> Option<(u8, u8)> {
     if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) } == 0 {
         return None;
     }
-    Some((local.wHour as u8, local.wMinute as u8))
+    Some(LocalTime {
+        year: local.wYear,
+        month: local.wMonth as u8,
+        day: local.wDay as u8,
+        hour: local.wHour as u8,
+        minute: local.wMinute as u8,
+        second: local.wSecond as u8,
+    })
+}
+
+/// The local hour (0–23) and minute of `time`; `None` if Windows cannot
+/// convert it.
+pub fn local_clock(time: SystemTime) -> Option<(u8, u8)> {
+    local_time(time).map(|t| (t.hour, t.minute))
 }
 
 #[cfg(test)]
@@ -42,5 +68,8 @@ mod tests {
     fn converts_now() {
         let (hour, minute) = local_clock(SystemTime::now()).unwrap();
         assert!(hour < 24 && minute < 60);
+        let now = local_time(SystemTime::now()).unwrap();
+        assert!(now.year >= 2024 && (1..=12).contains(&now.month) && (1..=31).contains(&now.day));
+        assert!(now.second < 61);
     }
 }

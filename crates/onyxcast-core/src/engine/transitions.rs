@@ -265,6 +265,7 @@ impl Engine<'_> {
             id,
             transition: transition.to_owned(),
             duration_ms: ms.min(MAX_DURATION_MS),
+            hotkey: None,
         });
         self.publish_transition();
         self.save_collection();
@@ -272,6 +273,18 @@ impl Engine<'_> {
 
     pub(super) fn remove_quick_transition(&mut self, id: u32) {
         self.quick_transitions.retain(|q| q.id != id);
+        self.publish_transition();
+        self.save_collection();
+    }
+
+    pub(super) fn set_quick_transition_hotkey(&mut self, id: u32, hotkey: Option<String>) {
+        let Some(quick) = self.quick_transitions.iter_mut().find(|q| q.id == id) else {
+            return;
+        };
+        if quick.hotkey == hotkey {
+            return;
+        }
+        quick.hotkey = hotkey;
         self.publish_transition();
         self.save_collection();
     }
@@ -380,6 +393,7 @@ fn default_quick() -> Vec<QuickTransition> {
             id,
             transition: name.into(),
             duration_ms: DEFAULT_DURATION_MS,
+            hotkey: None,
         })
         .collect()
 }

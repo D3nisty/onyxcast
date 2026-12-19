@@ -437,6 +437,23 @@ mod tests {
         assert_eq!(letterbox((1920, 1080), (0, 0)), (0, 0, 0, 0));
     }
 
+    /// Projectors: a canvas on whole monitors of other shapes, and a
+    /// source at its own size.
+    #[test]
+    fn letterbox_on_projector_monitors() {
+        // Ultrawide: bars left and right.
+        assert_eq!(letterbox((1920, 1080), (3440, 1440)), (440, 0, 2560, 1440));
+        // Portrait: bars top and bottom.
+        assert_eq!(letterbox((1920, 1080), (1080, 1920)), (0, 656, 1080, 608));
+        // Same shape, bigger: fills the monitor.
+        assert_eq!(letterbox((1920, 1080), (3840, 2160)), (0, 0, 3840, 2160));
+        // A 4:3 camera on a 16:9 monitor.
+        assert_eq!(letterbox((640, 480), (1920, 1080)), (240, 0, 1440, 1080));
+        // A source without a size yet doesn't divide by zero.
+        let (_, _, w, h) = letterbox((0, 0), (1920, 1080));
+        assert!(w >= 0 && h >= 0);
+    }
+
     #[test]
     fn colour_is_abgr() {
         assert_eq!(display_color(0x0E, 0x0F, 0x12), 0xFF12_0F0E);

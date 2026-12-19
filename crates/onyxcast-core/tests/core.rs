@@ -24,6 +24,7 @@ use onyxcast_core::{
     InteractInfo, InteractMouse, KeyEvent, Modifiers, MouseButton, TransitionState,
     VirtualCameraState,
 };
+use onyxcast_core::{ProjectorTarget, ProjectorWindow};
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -135,7 +136,9 @@ fn scenes_sources_and_recording() {
         std::env::temp_dir().join(format!("onyxcast-core-test-{}", std::process::id()));
     std::fs::create_dir_all(&recordings).unwrap();
     let scenes_dir = recordings.join("scenes");
-    let plugin_config = std::env::temp_dir().join("onyxcast-plugin-config");
+    // Its own folder per run, so test runs at the same time never share the
+    // browser plugin's cache (CEF allows one process per cache folder).
+    let plugin_config = recordings.join("plugin-config");
     // rtmp-services leaks one allocation the first time it fills an empty
     // cache folder (upstream bug). Allow exactly that.
     let known_leaks = i64::from(
@@ -413,16 +416,53 @@ fn scenes_sources_and_recording() {
     assert_eq!(sources(&rx).len(), 1);
 
     core.send(Command::StartRecording);
+    let first = match recording(&rx) {
+        RecordingState::Recording {
+            path, can_pause, ..
+        } => {
+            assert!(can_pause);
+            path
+        }
+        other => panic!("expected a recording, got {other:?}"),
+    };
+    // Long enough for the encoder's first frames: a split before them
+    // would leave the first file empty.
+    std::thread::sleep(Duration::from_secs(2));
+    // Paused, the time stands still; resumed, it goes on without the pause.
+    core.send(Command::SetRecordingPaused(true));
+    let paused = match recording(&rx) {
+        RecordingState::Paused { elapsed, .. } => elapsed,
+        other => panic!("expected a pause, got {other:?}"),
+    };
+    assert!(paused >= Duration::from_millis(1900), "{paused:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    core.send(Command::SetRecordingPaused(false));
+    match recording(&rx) {
+        RecordingState::Recording { since, .. } => {
+            let recorded = since.elapsed();
+            assert!(
+                recorded < paused + Duration::from_millis(300),
+                "{recorded:?}"
+            );
+        }
+        other => panic!("expected a recording, got {other:?}"),
+    }
+    // A split finishes the first file (at the next keyframe) and names it.
+    core.send(Command::SplitRecording);
+    assert!(notice(&rx).contains("Recording part saved"));
     let path = match recording(&rx) {
         RecordingState::Recording { path, .. } => path,
         other => panic!("expected a recording, got {other:?}"),
     };
-    std::thread::sleep(Duration::from_secs(2));
+    assert_ne!(path, first);
+    std::thread::sleep(Duration::from_secs(1));
     core.send(Command::StopRecording);
     assert_eq!(recording(&rx), RecordingState::Stopping);
     assert_eq!(recording(&rx), RecordingState::Idle);
-    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    assert!(size > 10_000, "recording is only {size} bytes");
+    for file in [&first, &path] {
+        let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+        assert!(size > 10_000, "{} is only {size} bytes", file.display());
+    }
 
     core.send(Command::RemoveSource(text));
     assert!(sources(&rx).is_empty());
@@ -553,6 +593,7 @@ fn scenes_sources_and_recording() {
 
     transitions(&core, &rx, &scenes_dir);
     studio(&core, &rx, &scenes_dir);
+    projectors(&core, &rx);
     replay(&core, &rx, &recordings);
     virtual_camera(&core, &rx);
     collections(&core, &rx, &scenes_dir, mic);
@@ -614,6 +655,7 @@ fn audio_devices(core: &Core, rx: &mpsc::Receiver<Event>, mic: u64) {
         muted: true,
         fader: 0.5,
         tracks: Tracks::FIRST.with(1, false).with(2, true),
+        hidden: false,
     };
     core.send(Command::SetAudioChannelState(AudioChannel::Mic2, state));
     core.send(Command::SetAudioDevice(
@@ -725,19 +767,37 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
     // Renaming the nested scene through its item renames the scene, and the
     // saved collection still nests it under the new name.
     core.send(Command::RenameSource(items[0].id, "Overlay 2".into()));
-    let names = wait_for(rx, |e| match e {
-        Event::Scenes { scenes, .. } => {
-            Some(scenes.into_iter().map(|s| s.name).collect::<Vec<_>>())
-        }
+    let listed = wait_for(rx, |e| match e {
+        Event::Scenes { scenes, .. } => Some(scenes),
         _ => None,
     });
+    let names: Vec<&str> = listed.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Main", "Overlay 2"]);
     assert_eq!(sources(rx)[0].name, "Overlay 2");
     let saved = saved_with(&scenes_dir.join("Show.json"), "Overlay 2");
     assert!(!saved.contains("\"Overlay\""), "{saved}");
 
+    // A scene hotkey is listed, kept through a rename and saved as OBS
+    // saves it.
+    let overlay = listed[1].id;
+    core.send(Command::SetSceneHotkey(overlay, Some("Ctrl+F1".into())));
+    core.send(Command::RenameScene(overlay, "Overlay 3".into()));
+    let hotkey = wait_for(rx, |e| match e {
+        Event::Scenes { scenes, .. } => scenes
+            .into_iter()
+            .find(|s| s.name == "Overlay 3")
+            .map(|s| s.hotkey),
+        _ => None,
+    });
+    assert_eq!(hotkey.as_deref(), Some("Ctrl+F1"));
+    let saved = saved_with(&scenes_dir.join("Show.json"), "Overlay 3");
+    assert!(
+        saved.contains("OBSBasic.SelectScene") && saved.contains("OBS_KEY_F1"),
+        "{saved}"
+    );
+
     core.send(Command::SwitchCollection("Default".into()));
-    scenes(rx);
+    let (_, scene) = scenes(rx);
     let items = sources(rx);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].kind, Some(SourceKind::Color));
@@ -753,6 +813,206 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
     assert_eq!(filter_names(&shown), ["Grade"]);
     assert!(!shown.filters[0].enabled);
     core.send(Command::ShowFilters(None));
+
+    let scene = scene.expect("a current scene");
+    editing_extras(core, rx, scenes_dir, (scene, items[0].clone()), mic);
+}
+
+#[track_caller]
+fn transforms(rx: &mpsc::Receiver<Event>) -> Vec<onyxcast_core::ItemTransform> {
+    wait_for(rx, |e| match e {
+        Event::Transforms(items) => Some(items),
+        _ => None,
+    })
+}
+
+/// The transform of the item called `name` in a list of transforms.
+fn transform_of(items: &[onyxcast_core::ItemTransform], name: &str) -> onyxcast_core::Transform {
+    items.iter().find(|t| t.name == name).unwrap().transform
+}
+
+/// OBS's editing extras: locking a source and the preview, pasting a
+/// transform and filters, duplicating a scene and hiding mixer channels,
+/// each saved in the collection as OBS saves it. `color` is the only
+/// source of the current `scene`, with one (disabled) filter, "Grade".
+fn editing_extras(
+    core: &Core,
+    rx: &mpsc::Receiver<Event>,
+    scenes_dir: &std::path::Path,
+    (scene, color): (u64, SourceInfo),
+    mic: u64,
+) {
+    let file = scenes_dir.join("Default.json");
+    let mouse = |action, x, y| Command::PreviewMouse {
+        action,
+        x,
+        y,
+        pixel: 1.0,
+        free: true,
+        crop: false,
+    };
+    let drag = |from: (f32, f32), to: (f32, f32)| {
+        core.send(mouse(MouseAction::Press, from.0, from.1));
+        core.send(mouse(MouseAction::Move, to.0, to.1));
+        core.send(mouse(MouseAction::Release, to.0, to.1));
+    };
+
+    // A locked source is selected by a press, but neither a drag nor the
+    // arrow keys move it; the lock is saved as `locked`.
+    core.send(Command::SelectSource(None));
+    core.send(Command::SetSourceLocked(color.id, true));
+    assert!(sources(rx)[0].locked);
+    let before = transform_of(&transforms(rx), &color.name);
+    saved_with(&file, r#""locked": true"#);
+    drag((900.0, 500.0), (1200.0, 700.0));
+    assert_eq!(selected(rx), Some(color.id));
+    core.send(Command::NudgeSource(color.id, 40.0, 0.0));
+    // Lock preview: nothing moves either, whatever the source's lock.
+    core.send(Command::SetPreviewLocked(true));
+    core.send(Command::SetSourceLocked(color.id, false));
+    assert!(!sources(rx)[0].locked);
+    assert_eq!(transform_of(&transforms(rx), &color.name), before);
+    drag((900.0, 500.0), (1200.0, 700.0));
+    core.send(Command::NudgeSource(color.id, 40.0, 0.0));
+    core.send(Command::SetPreviewLocked(false));
+    core.send(Command::SetSourceVisible(color.id, true));
+    assert_eq!(transform_of(&transforms(rx), &color.name), before);
+    // Unlocked, the same drag moves it.
+    drag((900.0, 500.0), (1200.0, 700.0));
+    let moved = transform_of(&transforms(rx), &color.name);
+    assert_eq!((moved.x, moved.y), (before.x + 300.0, before.y + 200.0));
+    saved_with(&file, r#""locked": false"#);
+
+    // Paste transform: position, scale, rotation, bounds and crop.
+    core.send(Command::SetTransform(
+        color.id,
+        TransformChange {
+            x: Some(100.0),
+            y: Some(50.0),
+            rotation: Some(30.0),
+            bounds: Some(BoundsKind::Stretch),
+            bounds_width: Some(640.0),
+            bounds_height: Some(360.0),
+            crop_top: Some(12),
+            ..TransformChange::default()
+        },
+    ));
+    let copied = transform_of(&transforms(rx), &color.name);
+    core.send(Command::AddSource(SourceKind::Color));
+    let other = sources(rx)[0].clone();
+    assert_ne!(transform_of(&transforms(rx), &other.name), copied);
+    core.send(Command::PasteTransform(other.id, copied));
+    assert_eq!(transform_of(&transforms(rx), &other.name), copied);
+
+    // Paste filters: the chain with its settings and on/off, under names
+    // that are free on the target.
+    core.send(Command::ShowFilters(Some(FilterOwner::Item(other.id))));
+    assert!(shown_filters(rx).unwrap().filters.is_empty());
+    core.send(Command::PasteFilters {
+        from: color.name.clone(),
+        to: other.id,
+    });
+    let shown = shown_filters(rx).unwrap();
+    assert_eq!(filter_names(&shown), ["Grade"]);
+    assert!(!shown.filters[0].enabled);
+    core.send(Command::PasteFilters {
+        from: color.name.clone(),
+        to: other.id,
+    });
+    assert_eq!(
+        filter_names(&shown_filters(rx).unwrap()),
+        ["Grade", "Grade 2"]
+    );
+    saved_with(&file, "\"Grade 2\"");
+    core.send(Command::PasteFilters {
+        from: "Nobody".into(),
+        to: other.id,
+    });
+    assert!(notice(rx).contains("gone"));
+    core.send(Command::ShowFilters(None));
+
+    // Duplicate scene: a new scene after the original, with the same
+    // sources (not copies) in the same order, places and locks.
+    core.send(Command::SetSourceLocked(other.id, true));
+    let originals = sources(rx);
+    let placed = transforms(rx);
+    core.send(Command::DuplicateScene(scene));
+    let (list, current) = wait_for(rx, |e| match e {
+        Event::Scenes {
+            scenes, current, ..
+        } => Some((scenes, current)),
+        _ => None,
+    });
+    let at = list.iter().position(|s| s.id == scene).unwrap();
+    let copy = &list[at + 1];
+    assert_eq!(current, Some(copy.id), "the copy becomes current");
+    let name = &list[at].name;
+    assert!(copy.name.starts_with(&format!("{name} ")), "{}", copy.name);
+    let copied = sources(rx);
+    let summary = |items: &[SourceInfo]| -> Vec<(String, bool, bool)> {
+        (items.iter())
+            .map(|s| (s.name.clone(), s.visible, s.locked))
+            .collect()
+    };
+    assert_eq!(summary(&copied), summary(&originals));
+    assert!(
+        copied
+            .iter()
+            .all(|c| originals.iter().all(|o| o.id != c.id))
+    );
+    let copied_places = transforms(rx);
+    for item in &placed {
+        assert_eq!(transform_of(&copied_places, &item.name), item.transform);
+    }
+    saved_with(&file, &format!("\"{}\"", copy.name));
+    // Its sources are the same ones: renaming one renames it in both.
+    core.send(Command::RenameSource(copied[0].id, "Shared".into()));
+    assert_eq!(sources(rx)[0].name, "Shared");
+    core.send(Command::SelectScene(scene));
+    assert_eq!(sources(rx)[0].name, "Shared");
+
+    // Hide in the mixer: a global channel and a scene's source stay in the
+    // mixer's list, marked hidden; the scene's source keeps it in the
+    // collection as OBS does (`mixer_hidden`).
+    // The mixer entry called `name` once its Hide is `hidden`.
+    let entry = |rx: &mpsc::Receiver<Event>, name: &str, hidden: bool| {
+        wait_for(rx, |e| match e {
+            Event::Mixer(entries) => entries
+                .into_iter()
+                .find(|a| a.name == name && a.state.hidden == hidden),
+            _ => None,
+        })
+    };
+    core.send(Command::SetAudioHidden(mic, true));
+    let hidden = entry(rx, "Mic/Aux", true);
+    assert!(
+        hidden.id == mic && hidden.meter.is_some(),
+        "it keeps working"
+    );
+    core.send(Command::SetAudioHidden(mic, false));
+    entry(rx, "Mic/Aux", false);
+    core.send(Command::AddSource(SourceKind::Media));
+    // The mixer hears of it before the Sources list does.
+    let shown = wait_for(rx, |e| match e {
+        Event::Mixer(entries) => entries.into_iter().find(|a| a.channel.is_none()),
+        _ => None,
+    });
+    let media = shown.name.clone();
+    assert!(!shown.state.hidden);
+    core.send(Command::SetAudioHidden(shown.id, true));
+    entry(rx, &media, true);
+    saved_with(&file, r#""mixer_hidden": true"#);
+    // Loaded again, it is still hidden, and the lock is still there.
+    core.send(Command::SwitchCollection("Show".into()));
+    scenes(rx);
+    core.send(Command::SwitchCollection("Default".into()));
+    let reloaded = entry(rx, &media, true);
+    let items = sources(rx);
+    assert!(items.iter().any(|s| s.name == "Shared" && s.locked));
+    assert!(items.iter().any(|s| s.name == color.name && !s.locked));
+    core.send(Command::SetAudioHidden(reloaded.id, false));
+    entry(rx, &media, false);
+    saved_with(&file, r#""mixer_hidden": false"#);
 }
 
 fn shown_filters(rx: &mpsc::Receiver<Event>) -> Option<SourceFilters> {
@@ -1110,6 +1370,68 @@ fn studio(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path)
     studio_scenes(rx);
 }
 
+/// Projectors: a scene projector follows a rename and closes, with a
+/// notice, when its scene goes; a program projector closes when asked; one
+/// for a source that doesn't exist closes at once. The windows are hidden
+/// projector windows that are never shown (one swap chain each).
+fn projectors(core: &Core, rx: &mpsc::Receiver<Event>) {
+    let windows: Vec<ProjectorWindow> = (0..3)
+        .map(|_| ProjectorWindow::new("Projector test", |_| {}).unwrap())
+        .collect();
+    let (width, height) = windows[0].view_size();
+    core.send(Command::AddScene);
+    let (all, _) = scenes(rx);
+    let scene = *all.last().unwrap();
+    core.send(Command::RenameScene(scene, "Projected".into()));
+    scenes(rx);
+    for (id, target) in [
+        (1, ProjectorTarget::Scene("Projected".into())),
+        (2, ProjectorTarget::Program),
+        (3, ProjectorTarget::Source("Nothing like it".into())),
+    ] {
+        core.send(Command::AttachProjector {
+            id,
+            target,
+            window: windows[id as usize - 1].view(),
+            width,
+            height,
+        });
+    }
+    let closed = |rx: &mpsc::Receiver<Event>| {
+        wait_for(rx, |e| match e {
+            Event::ProjectorClosed(id) => Some(id),
+            _ => None,
+        })
+    };
+    assert_eq!(closed(rx), 3);
+    core.send(Command::SetProjectorEnabled {
+        id: 1,
+        enabled: false,
+    });
+    core.send(Command::ResizeProjector {
+        id: 1,
+        width: 320,
+        height: 180,
+    });
+    core.send(Command::RenameScene(scene, "BRB".into()));
+    let renamed = wait_for(rx, |e| match e {
+        Event::ProjectorRenamed { id, target } => Some((id, target)),
+        _ => None,
+    });
+    assert_eq!(renamed, (1, ProjectorTarget::Scene("BRB".into())));
+    core.send(Command::RemoveScene(scene));
+    let why = wait_for(rx, |e| match e {
+        Event::Notice(text) if text.starts_with("Projector closed") => Some(text),
+        _ => None,
+    });
+    assert!(why.contains("\"BRB\""), "{why}");
+    assert_eq!(closed(rx), 1);
+    core.send(Command::CloseProjector(2));
+    assert_eq!(closed(rx), 2);
+    // The displays are gone, so the windows may go.
+    drop(windows);
+}
+
 fn replay_state(rx: &mpsc::Receiver<Event>) -> ReplayState {
     wait_for(rx, |e| match e {
         Event::Replay(state) => Some(state),
@@ -1142,6 +1464,22 @@ fn replay(core: &Core, rx: &mpsc::Receiver<Event>, recordings: &std::path::Path)
     core.send(Command::StopReplayBuffer);
     assert_eq!(replay_state(rx), ReplayState::Stopping);
     assert_eq!(replay_state(rx), ReplayState::Idle);
+
+    // A screenshot goes next to the recordings, named as OBS names them.
+    core.send(Command::Screenshot);
+    let saved = notice(rx);
+    let path = saved
+        .strip_prefix("Screenshot saved to ")
+        .unwrap_or_else(|| panic!("{saved}"));
+    let path = std::path::Path::new(path);
+    assert!(path.starts_with(recordings), "{}", path.display());
+    let name = path.file_name().unwrap().to_string_lossy();
+    assert!(
+        name.starts_with("Screenshot ") && name.ends_with(".png"),
+        "{name}"
+    );
+    let bytes = std::fs::read(path).unwrap();
+    assert!(bytes.starts_with(b"\x89PNG"), "not a PNG");
 }
 
 fn camera(rx: &mpsc::Receiver<Event>) -> VirtualCameraState {

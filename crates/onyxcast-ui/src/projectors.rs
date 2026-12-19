@@ -1,0 +1,567 @@
+//! Projectors (`docs/concept.md` §5.16): the program, studio mode's
+//! preview, a scene or a source in a window of its own, windowed or
+//! fullscreen on a monitor, as in OBS.
+//!
+//! Each projector is a native window ([`ProjectorWindow`]) with a libobs
+//! display of its own on the core thread. Windows open without taking the
+//! focus, so a game in front keeps it. Open projectors are saved in
+//! `settings.toml` and opened again at start. A projector's window goes
+//! only after the core reports its display gone ([`closed`]).
+
+use std::cell::{Cell, RefCell};
+
+use onyxcast_core::{
+    Command, Monitor, NativeWindow, ProjectorEvent, ProjectorSettings, ProjectorTarget,
+    ProjectorWindow, cursor_position, is_on_a_monitor, monitors, restored_rect, work_area,
+};
+
+use crate::{Shell, defer};
+
+/// Where a projector is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Placement {
+    /// Borderless over the monitor at this place in [`monitors`], whose
+    /// device name is kept for finding it again.
+    Fullscreen {
+        monitor: usize,
+        device: String,
+    },
+    Windowed,
+}
+
+struct Projector {
+    id: u64,
+    target: ProjectorTarget,
+    placement: Placement,
+    on_top: bool,
+    /// The last windowed rect, for going back from fullscreen.
+    windowed_rect: Option<(i32, i32, i32, i32)>,
+    window: ProjectorWindow,
+    /// Whether the window has been shown (its rect means something).
+    shown: bool,
+    size: (u32, u32),
+    enabled: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Projectors {
+    open: RefCell<Vec<Projector>>,
+    /// Closed ones, hidden until the core has dropped their displays.
+    closing: RefCell<Vec<Projector>>,
+    next_id: Cell<u64>,
+}
+
+impl Projectors {
+    /// Whether `window` is one of the open projectors' windows.
+    pub(crate) fn owns(&self, window: NativeWindow) -> bool {
+        self.open
+            .borrow()
+            .iter()
+            .any(|p| p.window.window() == window)
+    }
+
+    /// The facts the projector's own menu needs: its placement and
+    /// whether it stays on top.
+    pub(crate) fn state(&self, id: u64) -> Option<(Placement, bool)> {
+        let open = self.open.borrow();
+        let p = open.iter().find(|p| p.id == id)?;
+        Some((p.placement.clone(), p.on_top))
+    }
+}
+
+// --- Pure parts -------------------------------------------------------------------
+
+/// The window's title, as OBS names its projectors.
+pub(crate) fn title(target: &ProjectorTarget, fullscreen: bool) -> String {
+    let mode = if fullscreen { "Fullscreen" } else { "Windowed" };
+    match target.name() {
+        Some(name) => format!("{mode} Projector ({}) - {name}", target.label()),
+        None => format!("{mode} Projector ({})", target.label()),
+    }
+}
+
+/// A monitor as menus list it: "Display 2: 2560×1440 @ 1920,0".
+pub(crate) fn monitor_label(index: usize, monitor: &Monitor) -> String {
+    let (left, top, right, bottom) = monitor.rect;
+    let primary = if monitor.primary { " (primary)" } else { "" };
+    format!(
+        "Display {}: {}×{} @ {left},{top}{primary}",
+        index + 1,
+        right - left,
+        bottom - top
+    )
+}
+
+/// The monitor a saved fullscreen projector goes back to: the one with the
+/// same device name, else the one at the same place in the list, else the
+/// primary one (the first). `None` without monitors.
+pub(crate) fn choose_monitor(monitors: &[Monitor], index: u32, device: &str) -> Option<usize> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let by_device = (!device.is_empty())
+        .then(|| monitors.iter().position(|m| m.device == device))
+        .flatten();
+    let by_index = usize::try_from(index).ok().filter(|&i| i < monitors.len());
+    Some(
+        by_device
+            .or(by_index)
+            .or_else(|| monitors.iter().position(|m| m.primary))
+            .unwrap_or(0),
+    )
+}
+
+/// A new projector window: half the work area's width (left, top, right,
+/// bottom), as tall as the canvas's aspect ratio wants but at most 80 % of
+/// the area's height, centred. Outer x, y, width, height.
+pub(crate) fn default_window_rect(
+    (left, top, right, bottom): (i32, i32, i32, i32),
+    (canvas_w, canvas_h): (u32, u32),
+) -> (i32, i32, i32, i32) {
+    let (area_w, area_h) = ((right - left).max(1), (bottom - top).max(1));
+    let aspect = f64::from(canvas_h.max(1)) / f64::from(canvas_w.max(1));
+    let mut width = f64::from(area_w) / 2.0;
+    let mut height = width * aspect;
+    let max_height = f64::from(area_h) * 0.8;
+    if height > max_height {
+        width *= max_height / height;
+        height = max_height;
+    }
+    let (width, height) = (width.round() as i32, height.round() as i32);
+    (
+        left + (area_w - width) / 2,
+        top + (area_h - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// Whether a saved window rect can be used again: its centre is on a
+/// monitor (`on_screen`) and it has a size.
+pub(crate) fn usable_rect(
+    rect: (i32, i32, i32, i32),
+    on_screen: impl Fn(i32, i32) -> bool,
+) -> bool {
+    let (x, y, w, h) = rect;
+    w > 0 && h > 0 && on_screen(x + w / 2, y + h / 2)
+}
+
+// --- Opening and closing ----------------------------------------------------------
+
+/// Opens a projector of `target`: fullscreen on monitor `monitor` (its
+/// place in [`monitors`]), or windowed with `None`.
+pub(crate) fn open(shell: &Shell, target: ProjectorTarget, monitor: Option<usize>) {
+    let placement = match monitor {
+        Some(index) => match monitors().get(index) {
+            Some(m) => Placement::Fullscreen {
+                monitor: index,
+                device: m.device.clone(),
+            },
+            None => return,
+        },
+        None => Placement::Windowed,
+    };
+    create(shell, target, placement, None, false);
+    save(shell);
+}
+
+/// Opens the projectors saved at the last exit.
+pub(crate) fn restore(shell: &Shell) {
+    let saved = shell.settings.borrow().projectors.clone();
+    if saved.is_empty() || !shell.projectors.open.borrow().is_empty() {
+        return;
+    }
+    let screens = monitors();
+    for entry in saved {
+        let Some(target) = entry.target() else {
+            continue;
+        };
+        let placement = match entry.monitor {
+            Some(index) => match choose_monitor(&screens, index, &entry.monitor_device) {
+                Some(monitor) => Placement::Fullscreen {
+                    monitor,
+                    device: screens[monitor].device.clone(),
+                },
+                None => Placement::Windowed,
+            },
+            None => Placement::Windowed,
+        };
+        let rect = entry
+            .rect
+            .map(|[x, y, w, h]| (x, y, w, h))
+            .filter(|&r| usable_rect(r, is_on_a_monitor));
+        create(shell, target, placement, rect, entry.always_on_top);
+    }
+    save(shell);
+}
+
+/// Makes the window, shows it without taking the focus and hands its view
+/// to the core.
+fn create(
+    shell: &Shell,
+    target: ProjectorTarget,
+    placement: Placement,
+    windowed_rect: Option<(i32, i32, i32, i32)>,
+    on_top: bool,
+) {
+    let id = shell.projectors.next_id.get() + 1;
+    shell.projectors.next_id.set(id);
+    let fullscreen = matches!(placement, Placement::Fullscreen { .. });
+    let window = match ProjectorWindow::new(&title(&target, fullscreen), move |event| {
+        defer(move |shell| on_event(shell, id, event));
+    }) {
+        Ok(window) => window,
+        Err(err) => {
+            log::error!("cannot open a projector: {err}");
+            shell.notice(&format!("Projector unavailable: {err}"));
+            return;
+        }
+    };
+    let mut projector = Projector {
+        id,
+        target: target.clone(),
+        placement: Placement::Windowed,
+        on_top,
+        windowed_rect,
+        window,
+        shown: false,
+        size: (1, 1),
+        enabled: true,
+    };
+    if let Placement::Fullscreen { monitor, .. } = &placement {
+        close_fullscreen_on(shell, *monitor);
+    }
+    show(shell, &mut projector, placement);
+    let (width, height) = projector.window.view_size();
+    projector.size = (width, height);
+    shell.commands.send(Command::AttachProjector {
+        id,
+        target,
+        window: projector.window.view(),
+        width,
+        height,
+    });
+    shell.projectors.open.borrow_mut().push(projector);
+}
+
+/// Places `p` as `placement` says and shows it, without activating it.
+fn show(shell: &Shell, p: &mut Projector, placement: Placement) {
+    let screens = monitors();
+    let monitor = match &placement {
+        Placement::Fullscreen { monitor, .. } => screens.get(*monitor),
+        Placement::Windowed => None,
+    };
+    match monitor {
+        Some(m) => {
+            if p.placement == Placement::Windowed && p.shown {
+                // Remember where the window was, for going back.
+                p.windowed_rect = restored_rect(p.window.window())
+                    .filter(|r| usable_rect(*r, is_on_a_monitor))
+                    .or(p.windowed_rect);
+            }
+            p.window.show_fullscreen(m.rect, p.on_top);
+            p.placement = placement;
+        }
+        None => {
+            let rect = p.windowed_rect.unwrap_or_else(|| new_window_rect(shell));
+            p.window.show_windowed(rect, p.on_top);
+            p.placement = Placement::Windowed;
+        }
+    }
+    p.shown = true;
+    let fullscreen = matches!(p.placement, Placement::Fullscreen { .. });
+    p.window.set_title(&title(&p.target, fullscreen));
+}
+
+/// Where a new projector window goes: on the monitor under the cursor.
+fn new_window_rect(shell: &Shell) -> (i32, i32, i32, i32) {
+    let (x, y) = cursor_position().unwrap_or((0, 0));
+    let area = work_area(x, y).unwrap_or((0, 0, 1920, 1040));
+    default_window_rect(area, shell.canvas.get())
+}
+
+/// OBS shows one fullscreen projector per monitor: an earlier one there
+/// closes.
+fn close_fullscreen_on(shell: &Shell, monitor: usize) {
+    let ids: Vec<u64> = (shell.projectors.open.borrow().iter())
+        .filter(|p| matches!(p.placement, Placement::Fullscreen { monitor: m, .. } if m == monitor))
+        .map(|p| p.id)
+        .collect();
+    for id in ids {
+        close(shell, id);
+    }
+}
+
+/// Closes a projector: hidden at once, gone once the core has dropped its
+/// display.
+pub(crate) fn close(shell: &Shell, id: u64) {
+    let projector = {
+        let mut open = shell.projectors.open.borrow_mut();
+        let Some(index) = open.iter().position(|p| p.id == id) else {
+            return;
+        };
+        open.remove(index)
+    };
+    projector.window.hide();
+    shell.projectors.closing.borrow_mut().push(projector);
+    shell.commands.send(Command::CloseProjector(id));
+    save(shell);
+}
+
+/// The core dropped the projector's display: its window may go. When its
+/// scene or source went, the core has said so.
+pub(crate) fn closed(shell: &Shell, id: u64) {
+    let closing = take(&shell.projectors.closing, id);
+    let open = take(&shell.projectors.open, id);
+    if closing.is_none() && open.is_none() {
+        return;
+    }
+    crate::context_menu::release_projector(shell);
+    drop((closing, open));
+    save(shell);
+}
+
+/// Takes projector `id` out of `list`.
+fn take(list: &RefCell<Vec<Projector>>, id: u64) -> Option<Projector> {
+    let mut list = list.borrow_mut();
+    let index = list.iter().position(|p| p.id == id)?;
+    Some(list.remove(index))
+}
+
+/// The projector's scene or source has a new name.
+pub(crate) fn renamed(shell: &Shell, id: u64, target: ProjectorTarget) {
+    {
+        let mut open = shell.projectors.open.borrow_mut();
+        let Some(p) = open.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        p.target = target;
+        let fullscreen = matches!(p.placement, Placement::Fullscreen { .. });
+        p.window.set_title(&title(&p.target, fullscreen));
+    }
+    save(shell);
+}
+
+/// Puts a projector fullscreen on monitor `monitor`.
+pub(crate) fn set_fullscreen(shell: &Shell, id: u64, monitor: usize) {
+    let Some(device) = monitors().get(monitor).map(|m| m.device.clone()) else {
+        return;
+    };
+    let others: Vec<u64> = (shell.projectors.open.borrow().iter())
+        .filter(|p| p.id != id)
+        .filter(|p| matches!(p.placement, Placement::Fullscreen { monitor: m, .. } if m == monitor))
+        .map(|p| p.id)
+        .collect();
+    for other in others {
+        close(shell, other);
+    }
+    change(shell, id, |shell, p| {
+        show(shell, p, Placement::Fullscreen { monitor, device });
+    });
+}
+
+/// Puts a projector in a window of its own again.
+pub(crate) fn set_windowed(shell: &Shell, id: u64) {
+    change(shell, id, |shell, p| show(shell, p, Placement::Windowed));
+}
+
+pub(crate) fn set_on_top(shell: &Shell, id: u64, on_top: bool) {
+    change(shell, id, |_, p| {
+        p.on_top = on_top;
+        p.window.set_always_on_top(on_top);
+    });
+}
+
+fn change(shell: &Shell, id: u64, f: impl FnOnce(&Shell, &mut Projector)) {
+    {
+        let mut open = shell.projectors.open.borrow_mut();
+        let Some(p) = open.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        f(shell, p);
+    }
+    save(shell);
+}
+
+/// What the window reported.
+fn on_event(shell: &Shell, id: u64, event: ProjectorEvent) {
+    match event {
+        ProjectorEvent::Resized {
+            width,
+            height,
+            minimized,
+        } => resized(shell, id, (width, height), !minimized),
+        ProjectorEvent::Moved => save(shell),
+        ProjectorEvent::Close => close(shell, id),
+        ProjectorEvent::Escape => {
+            if matches!(
+                shell.projectors.state(id),
+                Some((Placement::Fullscreen { .. }, _))
+            ) {
+                close(shell, id);
+            }
+        }
+        ProjectorEvent::Menu => {
+            if let Some(at) = cursor_position() {
+                crate::context_menu::open_projector_menu(shell, id, at);
+            }
+        }
+    }
+}
+
+/// A new size, or minimised: a minimised projector stops rendering.
+fn resized(shell: &Shell, id: u64, size: (u32, u32), enabled: bool) {
+    let mut open = shell.projectors.open.borrow_mut();
+    let Some(p) = open.iter_mut().find(|p| p.id == id) else {
+        return;
+    };
+    if enabled && p.size != size {
+        p.size = size;
+        shell.commands.send(Command::ResizeProjector {
+            id,
+            width: size.0,
+            height: size.1,
+        });
+    }
+    if p.enabled != enabled {
+        p.enabled = enabled;
+        shell
+            .commands
+            .send(Command::SetProjectorEnabled { id, enabled });
+    }
+}
+
+/// Writes the open projectors to `settings.toml`.
+pub(crate) fn save(shell: &Shell) {
+    let entries: Vec<ProjectorSettings> = (shell.projectors.open.borrow().iter())
+        .map(|p| {
+            let rect = match p.placement {
+                Placement::Windowed => restored_rect(p.window.window()).or(p.windowed_rect),
+                Placement::Fullscreen { .. } => p.windowed_rect,
+            };
+            let (monitor, monitor_device) = match &p.placement {
+                Placement::Fullscreen { monitor, device } => {
+                    (u32::try_from(*monitor).ok(), device.clone())
+                }
+                Placement::Windowed => (None, String::new()),
+            };
+            ProjectorSettings {
+                monitor,
+                monitor_device,
+                rect: rect.map(|(x, y, w, h)| [x, y, w, h]),
+                always_on_top: p.on_top,
+                ..ProjectorSettings::for_target(&p.target)
+            }
+        })
+        .collect();
+    if shell.settings.borrow().projectors != entries {
+        shell.settings.borrow_mut().projectors = entries;
+        shell.save_settings();
+    }
+}
+
+/// The app is ending and the core has shut down (so every display is
+/// gone): the windows go, and the saved list stays for the next start.
+pub(crate) fn drop_windows(shell: &Shell) {
+    if shell.projectors.open.borrow().is_empty() && shell.projectors.closing.borrow().is_empty() {
+        return;
+    }
+    crate::context_menu::release_projector(shell);
+    shell.projectors.open.borrow_mut().clear();
+    shell.projectors.closing.borrow_mut().clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(device: &str, rect: (i32, i32, i32, i32), primary: bool) -> Monitor {
+        Monitor {
+            device: device.into(),
+            name: String::new(),
+            rect,
+            primary,
+        }
+    }
+
+    #[test]
+    fn titles_like_obs() {
+        assert_eq!(
+            title(&ProjectorTarget::Program, false),
+            "Windowed Projector (Program)"
+        );
+        assert_eq!(
+            title(&ProjectorTarget::Preview, true),
+            "Fullscreen Projector (Preview)"
+        );
+        assert_eq!(
+            title(&ProjectorTarget::Scene("BRB".into()), false),
+            "Windowed Projector (Scene) - BRB"
+        );
+        assert_eq!(
+            title(&ProjectorTarget::Source("Cam".into()), true),
+            "Fullscreen Projector (Source) - Cam"
+        );
+    }
+
+    #[test]
+    fn monitor_labels() {
+        let m = monitor(r"\\.\DISPLAY1", (0, 0, 2560, 1440), true);
+        assert_eq!(monitor_label(0, &m), "Display 1: 2560×1440 @ 0,0 (primary)");
+        let m = monitor(r"\\.\DISPLAY2", (-1920, 200, 0, 1280), false);
+        assert_eq!(monitor_label(1, &m), "Display 2: 1920×1080 @ -1920,200");
+    }
+
+    #[test]
+    fn a_saved_monitor_is_found_again() {
+        let list = [
+            monitor(r"\\.\DISPLAY1", (0, 0, 1920, 1080), true),
+            monitor(r"\\.\DISPLAY2", (1920, 0, 4480, 1440), false),
+            monitor(r"\\.\DISPLAY3", (-1280, 0, 0, 1024), false),
+        ];
+        // By its device name, even if it moved in the list.
+        assert_eq!(choose_monitor(&list, 0, r"\\.\DISPLAY2"), Some(1));
+        assert_eq!(choose_monitor(&list, 1, r"\\.\DISPLAY3"), Some(2));
+        // Its device is gone: the same place in the list.
+        assert_eq!(choose_monitor(&list, 2, r"\\.\DISPLAY9"), Some(2));
+        assert_eq!(choose_monitor(&list, 1, ""), Some(1));
+        // Neither: the primary monitor.
+        assert_eq!(choose_monitor(&list, 7, r"\\.\DISPLAY9"), Some(0));
+        let unplugged = [
+            monitor(r"\\.\DISPLAY2", (1920, 0, 4480, 1440), false),
+            monitor(r"\\.\DISPLAY1", (0, 0, 1920, 1080), true),
+        ];
+        assert_eq!(choose_monitor(&unplugged, 5, r"\\.\DISPLAY3"), Some(1));
+        // No primary flagged: the first.
+        let none = [monitor("a", (0, 0, 10, 10), false)];
+        assert_eq!(choose_monitor(&none, 3, "b"), Some(0));
+        assert_eq!(choose_monitor(&[], 0, r"\\.\DISPLAY1"), None);
+    }
+
+    #[test]
+    fn new_windows_fit_the_canvas_and_the_area() {
+        // Half the width, 16:9, centred.
+        assert_eq!(
+            default_window_rect((0, 0, 1920, 1040), (1920, 1080)),
+            (480, 250, 960, 540)
+        );
+        // A portrait canvas is held to 80 % of the height.
+        let (_, _, w, h) = default_window_rect((0, 0, 1920, 1040), (1080, 1920));
+        assert_eq!(h, 832);
+        assert_eq!(w, 468);
+        // A monitor left of the primary one.
+        assert_eq!(
+            default_window_rect((-1280, 0, 0, 984), (1920, 1080)),
+            (-960, 312, 640, 360)
+        );
+    }
+
+    #[test]
+    fn saved_rects_must_be_on_screen() {
+        let screen = |x: i32, y: i32| (0..1920).contains(&x) && (0..1080).contains(&y);
+        assert!(usable_rect((100, 100, 800, 450), screen));
+        // The monitor it was on is gone.
+        assert!(!usable_rect((-1500, 100, 800, 450), screen));
+        assert!(!usable_rect((100, 100, 0, 450), screen));
+    }
+}

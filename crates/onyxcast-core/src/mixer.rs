@@ -219,6 +219,9 @@ pub struct AudioState {
     pub fader: f32,
     /// The audio tracks it is mixed into.
     pub tracks: Tracks,
+    /// Left out of the mixer (OBS's "Hide"); it keeps working.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl Default for AudioState {
@@ -227,9 +230,14 @@ impl Default for AudioState {
             muted: false,
             fader: 1.0,
             tracks: Tracks::FIRST,
+            hidden: false,
         }
     }
 }
+
+/// The private setting in which OBS keeps a source's "Hide" in the mixer;
+/// scene collections save it with the source.
+pub(crate) const MIXER_HIDDEN: &str = "mixer_hidden";
 
 /// One mixer entry, as the UI lists it.
 #[derive(Debug, Clone, PartialEq)]

@@ -2,9 +2,9 @@
 //! time and reports every change as an event.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use onyxcast_obs::{
     AsSource, AudioSettings, Context, CpuUsage, Crop, Data, Display, Encoder, NativeWindow, Order,
@@ -12,7 +12,7 @@ use onyxcast_obs::{
     VideoSettings, VolMeter, outstanding_allocations,
 };
 
-use crate::collections::{CollectionFile, Collections, check_collection_name};
+use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
 use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
@@ -93,6 +93,7 @@ pub(crate) fn run(config: &CoreConfig, rx: &Receiver<Message>, events: &dyn Fn(E
             Some(Message::Command(command)) => {
                 log::debug!("command: {command:?}");
                 engine.handle(command);
+                engine.sync_projectors();
                 engine.send_selection();
             }
             Some(Message::Shutdown) => break,
@@ -108,6 +109,8 @@ struct SceneEntry {
     scene: Scene,
     /// Bottom-most first, as libobs orders them.
     items: Vec<ItemEntry>,
+    /// "Switch to scene" hotkey; kept here, so a rename keeps it.
+    hotkey: Option<String>,
 }
 
 struct ItemEntry {
@@ -117,6 +120,8 @@ struct ItemEntry {
     type_name: String,
     missing_plugin: bool,
     visible: bool,
+    /// Can't be moved or resized in the preview (OBS's padlock).
+    locked: bool,
     item: SceneItem,
     source: Source,
 }
@@ -132,6 +137,7 @@ impl ItemEntry {
             missing_plugin: type_name.is_none(),
             type_name: type_name.unwrap_or(type_id),
             visible: item.is_visible(),
+            locked: item.is_locked(),
             item,
             source,
         }
@@ -140,7 +146,12 @@ impl ItemEntry {
 
 struct Recording {
     output: Output,
+    /// The file being written; a split starts the next one.
     path: PathBuf,
+    /// When it started, moved on by the time spent paused.
+    since: Instant,
+    /// When the current pause began.
+    paused_at: Option<Instant>,
     stop_requested: Option<Instant>,
     // The output holds its own references; these keep ours until it's done.
     _video: Encoder,
@@ -221,6 +232,8 @@ struct Engine<'a> {
     /// (`None`: the display's default until the theme sends one).
     safe_areas: bool,
     safe_area_color: Option<[u8; 4]>,
+    /// Lock Preview: sources can be selected but not moved or resized.
+    preview_locked: bool,
     /// Studio mode's program view, and whether it should render.
     program_view: Option<Display>,
     /// The Interact window's view, its size, and the source it works with.
@@ -229,6 +242,8 @@ struct Engine<'a> {
     interact_item: Option<ItemId>,
     /// Browser docks by id: their pages and views.
     browser_docks: std::collections::HashMap<String, browser_docks::BrowserDock>,
+    /// Open projectors and their views.
+    projectors: Vec<projectors::Projector>,
     program_enabled: bool,
     /// In studio mode, the scene that is live (`current` is the one being
     /// edited); `None` outside studio mode.
@@ -352,11 +367,13 @@ impl<'a> Engine<'a> {
             preview_background: DEFAULT_PREVIEW_BACKGROUND,
             safe_areas: false,
             safe_area_color: None,
+            preview_locked: false,
             program_view: None,
             interact_view: None,
             interact_size: (1, 1),
             interact_item: None,
             browser_docks: std::collections::HashMap::new(),
+            projectors: Vec::new(),
             program_enabled: true,
             program: None,
             studio: false,
@@ -512,6 +529,16 @@ impl<'a> Engine<'a> {
             } => self.browser_dock_mouse(&id, action, (x, y), modifiers),
             C::BrowserDockKey { id, key, up } => self.browser_dock_key(&id, &key, up),
             C::BrowserDockFocus { id, focus } => self.browser_dock_focus(&id, focus),
+            C::AttachProjector {
+                id,
+                target,
+                window,
+                width,
+                height,
+            } => self.attach_projector(id, target, window, width, height),
+            C::ResizeProjector { id, width, height } => self.resize_projector(id, width, height),
+            C::SetProjectorEnabled { id, enabled } => self.set_projector_enabled(id, enabled),
+            C::CloseProjector(id) => self.close_projector(id),
             C::SetPreviewBackground(rgb) => {
                 self.preview_background = rgb;
                 if let Some(preview) = &self.preview {
@@ -533,8 +560,17 @@ impl<'a> Engine<'a> {
                     preview.set_safe_area_color(rgba);
                 }
             }
+            C::SetPreviewLocked(locked) => {
+                self.preview_locked = locked;
+                self.drag = None;
+            }
             C::AddScene => self.add_scene(),
             C::RemoveScene(id) => self.remove_scene(id),
+            C::DuplicateScene(id) => self.duplicate_scene(id),
+            C::SetSourceLocked(id, locked) => self.set_source_locked(id, locked),
+            C::SetAudioHidden(id, hidden) => self.set_audio_hidden(id, hidden),
+            C::PasteTransform(id, transform) => self.paste_transform(id, transform),
+            C::PasteFilters { from, to } => self.paste_filters(&from, to),
             C::SelectScene(id) => self.switch_scene(id, true),
             C::MoveScene(id, order) => self.move_scene(id, order),
             C::SetTransition(id) => self.set_transition(&id),
@@ -548,6 +584,9 @@ impl<'a> Engine<'a> {
             } => self.add_quick_transition(&transition, duration_ms),
             C::RemoveQuickTransition(id) => self.remove_quick_transition(id),
             C::QuickTransition(id) => self.quick_transition(id),
+            C::SetQuickTransitionHotkey(id, hotkey) => self.set_quick_transition_hotkey(id, hotkey),
+            C::SetSceneHotkey(id, hotkey) => self.set_scene_hotkey(id, hotkey),
+            C::Screenshot => self.screenshot(),
             C::SetTransitionDuration(ms) => self.set_transition_duration(ms),
             C::SetTransitionProperty { name, value } => self.set_transition_property(&name, &value),
             C::PressTransitionButton(name) => self.press_transition_button(&name),
@@ -564,6 +603,8 @@ impl<'a> Engine<'a> {
             C::SetSourceVisible(id, visible) => self.set_source_visible(id, visible),
             C::StartRecording => self.start_recording(),
             C::StopRecording => self.stop_recording(),
+            C::SetRecordingPaused(paused) => self.set_recording_paused(paused),
+            C::SplitRecording => self.split_recording(),
             C::StartReplayBuffer => self.start_replay(),
             C::StopReplayBuffer => self.stop_replay(),
             C::SaveReplay => self.save_replay(),
@@ -651,7 +692,9 @@ impl<'a> Engine<'a> {
             }
             C::SetTransform(id, change) => self.set_transform(id, &change),
             C::NudgeSource(id, dx, dy) => {
-                if let Some(entry) = self.find_item(id) {
+                if self.can_move(id)
+                    && let Some(entry) = self.find_item(id)
+                {
                     let r = entry.item.rect();
                     entry.item.set_rect(Rect {
                         x: r.x + dx,
@@ -726,9 +769,11 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Tells the UI where the selected source is, if that changed.
+    /// Tells the UI where the selected source is, if that changed; nowhere
+    /// while it can't be moved (locked), so the preview's cursor stays plain.
     fn send_selection(&mut self) {
         let rect = (self.selected)
+            .filter(|&id| self.can_move(id))
             .and_then(|id| self.find_item(id))
             .filter(|e| e.visible && e.source.has_video())
             .map(|e| e.item.rect());
@@ -865,10 +910,7 @@ impl<'a> Engine<'a> {
     /// `base`, or `base 2`, `base 3`, …: the first name no public source,
     /// scene or group uses (libobs finds sources by name).
     fn free_name(&self, base: &str) -> String {
-        std::iter::once(base.to_owned())
-            .chain((2..).map(|i| format!("{base} {i}")))
-            .find(|name| !self.ctx.source_exists(name))
-            .expect("an unused name")
+        first_free(base, |name| self.ctx.source_exists(name))
     }
 
     fn add_scene(&mut self) {
@@ -881,6 +923,7 @@ impl<'a> Engine<'a> {
                     name,
                     scene,
                     items: Vec::new(),
+                    hotkey: None,
                 });
                 self.select_scene(id);
             }
@@ -993,6 +1036,7 @@ impl<'a> Engine<'a> {
                 item.name = new.to_owned();
             }
         }
+        self.projectors_renamed(old, new);
     }
 
     fn rename_scene(&mut self, id: SceneId, name: &str) {
@@ -1019,6 +1063,18 @@ impl<'a> Engine<'a> {
         self.item_renamed(&old, &name);
         self.publish_scenes();
         self.publish_sources();
+        self.save_collection();
+    }
+
+    fn set_scene_hotkey(&mut self, id: SceneId, hotkey: Option<String>) {
+        let Some(entry) = self.scenes.iter_mut().find(|s| s.id == id) else {
+            return;
+        };
+        if entry.hotkey == hotkey {
+            return;
+        }
+        entry.hotkey = hotkey;
+        self.publish_scenes();
         self.save_collection();
     }
 
@@ -1058,6 +1114,7 @@ impl<'a> Engine<'a> {
                 .map(|s| SceneInfo {
                     id: s.id,
                     name: s.name.clone(),
+                    hotkey: s.hotkey.clone(),
                 })
                 .collect(),
             current: self.current,
@@ -1196,6 +1253,7 @@ impl<'a> Engine<'a> {
                         missing_plugin: i.missing_plugin,
                         visible: i.visible,
                         interactive: i.source.is_interactive(),
+                        locked: i.locked,
                     })
                     .collect()
             })
@@ -1307,6 +1365,8 @@ impl<'a> Engine<'a> {
             MouseAction::Press => {
                 let hit = self.hit_test(x, y, pixel);
                 self.select(hit.map(|(id, _, _)| id));
+                // A locked source, or any in a locked preview, is only selected.
+                let hit = hit.filter(|&(id, _, _)| self.can_move(id));
                 self.drag = hit.map(|(item, mut rect, handle)| {
                     let mut start_crop = None;
                     if crop
@@ -1370,7 +1430,8 @@ impl<'a> Engine<'a> {
         if let Some(entry) = self.selected.and_then(|id| self.find_item(id)) {
             let rect = entry.item.rect();
             let handle = handle_at(rect, (x, y), pixel);
-            if handle.is_some() && entry.visible {
+            // A locked source has no handles to grab.
+            if handle.is_some() && entry.visible && self.can_move(entry.id) {
                 return Some((entry.id, rect, handle));
             }
         }
@@ -1516,9 +1577,11 @@ impl<'a> Engine<'a> {
                 }
                 items.push(entry);
             }
+            let name = scene.name();
             self.scenes.push(SceneEntry {
                 id: scene_id,
-                name: scene.name(),
+                hotkey: file.scene_hotkeys.get(&name).cloned(),
+                name,
                 scene,
                 items,
             });
@@ -1593,7 +1656,10 @@ impl<'a> Engine<'a> {
             .filter(|a| a.channel.is_some())
             .map(|a| &a.source)
             .collect();
-        let sources = self.ctx.save_sources(&mixer);
+        let hotkeys: BTreeMap<String, String> = (self.scenes.iter())
+            .filter_map(|s| Some((s.name.clone(), s.hotkey.clone()?)))
+            .collect();
+        let sources = with_scene_hotkeys(&self.ctx.save_sources(&mixer), &hotkeys);
         let order: Vec<String> = self.scenes.iter().map(|s| s.name.clone()).collect();
         let current = self.current_scene().map(|s| s.name.as_str());
         let program = self.live_scene().map(|s| s.name.as_str());
@@ -1679,11 +1745,16 @@ impl<'a> Engine<'a> {
                 entry.state.tracks.numbers()
             );
         }
-        // The collection keeps a scene source's tracks (`mixers`); the UI
-        // saves a global channel's in the settings.
+        // The collection keeps a scene source's tracks (`mixers`) and Hide
+        // (a private setting, as in OBS); the UI saves a global channel's
+        // in the settings.
         let scene_source = entry.channel.is_none();
+        let hidden_changed = entry.state.hidden != before.hidden;
+        if hidden_changed && scene_source {
+            (entry.source).set_private_flag(crate::mixer::MIXER_HIDDEN, entry.state.hidden);
+        }
         self.publish_mixer();
-        if tracks_changed && scene_source {
+        if (tracks_changed || hidden_changed) && scene_source {
             self.save_collection();
         }
     }
@@ -1727,6 +1798,7 @@ impl<'a> Engine<'a> {
                 muted: source.is_muted(),
                 fader: multiplier_to_fader(source.volume()),
                 tracks: Tracks::from_mask(source.audio_mixers()),
+                hidden: source.private_flag(crate::mixer::MIXER_HIDDEN),
             };
             kept.push(AudioEntry {
                 meter: VolMeter::new(&source),
@@ -1765,11 +1837,8 @@ impl<'a> Engine<'a> {
         match self.create_recording() {
             Ok(recording) => {
                 log::info!("recording to {}", recording.path.display());
-                self.emit(Event::Recording(RecordingState::Recording {
-                    path: recording.path.clone(),
-                    since: Instant::now(),
-                }));
                 self.recording = Some(recording);
+                self.emit_recording_state();
             }
             Err(err) => self.notice(format!("Recording failed to start: {err}")),
         }
@@ -1779,25 +1848,29 @@ impl<'a> Engine<'a> {
         let dir = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        let path = recording_path(&dir, self.profile.recording.format.extension());
+        let extension = self.profile.recording.format.extension();
+        let path = recording::first_path(&dir, extension);
         let (video, audio) = self.file_encoders("Recording")?;
         let err = |e: onyxcast_obs::Error| e.to_string();
-        let output = self
+        let mut output = self
             .ctx
             .create_output(
                 "ffmpeg_muxer",
                 "Recording",
-                &Data::new().set_string("path", &path.to_string_lossy().replace('\\', "/")),
+                &recording::output_settings(&path, &dir, &self.profile.recording),
             )
             .map_err(err)?;
         output.set_video_encoder(&video);
         for (index, encoder) in audio.iter().enumerate() {
             output.set_audio_encoder(encoder, index);
         }
+        output.watch_files();
         output.start().map_err(err)?;
         Ok(Recording {
             output,
             path,
+            since: Instant::now(),
+            paused_at: None,
             stop_requested: None,
             _video: video,
             _audio: audio,
@@ -1852,8 +1925,10 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Notices a recording that stopped, on request or because it failed.
+    /// Notices a recording that stopped, on request or because it failed,
+    /// and files finished by a split.
     fn poll_recording(&mut self) {
+        self.poll_recording_files();
         let Some(recording) = &self.recording else {
             return;
         };
@@ -2132,6 +2207,7 @@ impl<'a> Engine<'a> {
         self.program_view = None;
         self.interact_view = None;
         self.browser_docks.clear();
+        self.projectors.clear();
         self.preview = None;
         self.scenes.clear();
         self.audio.clear();
@@ -2335,6 +2411,14 @@ fn list_position(len: usize, index: usize, order: Order) -> usize {
     }
 }
 
+/// `base`, or `base 2`, `base 3`, …: the first name `taken` says is free.
+fn first_free(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    std::iter::once(base.to_owned())
+        .chain((2..).map(|i| format!("{base} {i}")))
+        .find(|name| !taken(name))
+        .expect("an unused name")
+}
+
 /// `base`, or `base 2`, `base 3`, … if that name is taken.
 pub(crate) fn unique_name<'n>(base: &str, taken: impl Iterator<Item = &'n str> + Clone) -> String {
     if !taken.clone().any(|n| n == base) {
@@ -2356,18 +2440,15 @@ fn file_tracks(tracks: Tracks) -> Vec<usize> {
     }
 }
 
-fn recording_path(dir: &Path, extension: &str) -> PathBuf {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    dir.join(format!("onyxcast-{secs}.{extension}"))
-}
-
 mod audio_devices;
 mod browser_docks;
+mod editing;
 mod filters;
 mod interact;
+mod projectors;
+mod recording;
 mod replay;
+mod screenshot;
 mod studio;
 mod transitions;
 mod virtualcam;

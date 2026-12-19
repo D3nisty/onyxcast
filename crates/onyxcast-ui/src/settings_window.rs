@@ -12,9 +12,9 @@ use std::sync::OnceLock;
 
 use onyxcast_core::{
     AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
-    DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GlobalHotkeys, GoalKind, GoalSettings,
-    HotkeyAction, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, Profile,
-    RecordingFormat, StreamService, StreamSettings, StreamState, Tracks, VideoEncoder,
+    DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
+    ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, Profile, RecordingFormat,
+    RecordingSettings, SplitMode, StreamService, StreamSettings, StreamState, Tracks, VideoEncoder,
     check_collection_name, check_name, load_stream_key, load_stream_services, obs_audio_devices,
     obs_collections, services_file, store_stream_key,
 };
@@ -22,7 +22,7 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::docking::{place_near_main, show, toggle_mini};
 use crate::services;
-use crate::{AudioDeviceRow, HotkeyRow, SettingsWindow, Shell, current_shell, defer, style_window};
+use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_window};
 
 // --- Profiles ---------------------------------------------------------------------
 
@@ -368,7 +368,7 @@ pub(crate) fn open(shell: &Shell) {
         *shell.settings_window.borrow_mut() = Some(window);
     }
     // Capturing a hotkey must not trigger the old one.
-    unregister_hotkeys(shell);
+    crate::hotkeys::pause(shell);
     // Devices come and go: list them again each time.
     shell.commands.send(Command::ListAudioDevices);
     let slot = shell.settings_window.borrow();
@@ -517,6 +517,11 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             set_hotkey_row(&shell, index, "", false);
         }
     });
+    window.on_hotkey_filter_edited(|text| {
+        if let Some(shell) = current_shell() {
+            crate::hotkeys::filter(&shell, &text);
+        }
+    });
     window.on_save(|| defer(save));
     window.on_close_window(|| defer(close));
     window.window().on_close_requested(|| {
@@ -598,7 +603,7 @@ fn close(shell: &Shell) {
     with_window(shell, |w| {
         let _ = w.hide();
     });
-    let errors = register_hotkeys(shell);
+    let errors = crate::hotkeys::register(shell);
     if !errors.is_empty() {
         shell.notice(&errors.join("; "));
     }
@@ -778,6 +783,9 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_rec_format(p.recording.format.extension().into());
     w.set_rec_quality(p.recording.quality.to_string().into());
     w.set_rec_replay(p.recording.replay_secs.to_string().into());
+    w.set_rec_split(split_name(p.recording.split).into());
+    w.set_rec_split_minutes(p.recording.split_minutes.to_string().into());
+    w.set_rec_split_mb(p.recording.split_mb.to_string().into());
     w.set_rec_tracks(p.recording.tracks.mask() as i32);
     w.set_stream_track(track_mask(p.stream.track));
 
@@ -786,16 +794,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_output(format!("{}x{}", v.output_width, v.output_height).into());
     w.set_fps(v.fps.to_string().into());
 
-    let hotkeys = &shell.settings.borrow().hotkeys;
-    let rows: Vec<HotkeyRow> = HotkeyAction::ALL
-        .iter()
-        .map(|&action| HotkeyRow {
-            label: action.label().into(),
-            value: hotkeys.get(action).unwrap_or_default().into(),
-            invalid: false,
-        })
-        .collect();
-    crate::docking::set_rows(&shell.hotkey_rows, rows);
+    crate::hotkeys::fill(shell, w);
 }
 
 /// The stream track's row mask for the form (bit 0: track 1).
@@ -834,6 +833,7 @@ fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
     };
     p.recording.quality = number(&w.get_rec_quality(), "Recording quality")?;
     p.recording.replay_secs = number(&w.get_rec_replay(), "Replay buffer length")?;
+    read_split(w, &mut p.recording)?;
     p.recording.tracks = Tracks::from_mask(u32::try_from(w.get_rec_tracks()).unwrap_or(0));
     p.stream.track = stream_track(w.get_stream_track());
     (p.video.base_width, p.video.base_height) = size(&w.get_canvas(), "Canvas")?;
@@ -858,6 +858,36 @@ fn read_delay(w: &SettingsWindow, s: &mut StreamSettings) -> Result<(), String> 
         delay_secs(&w.get_delay_secs())?
     } else {
         0
+    };
+    Ok(())
+}
+
+/// The form's name for a split mode.
+fn split_name(mode: SplitMode) -> &'static str {
+    match mode {
+        SplitMode::Off => "off",
+        SplitMode::Time => "time",
+        SplitMode::Size => "size",
+    }
+}
+
+/// Reads the file splitting fields. Only the chosen mode's field must be a
+/// number; the other keeps its value if it is one.
+fn read_split(w: &SettingsWindow, r: &mut RecordingSettings) -> Result<(), String> {
+    r.split = match w.get_rec_split().as_str() {
+        "time" => SplitMode::Time,
+        "size" => SplitMode::Size,
+        _ => SplitMode::Off,
+    };
+    let minutes = w.get_rec_split_minutes();
+    let mb = w.get_rec_split_mb();
+    r.split_minutes = match r.split {
+        SplitMode::Time => number(&minutes, "Split time")?,
+        _ => minutes.trim().parse().unwrap_or(r.split_minutes),
+    };
+    r.split_mb = match r.split {
+        SplitMode::Size => number(&mb, "Split size")?,
+        _ => mb.trim().parse().unwrap_or(r.split_mb),
     };
     Ok(())
 }
@@ -917,14 +947,7 @@ fn save(shell: &Shell) {
     // Hotkeys: saved now, registered when the window closes.
     {
         let mut settings = shell.settings.borrow_mut();
-        for (i, action) in HotkeyAction::ALL.iter().enumerate() {
-            let value = shell
-                .hotkey_rows
-                .row_data(i)
-                .map(|r| r.value.to_string())
-                .filter(|v| !v.is_empty());
-            settings.hotkeys.set(*action, value);
-        }
+        crate::hotkeys::store(shell, w, &mut settings.hotkeys);
         settings.alerts = alerts;
         settings.goal = goal;
     }
@@ -1058,58 +1081,9 @@ fn hotkey_from_key(
     )
 }
 
-fn unregister_hotkeys(shell: &Shell) {
-    if let Some(hotkeys) = &mut *shell.hotkeys.borrow_mut() {
-        hotkeys.unregister_all();
-    }
-}
-
-/// Registers the hotkeys from the settings. Returns a problem per hotkey
-/// that could not be registered (bad text or taken by another program).
-pub(crate) fn register_hotkeys(shell: &Shell) -> Vec<String> {
-    let bound: Vec<(usize, HotkeyAction, String)> = {
-        let settings = shell.settings.borrow();
-        HotkeyAction::ALL
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &a)| settings.hotkeys.get(a).map(|t| (i, a, t.to_owned())))
-            .collect()
-    };
-    let mut slot = shell.hotkeys.borrow_mut();
-    if slot.is_none() && bound.is_empty() {
-        return Vec::new();
-    }
-    if slot.is_none() {
-        match GlobalHotkeys::new(|id| {
-            let Some(&action) = HotkeyAction::ALL.get(id as usize) else {
-                return;
-            };
-            defer(move |shell| run_hotkey(shell, action));
-        }) {
-            Ok(hotkeys) => *slot = Some(hotkeys),
-            Err(err) => return vec![format!("Global hotkeys are unavailable: {err}")],
-        }
-    }
-    let Some(hotkeys) = slot.as_mut() else {
-        return Vec::new();
-    };
-    hotkeys.unregister_all();
-    let mut problems = Vec::new();
-    for (i, action, text) in bound {
-        let result = Accelerator::from_str(&text)
-            .and_then(|acc| hotkeys.register(i as u32, acc).map_err(|e| e.to_string()));
-        match result {
-            Ok(()) => log::info!("hotkey {text}: {}", action.label()),
-            Err(why) => {
-                log::warn!("hotkey {text} not registered: {why}");
-                problems.push(format!("Hotkey {text} is unavailable ({why})"));
-            }
-        }
-    }
-    problems
-}
-
-fn run_hotkey(shell: &Shell, action: HotkeyAction) {
+/// Runs one of the app's hotkey actions (scenes and quick transitions are
+/// run by [`crate::hotkeys`]).
+pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
     log::info!("hotkey: {}", action.label());
     let app = shell.main.global::<crate::App>();
     match action {
@@ -1126,6 +1100,13 @@ fn run_hotkey(shell: &Shell, action: HotkeyAction) {
                 shell.commands.send(Command::StartRecording);
             }
         }
+        HotkeyAction::ToggleRecordingPause => {
+            if app.get_recording() && !app.get_recording_stopping() {
+                let paused = !app.get_recording_paused();
+                shell.commands.send(Command::SetRecordingPaused(paused));
+            }
+        }
+        HotkeyAction::SplitRecording => shell.commands.send(Command::SplitRecording),
         HotkeyAction::ToggleReplayBuffer => match app.get_replay_state().as_str() {
             "idle" => shell.commands.send(Command::StartReplayBuffer),
             "stopping" => {}
@@ -1133,25 +1114,16 @@ fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         },
         HotkeyAction::SaveReplay => shell.commands.send(Command::SaveReplay),
         HotkeyAction::ToggleVirtualCamera => crate::toggle_virtual_camera(shell),
-        HotkeyAction::ToggleMicMute | HotkeyAction::ToggleDesktopMute => {
-            let channel = if action == HotkeyAction::ToggleMicMute {
-                AudioChannel::Mic
+        HotkeyAction::ToggleMute(channel) => crate::hotkeys::toggle_mute(shell, channel),
+        HotkeyAction::ToggleMiniMode => toggle_mini(shell),
+        HotkeyAction::Transition => {
+            if shell.settings.borrow().studio_mode {
+                shell.commands.send(Command::StudioTransition);
             } else {
-                AudioChannel::Desktop
-            };
-            if let Some(audio) = shell.live.audio(channel) {
-                let muted = !audio.state.muted;
-                shell.commands.send(Command::SetAudioMuted(audio.id, muted));
-                let what = channel.label();
-                shell.notice(&format!(
-                    "{what} {}",
-                    if muted { "muted" } else { "unmuted" }
-                ));
-            } else {
-                shell.notice(&format!("{} is off", channel.label()));
+                shell.notice("Transition works in studio mode");
             }
         }
-        HotkeyAction::ToggleMiniMode => toggle_mini(shell),
+        HotkeyAction::Screenshot => shell.commands.send(Command::Screenshot),
     }
 }
 

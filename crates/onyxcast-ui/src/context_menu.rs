@@ -1,5 +1,5 @@
 //! Right-click menus (`docs/concept.md` §3.3, §5.1): on the preview, a
-//! scene or source row and a mixer channel.
+//! scene or source row, a mixer channel and a projector window (§5.16).
 //!
 //! A menu is one borderless top-level Slint window ([`ContextMenu`]), reused
 //! for every menu: the preview's native window draws over anything inside
@@ -17,8 +17,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use onyxcast_core::{
-    Arrange, AudioId, Command, FilterOwner, ItemId, NativeWindow, Order, SceneId, cursor_position,
-    make_popup, window_at, work_area,
+    Arrange, AudioId, Command, FilterOwner, ItemId, ItemTransform, NativeWindow, Order,
+    ProjectorTarget, SceneId, Transform, cursor_position, make_popup, monitors, window_at,
+    work_area,
 };
 use slint::platform::WindowEvent;
 use slint::{
@@ -49,6 +50,25 @@ mod icon {
     pub(super) const STUDIO: &str = "\u{E7C4}";
     pub(super) const SAFE_AREAS: &str = "\u{E799}";
     pub(super) const VOLUME: &str = "\u{E767}";
+    pub(super) const LOCK: &str = "\u{E72E}";
+    pub(super) const COPY: &str = "\u{E8C8}";
+    pub(super) const PASTE: &str = "\u{E77F}";
+    pub(super) const HIDE: &str = "\u{ED1A}";
+    pub(super) const VIEW: &str = "\u{E890}";
+    /// "TV monitor", as the Preview panel's icon.
+    pub(super) const PROJECTOR: &str = "\u{E7F4}";
+    pub(super) const CLOSE: &str = "\u{E711}";
+    /// "Camera", for a screenshot.
+    pub(super) const SCREENSHOT: &str = "\u{E722}";
+}
+
+/// What a new projector shows, as menus know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectorFor {
+    Program,
+    Preview,
+    Scene(SceneId),
+    Source(ItemId),
 }
 
 /// What picking a menu entry does.
@@ -63,12 +83,31 @@ pub(crate) enum Action {
     ArrangeSource(ItemId, Arrange),
     StudioMode(bool),
     SafeAreas(bool),
+    /// Saves a PNG of the program.
+    Screenshot,
     RenameScene(SceneId),
     RemoveScene(SceneId),
     MoveScene(SceneId, Order),
     Mute(AudioId, bool),
     AudioFilters(AudioId),
     AudioProperties(AudioId),
+    // OBS's editing extras (`docs/concept.md` §5.1).
+    DuplicateScene(SceneId),
+    LockSource(ItemId, bool),
+    LockPreview(bool),
+    CopyTransform(ItemId),
+    PasteTransform(ItemId),
+    CopyFilters(ItemId),
+    PasteFilters(ItemId),
+    HideAudio(AudioId),
+    UnhideAllAudio,
+    /// Opens a projector: fullscreen on monitor `n` (its place in the
+    /// list), or windowed with `None`.
+    OpenProjector(ProjectorFor, Option<usize>),
+    ProjectorFullscreen(u64, usize),
+    ProjectorWindowed(u64),
+    ProjectorOnTop(u64, bool),
+    CloseProjector(u64),
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -140,13 +179,19 @@ impl Entry {
 // --- Which entries ----------------------------------------------------------------
 
 /// A source as its menu needs it: its place in the Sources list (top-most
-/// first) and whether it takes input (a browser source).
+/// first), whether it takes input (a browser source), whether it is
+/// locked, and what the clipboards hold for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceFacts {
     pub(crate) id: ItemId,
     pub(crate) index: usize,
     pub(crate) count: usize,
     pub(crate) interactive: bool,
+    pub(crate) locked: bool,
+    /// A transform was copied.
+    pub(crate) transform_copied: bool,
+    /// Another source's filters were copied.
+    pub(crate) filters_copied: bool,
 }
 
 /// A source's entries, in the Sources list or on the preview (where Delete
@@ -203,15 +248,38 @@ pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry
                     "",
                     Action::ArrangeSource(id, Arrange::Center),
                 ),
+                Entry::separator(),
+                Entry::new("Copy transform", icon::COPY, Action::CopyTransform(id)),
+                Entry::new("Paste transform", icon::PASTE, Action::PasteTransform(id))
+                    .enabled(source.transform_copied),
             ],
         ),
     ]);
+    entries.extend(editing_entries(source));
     entries
 }
 
+/// A source's lock and its filter clipboard, as their own group.
+fn editing_entries(source: SourceFacts) -> [Entry; 4] {
+    let id = source.id;
+    [
+        Entry::separator(),
+        Entry::new("Lock", icon::LOCK, Action::LockSource(id, !source.locked))
+            .checked(source.locked),
+        Entry::new("Copy filters", icon::COPY, Action::CopyFilters(id)),
+        Entry::new("Paste filters", icon::PASTE, Action::PasteFilters(id))
+            .enabled(source.filters_copied),
+    ]
+}
+
 /// The preview's menu: the source under the cursor (if any), then the
-/// preview's own modes.
-pub(crate) fn preview_menu(selected: Option<SourceFacts>, studio: bool, safe: bool) -> Vec<Entry> {
+/// preview's own modes; `locked` is Lock preview.
+pub(crate) fn preview_menu(
+    selected: Option<SourceFacts>,
+    studio: bool,
+    safe: bool,
+    locked: bool,
+) -> Vec<Entry> {
     let mut entries = selected.map_or_else(Vec::new, |s| source_entries(s, true));
     if !entries.is_empty() {
         entries.push(Entry::separator());
@@ -221,12 +289,21 @@ pub(crate) fn preview_menu(selected: Option<SourceFacts>, studio: bool, safe: bo
     entries
         .push(Entry::new("Safe areas", icon::SAFE_AREAS, Action::SafeAreas(!safe)).checked(safe));
     entries
+        .push(Entry::new("Lock preview", icon::LOCK, Action::LockPreview(!locked)).checked(locked));
+    entries.push(Entry::separator());
+    entries.push(Entry::new(
+        "Screenshot",
+        icon::SCREENSHOT,
+        Action::Screenshot,
+    ));
+    entries
 }
 
 /// A scene's menu; `index` is its place among `count` scenes.
 pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> {
     vec![
         Entry::new("Rename", icon::RENAME, Action::RenameScene(id)),
+        Entry::new("Duplicate", icon::COPY, Action::DuplicateScene(id)),
         // The last scene can't go.
         Entry::new("Remove", icon::REMOVE, Action::RemoveScene(id)).enabled(count > 1),
         Entry::separator(),
@@ -236,13 +313,86 @@ pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> 
     ]
 }
 
-/// A mixer channel's menu.
-pub(crate) fn audio_menu(id: AudioId, muted: bool) -> Vec<Entry> {
+/// A mixer channel's menu; `hidden` channels are left out of the mixer.
+pub(crate) fn audio_menu(id: AudioId, muted: bool, hidden: usize) -> Vec<Entry> {
     vec![
         Entry::new("Mute", icon::VOLUME, Action::Mute(id, !muted)).checked(muted),
         Entry::separator(),
         Entry::new("Filters", icon::FILTER, Action::AudioFilters(id)),
         Entry::new("Properties", icon::SETTINGS, Action::AudioProperties(id)),
+        Entry::separator(),
+        Entry::new("Hide", icon::HIDE, Action::HideAudio(id)),
+        Entry::new(&unhide_label(hidden), icon::VIEW, Action::UnhideAllAudio).enabled(hidden > 0),
+    ]
+}
+
+/// "Unhide all", with how many there are.
+fn unhide_label(hidden: usize) -> String {
+    if hidden == 0 {
+        "Unhide all".into()
+    } else {
+        format!("Unhide all ({hidden})")
+    }
+}
+
+/// A "Projector" submenu that opens a projector of `what`: fullscreen on
+/// each of the `monitors` (their labels), or windowed.
+pub(crate) fn projector_submenu(label: &str, what: ProjectorFor, monitors: &[String]) -> Entry {
+    let mut entries: Vec<Entry> = (monitors.iter().enumerate())
+        .map(|(i, monitor)| {
+            Entry::new(
+                &format!("Fullscreen: {monitor}"),
+                "",
+                Action::OpenProjector(what, Some(i)),
+            )
+        })
+        .collect();
+    entries.push(Entry::new(
+        "Windowed",
+        "",
+        Action::OpenProjector(what, None),
+    ));
+    Entry::submenu(label, icon::PROJECTOR, entries)
+}
+
+/// The projector submenus a preview menu ends with: the program, and in
+/// studio mode the preview as well.
+pub(crate) fn preview_projectors(studio: bool, monitors: &[String]) -> Vec<Entry> {
+    if studio {
+        vec![
+            projector_submenu("Preview projector", ProjectorFor::Preview, monitors),
+            projector_submenu("Program projector", ProjectorFor::Program, monitors),
+        ]
+    } else {
+        vec![projector_submenu(
+            "Projector",
+            ProjectorFor::Program,
+            monitors,
+        )]
+    }
+}
+
+/// A projector window's own menu: fullscreen on a monitor (`fullscreen`:
+/// the one it is on), windowed, always on top, close.
+pub(crate) fn projector_menu(
+    id: u64,
+    monitors: &[String],
+    fullscreen: Option<usize>,
+    on_top: bool,
+) -> Vec<Entry> {
+    let screens = (monitors.iter().enumerate())
+        .map(|(i, monitor)| {
+            Entry::new(monitor, "", Action::ProjectorFullscreen(id, i))
+                .checked(fullscreen == Some(i))
+        })
+        .collect();
+    vec![
+        Entry::submenu("Fullscreen", icon::TRANSFORM, screens),
+        Entry::new("Windowed", "", Action::ProjectorWindowed(id)).checked(fullscreen.is_none()),
+        Entry::new("Always on top", "", Action::ProjectorOnTop(id, !on_top)).checked(on_top),
+        Entry::separator(),
+        Entry::new("Close", icon::CLOSE, Action::CloseProjector(id))
+            .shortcut(if fullscreen.is_some() { "Esc" } else { "" }),
     ]
 }
 
@@ -357,6 +507,8 @@ enum Subject {
     Source(ItemId),
     Scene(SceneId),
     Audio(AudioId),
+    /// A projector window, by its id.
+    Projector(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,6 +540,17 @@ pub(crate) struct Menus {
     pending_timer: Timer,
     rename_window: RefCell<Option<RenameWindow>>,
     rename_target: Cell<Option<RenameTarget>>,
+    /// The clipboards of Copy transform and Copy filters (the source's
+    /// name), kept in memory only, and the current scene's transforms as
+    /// the core last sent them, to copy from.
+    copied_transform: Cell<Option<Transform>>,
+    copied_filters: RefCell<Option<String>>,
+    transforms: RefCell<Vec<ItemTransform>>,
+}
+
+/// The core sent the current scene's transforms.
+pub(crate) fn transforms_changed(shell: &Shell, items: Vec<ItemTransform>) {
+    *shell.menus.transforms.borrow_mut() = items;
 }
 
 impl Menus {
@@ -468,12 +631,36 @@ fn source_facts(shell: &Shell, id: ItemId) -> Option<SourceFacts> {
     let id32 = i32::try_from(id).ok()?;
     let index = shell.sources.iter().position(|s| s.id == id32)?;
     let row = shell.sources.row_data(index)?;
+    let menus = &shell.menus;
     Some(SourceFacts {
         id,
         index,
         count: shell.sources.row_count(),
         interactive: row.interactive,
+        locked: row.locked,
+        transform_copied: menus.copied_transform.get().is_some(),
+        filters_copied: (menus.copied_filters.borrow().as_deref())
+            .is_some_and(|from| from != row.name.as_str()),
     })
+}
+
+/// How many mixer channels are hidden.
+fn hidden_audio(shell: &Shell) -> usize {
+    (shell.live.audio.iter()).filter(|a| a.hidden).count()
+}
+
+/// The monitors as projector menus list them.
+fn monitor_labels() -> Vec<String> {
+    (monitors().iter().enumerate())
+        .map(|(i, m)| crate::projectors::monitor_label(i, m))
+        .collect()
+}
+
+/// `entries`, then a separator and `more`.
+fn with_projectors(mut entries: Vec<Entry>, more: Vec<Entry>) -> Vec<Entry> {
+    entries.push(Entry::separator());
+    entries.extend(more);
+    entries
 }
 
 /// The entries for `subject` now, or none if it is gone.
@@ -482,15 +669,50 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
         Subject::Preview => {
             let selected = (shell.selected.get()).and_then(|id| source_facts(shell, id));
             let app = shell.main.global::<App>();
-            preview_menu(selected, app.get_studio_mode(), app.get_safe_areas())
+            let studio = app.get_studio_mode();
+            with_projectors(
+                preview_menu(
+                    selected,
+                    studio,
+                    app.get_safe_areas(),
+                    app.get_lock_preview(),
+                ),
+                preview_projectors(studio, &monitor_labels()),
+            )
         }
-        Subject::Source(id) => source_entries(source_facts(shell, id)?, false),
+        Subject::Source(id) => with_projectors(
+            source_entries(source_facts(shell, id)?, false),
+            vec![projector_submenu(
+                "Projector",
+                ProjectorFor::Source(id),
+                &monitor_labels(),
+            )],
+        ),
         Subject::Scene(id) => {
             let id32 = i32::try_from(id).ok()?;
             let index = shell.scenes.iter().position(|s| s.id == id32)?;
-            scene_menu(id, index, shell.scenes.row_count())
+            with_projectors(
+                scene_menu(id, index, shell.scenes.row_count()),
+                vec![projector_submenu(
+                    "Projector",
+                    ProjectorFor::Scene(id),
+                    &monitor_labels(),
+                )],
+            )
         }
-        Subject::Audio(id) => audio_menu(id, shell.live.audio_entry(id)?.state.muted),
+        Subject::Audio(id) => audio_menu(
+            id,
+            shell.live.audio_entry(id)?.state.muted,
+            hidden_audio(shell),
+        ),
+        Subject::Projector(id) => {
+            let (placement, on_top) = shell.projectors.state(id)?;
+            let fullscreen = match placement {
+                crate::projectors::Placement::Fullscreen { monitor, .. } => Some(monitor),
+                crate::projectors::Placement::Windowed => None,
+            };
+            projector_menu(id, &monitor_labels(), fullscreen, on_top)
+        }
     };
     Some(if shell.engine_ready.get() {
         entries
@@ -503,6 +725,11 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
 /// the point is on none of ours.
 fn owner_at(shell: &Shell, at: (i32, i32)) -> Option<(NativeWindow, f32)> {
     let target = window_at(at.0, at.1);
+    // A projector owns its menu, so the menu shows above it even while
+    // the projector is on top. It zooms like the main window.
+    if let Some(projector) = target.filter(|&w| shell.projectors.owns(w)) {
+        return Some((projector, shell.main.window().scale_factor()));
+    }
     let found = Cell::new(None);
     shell.each_window(|w| {
         let handle = native_handle(w.slint_window());
@@ -514,6 +741,22 @@ fn owner_at(shell: &Shell, at: (i32, i32)) -> Option<(NativeWindow, f32)> {
         let main = shell.main.window();
         Some((native_handle(main)?, main.scale_factor()))
     })
+}
+
+/// Before a projector window goes: the menu, which may be owned by it
+/// (Windows destroys owned windows with their owner), closes and goes back
+/// to the main window.
+pub(crate) fn release_projector(shell: &Shell) {
+    close(shell);
+    let menu = (shell.menus.window.borrow().as_ref()).and_then(|w| native_handle(w.window()));
+    if let (Some(menu), Some(main)) = (menu, native_handle(shell.main.window())) {
+        make_popup(menu, main, deactivated);
+    }
+}
+
+/// Opens projector `id`'s own menu at the cursor `at`.
+pub(crate) fn open_projector_menu(shell: &Shell, id: u64, at: (i32, i32)) {
+    open(shell, Subject::Projector(id), at);
 }
 
 /// Opens the menu for `subject` at the cursor `at`, or builds it again in
@@ -761,13 +1004,68 @@ fn run(shell: &Shell, action: Action) {
         Action::ArrangeSource(id, arrange) => send(Command::ArrangeSource(id, arrange)),
         Action::StudioMode(on) => crate::set_studio_mode(shell, on),
         Action::SafeAreas(on) => crate::set_safe_areas(shell, on),
+        Action::Screenshot => shell.commands.send(Command::Screenshot),
         Action::RenameScene(id) => rename(shell, RenameTarget::Scene(id)),
         Action::RemoveScene(id) => send(Command::RemoveScene(id)),
         Action::MoveScene(id, order) => send(Command::MoveScene(id, order)),
         Action::Mute(id, on) => send(Command::SetAudioMuted(id, on)),
         Action::AudioFilters(id) => crate::filters::open(shell, FilterOwner::Audio(id)),
         Action::AudioProperties(id) => audio_properties(shell, id),
+        Action::DuplicateScene(id) => send(Command::DuplicateScene(id)),
+        Action::LockSource(id, on) => send(Command::SetSourceLocked(id, on)),
+        Action::LockPreview(on) => crate::set_lock_preview(shell, on),
+        Action::HideAudio(id) => send(Command::SetAudioHidden(id, true)),
+        Action::UnhideAllAudio => crate::unhide_audio(shell),
+        Action::CopyTransform(id) => {
+            let copied = (shell.menus.transforms.borrow().iter())
+                .find(|t| t.id == id)
+                .map(|t| t.transform);
+            if copied.is_some() {
+                shell.menus.copied_transform.set(copied);
+            }
+        }
+        Action::PasteTransform(id) => {
+            if let Some(transform) = shell.menus.copied_transform.get() {
+                send(Command::PasteTransform(id, transform));
+            }
+        }
+        Action::CopyFilters(id) => {
+            if let Some(name) = current_name(shell, RenameTarget::Source(id)) {
+                *shell.menus.copied_filters.borrow_mut() = Some(name);
+            }
+        }
+        Action::PasteFilters(id) => {
+            let from = shell.menus.copied_filters.borrow().clone();
+            if let Some(from) = from {
+                send(Command::PasteFilters { from, to: id });
+            }
+        }
+        Action::OpenProjector(what, monitor) => {
+            if let Some(target) = projector_target(shell, what) {
+                crate::projectors::open(shell, target, monitor);
+            }
+        }
+        Action::ProjectorFullscreen(id, monitor) => {
+            crate::projectors::set_fullscreen(shell, id, monitor);
+        }
+        Action::ProjectorWindowed(id) => crate::projectors::set_windowed(shell, id),
+        Action::ProjectorOnTop(id, on) => crate::projectors::set_on_top(shell, id, on),
+        Action::CloseProjector(id) => crate::projectors::close(shell, id),
     }
+}
+
+/// What a projector of `what` shows: scenes and sources by their names now.
+fn projector_target(shell: &Shell, what: ProjectorFor) -> Option<ProjectorTarget> {
+    Some(match what {
+        ProjectorFor::Program => ProjectorTarget::Program,
+        ProjectorFor::Preview => ProjectorTarget::Preview,
+        ProjectorFor::Scene(id) => {
+            ProjectorTarget::Scene(current_name(shell, RenameTarget::Scene(id))?)
+        }
+        ProjectorFor::Source(id) => {
+            ProjectorTarget::Source(current_name(shell, RenameTarget::Source(id))?)
+        }
+    })
 }
 
 /// A mixer channel's properties: a scene source's own, or for desktop audio
@@ -919,6 +1217,9 @@ mod tests {
             index,
             count,
             interactive,
+            locked: false,
+            transform_copied: false,
+            filters_copied: false,
         }
     }
 
@@ -932,17 +1233,32 @@ mod tests {
 
     #[test]
     fn preview_menu_without_a_source() {
-        let entries = preview_menu(None, false, true);
-        assert_eq!(labels(&entries), ["Studio mode", "Safe areas"]);
+        let entries = preview_menu(None, false, true, false);
+        assert_eq!(
+            labels(&entries),
+            [
+                "Studio mode",
+                "Safe areas",
+                "Lock preview",
+                "",
+                "Screenshot"
+            ]
+        );
         assert_eq!(entries[0].checked, Some(false));
         assert_eq!(entries[0].action, Some(Action::StudioMode(true)));
         assert_eq!(entries[1].checked, Some(true));
         assert_eq!(entries[1].action, Some(Action::SafeAreas(false)));
+        assert_eq!(entries[2].checked, Some(false));
+        assert_eq!(entries[2].action, Some(Action::LockPreview(true)));
+        let locked = preview_menu(None, false, false, true);
+        assert_eq!(locked[2].checked, Some(true));
+        assert_eq!(locked[2].action, Some(Action::LockPreview(false)));
+        assert_eq!(entries[4].action, Some(Action::Screenshot));
     }
 
     #[test]
     fn preview_menu_with_a_source() {
-        let entries = preview_menu(Some(source(1, 3, false)), true, false);
+        let entries = preview_menu(Some(source(1, 3, false)), true, false, false);
         assert_eq!(
             labels(&entries),
             [
@@ -955,14 +1271,21 @@ mod tests {
                 "Order",
                 "Transform",
                 "",
+                "Lock",
+                "Copy filters",
+                "Paste filters",
+                "",
                 "Studio mode",
-                "Safe areas"
+                "Safe areas",
+                "Lock preview",
+                "",
+                "Screenshot"
             ]
         );
         assert_eq!(find(&entries, "Remove").shortcut, "Del");
         assert_eq!(find(&entries, "Studio mode").checked, Some(true));
         // Interact only for sources that take input.
-        let browser = preview_menu(Some(source(0, 1, true)), false, false);
+        let browser = preview_menu(Some(source(0, 1, true)), false, false, false);
         assert_eq!(find(&browser, "Interact").action, Some(Action::Interact(7)));
     }
 
@@ -997,8 +1320,43 @@ mod tests {
                 Some(Action::ArrangeSource(7, Arrange::Fit)),
                 Some(Action::ArrangeSource(7, Arrange::Stretch)),
                 Some(Action::ArrangeSource(7, Arrange::Center)),
+                None,
+                Some(Action::CopyTransform(7)),
+                Some(Action::PasteTransform(7)),
             ]
         );
+    }
+
+    #[test]
+    fn source_lock_and_clipboards() {
+        let entries = source_entries(source(0, 2, false), false);
+        let lock = find(&entries, "Lock");
+        assert_eq!(lock.checked, Some(false));
+        assert_eq!(lock.action, Some(Action::LockSource(7, true)));
+        // Nothing copied: nothing to paste.
+        let paste_transform = |entries: &[Entry]| {
+            let transform = find(entries, "Transform");
+            find(&transform.submenu, "Paste transform").enabled
+        };
+        assert!(find(&entries, "Copy filters").enabled);
+        assert!(!find(&entries, "Paste filters").enabled);
+        assert!(!paste_transform(&entries));
+        let locked = SourceFacts {
+            locked: true,
+            transform_copied: true,
+            filters_copied: true,
+            ..source(0, 2, false)
+        };
+        let entries = source_entries(locked, true);
+        let lock = find(&entries, "Lock");
+        assert_eq!(lock.checked, Some(true));
+        assert_eq!(lock.action, Some(Action::LockSource(7, false)));
+        assert_eq!(
+            find(&entries, "Paste filters").action,
+            Some(Action::PasteFilters(7))
+        );
+        assert!(find(&entries, "Paste filters").enabled);
+        assert!(paste_transform(&entries));
     }
 
     #[test]
@@ -1010,30 +1368,117 @@ mod tests {
         };
         assert_eq!(
             labels(&scene_menu(3, 0, 2)),
-            ["Rename", "Remove", "", "Move up", "Move down"]
+            ["Rename", "Duplicate", "Remove", "", "Move up", "Move down"]
         );
-        // The last scene can't be removed or moved.
-        assert_eq!(enabled(0, 1), [true, false, false, false, false]);
-        assert_eq!(enabled(0, 3), [true, true, false, false, true]);
-        assert_eq!(enabled(2, 3), [true, true, false, true, false]);
+        // The last scene can't be removed or moved, but it can be copied.
+        assert_eq!(enabled(0, 1), [true, true, false, false, false, false]);
+        assert_eq!(enabled(0, 3), [true, true, true, false, false, true]);
+        assert_eq!(enabled(2, 3), [true, true, true, false, true, false]);
         assert_eq!(
-            scene_menu(3, 1, 3)[3].action,
+            scene_menu(3, 1, 3)[1].action,
+            Some(Action::DuplicateScene(3))
+        );
+        assert_eq!(
+            scene_menu(3, 1, 3)[4].action,
             Some(Action::MoveScene(3, Order::Up))
         );
     }
 
     #[test]
     fn audio_menu_entries() {
-        let entries = audio_menu(4, true);
-        assert_eq!(labels(&entries), ["Mute", "", "Filters", "Properties"]);
+        let entries = audio_menu(4, true, 0);
+        assert_eq!(
+            labels(&entries),
+            [
+                "Mute",
+                "",
+                "Filters",
+                "Properties",
+                "",
+                "Hide",
+                "Unhide all"
+            ]
+        );
         assert_eq!(entries[0].checked, Some(true));
         assert_eq!(entries[0].action, Some(Action::Mute(4, false)));
-        assert_eq!(audio_menu(4, false)[0].action, Some(Action::Mute(4, true)));
+        assert_eq!(
+            audio_menu(4, false, 0)[0].action,
+            Some(Action::Mute(4, true))
+        );
+        assert_eq!(find(&entries, "Hide").action, Some(Action::HideAudio(4)));
+        // Nothing hidden: nothing to bring back.
+        assert!(!find(&entries, "Unhide all").enabled);
+        let entries = audio_menu(4, false, 2);
+        let unhide = find(&entries, "Unhide all (2)");
+        assert!(unhide.enabled);
+        assert_eq!(unhide.action, Some(Action::UnhideAllAudio));
+    }
+
+    #[test]
+    fn projector_submenus() {
+        let monitors = ["Display 1".to_owned(), "Display 2".to_owned()];
+        let entry = projector_submenu("Projector", ProjectorFor::Scene(3), &monitors);
+        assert_eq!(entry.label, "Projector");
+        assert_eq!(
+            labels(&entry.submenu),
+            ["Fullscreen: Display 1", "Fullscreen: Display 2", "Windowed"]
+        );
+        assert_eq!(
+            entry.submenu[1].action,
+            Some(Action::OpenProjector(ProjectorFor::Scene(3), Some(1)))
+        );
+        assert_eq!(
+            entry.submenu[2].action,
+            Some(Action::OpenProjector(ProjectorFor::Scene(3), None))
+        );
+        // Without monitors only Windowed is left.
+        assert_eq!(
+            labels(&projector_submenu("Projector", ProjectorFor::Program, &[]).submenu),
+            ["Windowed"]
+        );
+        // The preview: the program, and in studio mode the preview first.
+        assert_eq!(labels(&preview_projectors(false, &monitors)), ["Projector"]);
+        let studio = preview_projectors(true, &monitors);
+        assert_eq!(labels(&studio), ["Preview projector", "Program projector"]);
+        assert_eq!(
+            studio[0].submenu[0].action,
+            Some(Action::OpenProjector(ProjectorFor::Preview, Some(0)))
+        );
+    }
+
+    #[test]
+    fn a_projectors_own_menu() {
+        let monitors = ["Display 1".to_owned(), "Display 2".to_owned()];
+        let entries = projector_menu(9, &monitors, Some(1), false);
+        assert_eq!(
+            labels(&entries),
+            ["Fullscreen", "Windowed", "Always on top", "", "Close"]
+        );
+        let screens = &find(&entries, "Fullscreen").submenu;
+        assert_eq!(
+            screens.iter().map(|e| e.checked).collect::<Vec<_>>(),
+            [Some(false), Some(true)]
+        );
+        assert_eq!(screens[0].action, Some(Action::ProjectorFullscreen(9, 0)));
+        assert_eq!(find(&entries, "Windowed").checked, Some(false));
+        assert_eq!(
+            find(&entries, "Always on top").action,
+            Some(Action::ProjectorOnTop(9, true))
+        );
+        assert_eq!(find(&entries, "Close").shortcut, "Esc");
+        let windowed = projector_menu(9, &monitors, None, true);
+        assert_eq!(find(&windowed, "Windowed").checked, Some(true));
+        assert_eq!(find(&windowed, "Always on top").checked, Some(true));
+        assert_eq!(
+            find(&windowed, "Close").action,
+            Some(Action::CloseProjector(9))
+        );
+        assert_eq!(find(&windowed, "Close").shortcut, "");
     }
 
     #[test]
     fn everything_off_before_the_engine_runs() {
-        let entries = disabled(preview_menu(Some(source(1, 3, true)), false, false));
+        let entries = disabled(preview_menu(Some(source(1, 3, true)), false, false, false));
         assert!(entries.iter().all(|e| !e.selectable()));
         assert!((entries.iter().flat_map(|e| &e.submenu)).all(|e| !e.selectable()));
     }
@@ -1056,18 +1501,19 @@ mod tests {
 
     #[test]
     fn keys_skip_separators_and_disabled_rows() {
-        // Rename, Remove (off), separator, Move up (off), Move down.
+        // Rename, Duplicate, Remove (off), separator, Move up (off), Move
+        // down (off).
         let entries = scene_menu(3, 0, 1);
         let rows = row_paths(&entries, None);
         assert_eq!(step(&entries, &rows, None, 1), Some(0));
-        assert_eq!(step(&entries, &rows, Some(0), 1), Some(0));
+        assert_eq!(step(&entries, &rows, Some(1), 1), Some(0));
         let entries = scene_menu(3, 0, 2);
         let rows = row_paths(&entries, None);
-        assert_eq!(step(&entries, &rows, Some(1), 1), Some(4));
+        assert_eq!(step(&entries, &rows, Some(2), 1), Some(5));
         // Wraps around.
-        assert_eq!(step(&entries, &rows, Some(4), 1), Some(0));
-        assert_eq!(step(&entries, &rows, Some(0), -1), Some(4));
-        assert_eq!(step(&entries, &rows, None, -1), Some(4));
+        assert_eq!(step(&entries, &rows, Some(5), 1), Some(0));
+        assert_eq!(step(&entries, &rows, Some(0), -1), Some(5));
+        assert_eq!(step(&entries, &rows, None, -1), Some(5));
         assert_eq!(step(&disabled(entries.clone()), &rows, None, 1), None);
         assert_eq!(step(&[], &[], None, 1), None);
     }

@@ -21,11 +21,13 @@ mod context_menu;
 mod dock;
 mod docking;
 mod filters;
+mod hotkeys;
 mod interact;
 mod layouts;
 mod library;
 mod live;
 mod plugins;
+mod projectors;
 mod properties;
 mod services;
 mod settings_window;
@@ -80,6 +82,8 @@ pub(crate) struct Shell {
     settings_window: RefCell<Option<SettingsWindow>>,
     hotkey_rows: Rc<VecModel<HotkeyRow>>,
     hotkeys: RefCell<Option<GlobalHotkeys>>,
+    /// What the registered hotkeys do, and the settings window's list.
+    hotkey_state: hotkeys::State,
     collections: Collections,
     /// The scene collection in use, as the core last reported it.
     collection: RefCell<String>,
@@ -112,6 +116,8 @@ pub(crate) struct Shell {
     selection: Cell<Option<onyxcast_core::Rect>>,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
+    /// Projector windows (`docs/concept.md` §5.16).
+    projectors: projectors::Projectors,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -164,6 +170,23 @@ pub(crate) fn set_safe_areas(shell: &Shell, on: bool) {
     if shell.settings.borrow().safe_areas != on {
         shell.settings.borrow_mut().safe_areas = on;
         shell.save_settings();
+    }
+}
+
+/// Turns Lock preview on or off (remembered for the next start).
+pub(crate) fn set_lock_preview(shell: &Shell, on: bool) {
+    shell.each_app(|app| app.set_lock_preview(on));
+    shell.commands.send(Command::SetPreviewLocked(on));
+    if shell.settings.borrow().lock_preview != on {
+        shell.settings.borrow_mut().lock_preview = on;
+        shell.save_settings();
+    }
+}
+
+/// Brings every hidden mixer channel back.
+pub(crate) fn unhide_audio(shell: &Shell) {
+    for row in shell.live.audio.iter().filter(|a| a.hidden) {
+        (shell.commands).send(Command::SetAudioHidden(id(row.id), false));
     }
 }
 
@@ -265,6 +288,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         settings_window: RefCell::new(None),
         hotkey_rows: Rc::new(VecModel::default()),
         hotkeys: RefCell::new(None),
+        hotkey_state: hotkeys::State::default(),
         collections,
         collection: RefCell::new(collection),
         obs_collections: RefCell::new(Vec::new()),
@@ -287,6 +311,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
         menus: context_menu::Menus::default(),
+        projectors: projectors::Projectors::default(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -314,7 +339,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     }
     services::start(&shell);
     alerts::update_goal(&shell);
-    let problems = settings_window::register_hotkeys(&shell);
+    let problems = hotkeys::register(&shell);
     if !problems.is_empty() {
         shell.notice(&problems.join("; "));
     }
@@ -346,11 +371,16 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         docking::save_now(shell);
     }
     if let Some(core) = core.borrow_mut().take() {
+        // Open projectors open again at the next start, where they are now.
+        if let Some(shell) = &shell {
+            projectors::save(shell);
+        }
         log::info!("shutting down");
         core.shutdown();
     }
     // Only now that the display is gone may its window go, then the others.
     if let Some(shell) = &shell {
+        projectors::drop_windows(shell);
         shell.recording_timer.stop();
         shell.live.stop();
         shell.services.stop();
@@ -486,6 +516,8 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_current_scene(main.get_current_scene());
     app.set_studio_mode(main.get_studio_mode());
     app.set_safe_areas(main.get_safe_areas());
+    app.set_lock_preview(main.get_lock_preview());
+    app.set_hidden_audio(main.get_hidden_audio());
     app.set_program_scene(main.get_program_scene());
     app.set_recording(main.get_recording());
     app.set_recording_stopping(main.get_recording_stopping());
@@ -569,6 +601,8 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_set_studio_mode(|on| defer(move |shell| set_studio_mode(shell, on)));
     app.on_set_safe_areas(|on| defer(move |shell| set_safe_areas(shell, on)));
+    app.on_set_lock_preview(|on| defer(move |shell| set_lock_preview(shell, on)));
+    app.on_unhide_audio(|| defer(unhide_audio));
     app.on_add_source({
         let commands = commands.clone();
         move |index| {
@@ -585,6 +619,10 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         let commands = commands.clone();
         move |item, visible| commands.send(Command::SetSourceVisible(id(item), visible))
     });
+    app.on_set_source_locked({
+        let commands = commands.clone();
+        move |item, locked| commands.send(Command::SetSourceLocked(id(item), locked))
+    });
     app.on_rename_scene({
         let commands = commands.clone();
         move |scene, name| commands.send(Command::RenameScene(id(scene), name.into()))
@@ -595,6 +633,11 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_start_recording(send0(Command::StartRecording));
     app.on_stop_recording(send0(Command::StopRecording));
+    app.on_set_recording_paused({
+        let commands = commands.clone();
+        move |paused| commands.send(Command::SetRecordingPaused(paused))
+    });
+    app.on_split_recording(send0(Command::SplitRecording));
     app.on_save_replay(send0(Command::SaveReplay));
     app.on_toggle_virtual_camera(|| defer(toggle_virtual_camera));
     app.on_toggle_replay(|| {
@@ -751,7 +794,10 @@ fn apply(shell: &Shell, event: Event) {
             }
             let safe_areas = shell.settings.borrow().safe_areas;
             set_safe_areas(shell, safe_areas);
+            let locked = shell.settings.borrow().lock_preview;
+            set_lock_preview(shell, locked);
             docking::update_preview(shell);
+            projectors::restore(shell);
         }
         Event::Failed(error) => shell.each_app(|app| app.set_engine_error(error.as_str().into())),
         Event::Scenes {
@@ -759,6 +805,7 @@ fn apply(shell: &Shell, event: Event) {
             current,
             program,
         } => {
+            hotkeys::scenes_changed(shell, &scenes);
             let program = program.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_program_scene(program));
             let rows: Vec<SceneRow> = scenes
@@ -795,6 +842,7 @@ fn apply(shell: &Shell, event: Event) {
                         },
                         visible: s.visible,
                         interactive: s.interactive,
+                        locked: s.locked,
                     })
                     .collect::<Vec<_>>(),
             );
@@ -806,17 +854,31 @@ fn apply(shell: &Shell, event: Event) {
             });
             plugins::event(shell, for_plugins);
         }
-        Event::Transforms(items) => plugins::event(shell, plugins::transforms(&items)),
+        Event::Transforms(items) => {
+            plugins::event(shell, plugins::transforms(&items));
+            context_menu::transforms_changed(shell, items);
+        }
         Event::Recording(state) => {
             plugins::event(shell, plugins::recording_state(&state));
             let recording = !matches!(state, RecordingState::Idle);
             let stopping = matches!(state, RecordingState::Stopping);
+            let paused = matches!(state, RecordingState::Paused { .. });
             shell.each_app(|app| {
                 app.set_recording(recording);
                 app.set_recording_stopping(stopping);
+                app.set_recording_paused(paused);
             });
             match state {
-                RecordingState::Recording { since, .. } => {
+                RecordingState::Recording {
+                    since,
+                    can_pause,
+                    can_split,
+                    ..
+                } => {
+                    shell.each_app(|app| {
+                        app.set_recording_can_pause(can_pause);
+                        app.set_recording_can_split(can_split);
+                    });
                     let time = elapsed(since);
                     shell.each_app(|app| app.set_recording_time(time.as_str().into()));
                     shell.recording_timer.start(
@@ -829,6 +891,12 @@ fn apply(shell: &Shell, event: Event) {
                             }
                         },
                     );
+                }
+                // The time stands still while paused.
+                RecordingState::Paused { elapsed, .. } => {
+                    shell.recording_timer.stop();
+                    let time = clock(elapsed);
+                    shell.each_app(|app| app.set_recording_time(time.as_str().into()));
                 }
                 RecordingState::Idle | RecordingState::Stopping => shell.recording_timer.stop(),
             }
@@ -894,14 +962,24 @@ fn apply(shell: &Shell, event: Event) {
         Event::Properties(props) => properties::show(shell, props),
         Event::Filters(filters) => filters::show(shell, filters),
         Event::Interact(info) => interact::show(shell, info),
-        Event::Transition(state) => transition::show(shell, state),
+        Event::Transition(state) => {
+            transition::show(shell, state);
+            hotkeys::transition_changed(shell);
+        }
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
+        Event::ProjectorClosed(id) => projectors::closed(shell, id),
+        Event::ProjectorRenamed { id, target } => projectors::renamed(shell, id, target),
     }
 }
 
 pub(crate) fn elapsed(since: Instant) -> String {
-    let s = since.elapsed().as_secs();
+    clock(since.elapsed())
+}
+
+/// `hh:mm:ss`.
+fn clock(time: Duration) -> String {
+    let s = time.as_secs();
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 

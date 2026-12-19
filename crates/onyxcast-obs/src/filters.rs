@@ -85,6 +85,24 @@ impl Context {
         unsafe { sys::obs_source_filter_add(source.as_ptr(), filter.as_ptr()) };
         Ok(filter)
     }
+
+    /// Puts a copy of `filter` (same type, settings and on/off) named
+    /// `name` last on `to`, as OBS's "Paste Filters" does. Returns false if
+    /// libobs refused it because it doesn't fit `to` (a sound filter on a
+    /// source without sound).
+    pub fn copy_filter(
+        &self,
+        filter: &Source,
+        name: &str,
+        to: &Source,
+    ) -> Result<bool, crate::Error> {
+        let settings = crate::Data::from_json(&filter.settings_json()).unwrap_or_default();
+        let copy = self.create_source(&filter.full_type_id(), name, &settings)?;
+        copy.set_enabled(filter.is_enabled());
+        // SAFETY: both sources are live; libobs takes its own reference.
+        unsafe { sys::obs_source_filter_add(to.as_ptr(), copy.as_ptr()) };
+        Ok(to.filter(name).is_some())
+    }
 }
 
 impl Source {
@@ -141,6 +159,13 @@ impl Source {
         };
         // SAFETY: both are live.
         unsafe { sys::obs_source_filter_set_order(self.as_ptr(), filter.as_ptr(), movement) };
+    }
+
+    /// The type id with its version suffix, e.g. `color_key_filter_v2`, as
+    /// [`Context::filter_types_for`] lists them.
+    pub fn full_type_id(&self) -> String {
+        // SAFETY: the source is live; the id is a static string of its type.
+        unsafe { owned_str(sys::obs_source_get_id(self.as_ptr())) }
     }
 
     /// Whether the source (a filter: whether it runs) is on.

@@ -10,10 +10,16 @@ import { Button, FormRow, HotkeyField, TextField, Toggle, TrackButtons } from "w
 import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 
+// A hotkey in the list. Rows stay in place while filtering (`shown`), so
+// their index keeps naming the action; `header` puts the group's title
+// above the first shown row of a group.
 export struct HotkeyRow {
     label: string,
     value: string,
     invalid: bool,
+    group: string,
+    header: bool,
+    shown: bool,
 }
 
 // A global audio channel's device picker: "Default", "Disabled", then the
@@ -138,6 +144,10 @@ export component SettingsWindow inherits Window {
     in-out property <string> rec-format: "mkv";
     in-out property <string> rec-quality;
     in-out property <string> rec-replay;
+    // Automatic file splitting: "off", "time" or "size".
+    in-out property <string> rec-split: "off";
+    in-out property <string> rec-split-minutes: "15";
+    in-out property <string> rec-split-mb: "2048";
     // Audio tracks as masks (bit 0: track 1): those recordings and replays
     // write, and the one the stream sends.
     in-out property <int> rec-tracks: 1;
@@ -150,6 +160,11 @@ export component SettingsWindow inherits Window {
 
     // --- Hotkeys -----------------------------------------------------------------
     in property <[HotkeyRow]> hotkeys;
+    // Shows only rows whose label or group has this text.
+    in-out property <string> hotkey-filter;
+    callback hotkey-filter-edited(string);
+    // Studio mode: a scene hotkey sends the scene live at once.
+    in-out property <bool> scenes-go-live;
 
     // --- Audio devices (apply at once) --------------------------------------------
     // Desktop Audio, Desktop Audio 2, Mic/Aux, Mic/Aux 2–4, as in OBS.
@@ -566,6 +581,39 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 FormRow {
+                    label: "File splitting";
+                    Choice {
+                        options: ["off", "time", "size"];
+                        labels: ["Off", "By time", "By size"];
+                        value <=> root.rec-split;
+                    }
+                }
+                if root.rec-split == "time": FormRow {
+                    label: "Split every";
+                    TextField {
+                        text <=> root.rec-split-minutes;
+                    }
+                    Text {
+                        text: "minutes (1–1440)";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.rec-split == "size": FormRow {
+                    label: "Split at";
+                    TextField {
+                        text <=> root.rec-split-mb;
+                    }
+                    Text {
+                        text: "MB per file";
+                        color: Theme.fg-muted;
+                        vertical-alignment: center;
+                    }
+                }
+                Hint {
+                    text: "Each part is a file of its own, named by the time it starts. Split recording in the Controls panel starts a new file at any time.";
+                }
+                FormRow {
                     label: "Audio tracks";
                     TrackButtons {
                         label: "Recorded audio tracks";
@@ -915,19 +963,44 @@ export component SettingsWindow inherits Window {
                     text: "GLOBAL HOTKEYS";
                 }
                 Hint {
-                    text: "These work while a game has focus. Click a field, then press the keys.";
+                    text: "These work while a game has focus. Click a field, then press the keys. Scene and quick transition hotkeys belong to the scene collection.";
                 }
-                for hotkey[i] in root.hotkeys: FormRow {
-                    label: hotkey.label;
-                    label-width: 200px;
-                    HotkeyField {
-                        value: hotkey.value;
-                        invalid: hotkey.invalid;
-                        captured(key, ctrl, alt, shift, meta) => {
-                            root.hotkey-captured(i, key, ctrl, alt, shift, meta);
+                TextField {
+                    placeholder: "Filter hotkeys";
+                    text <=> root.hotkey-filter;
+                    edited(text) => {
+                        root.hotkey-filter-edited(text);
+                    }
+                }
+                // No spacing here: hidden rows must take no room at all.
+                VerticalLayout {
+                    spacing: 0;
+                    for hotkey[i] in root.hotkeys: VerticalLayout {
+                        spacing: Theme.space-xs;
+                        padding-top: !hotkey.shown ? 0px : hotkey.header ? Theme.space-sm : Theme.space-xs;
+                        if hotkey.shown && hotkey.header: Text {
+                            text: hotkey.group;
+                            color: Theme.fg-primary;
+                            font-size: Theme.size-sm;
+                            font-weight: 600;
                         }
-                        cleared => {
-                            root.hotkey-cleared(i);
+                        if hotkey.shown && hotkey.header && hotkey.group == "Scenes": Toggle {
+                            text: "In studio mode, go live at once";
+                            checked <=> root.scenes-go-live;
+                        }
+                        if hotkey.shown: FormRow {
+                            label: hotkey.label;
+                            label-width: 170px;
+                            HotkeyField {
+                                value: hotkey.value;
+                                invalid: hotkey.invalid;
+                                captured(key, ctrl, alt, shift, meta) => {
+                                    root.hotkey-captured(i, key, ctrl, alt, shift, meta);
+                                }
+                                cleared => {
+                                    root.hotkey-cleared(i);
+                                }
+                            }
                         }
                     }
                 }

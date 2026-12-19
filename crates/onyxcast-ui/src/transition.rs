@@ -40,7 +40,7 @@ fn picks(state: &TransitionState) -> Vec<(String, Pick)> {
 
 /// A quick transition's button: "Cut", or "Fade 300 ms" for one that
 /// takes a length.
-fn quick_label(state: &TransitionState, transition: &str, ms: u32) -> String {
+pub(crate) fn quick_label(state: &TransitionState, transition: &str, ms: u32) -> String {
     let fixed = (state.list.iter()).any(|t| t.name == transition && t.fixed);
     if fixed {
         transition.to_owned()
@@ -252,6 +252,7 @@ mod tests {
                 id: 1,
                 transition: "Cut".into(),
                 duration_ms: 300,
+                hotkey: None,
             }],
             duration_ms: 300,
             fixed: false,

@@ -6,14 +6,15 @@
 //! arrays are written and read by libobs; this module handles the rest:
 //! the collection's name, the scene order and the current scene.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use crate::QuickTransition;
 use crate::mixer::multiplier_to_fader;
 use crate::profile::is_plain_name;
 use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
+use crate::{Accelerator, QuickTransition};
 
 /// The collection used when none is chosen; created on first start.
 pub const DEFAULT_COLLECTION: &str = "Default";
@@ -214,6 +215,10 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
                     .map_or(defaults.fader, |v| multiplier_to_fader(v as f32)),
                 tracks: (source.get("mixers").and_then(Value::as_u64))
                     .map_or(defaults.tracks, |m| Tracks::from_mask(m as u32)),
+                hidden: (source.get("private_settings"))
+                    .and_then(|s| s.get(crate::mixer::MIXER_HIDDEN))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(defaults.hidden),
             };
             Some(ObsAudioDevice {
                 channel,
@@ -270,6 +275,7 @@ fn parse_quick(list: &[Value]) -> Vec<QuickTransition> {
             id,
             transition: name.to_owned(),
             duration_ms,
+            hotkey: entry.get("hotkeys").and_then(hotkey_from_obs),
         });
     }
     quick
@@ -279,10 +285,95 @@ fn quick_json(quick: &QuickTransition) -> Value {
     json!({
         "name": quick.transition,
         "duration": quick.duration_ms,
-        "hotkeys": [],
+        "hotkeys": hotkey_to_obs(quick.hotkey.as_deref()),
         "id": quick.id,
         "fade_to_black": false,
     })
+}
+
+/// The hotkey OBS registers on each scene ("Switch to scene").
+const SELECT_SCENE: &str = "OBSBasic.SelectScene";
+
+/// The first key combination of an OBS hotkey (a list such as
+/// `[{"key": "OBS_KEY_F1", "control": true}]`) that Onyxcast can register,
+/// as an accelerator like `"Ctrl+F1"`.
+fn hotkey_from_obs(bindings: &Value) -> Option<String> {
+    bindings.as_array()?.iter().find_map(|binding| {
+        let on = |name| binding.get(name).and_then(Value::as_bool) == Some(true);
+        let key = binding.get("key")?.as_str()?;
+        let mods = [on("control"), on("alt"), on("shift"), on("command")];
+        Accelerator::from_obs(key, mods).map(|acc| acc.to_string())
+    })
+}
+
+/// An accelerator as an OBS key combination list (empty for none), with
+/// only the modifiers that are on, as OBS writes them.
+fn hotkey_to_obs(hotkey: Option<&str>) -> Value {
+    let Some(acc) = hotkey.and_then(|h| h.parse::<Accelerator>().ok()) else {
+        return json!([]);
+    };
+    let Some(key) = acc.obs_key() else {
+        return json!([]);
+    };
+    let mut binding = Map::new();
+    for (on, name) in [
+        (acc.shift, "shift"),
+        (acc.ctrl, "control"),
+        (acc.alt, "alt"),
+        (acc.win, "command"),
+    ] {
+        if on {
+            binding.insert(name.into(), json!(true));
+        }
+    }
+    binding.insert("key".into(), json!(key));
+    json!([binding])
+}
+
+/// The scenes' "Switch to scene" hotkeys in a `sources` list, by scene name.
+fn scene_hotkeys(sources: &Value) -> BTreeMap<String, String> {
+    let scenes = (sources.as_array().into_iter().flatten())
+        .filter(|s| s.get("id").and_then(Value::as_str) == Some("scene"));
+    scenes
+        .filter_map(|scene| {
+            let name = scene.get("name")?.as_str()?;
+            let hotkey = hotkey_from_obs(scene.get("hotkeys")?.get(SELECT_SCENE)?)?;
+            Some((name.to_owned(), hotkey))
+        })
+        .collect()
+}
+
+/// Puts the scenes' hotkeys (by scene name) into `sources` (the JSON from
+/// [`onyxcast_obs::Context::save_sources`]) as OBS saves them: in each
+/// scene's `hotkeys`, under `OBSBasic.SelectScene`. A scene without one
+/// loses a binding libobs kept from the file. The scene items' own hotkeys
+/// stay as libobs wrote them.
+pub(crate) fn with_scene_hotkeys(sources: &str, hotkeys: &BTreeMap<String, String>) -> String {
+    let Ok(mut saved) = serde_json::from_str::<Value>(sources) else {
+        return sources.to_owned();
+    };
+    let list = saved.get_mut("sources").and_then(Value::as_array_mut);
+    for scene in list.into_iter().flatten() {
+        if scene.get("id").and_then(Value::as_str) != Some("scene") {
+            continue;
+        }
+        let name = scene.get("name").and_then(Value::as_str).map(str::to_owned);
+        let Some(object) = scene.as_object_mut() else {
+            continue;
+        };
+        let entry = object.entry("hotkeys").or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        let Some(map) = entry.as_object_mut() else {
+            continue;
+        };
+        map.remove(SELECT_SCENE);
+        if let Some(hotkey) = name.and_then(|n| hotkeys.get(&n)) {
+            map.insert(SELECT_SCENE.into(), hotkey_to_obs(Some(hotkey)));
+        }
+    }
+    saved.to_string()
 }
 /// A collection file as the core reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -296,6 +387,8 @@ pub(crate) struct CollectionFile {
     /// A JSON object with the `sources` and `groups` arrays, for libobs.
     pub sources: String,
     pub transitions: SavedTransitions,
+    /// The scenes' "Switch to scene" hotkeys, by scene name.
+    pub scene_hotkeys: BTreeMap<String, String>,
 }
 
 impl CollectionFile {
@@ -353,6 +446,7 @@ impl CollectionFile {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             scene_order,
+            scene_hotkeys: scene_hotkeys(&sources),
             sources: json!({ "sources": sources, "groups": groups }).to_string(),
             transitions,
         })
@@ -941,11 +1035,13 @@ mod tests {
                     id: 1,
                     transition: "Cut".into(),
                     duration_ms: 300,
+                    hotkey: None,
                 },
                 QuickTransition {
                     id: 4,
                     transition: "Slow fade".into(),
                     duration_ms: 1500,
+                    hotkey: Some("Ctrl+Shift+F5".into()),
                 },
             ]),
         };
@@ -964,6 +1060,14 @@ mod tests {
         assert_eq!(file.program_scene.as_deref(), Some("Scene"));
         assert_eq!(file.scene_order, ["Scene"]);
         assert_eq!(file.transitions, transitions);
+        assert!(file.scene_hotkeys.is_empty());
+        // The quick transition's hotkey is saved as OBS saves it.
+        let root: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            root["quick_transitions"][1]["hotkeys"],
+            json!([{ "shift": true, "control": true, "key": "OBS_KEY_F5" }])
+        );
+        assert_eq!(root["quick_transitions"][0]["hotkeys"], json!([]));
         let back: Value = serde_json::from_str(&file.sources).unwrap();
         assert_eq!(back["sources"][0]["id"], "scene");
         assert_eq!(Collections::new(&dir).list(), ["Test"]);
@@ -993,6 +1097,72 @@ mod tests {
         // No key: the defaults apply.
         let file = CollectionFile::parse(r#"{"sources":[]}"#).unwrap();
         assert_eq!(file.transitions.quick, None);
+    }
+
+    #[test]
+    fn scene_hotkeys_round_trip_as_obs_saves_them() {
+        // As OBS writes them: a mouse button Onyxcast can't register comes
+        // first and is skipped; the scene item's own hotkey stays.
+        let obs = r#"{"sources":[
+            {"name":"Game","id":"scene","hotkeys":{
+                "OBSBasic.SelectScene":[
+                    {"key":"OBS_KEY_MOUSE3"},
+                    {"control":true,"alt":true,"key":"OBS_KEY_1"}],
+                "libobs.show_scene_item.1":[{"key":"OBS_KEY_F7"}]}},
+            {"name":"Chat","id":"scene","hotkeys":{"OBSBasic.SelectScene":[]}},
+            {"name":"Mic","id":"wasapi_input_capture","hotkeys":{
+                "OBSBasic.SelectScene":[{"key":"OBS_KEY_F2"}]}}
+        ],"quick_transitions":[
+            {"name":"Cut","duration":300,"id":1,"fade_to_black":false,
+             "hotkeys":[{"command":true,"key":"OBS_KEY_NUMPLUS"}]}
+        ]}"#;
+        let file = CollectionFile::parse(obs).unwrap();
+        let expected: BTreeMap<String, String> = [("Game".into(), "Ctrl+Alt+1".into())].into();
+        assert_eq!(file.scene_hotkeys, expected);
+        let quick = file.transitions.quick.as_ref().unwrap();
+        assert_eq!(quick[0].hotkey.as_deref(), Some("Win+NumAdd"));
+
+        // Written back: Game's changes, Chat gets one, and what isn't a
+        // scene is left alone.
+        let hotkeys: BTreeMap<String, String> = [
+            ("Game".into(), "F9".into()),
+            ("Chat".into(), "Ctrl+Shift+PageUp".into()),
+        ]
+        .into();
+        let back: Value = serde_json::from_str(&file.sources).unwrap();
+        let sources = with_scene_hotkeys(&back.to_string(), &hotkeys);
+        let saved: Value = serde_json::from_str(&sources).unwrap();
+        let game = &saved["sources"][0]["hotkeys"];
+        assert_eq!(game[SELECT_SCENE], json!([{ "key": "OBS_KEY_F9" }]));
+        assert_eq!(game["libobs.show_scene_item.1"][0]["key"], "OBS_KEY_F7");
+        assert_eq!(
+            saved["sources"][1]["hotkeys"][SELECT_SCENE],
+            json!([{ "shift": true, "control": true, "key": "OBS_KEY_PAGEUP" }])
+        );
+        assert_eq!(
+            saved["sources"][2]["hotkeys"][SELECT_SCENE][0]["key"],
+            "OBS_KEY_F2"
+        );
+
+        // Through a file: the hotkeys come back; a cleared one is gone.
+        let dir = temp_dir("scene-hotkeys");
+        let path = dir.join("Hotkeys.json");
+        let only_chat: BTreeMap<String, String> =
+            [("Chat".into(), "Ctrl+Shift+PageUp".into())].into();
+        CollectionFile::write(
+            &path,
+            "Hotkeys",
+            Some("Game"),
+            None,
+            &["Game".into(), "Chat".into()],
+            &with_scene_hotkeys(&sources, &only_chat),
+            &file.transitions,
+        )
+        .unwrap();
+        let read = CollectionFile::read(&path).unwrap();
+        assert_eq!(read.scene_hotkeys, only_chat);
+        assert_eq!(read.transitions, file.transitions);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1049,7 +1219,7 @@ mod tests {
                 "settings": {"device_id": "x"}},
               "AuxAudioDevice1": {"id": "wasapi_input_capture", "name": "Mic/Aux",
                 "settings": {"device_id": "{0.0.1.00000000}.{mic}"}, "muted": true,
-                "mixers": 255},
+                "mixers": 255, "private_settings": {"mixer_hidden": true}},
               "AuxAudioDevice3": {"id": "wasapi_input_capture", "name": "Mic/Aux 3",
                 "settings": {}}
             }"#,
@@ -1072,6 +1242,8 @@ mod tests {
         assert_eq!(mic.state.fader, 1.0);
         // OBS's default mask: every track.
         assert_eq!(mic.state.tracks, Tracks::ALL);
+        // OBS keeps "Hide" in the mixer in its private settings.
+        assert!(mic.state.hidden && !desktop.state.hidden);
         // No device id is the default device; no mixers is track 1.
         assert_eq!(devices[2].device, AUDIO_DEFAULT);
         assert_eq!(devices[2].state, AudioState::default());

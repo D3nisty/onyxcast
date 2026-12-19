@@ -57,6 +57,10 @@ export global Icons {
     // The replay buffer, and saving a replay.
     out property <string> replay: "\u{E892}";
     out property <string> save: "\u{E74E}";
+    // Pausing and resuming the recording, and splitting it into a new file.
+    out property <string> pause: "\u{E769}";
+    out property <string> play: "\u{E768}";
+    out property <string> cut: "\u{E8C6}";
     out property <string> camera: "\u{E714}";
     // Using a source with the mouse and keyboard (a browser page).
     out property <string> interact: "\u{E7C9}";
@@ -72,6 +76,9 @@ export global Icons {
     out property <string> upload: "\u{E898}";
     // Audio tracks (a mixer channel's Tracks row).
     out property <string> tracks: "\u{E8D6}";
+    // Locked (a source, the preview) and unlocked.
+    out property <string> lock: "\u{E72E}";
+    out property <string> unlock: "\u{E785}";
     // A context menu entry with a submenu, folded and unfolded.
     out property <string> submenu: "\u{E76C}";
     out property <string> submenu-open: "\u{E70D}";
@@ -93,6 +100,9 @@ export component Button inherits Rectangle {
     in property <string> tone;
     // No fill until hovered: for quiet actions in headers and bars.
     in property <bool> flat;
+    // Shown near the pointer after a moment of hovering, also while
+    // disabled (e.g. why a button can't be used). Empty: none.
+    in property <string> tooltip;
     callback clicked();
 
     property <bool> icon-only: root.icon != "" && !root.show-text;
@@ -164,6 +174,26 @@ export component Button inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             accessible-role: none;
+        }
+    }
+
+    if root.tooltip != "": Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.tooltip;
+                    color: Theme.fg-primary;
+                    font-family: Theme.family-ui;
+                    font-size: Theme.size-sm;
+                    max-width: 280px;
+                    wrap: word-wrap;
+                }
+            }
         }
     }
 }

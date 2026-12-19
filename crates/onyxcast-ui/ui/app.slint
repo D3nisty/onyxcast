@@ -19,6 +19,7 @@ export struct SourceRow {
     kind: string,
     visible: bool,
     interactive: bool,
+    locked: bool,
 }
 
 // One property of the selected source (docs/concept.md §5.2). `kind`:
@@ -112,6 +113,8 @@ export struct AudioRow {
     has-meter: bool,
     // The audio tracks it is mixed into: bit 0 is track 1.
     tracks: int,
+    // Left out of the mixer (OBS's "Hide"); it keeps working.
+    hidden: bool,
 }
 
 // One line of the stats panel. `warn`: the value is a problem (dropped
@@ -227,6 +230,9 @@ export global App {
     // The safe-area guides over the preview.
     in property <bool> safe-areas;
     callback set-safe-areas(bool);
+    // Lock Preview: sources can be selected but not moved or resized.
+    in property <bool> lock-preview;
+    callback set-lock-preview(bool);
     // The scene the audience sees: the program in studio mode.
     out property <int> live-scene: root.studio-mode ? root.program-scene : root.current-scene;
     callback studio-transition();
@@ -235,6 +241,13 @@ export global App {
     in property <bool> recording;
     in property <bool> recording-stopping;
     in property <string> recording-time: "00:00:00";
+    // Paused: the time stands still. Pausing needs an output and encoders
+    // that allow it; splitting starts the next file.
+    in property <bool> recording-paused;
+    in property <bool> recording-can-pause: true;
+    in property <bool> recording-can-split: true;
+    callback set-recording-paused(bool);
+    callback split-recording();
     // The replay buffer: "idle", "active", "saving" or "stopping".
     in property <string> replay-state: "idle";
     callback toggle-replay();
@@ -253,6 +266,8 @@ export global App {
     // Short stream health for status lines, e.g. "6012 kb/s · 0 dropped".
     in property <string> stream-health;
     in property <[AudioRow]> audio;
+    // How many mixer channels are hidden (they keep working).
+    in property <int> hidden-audio;
     // Meter positions, 0 (silence or below -60 dBFS) to 1 (0 dBFS), four per
     // `audio` row: level left, level right, peak left, peak right. A model
     // of its own, so the ~30 updates a second while the mixer is visible
@@ -388,6 +403,8 @@ export global App {
     // Delete or arrow keys in the preview: "delete", "left", "right", "up", "down".
     callback preview-key(string, /* shift */ bool);
     callback set-source-visible(int, bool);
+    // OBS's padlock: a locked source can't be moved or resized in the preview.
+    callback set-source-locked(int, bool);
     callback rename-scene(int, string);
     callback rename-source(int, string);
     // Right-clicks, which open a context menu (src/context_menu.rs): on the
@@ -418,6 +435,8 @@ export global App {
     callback set-audio-fader(int, float);
     // A mixer channel's audio tracks: its id and the new mask.
     callback set-audio-tracks(int, int);
+    // Brings every hidden mixer channel back.
+    callback unhide-audio();
     callback open-settings();
     callback next-theme();
     // A plugin panel's widget was used: plugin slot, widget id (, value).

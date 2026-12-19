@@ -3,7 +3,7 @@
 //! Each handle owns one libobs reference and releases it on drop, but only
 //! while the core it was created in is still running (see `context.rs`).
 
-use std::ffi::{CStr, c_void};
+use std::ffi::{CStr, CString, c_void};
 use std::ptr::NonNull;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -262,6 +262,34 @@ impl Source {
         unsafe { sys::obs_source_get_output_flags(self.as_ptr()) & sys::OBS_SOURCE_VIDEO != 0 }
     }
 
+    /// A flag in the source's private settings, which the app keeps for
+    /// itself and scene collections save (`private_settings`), e.g. OBS's
+    /// `mixer_hidden`. False when unset.
+    pub fn private_flag(&self, key: &str) -> bool {
+        let ckey = crate::data::cstring(key);
+        // SAFETY: the source is live; the settings come with a new
+        // reference, which the Data wrapper releases.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        NonNull::new(raw).is_some_and(|raw| {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call.
+            unsafe { sys::obs_data_get_bool(data.as_ptr(), ckey.as_ptr()) }
+        })
+    }
+
+    /// Sets a flag in the private settings (see [`Self::private_flag`]).
+    pub fn set_private_flag(&self, key: &str, on: bool) {
+        let ckey = crate::data::cstring(key);
+        // SAFETY: as in private_flag; libobs keeps the change in the
+        // source's own settings object.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        if let Some(raw) = NonNull::new(raw) {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call.
+            unsafe { sys::obs_data_set_bool(data.as_ptr(), ckey.as_ptr(), on) };
+        }
+    }
+
     /// Current size in pixels (0×0 for audio-only sources or before the
     /// first frame arrives).
     pub fn size(&self) -> (u32, u32) {
@@ -328,6 +356,22 @@ impl Scene {
     pub fn name(&self) -> String {
         // SAFETY: the scene is live; its source is borrowed from it.
         unsafe { owned_str(sys::obs_source_get_name(self.source_ptr())) }
+    }
+
+    /// A new scene called `name` with the same items, as OBS's "Duplicate":
+    /// they show the same sources (not copies) with the same transforms,
+    /// visibility and order.
+    pub fn duplicate(&self, name: &str) -> Result<Scene, Error> {
+        let cname = std::ffi::CString::new(name).map_err(|_| Error::InteriorNul)?;
+        // SAFETY: the scene is live and the name is valid for the call; the
+        // new scene comes with one reference, which the handle owns.
+        let raw = unsafe {
+            sys::obs_scene_duplicate(self.as_ptr(), cname.as_ptr(), sys::OBS_SCENE_DUP_REFS)
+        };
+        Scene::from_owned(raw).ok_or_else(|| Error::CreateFailed {
+            kind: "scene",
+            id: name.into(),
+        })
     }
 
     /// The scene's items, bottom-most first.
@@ -420,6 +464,18 @@ impl SceneItem {
     pub fn is_visible(&self) -> bool {
         // SAFETY: the item is live.
         unsafe { sys::obs_sceneitem_visible(self.as_ptr()) }
+    }
+
+    /// Locks or unlocks the item, as OBS's padlock does: a locked item
+    /// can't be moved or resized in the preview. Saved as `locked`.
+    pub fn set_locked(&self, locked: bool) {
+        // SAFETY: the item is live.
+        unsafe { sys::obs_sceneitem_set_locked(self.as_ptr(), locked) };
+    }
+
+    pub fn is_locked(&self) -> bool {
+        // SAFETY: the item is live.
+        unsafe { sys::obs_sceneitem_locked(self.as_ptr()) }
     }
 
     /// Removes the item from its scene, which then drops its references to
@@ -980,6 +1036,15 @@ pub struct Output {
     stopped: mpsc::Receiver<i64>,
     /// Owned by the signal connection; freed after disconnecting in Drop.
     stop_sender: *mut mpsc::Sender<i64>,
+    /// The "file_changed" connection, once [`Output::watch_files`] made it.
+    files: Option<FileWatch>,
+}
+
+/// Receives the next file's path from each "file_changed" signal.
+struct FileWatch {
+    changed: mpsc::Receiver<String>,
+    /// Owned by the signal connection; freed after disconnecting in Drop.
+    sender: *mut mpsc::Sender<String>,
 }
 
 impl Output {
@@ -1003,7 +1068,79 @@ impl Output {
             generation: current_generation(),
             stopped: rx,
             stop_sender,
+            files: None,
         })
+    }
+
+    /// File outputs that split (`ffmpeg_muxer` with `split_file`): from now
+    /// on [`Output::next_file`] reports each new file. Only call it on an
+    /// output that has the "file_changed" signal.
+    pub fn watch_files(&mut self) {
+        if self.files.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let sender = Box::into_raw(Box::new(tx));
+        // SAFETY: the output is live; sender stays valid until Drop
+        // disconnects the callback.
+        unsafe {
+            let handler = sys::obs_output_get_signal_handler(self.as_ptr());
+            sys::signal_handler_connect(
+                handler,
+                c"file_changed".as_ptr(),
+                Some(on_file_changed),
+                sender.cast(),
+            );
+        }
+        self.files = Some(FileWatch {
+            changed: rx,
+            sender,
+        });
+    }
+
+    /// The path of a file the output switched to since the last call, if
+    /// any (see [`Output::watch_files`]). The file before it is finished.
+    pub fn next_file(&self) -> Option<String> {
+        self.files.as_ref()?.changed.try_recv().ok()
+    }
+
+    /// Whether the output type can pause (`OBS_OUTPUT_CAN_PAUSE`).
+    pub fn can_pause(&self) -> bool {
+        // SAFETY: the output is live; this only reads its flags.
+        unsafe { sys::obs_output_can_pause(self.as_ptr()) }
+    }
+
+    /// Pauses or resumes a running output. Returns whether it is now in
+    /// that state; libobs refuses while the encoders are still finishing
+    /// the previous pause or resume.
+    pub fn set_paused(&self, paused: bool) -> bool {
+        // SAFETY: the output is live.
+        unsafe { sys::obs_output_pause(self.as_ptr(), paused) }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        // SAFETY: the output is live; this only reads a flag.
+        unsafe { sys::obs_output_paused(self.as_ptr()) }
+    }
+
+    /// File outputs started with `split_file`: starts a new file at the
+    /// next keyframe. Returns whether the output will split.
+    pub fn split_file(&self) -> bool {
+        self.call_proc(c"split_file", |cd| {
+            let mut enabled = false;
+            // SAFETY: cd is the calldata the procedure filled; the value
+            // is a bool, copied into ours.
+            unsafe {
+                sys::calldata_get_data(
+                    cd,
+                    c"split_file_enabled".as_ptr(),
+                    (&raw mut enabled).cast(),
+                    size_of::<bool>(),
+                );
+            }
+            enabled
+        })
+        .unwrap_or(false)
     }
 
     fn as_ptr(&self) -> *mut sys::obs_output_t {
@@ -1205,6 +1342,7 @@ impl Drop for Output {
     fn drop(&mut self) {
         let raw = self.as_ptr();
         let sender = self.stop_sender;
+        let file_sender = self.files.as_ref().map(|f| f.sender);
         release_if_alive(self.generation, "Output", || {
             // SAFETY: the output is live; we disconnect exactly what we
             // connected, then drop our reference.
@@ -1216,13 +1354,61 @@ impl Drop for Output {
                     Some(on_stop),
                     sender.cast(),
                 );
+                if let Some(file_sender) = file_sender {
+                    sys::signal_handler_disconnect(
+                        handler,
+                        c"file_changed".as_ptr(),
+                        Some(on_file_changed),
+                        file_sender.cast(),
+                    );
+                }
                 sys::obs_output_release(raw);
             }
         });
         // After a disconnect (or after shutdown destroyed the signal handler)
-        // the callback can no longer run, so the sender can be freed.
+        // the callbacks can no longer run, so the senders can be freed.
         // SAFETY: created by Box::into_raw in from_owned and freed only here.
         drop(unsafe { Box::from_raw(sender) });
+        if let Some(file_sender) = file_sender {
+            // SAFETY: created by Box::into_raw in watch_files and freed only here.
+            drop(unsafe { Box::from_raw(file_sender) });
+        }
+    }
+}
+
+unsafe extern "C" fn on_file_changed(data: *mut c_void, cd: *mut sys::calldata_t) {
+    let mut path: *const std::ffi::c_char = std::ptr::null();
+    // SAFETY: data is the Sender we registered; cd is the signal's calldata
+    // whose "next_file" string it owns, copied before returning.
+    unsafe {
+        sys::calldata_get_string(cd, c"next_file".as_ptr(), &raw mut path);
+        let path = owned_str(path);
+        let _ = (*data.cast::<mpsc::Sender<String>>()).send(path);
+    }
+}
+
+/// A file name made from the current local time with libobs' formatter
+/// (as OBS names recordings): `format` uses `%CCYY`, `%MM`, `%DD`, `%hh`,
+/// `%mm`, `%ss` and so on, and `extension` is added after a dot. Without
+/// `spaces`, spaces become underscores. Needs a running core (libobs reads
+/// the video settings for `%FPS` and the like); empty without one.
+pub fn formatted_file_name(format: &str, extension: &str, spaces: bool) -> String {
+    let (Ok(format), Ok(extension)) = (CString::new(format), CString::new(extension)) else {
+        return String::new();
+    };
+    // SAFETY: only reads whether the core is up.
+    if !unsafe { sys::obs_initialized() } {
+        return String::new();
+    }
+    // SAFETY: both strings are NUL-terminated and live for the call; the
+    // result is a bmalloc'ed string we copy and then free.
+    unsafe {
+        let name = sys::os_generate_formatted_filename(extension.as_ptr(), spaces, format.as_ptr());
+        let owned = owned_str(name);
+        if !name.is_null() {
+            sys::bfree(name.cast());
+        }
+        owned
     }
 }
 

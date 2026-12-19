@@ -38,6 +38,9 @@ pub struct Settings {
     pub studio_mode: bool,
     /// The safe-area guides over the preview (`docs/concept.md` §3.3).
     pub safe_areas: bool,
+    /// Lock Preview: sources can be selected but not moved or resized in
+    /// the preview (`docs/concept.md` §3.3).
+    pub lock_preview: bool,
     /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
     /// in the Windows Credential Manager, never here.
     pub twitch: TwitchSettings,
@@ -50,6 +53,102 @@ pub struct Settings {
     /// Browser docks: web pages shown as panels (`docs/concept.md` §5.15).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub browser_docks: Vec<BrowserDockSettings>,
+    /// The projectors open at the last exit, opened again at start
+    /// (`docs/concept.md` §5.16).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projectors: Vec<ProjectorSettings>,
+}
+
+/// What a projector shows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ProjectorTarget {
+    /// What is live: the main output.
+    Program,
+    /// Studio mode's preview (the program outside studio mode).
+    Preview,
+    /// A scene, by name.
+    Scene(String),
+    /// A source, by name, at its own size.
+    Source(String),
+}
+
+impl ProjectorTarget {
+    /// OBS's name for it in a projector's title: "Program", "Scene", …
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Program => "Program",
+            Self::Preview => "Preview",
+            Self::Scene(_) => "Scene",
+            Self::Source(_) => "Source",
+        }
+    }
+
+    /// The scene's or source's name, if it has one.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Scene(name) | Self::Source(name) => Some(name),
+            Self::Program | Self::Preview => None,
+        }
+    }
+}
+
+/// The kinds of [`ProjectorTarget`] as the settings file names them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectorKind {
+    #[default]
+    Program,
+    Preview,
+    Scene,
+    Source,
+}
+
+/// An open projector, as `[[projectors]]` keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectorSettings {
+    pub kind: ProjectorKind,
+    /// The scene's or source's name; empty for the program and preview.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Fullscreen on this monitor (0: the first in the menu's list);
+    /// `None` for a window.
+    pub monitor: Option<u32>,
+    /// That monitor's device name (`\\.\DISPLAY2`), found again by name
+    /// first when monitors were added or removed.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub monitor_device: String,
+    /// A window's outer rect: x, y, width, height in physical pixels.
+    pub rect: Option<[i32; 4]>,
+    pub always_on_top: bool,
+}
+
+impl ProjectorSettings {
+    /// What it shows; `None` if a scene or source has no name.
+    pub fn target(&self) -> Option<ProjectorTarget> {
+        let name = || (!self.name.is_empty()).then(|| self.name.clone());
+        Some(match self.kind {
+            ProjectorKind::Program => ProjectorTarget::Program,
+            ProjectorKind::Preview => ProjectorTarget::Preview,
+            ProjectorKind::Scene => ProjectorTarget::Scene(name()?),
+            ProjectorKind::Source => ProjectorTarget::Source(name()?),
+        })
+    }
+
+    /// Settings for a projector of `target`, placed nowhere yet.
+    pub fn for_target(target: &ProjectorTarget) -> Self {
+        let kind = match target {
+            ProjectorTarget::Program => ProjectorKind::Program,
+            ProjectorTarget::Preview => ProjectorKind::Preview,
+            ProjectorTarget::Scene(_) => ProjectorKind::Scene,
+            ProjectorTarget::Source(_) => ProjectorKind::Source,
+        };
+        Self {
+            kind,
+            name: target.name().unwrap_or_default().to_owned(),
+            ..Self::default()
+        }
+    }
 }
 
 /// The device value for the system's default device.
@@ -287,18 +386,30 @@ pub struct TwitchSettings {
 }
 
 /// System-wide hotkeys (they work while a game has focus). Each is an
-/// accelerator like `"Ctrl+Shift+F9"`, or `None` for unbound.
+/// accelerator like `"Ctrl+Shift+F9"`, or `None` for unbound. Scene and
+/// quick transition hotkeys belong to the scene collection instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeySettings {
     pub toggle_stream: Option<String>,
     pub toggle_recording: Option<String>,
+    pub toggle_recording_pause: Option<String>,
+    pub split_recording: Option<String>,
     pub toggle_replay_buffer: Option<String>,
     pub save_replay: Option<String>,
     pub toggle_virtual_camera: Option<String>,
     pub toggle_mic_mute: Option<String>,
     pub toggle_desktop_mute: Option<String>,
     pub toggle_mini_mode: Option<String>,
+    pub toggle_desktop2_mute: Option<String>,
+    pub toggle_mic2_mute: Option<String>,
+    pub toggle_mic3_mute: Option<String>,
+    pub toggle_mic4_mute: Option<String>,
+    pub transition: Option<String>,
+    pub screenshot: Option<String>,
+    /// In studio mode, a scene hotkey sends the scene live at once instead
+    /// of only showing it in the preview.
+    pub scenes_go_live: bool,
 }
 
 /// What a global hotkey does.
@@ -306,36 +417,88 @@ pub struct HotkeySettings {
 pub enum HotkeyAction {
     ToggleStream,
     ToggleRecording,
+    ToggleRecordingPause,
+    SplitRecording,
     ToggleReplayBuffer,
     SaveReplay,
     ToggleVirtualCamera,
-    ToggleMicMute,
-    ToggleDesktopMute,
+    /// Mutes or unmutes a mixer channel (a toggle, not push-to-talk).
+    ToggleMute(AudioChannel),
     ToggleMiniMode,
+    /// Studio mode: sends the preview live.
+    Transition,
+    /// Saves a PNG of the program to the recordings folder.
+    Screenshot,
+}
+
+/// Where an action shows in the settings window's hotkey list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyGroup {
+    General,
+    Scenes,
+    Transitions,
+    Audio,
+}
+
+impl HotkeyGroup {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Scenes => "Scenes",
+            Self::Transitions => "Transitions",
+            Self::Audio => "Audio",
+        }
+    }
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 16] = [
         Self::ToggleStream,
         Self::ToggleRecording,
+        Self::ToggleRecordingPause,
+        Self::SplitRecording,
         Self::ToggleReplayBuffer,
         Self::SaveReplay,
         Self::ToggleVirtualCamera,
-        Self::ToggleMicMute,
-        Self::ToggleDesktopMute,
+        Self::ToggleMute(AudioChannel::Mic),
+        Self::ToggleMute(AudioChannel::Desktop),
         Self::ToggleMiniMode,
+        Self::ToggleMute(AudioChannel::Desktop2),
+        Self::ToggleMute(AudioChannel::Mic2),
+        Self::ToggleMute(AudioChannel::Mic3),
+        Self::ToggleMute(AudioChannel::Mic4),
+        Self::Transition,
+        Self::Screenshot,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::ToggleStream => "Start/stop streaming",
             Self::ToggleRecording => "Start/stop recording",
+            Self::ToggleRecordingPause => "Pause/resume recording",
+            Self::SplitRecording => "Split recording",
             Self::ToggleReplayBuffer => "Start/stop the replay buffer",
             Self::SaveReplay => "Save replay",
             Self::ToggleVirtualCamera => "Start/stop the virtual camera",
-            Self::ToggleMicMute => "Mute/unmute mic",
-            Self::ToggleDesktopMute => "Mute/unmute desktop audio",
+            Self::ToggleMute(channel) => match channel {
+                AudioChannel::Desktop => "Mute/unmute Desktop Audio",
+                AudioChannel::Desktop2 => "Mute/unmute Desktop Audio 2",
+                AudioChannel::Mic => "Mute/unmute Mic/Aux",
+                AudioChannel::Mic2 => "Mute/unmute Mic/Aux 2",
+                AudioChannel::Mic3 => "Mute/unmute Mic/Aux 3",
+                AudioChannel::Mic4 => "Mute/unmute Mic/Aux 4",
+            },
             Self::ToggleMiniMode => "Mini mode on/off",
+            Self::Transition => "Transition (studio mode)",
+            Self::Screenshot => "Screenshot of the program",
+        }
+    }
+
+    pub fn group(self) -> HotkeyGroup {
+        match self {
+            Self::ToggleMute(_) => HotkeyGroup::Audio,
+            Self::Transition => HotkeyGroup::Transitions,
+            _ => HotkeyGroup::General,
         }
     }
 }
@@ -353,12 +516,15 @@ impl HotkeySettings {
         match action {
             HotkeyAction::ToggleStream => &self.toggle_stream,
             HotkeyAction::ToggleRecording => &self.toggle_recording,
+            HotkeyAction::ToggleRecordingPause => &self.toggle_recording_pause,
+            HotkeyAction::SplitRecording => &self.split_recording,
             HotkeyAction::ToggleReplayBuffer => &self.toggle_replay_buffer,
             HotkeyAction::SaveReplay => &self.save_replay,
             HotkeyAction::ToggleVirtualCamera => &self.toggle_virtual_camera,
-            HotkeyAction::ToggleMicMute => &self.toggle_mic_mute,
-            HotkeyAction::ToggleDesktopMute => &self.toggle_desktop_mute,
+            HotkeyAction::ToggleMute(channel) => self.mute_slot(channel),
             HotkeyAction::ToggleMiniMode => &self.toggle_mini_mode,
+            HotkeyAction::Transition => &self.transition,
+            HotkeyAction::Screenshot => &self.screenshot,
         }
     }
 
@@ -366,12 +532,39 @@ impl HotkeySettings {
         match action {
             HotkeyAction::ToggleStream => &mut self.toggle_stream,
             HotkeyAction::ToggleRecording => &mut self.toggle_recording,
+            HotkeyAction::ToggleRecordingPause => &mut self.toggle_recording_pause,
+            HotkeyAction::SplitRecording => &mut self.split_recording,
             HotkeyAction::ToggleReplayBuffer => &mut self.toggle_replay_buffer,
             HotkeyAction::SaveReplay => &mut self.save_replay,
             HotkeyAction::ToggleVirtualCamera => &mut self.toggle_virtual_camera,
-            HotkeyAction::ToggleMicMute => &mut self.toggle_mic_mute,
-            HotkeyAction::ToggleDesktopMute => &mut self.toggle_desktop_mute,
+            HotkeyAction::ToggleMute(channel) => self.mute_slot_mut(channel),
             HotkeyAction::ToggleMiniMode => &mut self.toggle_mini_mode,
+            HotkeyAction::Transition => &mut self.transition,
+            HotkeyAction::Screenshot => &mut self.screenshot,
+        }
+    }
+
+    /// Mic and Desktop Audio keep the keys they had before the other
+    /// channels got hotkeys.
+    fn mute_slot(&self, channel: AudioChannel) -> &Option<String> {
+        match channel {
+            AudioChannel::Desktop => &self.toggle_desktop_mute,
+            AudioChannel::Desktop2 => &self.toggle_desktop2_mute,
+            AudioChannel::Mic => &self.toggle_mic_mute,
+            AudioChannel::Mic2 => &self.toggle_mic2_mute,
+            AudioChannel::Mic3 => &self.toggle_mic3_mute,
+            AudioChannel::Mic4 => &self.toggle_mic4_mute,
+        }
+    }
+
+    fn mute_slot_mut(&mut self, channel: AudioChannel) -> &mut Option<String> {
+        match channel {
+            AudioChannel::Desktop => &mut self.toggle_desktop_mute,
+            AudioChannel::Desktop2 => &mut self.toggle_desktop2_mute,
+            AudioChannel::Mic => &mut self.toggle_mic_mute,
+            AudioChannel::Mic2 => &mut self.toggle_mic2_mute,
+            AudioChannel::Mic3 => &mut self.toggle_mic3_mute,
+            AudioChannel::Mic4 => &mut self.toggle_mic4_mute,
         }
     }
 }
@@ -389,11 +582,13 @@ impl Default for Settings {
             meter_rate: DEFAULT_METER_RATE,
             studio_mode: false,
             safe_areas: false,
+            lock_preview: false,
             twitch: TwitchSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
             library: Vec::new(),
             browser_docks: Vec::new(),
+            projectors: Vec::new(),
         }
     }
 }
@@ -520,6 +715,12 @@ mod tests {
         // Hotkeys and audio state round-trip.
         let mut settings = Settings::default();
         settings.hotkeys.toggle_stream = Some("Ctrl+Shift+F9".into());
+        settings
+            .hotkeys
+            .set(HotkeyAction::ToggleRecordingPause, Some("Ctrl+F10".into()));
+        settings
+            .hotkeys
+            .set(HotkeyAction::SplitRecording, Some("Ctrl+F11".into()));
         settings.audio.state.insert(
             AudioChannel::Mic,
             AudioState {
@@ -655,6 +856,106 @@ mod tests {
     }
 
     #[test]
+    fn projectors_round_trip() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-projectors-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        let fullscreen = ProjectorSettings {
+            monitor: Some(1),
+            monitor_device: r"\\.\DISPLAY2".into(),
+            ..ProjectorSettings::for_target(&ProjectorTarget::Program)
+        };
+        let windowed = ProjectorSettings {
+            rect: Some([-1200, 40, 960, 560]),
+            always_on_top: true,
+            ..ProjectorSettings::for_target(&ProjectorTarget::Scene("Be right back".into()))
+        };
+        let settings = Settings {
+            projectors: vec![fullscreen, windowed],
+            ..Settings::default()
+        };
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[projectors]]"), "{text}");
+        assert!(text.contains("kind = \"scene\""), "{text}");
+        assert!(text.contains("name = \"Be right back\""), "{text}");
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded, settings);
+        assert_eq!(
+            loaded.projectors[0].target(),
+            Some(ProjectorTarget::Program)
+        );
+        assert_eq!(
+            loaded.projectors[1].target(),
+            Some(ProjectorTarget::Scene("Be right back".into()))
+        );
+        // None by default, so older files have none.
+        assert!(Settings::default().projectors.is_empty());
+        Settings::default().save(&path).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("projectors")
+        );
+        // A scene projector without a name can't be opened again.
+        std::fs::write(&path, "[[projectors]]\nkind = \"source\"\n").unwrap();
+        assert_eq!(Settings::load(&path).projectors[0].target(), None);
+    }
+
+    #[test]
+    fn every_hotkey_action_round_trips() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-hotkeys-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Each action has its own slot.
+        let mut settings = Settings::default();
+        for (i, action) in HotkeyAction::ALL.into_iter().enumerate() {
+            settings
+                .hotkeys
+                .set(action, Some(format!("Ctrl+F{}", i + 1)));
+        }
+        settings.hotkeys.scenes_go_live = true;
+        for (i, action) in HotkeyAction::ALL.into_iter().enumerate() {
+            let expected = format!("Ctrl+F{}", i + 1);
+            assert_eq!(settings.hotkeys.get(action), Some(expected.as_str()));
+        }
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for key in [
+            "toggle_mic2_mute",
+            "toggle_desktop2_mute",
+            "transition",
+            "screenshot",
+        ] {
+            assert!(text.contains(&format!("{key} = \"Ctrl+F")), "{key}: {text}");
+        }
+        assert_eq!(Settings::load(&path), settings);
+
+        // The first mic and desktop audio keep the keys older files use.
+        std::fs::write(
+            &path,
+            "[hotkeys]\ntoggle_mic_mute = \"Alt+M\"\ntoggle_desktop_mute = \"Alt+D\"\n",
+        )
+        .unwrap();
+        let hotkeys = Settings::load(&path).hotkeys;
+        let mute = |c| hotkeys.get(HotkeyAction::ToggleMute(c));
+        assert_eq!(mute(AudioChannel::Mic), Some("Alt+M"));
+        assert_eq!(mute(AudioChannel::Desktop), Some("Alt+D"));
+        assert_eq!(mute(AudioChannel::Mic2), None);
+        assert!(!hotkeys.scenes_go_live);
+
+        // Groups for the settings window.
+        assert_eq!(
+            HotkeyAction::ToggleMute(AudioChannel::Mic4).group(),
+            HotkeyGroup::Audio
+        );
+        assert_eq!(HotkeyAction::Transition.group(), HotkeyGroup::Transitions);
+        assert_eq!(HotkeyAction::Screenshot.group(), HotkeyGroup::General);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn safe_areas_round_trip() {
         let dir = std::env::temp_dir().join(format!("onyxcast-safe-areas-{}", std::process::id()));
         let path = dir.join("settings.toml");
@@ -673,6 +974,42 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("safe_areas = true"), "{text}");
         assert_eq!(Settings::load(&path), settings);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_preview_and_hidden_channels_round_trip() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-lock-hide-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Off unless chosen, also in files from before the settings.
+        std::fs::write(&path, "[audio.mic]\nmuted = true\n").unwrap();
+        let old = Settings::load(&path);
+        assert!(!old.lock_preview);
+        assert!(!old.audio.state(AudioChannel::Mic).hidden);
+
+        let mut settings = Settings {
+            lock_preview: true,
+            ..Settings::default()
+        };
+        let hidden = AudioState {
+            hidden: true,
+            ..AudioState::default()
+        };
+        settings.audio.state.insert(AudioChannel::Desktop2, hidden);
+        settings
+            .audio
+            .state
+            .insert(AudioChannel::Mic, AudioState::default());
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("lock_preview = true"), "{text}");
+        // Only hidden channels write the key.
+        assert_eq!(text.matches("hidden").count(), 1, "{text}");
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded, settings);
+        assert!(loaded.audio.state(AudioChannel::Desktop2).hidden);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

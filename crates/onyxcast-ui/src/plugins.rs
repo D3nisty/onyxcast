@@ -231,7 +231,8 @@ pub(crate) fn recording_state(state: &RecordingState) -> HostEvent {
     HostEvent::Recording(
         match state {
             RecordingState::Idle => "idle",
-            RecordingState::Recording { .. } => "recording",
+            // Plugin API 4 has no paused state: a paused recording still runs.
+            RecordingState::Recording { .. } | RecordingState::Paused { .. } => "recording",
             RecordingState::Stopping => "stopping",
         }
         .into(),

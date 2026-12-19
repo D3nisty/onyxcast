@@ -24,19 +24,20 @@ use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
-    MonitorFromPoint,
+    ClientToScreen, DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_HWNDPREV,
     GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GWLP_WNDPROC, GetAncestor, GetCursorPos, GetWindow,
     GetWindowLongPtrW, GetWindowPlacement, HTTRANSPARENT, IsIconic, IsWindow, IsWindowVisible,
-    RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_ERASEBKGND,
-    WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW, WindowFromPoint,
+    MONITORINFOF_PRIMARY, RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOW, SW_SHOWNA,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE,
+    WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW,
+    WindowFromPoint,
 };
 
 use crate::NativeWindow;
@@ -284,7 +285,8 @@ fn clip_children(parent: HWND) {
 }
 
 /// Creates a hidden child window of `parent` with the preview's class.
-fn create_child(parent: HWND) -> io::Result<HWND> {
+pub(crate) fn create_child(parent: HWND) -> io::Result<HWND> {
+    register_class()?;
     // SAFETY: plain Win32 calls. The class is registered, all strings are
     // static and NUL-terminated, and `parent` is a window of this thread
     // (otherwise CreateWindowExW fails and we return the error).
@@ -312,7 +314,7 @@ fn create_child(parent: HWND) -> io::Result<HWND> {
 
 /// Moves `hwnd` (one of our child windows, or null) to `x`,`y` and resizes
 /// it, in physical pixels.
-fn place(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
+pub(crate) fn place(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
     if hwnd.is_null() {
         return;
     }
@@ -558,6 +560,92 @@ pub fn work_area(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
     };
     let r = info.rcWork;
     found.then_some((r.left, r.top, r.right, r.bottom))
+}
+
+/// A monitor as Windows reports it, for placing fullscreen projectors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Monitor {
+    /// The GDI device name, e.g. `\\.\DISPLAY2`. Stays the same while the
+    /// monitor is plugged into the same output.
+    pub device: String,
+    /// The adapter's description of the output, e.g. "NVIDIA GeForce RTX
+    /// 4070"; may be empty.
+    pub name: String,
+    /// Left, top, right, bottom on the virtual screen, in physical pixels.
+    pub rect: (i32, i32, i32, i32),
+    pub primary: bool,
+}
+
+/// The monitors, primary first, then from left to right and top to bottom.
+pub fn monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn found(
+        monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+        _: windows_sys::Win32::Graphics::Gdi::HDC,
+        _: *mut windows_sys::Win32::Foundation::RECT,
+        data: LPARAM,
+    ) -> windows_sys::core::BOOL {
+        // SAFETY: `data` is the Vec that `monitors` passed, borrowed
+        // mutably for the duration of EnumDisplayMonitors.
+        let list = unsafe { &mut *(data as *mut Vec<Monitor>) };
+        if let Some(info) = monitor_info(monitor) {
+            list.push(info);
+        }
+        1
+    }
+    let mut list: Vec<Monitor> = Vec::new();
+    // SAFETY: the callback only runs during this call, while `list` lives;
+    // null DC and clip rectangle mean every monitor of the virtual screen.
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(found),
+            (&raw mut list) as LPARAM,
+        );
+    }
+    list.sort_by_key(|m| (!m.primary, m.rect.0, m.rect.1));
+    list
+}
+
+/// One monitor's device name, description and rectangle.
+fn monitor_info(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<Monitor> {
+    let mut info = MONITORINFOEXW {
+        monitorInfo: MONITORINFO {
+            cbSize: size_of::<MONITORINFOEXW>() as u32,
+            ..Default::default()
+        },
+        szDevice: [0; 32],
+    };
+    // SAFETY: `info` is a MONITORINFOEXW with its size set, which
+    // GetMonitorInfoW accepts through a MONITORINFO pointer.
+    if unsafe { GetMonitorInfoW(monitor, (&raw mut info).cast()) } == 0 {
+        return None;
+    }
+    let device = from_wide(&info.szDevice);
+    let mut adapter = DISPLAY_DEVICEW {
+        cb: size_of::<DISPLAY_DEVICEW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info.szDevice` is NUL-terminated (it came from Windows) and
+    // `adapter` has its size set.
+    let name = if unsafe { EnumDisplayDevicesW(info.szDevice.as_ptr(), 0, &mut adapter, 0) } != 0 {
+        from_wide(&adapter.DeviceString)
+    } else {
+        String::new()
+    };
+    let r = info.monitorInfo.rcMonitor;
+    Some(Monitor {
+        device,
+        name,
+        rect: (r.left, r.top, r.right, r.bottom),
+        primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+    })
+}
+
+/// A NUL-terminated UTF-16 buffer as a string.
+fn from_wide(wide: &[u16]) -> String {
+    let len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+    String::from_utf16_lossy(&wide[..len])
 }
 
 /// The top-level window under a point of the virtual screen (physical

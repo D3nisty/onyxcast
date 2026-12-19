@@ -169,6 +169,7 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
                 },
                 has_meter: a.meter.is_some(),
                 tracks: a.state.tracks.mask() as i32,
+                hidden: a.state.hidden,
             }
         })
         .collect();
@@ -182,6 +183,8 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
         live.levels.set_vec(vec![0.0; entries.len() * 4]);
     }
     crate::docking::set_rows(&live.audio, rows);
+    let hidden = entries.iter().filter(|a| a.state.hidden).count() as i32;
+    shell.each_app(|app| app.set_hidden_audio(hidden));
     *live.audio_info.borrow_mut() = entries;
     crate::docking::update_mini_audio(shell);
     panels_changed(shell);
@@ -206,9 +209,13 @@ enum MeterScope {
 }
 
 impl MeterScope {
-    /// Whether a row with this channel gets its meter moved.
-    fn covers(self, channel: Option<AudioChannel>) -> bool {
-        self == Self::Mixer || channel.is_some_and(AudioChannel::is_primary)
+    /// Whether a row with this channel gets its meter moved. The mixer
+    /// doesn't show hidden rows; the mini window shows its channels anyway.
+    fn covers(self, channel: Option<AudioChannel>, hidden: bool) -> bool {
+        match self {
+            Self::Mixer => !hidden,
+            Self::Mini => channel.is_some_and(AudioChannel::is_primary),
+        }
     }
 }
 
@@ -309,7 +316,7 @@ fn update_meters(live: &Live, scope: MeterScope) {
     let info = live.audio_info.borrow();
     let mut meters = live.meters.borrow_mut();
     for (i, entry) in info.iter().enumerate() {
-        if !scope.covers(entry.channel) {
+        if !scope.covers(entry.channel, entry.state.hidden) {
             continue;
         }
         let Some(levels) = entry.meter.as_ref().map(|m| m.get()) else {
@@ -547,15 +554,19 @@ mod tests {
 
     #[test]
     fn mini_moves_only_its_meters() {
-        assert!(MeterScope::Mixer.covers(None));
-        assert!(MeterScope::Mixer.covers(Some(AudioChannel::Mic)));
-        assert!(MeterScope::Mini.covers(Some(AudioChannel::Desktop)));
-        assert!(MeterScope::Mini.covers(Some(AudioChannel::Mic)));
+        assert!(MeterScope::Mixer.covers(None, false));
+        assert!(MeterScope::Mixer.covers(Some(AudioChannel::Mic), false));
+        assert!(MeterScope::Mini.covers(Some(AudioChannel::Desktop), false));
+        assert!(MeterScope::Mini.covers(Some(AudioChannel::Mic), false));
         // A scene's audio source isn't in the mini window.
-        assert!(!MeterScope::Mini.covers(None));
+        assert!(!MeterScope::Mini.covers(None, false));
         // Nor are Desktop Audio 2 and Mic/Aux 2–4.
-        assert!(!MeterScope::Mini.covers(Some(AudioChannel::Desktop2)));
-        assert!(!MeterScope::Mini.covers(Some(AudioChannel::Mic3)));
-        assert!(MeterScope::Mixer.covers(Some(AudioChannel::Mic4)));
+        assert!(!MeterScope::Mini.covers(Some(AudioChannel::Desktop2), false));
+        assert!(!MeterScope::Mini.covers(Some(AudioChannel::Mic3), false));
+        assert!(MeterScope::Mixer.covers(Some(AudioChannel::Mic4), false));
+        // A channel hidden in the mixer has no meter to move there, but
+        // mini mode still shows its desktop audio and mic.
+        assert!(!MeterScope::Mixer.covers(Some(AudioChannel::Mic), true));
+        assert!(MeterScope::Mini.covers(Some(AudioChannel::Mic), true));
     }
 }

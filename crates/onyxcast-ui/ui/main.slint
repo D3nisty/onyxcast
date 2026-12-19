@@ -7,6 +7,7 @@ import { Theme } from "theme.slint";
 import { Button, Icons, Lamp, MeterBar } from "widgets.slint";
 import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, QuickTransitionRow, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
+import { PauseRecordingButton } from "panels.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
 import { AudioDeviceRow, HotkeyRow, SettingsWindow } from "settings.slint";
 import { PropertiesWindow } from "properties.slint";
@@ -1135,10 +1136,10 @@ export component MainWindow inherits Window {
                     Lamp {
                         icon: Icons.record;
                         tone: "rec";
-                        text: App.recording-stopping ? "SAVING" : "REC";
+                        text: App.recording-stopping ? "SAVING" : App.recording-paused ? "PAUSED" : "REC";
                         detail: App.recording ? App.recording-time : "";
-                        on: App.recording && !App.recording-stopping;
-                        pending: App.recording-stopping;
+                        on: App.recording && !App.recording-stopping && !App.recording-paused;
+                        pending: App.recording-stopping || App.recording-paused;
                     }
                     // Bitrate, dropped frames: only while streaming. Else the
                     // latest notice.
@@ -1358,7 +1359,7 @@ export component MiniWindow inherits Window {
                         overflow: elide;
                     }
                     Text {
-                        text: (App.stream-state != "idle" && App.stream-health != "" ? App.stream-health + "  ·  " : "") + (App.recording-stopping ? "Saving recording…" : App.recording ? "● REC " + App.recording-time : "Not recording");
+                        text: (App.stream-state != "idle" && App.stream-health != "" ? App.stream-health + "  ·  " : "") + (App.recording-stopping ? "Saving recording…" : App.recording-paused ? "Paused " + App.recording-time : App.recording ? "● REC " + App.recording-time : "Not recording");
                         color: App.recording ? Theme.rec : Theme.fg-muted;
                         font-size: Theme.size-sm;
                         overflow: elide;
@@ -1434,6 +1435,9 @@ export component MiniWindow inherits Window {
                             App.start-recording();
                         }
                     }
+                }
+                PauseRecordingButton {
+                    engine-ready: App.engine-ready;
                 }
             }
 
