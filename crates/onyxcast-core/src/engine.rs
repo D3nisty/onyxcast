@@ -19,7 +19,7 @@ use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
 use crate::{
     AUDIO_DISABLED, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event,
     ItemId, ItemTransform, Message, Meter, MouseAction, RecordingState, SceneId, SceneInfo,
-    SourceInfo, SourceKind, SourceProperties, Stats, StreamState, TransformChange,
+    SourceInfo, SourceKind, SourceProperties, Stats, StreamState, Tracks, TransformChange,
 };
 
 const NVENC: &str = "obs_nvenc_h264_tex";
@@ -144,7 +144,8 @@ struct Recording {
     stop_requested: Option<Instant>,
     // The output holds its own references; these keep ours until it's done.
     _video: Encoder,
-    _audio: Encoder,
+    /// One per recorded track.
+    _audio: Vec<Encoder>,
 }
 
 struct Stream {
@@ -261,11 +262,15 @@ struct Engine<'a> {
     filter_shown: Option<String>,
     /// Where the mixer channels' filters are saved.
     mixer_filters: Option<PathBuf>,
-    /// The scene transitions (one per type the user chose), the current
-    /// one, and how long it takes. Dropped before `ctx`.
+    /// The scene transitions (named; several of a type are fine), the
+    /// current one, and how long it takes. Dropped before `ctx`.
     transitions: Vec<Source>,
     transition: usize,
     transition_ms: u32,
+    /// The transition on the program channel: the current one, or the one
+    /// a quick transition used until the next switch.
+    transition_on_air: std::cell::Cell<usize>,
+    quick_transitions: Vec<crate::QuickTransition>,
     cpu: Option<CpuUsage>,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -379,6 +384,8 @@ impl<'a> Engine<'a> {
             transitions: Vec::new(),
             transition: 0,
             transition_ms: transitions::DEFAULT_DURATION_MS,
+            transition_on_air: std::cell::Cell::new(0),
+            quick_transitions: Vec::new(),
             cpu: CpuUsage::start(),
             overlay,
             ctx,
@@ -529,7 +536,18 @@ impl<'a> Engine<'a> {
             C::AddScene => self.add_scene(),
             C::RemoveScene(id) => self.remove_scene(id),
             C::SelectScene(id) => self.switch_scene(id, true),
+            C::MoveScene(id, order) => self.move_scene(id, order),
             C::SetTransition(id) => self.set_transition(&id),
+            C::SelectTransition(name) => self.select_transition(&name),
+            C::AddTransition { kind, name } => self.add_transition(&kind, &name),
+            C::RemoveTransition(name) => self.remove_transition(&name),
+            C::RenameTransition(old, new) => self.rename_transition(&old, &new),
+            C::AddQuickTransition {
+                transition,
+                duration_ms,
+            } => self.add_quick_transition(&transition, duration_ms),
+            C::RemoveQuickTransition(id) => self.remove_quick_transition(id),
+            C::QuickTransition(id) => self.quick_transition(id),
             C::SetTransitionDuration(ms) => self.set_transition_duration(ms),
             C::SetTransitionProperty { name, value } => self.set_transition_property(&name, &value),
             C::PressTransitionButton(name) => self.press_transition_button(&name),
@@ -558,6 +576,8 @@ impl<'a> Engine<'a> {
             C::SetAudioMuted(id, muted) => self.set_audio(id, |s| s.muted = muted),
             C::SetAudioFader(id, fader) => self.set_audio(id, |s| s.fader = fader.clamp(0.0, 1.0)),
             C::SetAudioDevice(channel, device) => self.set_audio_device(channel, &device),
+            C::SetAudioTracks(id, tracks) => self.set_audio(id, |s| s.tracks = tracks),
+            C::SetAudioChannelState(channel, state) => self.set_channel_state(channel, state),
             C::ListAudioDevices => self.list_audio_devices(),
             C::SwitchCollection(name) => {
                 if name != self.collection {
@@ -906,6 +926,21 @@ impl<'a> Engine<'a> {
         self.switch_scene(id, false);
     }
 
+    /// Moves a scene in the list (the order is saved with the collection).
+    fn move_scene(&mut self, id: SceneId, order: Order) {
+        let Some(index) = self.scenes.iter().position(|s| s.id == id) else {
+            return;
+        };
+        let to = list_position(self.scenes.len(), index, order);
+        if to == index {
+            return;
+        }
+        let entry = self.scenes.remove(index);
+        self.scenes.insert(to, entry);
+        self.publish_scenes();
+        self.save_collection();
+    }
+
     /// Makes `id` the current scene, through the transition when `animate`.
     /// In studio mode it only goes to the preview, unless nothing is live.
     fn switch_scene(&mut self, id: SceneId, animate: bool) {
@@ -1093,6 +1128,8 @@ impl<'a> Engine<'a> {
         if let Some(settings) = settings {
             source.update(settings);
         }
+        // New sources go to track 1 only (libobs' default is every track).
+        source.set_audio_mixers(Tracks::FIRST.mask());
         let id = self.next_id();
         let entry = self.scenes.iter_mut().find(|s| s.id == scene)?;
         let item = match entry.scene.add(&source) {
@@ -1596,6 +1633,7 @@ impl<'a> Engine<'a> {
         };
         source.set_muted(state.muted);
         source.set_volume(fader_to_multiplier(state.fader));
+        source.set_audio_mixers(state.tracks.mask());
         self.restore_mixer_filters(channel, &source);
         self.ctx.set_output_source(obs_channel, Some(&source));
         let meter = VolMeter::new(&source);
@@ -1632,7 +1670,22 @@ impl<'a> Engine<'a> {
         entry
             .source
             .set_volume(fader_to_multiplier(entry.state.fader));
+        let tracks_changed = entry.state.tracks != before.tracks;
+        if tracks_changed {
+            entry.source.set_audio_mixers(entry.state.tracks.mask());
+            log::info!(
+                "{} on tracks {:?}",
+                entry.name,
+                entry.state.tracks.numbers()
+            );
+        }
+        // The collection keeps a scene source's tracks (`mixers`); the UI
+        // saves a global channel's in the settings.
+        let scene_source = entry.channel.is_none();
         self.publish_mixer();
+        if tracks_changed && scene_source {
+            self.save_collection();
+        }
     }
 
     /// Puts the current scene's visible audio sources (audio capture,
@@ -1673,6 +1726,7 @@ impl<'a> Engine<'a> {
             let state = AudioState {
                 muted: source.is_muted(),
                 fader: multiplier_to_fader(source.volume()),
+                tracks: Tracks::from_mask(source.audio_mixers()),
             };
             kept.push(AudioEntry {
                 meter: VolMeter::new(&source),
@@ -1737,7 +1791,9 @@ impl<'a> Engine<'a> {
             )
             .map_err(err)?;
         output.set_video_encoder(&video);
-        output.set_audio_encoder(&audio, 0);
+        for (index, encoder) in audio.iter().enumerate() {
+            output.set_audio_encoder(encoder, index);
+        }
         output.start().map_err(err)?;
         Ok(Recording {
             output,
@@ -1749,8 +1805,9 @@ impl<'a> Engine<'a> {
     }
 
     /// Encoders for files (recordings, replays): constant quality from the
-    /// profile, AAC at 192 kbit/s. Named `{what} Video` and `{what} Audio`.
-    fn file_encoders(&self, what: &str) -> Result<(Encoder, Encoder), String> {
+    /// profile, and AAC at 192 kbit/s for each of the profile's recording
+    /// tracks, in track order. Named `{what} Video` and `{what} Audio <n>`.
+    fn file_encoders(&self, what: &str) -> Result<(Encoder, Vec<Encoder>), String> {
         let quality = i64::from(self.profile.recording.quality);
         let encoder_id = self.video_encoder_id();
         let video_settings = if encoder_id == NVENC {
@@ -1769,14 +1826,17 @@ impl<'a> Engine<'a> {
             .ctx
             .create_video_encoder(encoder_id, &format!("{what} Video"), &video_settings)
             .map_err(err)?;
-        let audio = self
-            .ctx
-            .create_audio_encoder(
-                "ffmpeg_aac",
-                &format!("{what} Audio"),
-                &Data::new().set_int("bitrate", 192),
-                0,
-            )
+        let audio = file_tracks(self.profile.recording.tracks)
+            .into_iter()
+            .map(|track| {
+                self.ctx.create_audio_encoder(
+                    "ffmpeg_aac",
+                    &format!("{what} Audio {track}"),
+                    &Data::new().set_int("bitrate", 192),
+                    track - 1,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
             .map_err(err)?;
         Ok((video, audio))
     }
@@ -1881,7 +1941,8 @@ impl<'a> Engine<'a> {
                 audio_id,
                 "Stream Audio",
                 &Data::new().set_int("bitrate", i64::from(enc.audio_bitrate_kbps)),
-                0,
+                // A stream carries one track: the profile's stream track.
+                settings.mixer(),
             )
             .map_err(err)?;
         let (service_id, output_id, service_settings) = match protocol {
@@ -2262,6 +2323,18 @@ fn delay_changed(old: &profile::StreamSettings, new: &profile::StreamSettings) -
     old.delay() != new.delay() || (new.delay() > 0 && old.delay_preserve != new.delay_preserve)
 }
 
+/// Where the entry at `index` of a list of `len` goes for `order`, with
+/// `Up` towards the start of the list (the scene list's top).
+fn list_position(len: usize, index: usize, order: Order) -> usize {
+    let last = len.saturating_sub(1);
+    match order {
+        Order::Up => index.saturating_sub(1),
+        Order::Down => (index + 1).min(last),
+        Order::Top => 0,
+        Order::Bottom => last,
+    }
+}
+
 /// `base`, or `base 2`, `base 3`, … if that name is taken.
 pub(crate) fn unique_name<'n>(base: &str, taken: impl Iterator<Item = &'n str> + Clone) -> String {
     if !taken.clone().any(|n| n == base) {
@@ -2271,6 +2344,16 @@ pub(crate) fn unique_name<'n>(base: &str, taken: impl Iterator<Item = &'n str> +
         .map(|i| format!("{base} {i}"))
         .find(|candidate| !taken.clone().any(|n| n == candidate))
         .expect("an unused name")
+}
+
+/// The tracks a file output writes, in order (the n-th becomes its n-th
+/// audio stream); none chosen writes track 1.
+fn file_tracks(tracks: Tracks) -> Vec<usize> {
+    if tracks.is_empty() {
+        vec![1]
+    } else {
+        tracks.numbers()
+    }
 }
 
 fn recording_path(dir: &Path, extension: &str) -> PathBuf {
@@ -2292,8 +2375,29 @@ mod virtualcam;
 #[cfg(test)]
 mod tests {
     use super::{
-        Crop, Drag, Rect, cropped, delay_changed, dragged, game_exe, stop_reason, unique_name,
+        Crop, Drag, Order, Rect, Tracks, cropped, delay_changed, dragged, file_tracks, game_exe,
+        list_position, stop_reason, unique_name,
     };
+
+    #[test]
+    fn file_outputs_write_the_chosen_tracks() {
+        assert_eq!(file_tracks(Tracks::FIRST), [1]);
+        assert_eq!(file_tracks(Tracks::FIRST.with(1, false)), [1]);
+        let tracks = Tracks::FIRST.with(2, true).with(4, true);
+        assert_eq!(file_tracks(tracks), [1, 2, 4]);
+        assert_eq!(file_tracks(Tracks::ALL).len(), 6);
+    }
+
+    #[test]
+    fn list_positions() {
+        assert_eq!(list_position(4, 2, Order::Up), 1);
+        assert_eq!(list_position(4, 0, Order::Up), 0);
+        assert_eq!(list_position(4, 2, Order::Down), 3);
+        assert_eq!(list_position(4, 3, Order::Down), 3);
+        assert_eq!(list_position(4, 2, Order::Top), 0);
+        assert_eq!(list_position(4, 1, Order::Bottom), 3);
+        assert_eq!(list_position(1, 0, Order::Down), 0);
+    }
 
     #[test]
     fn delay_changes() {

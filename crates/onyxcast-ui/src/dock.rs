@@ -117,7 +117,49 @@ impl Step {
             Self::Down => (0, 1),
         }
     }
+
+    /// The side of a group the step heads for.
+    fn zone(self) -> Zone {
+        match self {
+            Self::Left => Zone::Left,
+            Self::Right => Zone::Right,
+            Self::Up => Zone::Top,
+            Self::Down => Zone::Bottom,
+        }
+    }
+
+    fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+            Self::Up => Self::Down,
+            Self::Down => Self::Up,
+        }
+    }
+
+    /// The split direction the step moves along.
+    fn axis(self) -> Axis {
+        match self {
+            Self::Left | Self::Right => Axis::Row,
+            Self::Up | Self::Down => Axis::Column,
+        }
+    }
 }
+
+/// What a keyboard move did to a docked group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockMove {
+    /// It traded places with the neighbour, which lines up with it.
+    Swap,
+    /// It split the neighbour's place and sits beside it.
+    Beside,
+    /// It went along the dock area's edge.
+    Edge,
+}
+
+/// How far one Shift+arrow moves a docked group's splitter, in logical
+/// pixels.
+pub const KEY_RESIZE: f32 = 24.0;
 
 /// A tab group on the grid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +186,9 @@ pub enum PanelId {
     Activity,
     /// The channel's title and category.
     StreamInfo,
+    /// The scene transitions and quick transitions (§5.9), like OBS's
+    /// Scene Transitions dock.
+    Transitions,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -224,7 +269,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -234,9 +279,10 @@ impl PanelId {
         Self::Chat,
         Self::Activity,
         Self::StreamInfo,
+        Self::Transitions,
     ];
 
-    const NAMES: [&'static str; 9] = [
+    const NAMES: [&'static str; 10] = [
         "preview",
         "scenes",
         "sources",
@@ -246,6 +292,7 @@ impl PanelId {
         "chat",
         "activity",
         "stream-info",
+        "transitions",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -339,6 +386,7 @@ impl PanelId {
             Self::Chat => "Chat".into(),
             Self::Activity => "Activity".into(),
             Self::StreamInfo => "Stream Info".into(),
+            Self::Transitions => "Transitions".into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -375,7 +423,7 @@ impl PanelId {
     /// The panel library's heading for this panel.
     pub fn category(self) -> &'static str {
         match self {
-            Self::Preview | Self::Scenes | Self::Sources => "Production",
+            Self::Preview | Self::Scenes | Self::Sources | Self::Transitions => "Production",
             Self::Mixer => "Audio",
             Self::Controls | Self::Stats => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo => "Community",
@@ -1123,6 +1171,94 @@ impl Layout {
         order.get(next).copied()
     }
 
+    /// Moves the docked group at `path` one spot in `step`'s direction, as
+    /// laid out in `area`. A neighbour that lines up with it (same height
+    /// for left and right, same width for up and down) trades places with
+    /// it; beside any other neighbour it splits that neighbour's place; with
+    /// no neighbour it goes along the dock area's edge. `None`, and no
+    /// change, when it already fills that edge alone.
+    pub fn dock_nudge(&mut self, path: &[usize], step: Step, area: Rect) -> Option<DockMove> {
+        if self.arrange != Arrange::Docked {
+            return None;
+        }
+        let frame = self.frame(area);
+        let me = (frame.groups.iter()).position(|g| g.group == GroupRef::Docked(path.to_vec()))?;
+        let (rect, tabs) = (frame.groups[me].rect, frame.groups[me].tabs.clone());
+        let Some(other) = frame.neighbour(me, step) else {
+            if fills_edge(rect, area, step) {
+                return None;
+            }
+            self.move_group(tabs, Target::Edge(step.zone()));
+            return Some(DockMove::Edge);
+        };
+        let other = &frame.groups[other];
+        if lines_up(rect, other.rect, step) {
+            let (GroupRef::Docked(theirs), Some(root)) = (&other.group, &mut self.root) else {
+                return None;
+            };
+            swap_nodes(root, path, theirs);
+            return Some(DockMove::Swap);
+        }
+        let anchor = *other.tabs.tabs.first()?;
+        let zone = step.opposite().zone();
+        self.move_group(tabs, Target::Group { anchor, zone });
+        Some(DockMove::Beside)
+    }
+
+    /// Grows (Right, Down) or shrinks (Left, Up) the docked group at `path`
+    /// by [`KEY_RESIZE`] along the nearest split of that direction that
+    /// holds it, as laid out in `area`. The splitter after it moves, or the
+    /// one before it if it is last. Returns whether anything changed: not
+    /// without such a split, nor past [`MIN_GROUP`] on either side.
+    pub fn dock_resize(&mut self, path: &[usize], step: Step, area: Rect) -> bool {
+        if self.arrange != Arrange::Docked {
+            return false;
+        }
+        let Some(root) = &self.root else {
+            return false;
+        };
+        let found = (0..path.len())
+            .rev()
+            .find_map(|depth| match node_at(root, &path[..depth])? {
+                Node::Split {
+                    split, children, ..
+                } if *split == step.axis() => Some((depth, children.len())),
+                _ => None,
+            });
+        let Some((depth, len)) = found else {
+            return false;
+        };
+        let (split, child) = (&path[..depth], path[depth]);
+        let grow = matches!(step, Step::Right | Step::Down);
+        let (index, sign) = if child + 1 < len {
+            (child, 1.0)
+        } else {
+            (child - 1, -1.0)
+        };
+        let delta = if grow { KEY_RESIZE } else { -KEY_RESIZE } * sign;
+        let frame = self.frame(area);
+        let Some(span) = (frame.splitters.iter())
+            .find(|s| s.path == split && s.index == index)
+            .map(|s| s.span)
+        else {
+            return false;
+        };
+        let root = self.root.as_mut().expect("checked above");
+        let before = split_sizes(root, split);
+        resize_split(root, split, index, delta, span);
+        let after = split_sizes(root, split);
+        before.iter().zip(&after).any(|(a, b)| (a - b).abs() > 1e-4)
+    }
+
+    /// Moves a whole group (its panels, whatever window they are in) to
+    /// `target`, keeping its shown tab.
+    fn move_group(&mut self, tabs: Tabs, target: Target) {
+        for &panel in &tabs.tabs {
+            self.close(panel);
+        }
+        self.insert(tabs, target);
+    }
+
     /// Switches the main window's arrangement. The open panels stay open:
     /// the first time, the grid copies the docked layout as laid out in
     /// `area`; later, panels opened or closed in one are opened or closed in
@@ -1495,6 +1631,54 @@ fn node_at_mut<'a>(node: &'a mut Node, path: &[usize]) -> Option<&'a mut Node> {
     }
 }
 
+/// Trades the nodes at two paths of `root`, neither inside the other.
+fn swap_nodes(root: &mut Node, a: &[usize], b: &[usize]) {
+    if a.starts_with(b) || b.starts_with(a) {
+        return;
+    }
+    let (Some(first), Some(second)) = (node_at(root, a).cloned(), node_at(root, b).cloned()) else {
+        return;
+    };
+    if let Some(node) = node_at_mut(root, a) {
+        *node = second;
+    }
+    if let Some(node) = node_at_mut(root, b) {
+        *node = first;
+    }
+}
+
+/// The shares of the split at `path`, if it is one.
+fn split_sizes(root: &Node, path: &[usize]) -> Vec<f32> {
+    match node_at(root, path) {
+        Some(Node::Split { sizes, .. }) => sizes.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// How much two spans of a line (start, length) overlap.
+fn overlap(a: f32, a_len: f32, b: f32, b_len: f32) -> f32 {
+    ((a + a_len).min(b + b_len) - a.max(b)).max(0.0)
+}
+
+/// Whether two rects line up across `step`: same top and height for left
+/// and right, same left and width for up and down (to a pixel).
+fn lines_up(a: Rect, b: Rect, step: Step) -> bool {
+    let same = |x: f32, y: f32| (x - y).abs() < 1.0;
+    match step.axis() {
+        Axis::Row => same(a.y, b.y) && same(a.height, b.height),
+        Axis::Column => same(a.x, b.x) && same(a.width, b.width),
+    }
+}
+
+/// Whether `rect` runs along the whole `step` side of `area` (from end to
+/// end, so nothing else is on that side).
+fn fills_edge(rect: Rect, area: Rect, step: Step) -> bool {
+    match step.axis() {
+        Axis::Row => rect.height >= area.height - 1.0,
+        Axis::Column => rect.width >= area.width - 1.0,
+    }
+}
+
 // --- Flat layout ----------------------------------------------------------------
 
 /// A tree laid out in an area: what the UI draws.
@@ -1689,6 +1873,62 @@ fn tab_width(panel: PanelId) -> f32 {
 }
 
 impl Frame {
+    /// The group next to group `index` on its `step` side: of those that
+    /// touch that side (a splitter apart), the one sharing the most of it,
+    /// the top or left one of equals.
+    pub fn neighbour(&self, index: usize, step: Step) -> Option<usize> {
+        let me = self.groups.get(index)?.rect;
+        let touching = (self.groups.iter().enumerate())
+            .filter(|&(i, _)| i != index)
+            .filter_map(|(i, g)| {
+                let r = g.rect;
+                let (gap, shared) = match step {
+                    Step::Left => (
+                        me.x - (r.x + r.width),
+                        overlap(me.y, me.height, r.y, r.height),
+                    ),
+                    Step::Right => (
+                        r.x - (me.x + me.width),
+                        overlap(me.y, me.height, r.y, r.height),
+                    ),
+                    Step::Up => (
+                        me.y - (r.y + r.height),
+                        overlap(me.x, me.width, r.x, r.width),
+                    ),
+                    Step::Down => (
+                        r.y - (me.y + me.height),
+                        overlap(me.x, me.width, r.x, r.width),
+                    ),
+                };
+                ((-1.0..=GAP + 1.0).contains(&gap) && shared > 0.0).then_some((i, shared, r))
+            });
+        touching
+            .max_by(|a, b| {
+                (a.1.total_cmp(&b.1))
+                    .then(b.2.y.total_cmp(&a.2.y))
+                    .then(b.2.x.total_cmp(&a.2.x))
+            })
+            .map(|(i, ..)| i)
+    }
+
+    /// The group after `from` in reading order (top to bottom, then left to
+    /// right), or before it with `back`; wraps around. With no `from`, the
+    /// first (or last) one.
+    pub fn cycle(&self, from: Option<usize>, back: bool) -> Option<usize> {
+        let mut order: Vec<usize> = (0..self.groups.len()).collect();
+        order.sort_by(|&a, &b| {
+            let (a, b) = (self.groups[a].rect, self.groups[b].rect);
+            a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))
+        });
+        if back {
+            order.reverse();
+        }
+        let next = from
+            .and_then(|from| order.iter().position(|&i| i == from))
+            .map_or(0, |at| (at + 1) % order.len());
+        order.get(next).copied()
+    }
+
     /// [`Self::drop_at`] in the grid arrangement: anywhere over another
     /// group as its last tab, on its own group's tab strip to reorder, else
     /// onto the free cells nearest the pointer, the panel's group size if it
@@ -2377,6 +2617,139 @@ mod tests {
         assert_eq!(Step::from_delta(1, 1), None);
     }
 
+    const KEYS_AREA: Rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1000.0,
+        height: 600.0,
+    };
+
+    /// The frame index of the group that holds `panel`.
+    fn index_of(layout: &Layout, panel: PanelId) -> usize {
+        let frame = layout.frame(KEYS_AREA);
+        (frame.groups.iter())
+            .position(|g| g.tabs.tabs.contains(&panel))
+            .unwrap()
+    }
+
+    fn docked_path(layout: &Layout, panel: PanelId) -> Vec<usize> {
+        match layout.find(panel) {
+            Some(GroupRef::Docked(path)) => path,
+            other => panic!("{panel:?} is at {other:?}"),
+        }
+    }
+
+    #[test]
+    fn docked_neighbours_and_cycling() {
+        let layout = streaming();
+        let frame = layout.frame(KEYS_AREA);
+        let at = |panel| index_of(&layout, panel);
+        let next = |panel, step| frame.neighbour(at(panel), step);
+        // Below the preview are all three; Sources shares the most of it.
+        assert_eq!(next(Preview, Step::Down), Some(at(Sources)));
+        assert_eq!(next(Scenes, Step::Up), Some(at(Preview)));
+        assert_eq!(next(Scenes, Step::Right), Some(at(Sources)));
+        assert_eq!(next(Controls, Step::Left), Some(at(Sources)));
+        assert_eq!(next(Scenes, Step::Left), None);
+        assert_eq!(next(Controls, Step::Right), None);
+        assert_eq!(next(Preview, Step::Up), None);
+        assert_eq!(frame.neighbour(9, Step::Up), None);
+
+        // Reading order: Preview, Scenes, Sources, Controls.
+        let order: Vec<usize> = [Preview, Scenes, Sources, Controls].map(at).into();
+        assert_eq!(frame.cycle(None, false), Some(order[0]));
+        assert_eq!(frame.cycle(Some(order[0]), false), Some(order[1]));
+        assert_eq!(frame.cycle(Some(order[3]), false), Some(order[0]));
+        assert_eq!(frame.cycle(None, true), Some(order[3]));
+        assert_eq!(frame.cycle(Some(order[1]), true), Some(order[0]));
+        assert_eq!(Frame::default().cycle(None, false), None);
+    }
+
+    #[test]
+    fn docked_keyboard_moves() {
+        // Next to a group that lines up: the two trade places.
+        let mut layout = streaming();
+        let scenes = docked_path(&layout, Scenes);
+        assert_eq!(
+            layout.dock_nudge(&scenes, Step::Right, KEYS_AREA),
+            Some(DockMove::Swap)
+        );
+        assert_eq!(docked_path(&layout, Scenes), vec![1, 1]);
+        assert_eq!(docked_path(&layout, Sources), vec![1, 0]);
+        all_open(&layout);
+
+        // Beside one that doesn't: it splits that group's place.
+        let mut layout = streaming();
+        let preview = docked_path(&layout, Preview);
+        assert_eq!(
+            layout.dock_nudge(&preview, Step::Down, KEYS_AREA),
+            Some(DockMove::Beside)
+        );
+        assert_eq!(docked_path(&layout, Preview), vec![1, 0]);
+        assert_eq!(docked_path(&layout, Sources), vec![1, 1]);
+        all_open(&layout);
+
+        // With nothing above, it goes along the top edge, all the way.
+        let preview = docked_path(&layout, Preview);
+        assert_eq!(
+            layout.dock_nudge(&preview, Step::Up, KEYS_AREA),
+            Some(DockMove::Edge)
+        );
+        assert_eq!(docked_path(&layout, Preview), vec![0]);
+        let frame = layout.frame(KEYS_AREA);
+        assert_eq!(frame.groups[index_of(&layout, Preview)].rect.width, 1000.0);
+        all_open(&layout);
+
+        // Already alone along that edge: refused, nothing changes.
+        let before = layout.clone();
+        let preview = docked_path(&layout, Preview);
+        assert_eq!(layout.dock_nudge(&preview, Step::Up, KEYS_AREA), None);
+        assert_eq!(layout, before);
+        // A path that isn't a group, and the grid arrangement: refused.
+        assert_eq!(layout.dock_nudge(&[7], Step::Up, KEYS_AREA), None);
+        let mut grid = keyboard_grid();
+        assert_eq!(grid.dock_nudge(&[0], Step::Up, KEYS_AREA), None);
+    }
+
+    #[test]
+    fn docked_keyboard_resizes() {
+        let mut layout = streaming();
+        let width = |l: &Layout, panel| {
+            let frame = l.frame(KEYS_AREA);
+            frame.groups[index_of(l, panel)].rect.width
+        };
+        let height = |l: &Layout, panel| {
+            let frame = l.frame(KEYS_AREA);
+            frame.groups[index_of(l, panel)].rect.height
+        };
+        // Shift+Right grows, through the splitter after it.
+        let scenes = docked_path(&layout, Scenes);
+        let before = width(&layout, Scenes);
+        assert!(layout.dock_resize(&scenes, Step::Right, KEYS_AREA));
+        assert!((width(&layout, Scenes) - before - KEY_RESIZE).abs() <= 1.0);
+        // The last group uses the splitter before it.
+        let controls = docked_path(&layout, Controls);
+        let before = width(&layout, Controls);
+        assert!(layout.dock_resize(&controls, Step::Right, KEYS_AREA));
+        assert!((width(&layout, Controls) - before - KEY_RESIZE).abs() <= 1.0);
+        // Up shrinks the bottom row, whose split is the root's.
+        let sources = docked_path(&layout, Sources);
+        let before = height(&layout, Sources);
+        assert!(layout.dock_resize(&sources, Step::Up, KEYS_AREA));
+        assert!((before - height(&layout, Sources) - KEY_RESIZE).abs() <= 1.0);
+        // No split side by side holds the preview.
+        let preview = docked_path(&layout, Preview);
+        assert!(!layout.dock_resize(&preview, Step::Right, KEYS_AREA));
+
+        // Shrinking stops at the smallest size.
+        let scenes = docked_path(&layout, Scenes);
+        while layout.dock_resize(&scenes, Step::Left, KEYS_AREA) {}
+        assert!((width(&layout, Scenes) - MIN_GROUP).abs() <= 1.0);
+        assert!(!layout.dock_resize(&scenes, Step::Left, KEYS_AREA));
+        assert!(layout.dock_resize(&scenes, Step::Right, KEYS_AREA));
+        all_open(&layout);
+    }
+
     #[test]
     fn frame_fills_the_area() {
         let layout = streaming();
@@ -2719,6 +3092,50 @@ mod tests {
             },
         );
         assert!(layout.is_shown(Preview));
+    }
+
+    /// The Transitions panel saves as `transitions`, tabs and floats like
+    /// the others, and sits in the library under Production.
+    #[test]
+    fn transitions_panel_in_layout_files() {
+        assert_eq!(Transitions.key(), "transitions");
+        assert_eq!(PanelId::from_key("transitions"), Some(Transitions));
+        assert_eq!(Transitions.category(), "Production");
+        assert!(PanelId::all().contains(&Transitions));
+
+        let mut layout = streaming();
+        assert!(!layout.is_open(Transitions), "in no layout by default");
+        layout.move_panel(
+            Transitions,
+            Target::Tab {
+                anchor: Scenes,
+                index: 1,
+            },
+        );
+        let text = layout.to_toml();
+        assert!(
+            text.contains(r#"tabs = ["scenes", "transitions"]"#),
+            "{text}"
+        );
+        let mut back = Layout::from_toml(&text).unwrap();
+        assert!(back.is_open(Transitions));
+        all_open(&back);
+
+        back.move_panel(
+            Transitions,
+            Target::Float(Rect::new(100.0, 100.0, 280.0, 320.0)),
+        );
+        let back = Layout::from_toml(&back.to_toml()).unwrap();
+        assert_eq!(back.floating.len(), 1);
+        assert!(back.is_open(Transitions));
+        all_open(&back);
+
+        let file = r#"
+            name = "Mine"
+            [root]
+            tabs = ["preview", "transitions"]
+        "#;
+        assert!(Layout::from_toml(file).unwrap().is_open(Transitions));
     }
 
     /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a

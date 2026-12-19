@@ -65,13 +65,19 @@ impl Engine<'_> {
 
     /// Sends the preview's scene live through the current transition.
     pub(super) fn studio_transition(&mut self) {
+        self.send_preview_live(self.transition, self.transition_ms);
+    }
+
+    /// Sends the preview's scene live through transition `index` over `ms`
+    /// (a quick transition passes its own).
+    pub(super) fn send_preview_live(&mut self, index: usize, ms: u32) {
         if !self.studio || self.program == self.current {
             return;
         }
         let Some(scene) = self.current_scene() else {
             return;
         };
-        self.show_scene(&scene.scene, true);
+        self.show_scene_through(&scene.scene, Some((index, ms)));
         self.program = self.current;
         self.publish_scenes();
         self.save_collection();

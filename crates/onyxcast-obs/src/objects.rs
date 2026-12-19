@@ -237,6 +237,19 @@ impl Source {
         unsafe { sys::obs_source_get_volume(self.as_ptr()) }
     }
 
+    /// Sets the audio tracks the source is mixed into: bit 0 is track 1,
+    /// up to bit 5 for track 6 (OBS's Advanced Audio Properties).
+    pub fn set_audio_mixers(&self, mixers: u32) {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_set_audio_mixers(self.as_ptr(), mixers) };
+    }
+
+    /// The audio tracks the source is mixed into, as a bit mask.
+    pub fn audio_mixers(&self) -> u32 {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_get_audio_mixers(self.as_ptr()) }
+    }
+
     /// Whether the source outputs audio (and so belongs in a mixer).
     pub fn has_audio(&self) -> bool {
         // SAFETY: the source is live.

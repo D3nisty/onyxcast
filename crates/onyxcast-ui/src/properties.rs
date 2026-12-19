@@ -637,6 +637,25 @@ fn preview_mouse(
     });
 }
 
+/// Selects the top-most source at `x`, `y` (physical pixels of the preview
+/// area), or none, as a click there would, but without moving or cropping
+/// anything: for a right-click.
+pub(crate) fn select_at(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
+    let Some((x, y, pixel)) = to_canvas(shell.canvas.get(), area, point) else {
+        return;
+    };
+    for action in [MouseAction::Press, MouseAction::Release] {
+        shell.commands.send(Command::PreviewMouse {
+            action,
+            x,
+            y,
+            pixel,
+            free: false,
+            crop: false,
+        });
+    }
+}
+
 /// Sets the preview's mouse cursor for the mouse at `x`, `y` (physical
 /// pixels of the preview area): a resize arrow over a handle of the
 /// selected source, a move cross over the rest of it.

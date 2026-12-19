@@ -58,14 +58,19 @@ pub const AUDIO_DEFAULT: &str = "default";
 pub const AUDIO_DISABLED: &str = "disabled";
 
 /// The global audio devices (machine-wide, like OBS's Settings → Audio,
-/// so not per profile) and the mixer channels' mute and fader.
+/// so not per profile) and the mixer channels' mute, fader and tracks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioSettings {
     /// [`AUDIO_DEFAULT`], [`AUDIO_DISABLED`] or a WASAPI device id.
     pub desktop_device: String,
+    /// Disabled unless chosen, as in OBS.
+    pub desktop2_device: String,
     pub mic_device: String,
-    /// Saved as `[audio.desktop]` and `[audio.mic]`.
+    pub mic2_device: String,
+    pub mic3_device: String,
+    pub mic4_device: String,
+    /// Saved as `[audio.desktop]`, `[audio.mic]`, `[audio.mic2]`, …
     #[serde(flatten)]
     pub state: BTreeMap<AudioChannel, AudioState>,
 }
@@ -74,21 +79,44 @@ impl Default for AudioSettings {
     fn default() -> Self {
         Self {
             desktop_device: AUDIO_DEFAULT.into(),
+            desktop2_device: AUDIO_DISABLED.into(),
             mic_device: AUDIO_DEFAULT.into(),
+            mic2_device: AUDIO_DISABLED.into(),
+            mic3_device: AUDIO_DISABLED.into(),
+            mic4_device: AUDIO_DISABLED.into(),
             state: BTreeMap::new(),
         }
     }
 }
 
+/// A channel's device when nothing is chosen: the first desktop and mic
+/// use the default device, the others are disabled.
+pub fn default_device(channel: AudioChannel) -> &'static str {
+    if channel.is_primary() {
+        AUDIO_DEFAULT
+    } else {
+        AUDIO_DISABLED
+    }
+}
+
 impl AudioSettings {
-    /// The device of a channel; an empty value counts as the default.
-    pub fn device(&self, channel: AudioChannel) -> &str {
-        let device = match channel {
+    fn slot(&self, channel: AudioChannel) -> &String {
+        match channel {
             AudioChannel::Desktop => &self.desktop_device,
+            AudioChannel::Desktop2 => &self.desktop2_device,
             AudioChannel::Mic => &self.mic_device,
-        };
+            AudioChannel::Mic2 => &self.mic2_device,
+            AudioChannel::Mic3 => &self.mic3_device,
+            AudioChannel::Mic4 => &self.mic4_device,
+        }
+    }
+
+    /// The device of a channel; an empty value counts as the channel's
+    /// [`default_device`].
+    pub fn device(&self, channel: AudioChannel) -> &str {
+        let device = self.slot(channel);
         if device.is_empty() {
-            AUDIO_DEFAULT
+            default_device(channel)
         } else {
             device
         }
@@ -97,7 +125,11 @@ impl AudioSettings {
     pub fn set_device(&mut self, channel: AudioChannel, device: &str) {
         let slot = match channel {
             AudioChannel::Desktop => &mut self.desktop_device,
+            AudioChannel::Desktop2 => &mut self.desktop2_device,
             AudioChannel::Mic => &mut self.mic_device,
+            AudioChannel::Mic2 => &mut self.mic2_device,
+            AudioChannel::Mic3 => &mut self.mic3_device,
+            AudioChannel::Mic4 => &mut self.mic4_device,
         };
         device.clone_into(slot);
     }
@@ -427,6 +459,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Tracks;
 
     /// A browser dock's address is read (from older files) but never
     /// written: it belongs in the Credential Manager.
@@ -492,6 +525,7 @@ mod tests {
             AudioState {
                 muted: true,
                 fader: 0.5,
+                ..AudioState::default()
             },
         );
         settings.save(&path).unwrap();
@@ -521,6 +555,7 @@ mod tests {
             AudioState {
                 muted: true,
                 fader: 0.25,
+                ..AudioState::default()
             },
         );
         settings.save(&path).unwrap();
@@ -551,6 +586,71 @@ mod tests {
         let mut audio = AudioSettings::default();
         audio.set_device(AudioChannel::Mic, "");
         assert_eq!(audio.device(AudioChannel::Mic), AUDIO_DEFAULT);
+        audio.set_device(AudioChannel::Mic3, "");
+        assert_eq!(audio.device(AudioChannel::Mic3), AUDIO_DISABLED);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn more_devices_and_tracks() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-tracks-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Desktop Audio 2 and Mic/Aux 2–4 are off unless chosen, as in OBS.
+        let audio = AudioSettings::default();
+        for channel in AudioChannel::ALL {
+            let expected = if channel.is_primary() {
+                AUDIO_DEFAULT
+            } else {
+                AUDIO_DISABLED
+            };
+            assert_eq!(audio.device(channel), expected, "{channel:?}");
+            // Every channel starts on track 1.
+            assert_eq!(audio.state(channel).tracks, Tracks::FIRST);
+        }
+
+        let mut settings = Settings::default();
+        settings
+            .audio
+            .set_device(AudioChannel::Mic3, "{0.0.1.00000000}.{m3}");
+        settings
+            .audio
+            .set_device(AudioChannel::Desktop2, AUDIO_DEFAULT);
+        settings.audio.state.insert(
+            AudioChannel::Mic3,
+            AudioState {
+                tracks: Tracks::FIRST.with(2, true),
+                ..AudioState::default()
+            },
+        );
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("mic3_device = \"{0.0.1.00000000}.{m3}\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("[audio.mic3]") && text.contains("tracks = ["),
+            "{text}"
+        );
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded, settings);
+        assert_eq!(
+            loaded.audio.state(AudioChannel::Mic3).tracks.numbers(),
+            [1, 2]
+        );
+        assert_eq!(loaded.audio.device(AudioChannel::Desktop2), AUDIO_DEFAULT);
+
+        // Files from before tracks: the saved state keeps track 1.
+        std::fs::write(&path, "[audio.desktop]\nmuted = true\n").unwrap();
+        let loaded = Settings::load(&path);
+        assert!(loaded.audio.state(AudioChannel::Desktop).muted);
+        assert_eq!(
+            loaded.audio.state(AudioChannel::Desktop).tracks,
+            Tracks::FIRST
+        );
+        assert_eq!(loaded.audio.device(AudioChannel::Mic4), AUDIO_DISABLED);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

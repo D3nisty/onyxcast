@@ -178,7 +178,10 @@ mod tests {
             names(&categories),
             ["Production", "Audio", "Live", "Community"]
         );
-        assert_eq!(categories[0].panels, [Preview, Scenes, Sources]);
+        assert_eq!(
+            categories[0].panels,
+            [Preview, Scenes, Sources, Transitions]
+        );
 
         let new = add(&mut categories);
         assert_eq!(new, "New category");
@@ -205,7 +208,9 @@ mod tests {
 
     #[test]
     fn panels_shift_within_their_category() {
-        let all = PanelId::ALL.to_vec();
+        let all: Vec<PanelId> = (PanelId::ALL.into_iter())
+            .filter(|&p| p != Transitions)
+            .collect();
         let mut categories = arrange(&[], &all);
         assert!(shift(&mut categories, Sources, -1));
         assert_eq!(categories[0].panels, [Preview, Sources, Scenes]);

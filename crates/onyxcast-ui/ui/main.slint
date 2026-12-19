@@ -5,17 +5,18 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Lamp, MeterBar } from "widgets.slint";
-import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
+import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, QuickTransitionRow, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
-import { HotkeyRow, SettingsWindow } from "settings.slint";
+import { AudioDeviceRow, HotkeyRow, SettingsWindow } from "settings.slint";
 import { PropertiesWindow } from "properties.slint";
 import { FilterChoiceRow, FilterRow, FiltersWindow } from "filters.slint";
 import { InteractWindow } from "interact.slint";
 import { BrowserDockWindow } from "browser_dock.slint";
 import { TransitionWindow } from "transition.slint";
+import { ContextMenu, MenuRow, RenameWindow } from "context_menu.slint";
 
-export { Theme, App, AudioRow, BrowserDockData, BrowserDockWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow }
+export { Theme, App, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow }
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {
@@ -175,8 +176,17 @@ component GridEditBox inherits Rectangle {
     in property <bool> selected;
     // Pressed anywhere: pick it for the keyboard.
     callback select();
+    // Held with the mouse or let go (Esc in the window lets it go: counts up).
+    callback hold(bool);
+    in property <int> cancels;
+    changed cancels => {
+        root.held = false;
+    }
 
     property <bool> held;
+    changed held => {
+        root.hold(self.held);
+    }
     // What is held: the box, or which edges.
     property <bool> moving;
     property <bool> left;
@@ -457,6 +467,26 @@ component DragGhost inherits Rectangle {
     }
 }
 
+// The keys a dock window (main or floating) takes before whatever has the
+// focus inside it: Esc cancels a panel drag. It takes the focus when a drag
+// starts, so Esc works even if nothing in the window had it (a floating
+// window, or a field that let go of it).
+component DockKeys inherits FocusScope {
+    property <bool> dragging: App.dragging;
+    changed dragging => {
+        if self.dragging && !self.has-focus {
+            root.focus();
+        }
+    }
+    capture-key-pressed(event) => {
+        if App.dragging && event.text == Key.Escape {
+            App.cancel-drag();
+            return accept;
+        }
+        reject
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Onyxcast";
     preferred-width: 1280px;
@@ -507,8 +537,6 @@ export component MainWindow inherits Window {
     callback open-panel(PanelRef);
     // Adds a panel to the layout or takes it out.
     callback toggle-panel(PanelRef);
-    // Esc while dragging.
-    callback cancel-drag();
     // The panel library: its categories, and changes to them.
     in property <[string]> library-categories;
     in-out property <bool> library-open: true;
@@ -527,23 +555,37 @@ export component MainWindow inherits Window {
     callback grid-place(/* group */ int, int, int, int, int);
     // 0: blocked, 1: fits, 2: swaps with a group of the same size.
     pure callback grid-check(/* group */ int, int, int, int, int) -> int;
-    // The grid box picked for the keyboard (-1: none). Arrows move it one
-    // cell (dx, dy), with Shift they resize it; Ctrl+Tab picks the next box
-    // in reading order (Ctrl+Shift+Tab the one before).
+    // The group picked for the keyboard (-1: none), a grid box or a docked
+    // group. In the grid, arrows move it one cell (dx, dy) and Shift+arrows
+    // resize it; docked, Alt+arrows move it to the next spot and
+    // Shift+arrows move its splitter. Ctrl+Tab picks the next group in
+    // reading order (Ctrl+Shift+Tab the one before). Rust moves the pick
+    // along when a docked group changes places.
     in-out property <int> selected-box: -1;
     callback grid-key(/* group */ int, /* dx */ int, /* dy */ int, /* resize */ bool);
     pure callback grid-cycle(/* group */ int, /* back */ bool) -> int;
     callback mini-mode();
 
-    // No box stays picked once editing ends.
+    // No group stays picked once editing ends or the arrangement changes.
     property <bool> editing: App.editing;
     changed editing => {
         root.selected-box = -1;
     }
+    changed grid-mode => {
+        root.selected-box = -1;
+    }
+    // A grid box is held with the mouse; Esc lets it go where it was.
+    property <bool> box-held;
+    property <int> box-cancels;
 
-    // Arrow keys on the picked grid box, in grid edit mode.
-    function grid-arrow(dx: int, dy: int, shift: bool) -> bool {
-        if !App.editing || !root.grid-mode || root.selected-box < 0 || root.selected-box >= root.groups.length {
+    // An arrow key on the picked group, in edit mode: in the grid plain or
+    // with Shift, docked with Alt (move) or Shift (resize).
+    function layout-arrow(dx: int, dy: int, shift: bool, alt: bool) -> bool {
+        if !App.editing || root.selected-box < 0 || root.selected-box >= root.groups.length {
+            return false;
+        }
+        // Grid: no Alt. Docked: Alt or Shift, not both.
+        if (root.grid-mode && alt) || (!root.grid-mode && alt == shift) {
             return false;
         }
         root.grid-key(root.selected-box, dx, dy, shift);
@@ -563,32 +605,32 @@ export component MainWindow inherits Window {
         keys.focus();
     }
 
-    keys := FocusScope {
+    keys := DockKeys {
         key-pressed(event) => {
-            if App.dragging && event.text == Key.Escape {
-                root.cancel-drag();
+            if root.box-held && event.text == Key.Escape {
+                root.box-cancels += 1;
                 return accept;
             }
             if App.editing && event.text == Key.Escape {
                 root.set-editing(false);
                 return accept;
             }
-            // Grid edit mode: Ctrl+Tab picks a box, arrows move it.
-            if App.editing && root.grid-mode && event.modifiers.control && (event.text == Key.Tab || event.text == Key.Backtab) {
+            // Edit mode: Ctrl+Tab picks a group, arrows move it.
+            if App.editing && event.modifiers.control && (event.text == Key.Tab || event.text == Key.Backtab) {
                 root.selected-box = root.grid-cycle(root.selected-box, event.text == Key.Backtab || event.modifiers.shift);
                 return accept;
             }
-            if !event.modifiers.control && !event.modifiers.alt {
-                if event.text == Key.LeftArrow && root.grid-arrow(-1, 0, event.modifiers.shift) {
+            if !event.modifiers.control {
+                if event.text == Key.LeftArrow && root.layout-arrow(-1, 0, event.modifiers.shift, event.modifiers.alt) {
                     return accept;
                 }
-                if event.text == Key.RightArrow && root.grid-arrow(1, 0, event.modifiers.shift) {
+                if event.text == Key.RightArrow && root.layout-arrow(1, 0, event.modifiers.shift, event.modifiers.alt) {
                     return accept;
                 }
-                if event.text == Key.UpArrow && root.grid-arrow(0, -1, event.modifiers.shift) {
+                if event.text == Key.UpArrow && root.layout-arrow(0, -1, event.modifiers.shift, event.modifiers.alt) {
                     return accept;
                 }
-                if event.text == Key.DownArrow && root.grid-arrow(0, 1, event.modifiers.shift) {
+                if event.text == Key.DownArrow && root.layout-arrow(0, 1, event.modifiers.shift, event.modifiers.alt) {
                     return accept;
                 }
             }
@@ -862,6 +904,12 @@ export component MainWindow inherits Window {
                         active-panel: group.active-panel;
                         activate(tab) => {
                             App.activate-tab(index, tab);
+                            // In docked edit mode a pressed tab picks its
+                            // group for the keyboard.
+                            if App.editing && !root.grid-mode {
+                                root.selected-box = index;
+                                keys.focus();
+                            }
                         }
                         close(panel) => {
                             App.close-panel(panel);
@@ -878,6 +926,18 @@ export component MainWindow inherits Window {
                         drag-cancel => {
                             App.tab-drag-cancel();
                         }
+                    }
+
+                    // The focus ring of the docked group the keyboard moves,
+                    // just inside its edge (grid boxes draw their own).
+                    if App.editing && !root.grid-mode && root.selected-box >= 0 && root.selected-box < root.groups.length: Rectangle {
+                        x: root.groups[root.selected-box].x + 3px;
+                        y: root.groups[root.selected-box].y + 3px;
+                        width: max(0px, root.groups[root.selected-box].width - 6px);
+                        height: max(0px, root.groups[root.selected-box].height - 6px);
+                        border-radius: max(0px, Theme.radius-lg - 3px);
+                        border-width: 2px;
+                        border-color: Theme.focus;
                     }
 
                     for splitter[index] in root.splitters: Splitter {
@@ -916,6 +976,10 @@ export component MainWindow inherits Window {
                         select => {
                             root.selected-box = index;
                             keys.focus();
+                        }
+                        cancels: root.box-cancels;
+                        hold(held) => {
+                            root.box-held = held;
                         }
                     }
 
@@ -1130,65 +1194,73 @@ export component FloatWindow inherits Window {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
     }
 
-    dock := Rectangle {
-        x: Theme.space-xs;
-        y: Theme.space-xs;
-        width: parent.width - 2 * Theme.space-xs;
-        height: parent.height - 2 * Theme.space-xs;
-        changed width => {
-            root.dock-resized();
-        }
-        changed height => {
-            root.dock-resized();
-        }
-
-        for group[index] in root.groups: DockGroup {
-            x: group.x;
-            y: group.y;
-            width: group.width;
-            height: group.height;
-            floating: true;
-            tabs: group.tabs;
-            active: group.active;
-            active-panel: group.active-panel;
-            activate(tab) => {
-                App.activate-tab(index, tab);
-            }
-            close(panel) => {
-                App.close-panel(panel);
-            }
-            float-or-dock => {
-                App.float-or-dock(index);
-            }
-            drag(panel, x, y) => {
-                App.tab-drag(panel, x, y);
-            }
-            drop(panel, x, y) => {
-                App.tab-drop(panel, x, y);
-            }
-            drag-cancel => {
-                App.tab-drag-cancel();
-            }
-        }
-
-        for splitter[index] in root.splitters: Splitter {
-            x: splitter.x;
-            y: splitter.y;
-            width: splitter.width;
-            height: splitter.height;
-            horizontal: splitter.horizontal;
-            moved(delta) => {
-                root.splitter-moved(index, delta);
-            }
-        }
-
-        if App.drop-visible: DropHint { }
+    init => {
+        keys.focus();
     }
 
-    if App.dragging && App.drag-inside: DragGhost {
-        room-width: root.width;
-        room-height: root.height;
-        hot: App.drop-visible;
+    // Esc cancels a drag here too, whatever has the focus in this window
+    // (a drag started here sends its keys here, not to the main window).
+    keys := DockKeys {
+        dock := Rectangle {
+            x: Theme.space-xs;
+            y: Theme.space-xs;
+            width: parent.width - 2 * Theme.space-xs;
+            height: parent.height - 2 * Theme.space-xs;
+            changed width => {
+                root.dock-resized();
+            }
+            changed height => {
+                root.dock-resized();
+            }
+
+            for group[index] in root.groups: DockGroup {
+                x: group.x;
+                y: group.y;
+                width: group.width;
+                height: group.height;
+                floating: true;
+                tabs: group.tabs;
+                active: group.active;
+                active-panel: group.active-panel;
+                activate(tab) => {
+                    App.activate-tab(index, tab);
+                }
+                close(panel) => {
+                    App.close-panel(panel);
+                }
+                float-or-dock => {
+                    App.float-or-dock(index);
+                }
+                drag(panel, x, y) => {
+                    App.tab-drag(panel, x, y);
+                }
+                drop(panel, x, y) => {
+                    App.tab-drop(panel, x, y);
+                }
+                drag-cancel => {
+                    App.tab-drag-cancel();
+                }
+            }
+
+            for splitter[index] in root.splitters: Splitter {
+                x: splitter.x;
+                y: splitter.y;
+                width: splitter.width;
+                height: splitter.height;
+                horizontal: splitter.horizontal;
+                moved(delta) => {
+                    root.splitter-moved(index, delta);
+                }
+            }
+
+            if App.drop-visible: DropHint { }
+        }
+
+        if App.dragging && App.drag-inside: DragGhost {
+            room-width: root.width;
+            room-height: root.height;
+            hot: App.drop-visible;
+        }
     }
 }
 

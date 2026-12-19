@@ -10,6 +10,10 @@
 //! - It watches its parent for minimise and restore, so the app can turn the
 //!   display off while nothing is visible.
 //!
+//! Popups over the preview (context menus) must be top-level windows, since
+//! the preview draws over everything in its parent; [`make_popup`] turns a
+//! Slint window into one, owned by the window it opened from.
+//!
 //! This is window plumbing rather than libobs, but it lives here so that
 //! `unsafe` code stays in the engine crates (`docs/concept.md` §8.3).
 
@@ -19,15 +23,20 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromPoint};
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
+    MonitorFromPoint,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GWLP_WNDPROC,
-    GetCursorPos, GetWindowLongPtrW, GetWindowPlacement, HTTRANSPARENT, IsIconic, RegisterClassExW,
-    SIZE_MINIMIZED, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
-    WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOPARENTNOTIFY,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_HWNDPREV,
+    GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GWLP_WNDPROC, GetAncestor, GetCursorPos, GetWindow,
+    GetWindowLongPtrW, GetWindowPlacement, HTTRANSPARENT, IsIconic, IsWindow, IsWindowVisible,
+    RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_ERASEBKGND,
+    WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW, WindowFromPoint,
 };
 
 use crate::NativeWindow;
@@ -533,6 +542,134 @@ pub fn is_on_a_monitor(x: i32, y: i32) -> bool {
     !unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_null()
 }
 
+/// The work area (the monitor without the taskbar) of the monitor nearest
+/// to a point of the virtual screen: left, top, right, bottom in physical
+/// pixels.
+pub fn work_area(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries; `info` is a valid out parameter with its size
+    // set, and a null monitor only makes GetMonitorInfoW fail.
+    let found = unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info) != 0
+    };
+    let r = info.rcWork;
+    found.then_some((r.left, r.top, r.right, r.bottom))
+}
+
+/// The top-level window under a point of the virtual screen (physical
+/// pixels), e.g. the window a right-click came from.
+pub fn window_at(x: i32, y: i32) -> Option<NativeWindow> {
+    // SAFETY: plain queries without pointers; a null window gives null.
+    let root = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+    (!root.is_null()).then_some(NativeWindow(root as isize))
+}
+
+/// Called when a popup loses activation.
+type DeactivatedCallback = Rc<dyn Fn()>;
+
+/// A popup whose window procedure we wrap to see it lose activation.
+struct PopupHook {
+    hwnd: HWND,
+    original: WNDPROC,
+    callback: DeactivatedCallback,
+}
+
+thread_local! {
+    static POPUP_HOOKS: RefCell<Vec<PopupHook>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Makes `popup` (a shown top-level window of this thread, e.g. a context
+/// menu) a popup of `owner`: owned by it, so it stays above it and closes
+/// with it, and without a taskbar button. `on_deactivated` is called on
+/// this thread when the popup loses activation: a click outside it, another
+/// window or app coming to the front. Call it again for another owner; the
+/// latest callback is used.
+pub fn make_popup(popup: NativeWindow, owner: NativeWindow, on_deactivated: impl Fn() + 'static) {
+    let hwnd = popup.0 as HWND;
+    // SAFETY: `popup` and `owner` are windows of this thread; invalid
+    // handles only make the calls fail. GWLP_HWNDPARENT of a top-level
+    // window is its owner.
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let wanted = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0);
+        if wanted != ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted);
+            // The taskbar only drops a button when the window is shown anew.
+            if IsWindowVisible(hwnd) != 0 {
+                ShowWindow(hwnd, SW_HIDE);
+                ShowWindow(hwnd, SW_SHOW);
+            }
+        }
+    }
+    let callback: DeactivatedCallback = Rc::new(on_deactivated);
+    let hooked = POPUP_HOOKS.with_borrow_mut(|hooks| {
+        let hook = hooks.iter_mut().find(|h| h.hwnd == hwnd)?;
+        hook.callback = callback.clone();
+        Some(())
+    });
+    if hooked.is_some() {
+        return;
+    }
+    // SAFETY: `hwnd` is a live window of this thread. The hook forwards
+    // every message to the original procedure and is forgotten when the
+    // window is destroyed (WM_NCDESTROY).
+    unsafe {
+        let original = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, popup_proc_addr());
+        POPUP_HOOKS.with_borrow_mut(|hooks| {
+            hooks.push(PopupHook {
+                hwnd,
+                original: std::mem::transmute::<isize, WNDPROC>(original),
+                callback,
+            });
+        });
+    }
+}
+
+/// Wraps a popup's window procedure to report losing activation.
+unsafe extern "system" fn popup_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let mut original: WNDPROC = None;
+    let mut notify: Option<DeactivatedCallback> = None;
+    POPUP_HOOKS.with_borrow_mut(|hooks| {
+        let Some(index) = hooks.iter().position(|h| h.hwnd == hwnd) else {
+            return;
+        };
+        original = hooks[index].original;
+        if msg == WM_ACTIVATE && (wparam & 0xFFFF) as u32 == WA_INACTIVE {
+            notify = Some(hooks[index].callback.clone());
+        }
+        if msg == WM_NCDESTROY {
+            hooks.remove(index);
+        }
+    });
+    // The callback runs outside the borrow, so it may hide windows.
+    if let Some(callback) = notify {
+        callback();
+    }
+    match original {
+        // SAFETY: `original` is the popup's previous window procedure, which
+        // expects every message we received.
+        Some(_) => unsafe { CallWindowProcW(original, hwnd, msg, wparam, lparam) },
+        // SAFETY: as above, with the default procedure.
+        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// [`popup_proc`] as the value `SetWindowLongPtrW(GWLP_WNDPROC)` takes.
+fn popup_proc_addr() -> isize {
+    let proc: WindowProc = popup_proc;
+    proc as usize as isize
+}
+
 /// Whether `window` is minimised.
 pub fn is_minimized(window: NativeWindow) -> bool {
     // SAFETY: a plain query; an invalid handle gives false.
@@ -557,4 +694,38 @@ pub fn restored_rect(window: NativeWindow) -> Option<(i32, i32, i32, i32)> {
     // for placing a window next to this one.
     let r = placement.rcNormalPosition;
     Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// How many windows are above top-level `window` in the Z-order (0: it is
+/// on top of everything), or `None` if it is not a window. Of two windows
+/// over the same point, the one with the smaller depth is the one seen.
+pub fn z_depth(window: NativeWindow) -> Option<usize> {
+    let hwnd = window.0 as HWND;
+    // SAFETY: a plain query; an invalid handle gives false.
+    if unsafe { IsWindow(hwnd) } == 0 {
+        return None;
+    }
+    let mut depth = 0;
+    let mut above = hwnd;
+    // A bound, in case the list changes under us while we walk it.
+    while depth < 100_000 {
+        // SAFETY: a plain query; it gives null at the top, or when the
+        // window has just been destroyed.
+        above = unsafe { GetWindow(above, GW_HWNDPREV) };
+        if above.is_null() {
+            break;
+        }
+        depth += 1;
+    }
+    Some(depth)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_depth_without_a_window() {
+        assert_eq!(z_depth(NativeWindow(0)), None);
+    }
 }

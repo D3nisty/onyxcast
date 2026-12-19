@@ -13,15 +13,16 @@ use std::sync::OnceLock;
 use onyxcast_core::{
     AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GlobalHotkeys, GoalKind, GoalSettings,
-    HotkeyAction, ListItem, MAX_STREAM_DELAY_SECS, OverlayPosition, Profile, RecordingFormat,
-    StreamService, StreamSettings, StreamState, VideoEncoder, check_collection_name, check_name,
-    load_stream_key, load_stream_services, obs_collections, services_file, store_stream_key,
+    HotkeyAction, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, Profile,
+    RecordingFormat, StreamService, StreamSettings, StreamState, Tracks, VideoEncoder,
+    check_collection_name, check_name, load_stream_key, load_stream_services, obs_audio_devices,
+    obs_collections, services_file, store_stream_key,
 };
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::docking::{place_near_main, show, toggle_mini};
 use crate::services;
-use crate::{HotkeyRow, SettingsWindow, Shell, current_shell, defer, style_window};
+use crate::{AudioDeviceRow, HotkeyRow, SettingsWindow, Shell, current_shell, defer, style_window};
 
 // --- Profiles ---------------------------------------------------------------------
 
@@ -113,13 +114,55 @@ fn import_obs(shell: &Shell, index: i32) {
     match shell.collections.import_obs(&found.path) {
         Ok(name) => {
             log::info!("imported OBS collection {} as {name}", found.path.display());
+            let devices = import_obs_audio(shell, &obs_audio_devices(&found.path));
+            let also = match devices {
+                0 => String::new(),
+                1 => " with 1 audio device".into(),
+                n => format!(" with {n} audio devices"),
+            };
             with_window(shell, |w| {
-                say(w, &format!("Imported “{}” as “{name}”", found.name), false)
+                fill_audio(shell, w);
+                say(
+                    w,
+                    &format!("Imported “{}” as “{name}”{also}", found.name),
+                    false,
+                );
             });
             shell.commands.send(Command::SwitchCollection(name));
         }
         Err(why) => with_window(shell, |w| say(w, &why, true)),
     }
+}
+
+/// Takes over OBS's global audio devices from an imported collection: the
+/// device and the channel's mute, fader and tracks, in the settings and at
+/// once in the mixer. Channels OBS has off are left as they are. Returns
+/// how many were taken over.
+fn import_obs_audio(shell: &Shell, devices: &[ObsAudioDevice]) -> usize {
+    for found in devices {
+        let channel = found.channel;
+        let changed = {
+            let mut settings = shell.settings.borrow_mut();
+            settings.audio.state.insert(channel, found.state);
+            let changed = settings.audio.device(channel) != found.device;
+            settings.audio.set_device(channel, &found.device);
+            changed
+        };
+        log::info!("{} from OBS: {}", channel.label(), found.device);
+        // The state first, so a channel being enabled starts with it.
+        shell
+            .commands
+            .send(Command::SetAudioChannelState(channel, found.state));
+        if changed {
+            shell
+                .commands
+                .send(Command::SetAudioDevice(channel, found.device.clone()));
+        }
+    }
+    if !devices.is_empty() {
+        shell.save_settings();
+    }
+    devices.len()
 }
 
 // --- Stream service presets -------------------------------------------------------
@@ -235,15 +278,13 @@ fn apply_recommended(w: &SettingsWindow) {
 // --- Audio devices ----------------------------------------------------------------
 
 thread_local! {
-    /// The devices last listed by the core: desktop audio's, then the mic's.
+    /// The devices last listed by the core: desktop audio's (outputs), then
+    /// the mic/aux channels' (inputs).
     static AUDIO_DEVICES: RefCell<[Vec<ListItem>; 2]> = RefCell::default();
 }
 
 fn channel_slot(channel: AudioChannel) -> usize {
-    match channel {
-        AudioChannel::Desktop => 0,
-        AudioChannel::Mic => 1,
-    }
+    usize::from(!channel.is_desktop())
 }
 
 /// A device picker's rows: "Default", "Disabled", the devices, and the
@@ -264,28 +305,25 @@ fn device_choices(devices: &[ListItem], current: &str) -> (Vec<String>, Vec<Stri
     (labels, values, index)
 }
 
-/// Fills both pickers from the last list and the settings.
+/// Fills every channel's picker from the last list and the settings.
 fn fill_audio(shell: &Shell, w: &SettingsWindow) {
     let audio = shell.settings.borrow().audio.clone();
-    AUDIO_DEVICES.with_borrow(|lists| {
-        for channel in AudioChannel::ALL {
-            let (labels, _, index) =
-                device_choices(&lists[channel_slot(channel)], audio.device(channel));
-            let labels: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
-            let labels = ModelRc::from(Rc::new(VecModel::from(labels)));
-            let index = i32::try_from(index).unwrap_or(0);
-            match channel {
-                AudioChannel::Desktop => {
-                    w.set_desktop_devices(labels);
-                    w.set_desktop_device_index(index);
+    let rows: Vec<AudioDeviceRow> = AUDIO_DEVICES.with_borrow(|lists| {
+        (AudioChannel::ALL.into_iter())
+            .map(|channel| {
+                let (labels, _, index) =
+                    device_choices(&lists[channel_slot(channel)], audio.device(channel));
+                let labels: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
+                AudioDeviceRow {
+                    key: channel.key().into(),
+                    label: channel.label().into(),
+                    devices: ModelRc::from(Rc::new(VecModel::from(labels))),
+                    index: i32::try_from(index).unwrap_or(0),
                 }
-                AudioChannel::Mic => {
-                    w.set_mic_devices(labels);
-                    w.set_mic_device_index(index);
-                }
-            }
-        }
+            })
+            .collect()
     });
+    w.set_audio_devices(ModelRc::from(Rc::new(VecModel::from(rows))));
 }
 
 /// The core listed the devices.
@@ -379,12 +417,8 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     });
     window.on_import_obs(|index| defer(move |shell| import_obs(shell, index)));
     window.on_choose_audio_device(|channel, row| {
-        let channel = if channel == "mic" {
-            AudioChannel::Mic
-        } else {
-            AudioChannel::Desktop
-        };
-        let Ok(row) = usize::try_from(row) else {
+        let (Some(channel), Ok(row)) = (AudioChannel::from_key(&channel), usize::try_from(row))
+        else {
             return;
         };
         defer(move |shell| choose_audio_device(shell, channel, row));
@@ -744,6 +778,8 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_rec_format(p.recording.format.extension().into());
     w.set_rec_quality(p.recording.quality.to_string().into());
     w.set_rec_replay(p.recording.replay_secs.to_string().into());
+    w.set_rec_tracks(p.recording.tracks.mask() as i32);
+    w.set_stream_track(track_mask(p.stream.track));
 
     let v = &p.video;
     w.set_canvas(format!("{}x{}", v.base_width, v.base_height).into());
@@ -760,6 +796,17 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
         })
         .collect();
     crate::docking::set_rows(&shell.hotkey_rows, rows);
+}
+
+/// The stream track's row mask for the form (bit 0: track 1).
+fn track_mask(track: usize) -> i32 {
+    Tracks::FIRST.with(1, false).with(track, true).mask() as i32
+}
+
+/// The stream track the form's mask picks: its lowest track, or track 1.
+fn stream_track(mask: i32) -> usize {
+    let tracks = Tracks::from_mask(u32::try_from(mask).unwrap_or(0));
+    tracks.numbers().first().copied().unwrap_or(1)
 }
 
 /// Reads the form into a profile. The error names the field.
@@ -787,6 +834,8 @@ fn read_form(w: &SettingsWindow) -> Result<Profile, String> {
     };
     p.recording.quality = number(&w.get_rec_quality(), "Recording quality")?;
     p.recording.replay_secs = number(&w.get_rec_replay(), "Replay buffer length")?;
+    p.recording.tracks = Tracks::from_mask(u32::try_from(w.get_rec_tracks()).unwrap_or(0));
+    p.stream.track = stream_track(w.get_stream_track());
     (p.video.base_width, p.video.base_height) = size(&w.get_canvas(), "Canvas")?;
     (p.video.output_width, p.video.output_height) = size(&w.get_output(), "Output")?;
     p.video.fps = number(&w.get_fps(), "FPS")?;
@@ -1127,6 +1176,19 @@ mod tests {
         let (labels, values, index) = device_choices(&[], &headset.value);
         assert_eq!(labels, ["Default", "Disabled", "Unavailable device"]);
         assert_eq!((values[index].as_str(), index), (headset.value.as_str(), 2));
+    }
+
+    #[test]
+    fn track_rows() {
+        assert_eq!(track_mask(1), 1);
+        assert_eq!(track_mask(4), 0b1000);
+        assert_eq!(track_mask(9), 0);
+        for track in 1..=6 {
+            assert_eq!(stream_track(track_mask(track)), track);
+        }
+        // Nothing picked (or nonsense) streams track 1.
+        assert_eq!(stream_track(0), 1);
+        assert_eq!(stream_track(-1), 1);
     }
 
     #[test]

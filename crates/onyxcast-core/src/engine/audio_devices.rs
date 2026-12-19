@@ -5,14 +5,18 @@
 use onyxcast_obs::{Data, ListItem};
 
 use super::Engine;
-use crate::{AUDIO_DEFAULT, AUDIO_DISABLED, AudioChannel, Event};
+use crate::{AUDIO_DEFAULT, AUDIO_DISABLED, AudioChannel, AudioState, Event};
 
 /// The source type of a mixer channel and its libobs output channel
-/// (OBS's channels: 1–2 desktop audio, 3–5 mic/aux).
+/// (OBS's channels: 1–2 desktop audio, 3–6 mic/aux).
 pub(super) fn source_type(channel: AudioChannel) -> (&'static str, u32) {
     match channel {
         AudioChannel::Desktop => ("wasapi_output_capture", 1),
+        AudioChannel::Desktop2 => ("wasapi_output_capture", 2),
         AudioChannel::Mic => ("wasapi_input_capture", 3),
+        AudioChannel::Mic2 => ("wasapi_input_capture", 4),
+        AudioChannel::Mic3 => ("wasapi_input_capture", 5),
+        AudioChannel::Mic4 => ("wasapi_input_capture", 6),
     }
 }
 
@@ -59,7 +63,25 @@ impl Engine<'_> {
         }
     }
 
-    /// Sends the devices both channels can use.
+    /// Sets a global channel's mute, fader and tracks; a disabled one keeps
+    /// them for when it is enabled.
+    pub(super) fn set_channel_state(&mut self, channel: AudioChannel, state: AudioState) {
+        let state = AudioState {
+            fader: state.fader.clamp(0.0, 1.0),
+            ..state
+        };
+        match self.audio.iter().find(|a| a.channel == Some(channel)) {
+            Some(entry) => {
+                let id = entry.id;
+                self.set_audio(id, |s| *s = state);
+            }
+            None => {
+                self.parked_audio.insert(channel, state);
+            }
+        }
+    }
+
+    /// Sends the devices desktop and mic/aux channels can use.
     pub(super) fn list_audio_devices(&self) {
         let list = |channel| {
             devices(
@@ -104,5 +126,14 @@ mod tests {
             ("wasapi_output_capture", 1)
         );
         assert_eq!(source_type(AudioChannel::Mic), ("wasapi_input_capture", 3));
+        assert_eq!(
+            source_type(AudioChannel::Desktop2),
+            ("wasapi_output_capture", 2)
+        );
+        assert_eq!(source_type(AudioChannel::Mic4), ("wasapi_input_capture", 6));
+        // Every channel has its own slot.
+        let mut slots: Vec<u32> = AudioChannel::ALL.map(|c| source_type(c).1).to_vec();
+        slots.dedup();
+        assert_eq!(slots, [1, 2, 3, 4, 5, 6]);
     }
 }

@@ -10,14 +10,6 @@ use serde_json::Value;
 use super::{Engine, unique_name};
 use crate::{AudioChannel, Event, FilterChoice, FilterInfo, FilterOwner, SourceFilters};
 
-/// A mixer channel's key in `mixer-filters.json`.
-fn channel_key(channel: AudioChannel) -> &'static str {
-    match channel {
-        AudioChannel::Desktop => "desktop",
-        AudioChannel::Mic => "mic",
-    }
-}
-
 impl Engine<'_> {
     /// The source whose filters are shown.
     fn filter_source(&self) -> Option<Source> {
@@ -174,7 +166,7 @@ impl Engine<'_> {
         };
         match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(map)) => {
-                if let Some(saved) = map.get(channel_key(channel)) {
+                if let Some(saved) = map.get(channel.key()) {
                     source.restore_filters_json(&saved.to_string());
                 }
             }
@@ -198,7 +190,7 @@ impl Engine<'_> {
             if let Some(channel) = entry.channel {
                 let saved =
                     serde_json::from_str(&entry.source.filters_json()).unwrap_or(Value::Null);
-                map.insert(channel_key(channel).into(), saved);
+                map.insert(channel.key().into(), saved);
             }
         }
         if let Err(err) = crate::collections::write_atomically(path, &Value::Object(map)) {

@@ -17,6 +17,7 @@ slint::include_modules!();
 mod alerts;
 mod browser_docks;
 mod chat_overlay;
+mod context_menu;
 mod dock;
 mod docking;
 mod filters;
@@ -41,7 +42,7 @@ use std::time::{Duration, Instant};
 use onyxcast_core::{
     Collections, Command, CommandSender, Core, CoreConfig, DEFAULT_COLLECTION, DEFAULT_PROFILE,
     Event, GlobalHotkeys, NativeWindow, ObsCollection, Profile, Profiles, RecordingState,
-    ReplayState, Settings, SourceKind, check_collection_name,
+    ReplayState, Settings, SourceKind, Tracks, check_collection_name,
 };
 use onyxcast_plugins::HostEvent;
 use onyxcast_themes::{Resolved, Scheme, Tokens};
@@ -109,6 +110,8 @@ pub(crate) struct Shell {
     canvas: Cell<(u32, u32)>,
     /// Where the selected source is on the canvas, for the preview's cursor.
     selection: Cell<Option<onyxcast_core::Rect>>,
+    /// The right-click menu and the Rename dialog.
+    menus: context_menu::Menus,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -142,7 +145,7 @@ pub(crate) fn toggle_virtual_camera(shell: &Shell) {
 }
 
 /// Turns studio mode on or off (remembered for the next start).
-fn set_studio_mode(shell: &Shell, on: bool) {
+pub(crate) fn set_studio_mode(shell: &Shell, on: bool) {
     shell.dock.studio.set(on);
     shell.each_app(|app| app.set_studio_mode(on));
     shell.commands.send(Command::SetStudioMode(on));
@@ -155,7 +158,7 @@ fn set_studio_mode(shell: &Shell, on: bool) {
 
 /// Shows or hides the safe-area guides over the preview (remembered for
 /// the next start).
-fn set_safe_areas(shell: &Shell, on: bool) {
+pub(crate) fn set_safe_areas(shell: &Shell, on: bool) {
     shell.each_app(|app| app.set_safe_areas(on));
     shell.commands.send(Command::SetSafeAreas(on));
     if shell.settings.borrow().safe_areas != on {
@@ -283,6 +286,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
+        menus: context_menu::Menus::default(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -369,6 +373,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.properties_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        context_menu::hide_all(shell);
         docking::close_windows(shell);
     }
     let _ = slint::quit_event_loop();
@@ -411,7 +416,9 @@ app_window!(
     FiltersWindow,
     TransitionWindow,
     InteractWindow,
-    BrowserDockWindow
+    BrowserDockWindow,
+    ContextMenu,
+    RenameWindow
 );
 
 impl Shell {
@@ -437,6 +444,7 @@ impl Shell {
         if let Some(window) = &*self.properties_window.borrow() {
             f(window);
         }
+        self.menus.each_window(&f);
     }
 
     /// Runs `f` with every window's `App` global.
@@ -541,6 +549,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     services::bind_app(shell, app);
     browser_docks::bind_app(shell, app, host);
     properties::bind_app(shell, app);
+    context_menu::bind_app(app);
 
     let commands = &shell.commands;
     let send = |command: fn(i32) -> Command| {
@@ -607,6 +616,13 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_set_audio_fader({
         let commands = commands.clone();
         move |audio, fader| commands.send(Command::SetAudioFader(id(audio), fader))
+    });
+    app.on_set_audio_tracks({
+        let commands = commands.clone();
+        move |audio, mask| {
+            let tracks = Tracks::from_mask(u32::try_from(mask).unwrap_or(0));
+            commands.send(Command::SetAudioTracks(id(audio), tracks));
+        }
     });
     app.on_open_settings(|| defer(settings_window::open));
     app.on_next_theme(|| {
@@ -873,6 +889,7 @@ fn apply(shell: &Shell, event: Event) {
             shell.selected.set(item);
             let id = item.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_selected_source(id));
+            context_menu::selection_changed(shell);
         }
         Event::Properties(props) => properties::show(shell, props),
         Event::Filters(filters) => filters::show(shell, filters),

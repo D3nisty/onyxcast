@@ -1,5 +1,8 @@
-//! The scene transition (`docs/concept.md` §5.9): chosen in the Scenes
-//! panel, its settings in the Transition window. The core sends it
+//! The scene transitions (`docs/concept.md` §5.9): chosen in the Scenes
+//! panel's transition row or the Transitions panel (which also adds,
+//! removes and renames them, and runs quick transitions), their settings in
+//! the Transition window. Both panels show the same row and use the same
+//! `App` state and callbacks, filled here. The core sends the state
 //! ([`onyxcast_core::Event::Transition`]) at start and after every change.
 
 use onyxcast_core::{Command, Property, TransitionState};
@@ -7,14 +10,51 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 
 use crate::docking::{Host, place_near_main};
 use crate::properties::{self, Rows};
-use crate::{App, PropRow, Shell, TransitionWindow, current_shell, defer, init_window};
+use crate::{
+    App, PropRow, QuickTransitionRow, Shell, TransitionWindow, current_shell, defer, init_window,
+};
+
+/// What choosing an entry of the transition list does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pick {
+    /// Uses the collection's transition with this name.
+    Named(String),
+    /// Uses a transition of this type, made as it has none yet.
+    Kind(String),
+}
+
+/// The transition list: the collection's transitions, then the types that
+/// have none yet (by their name, unless a transition is called that).
+fn picks(state: &TransitionState) -> Vec<(String, Pick)> {
+    let named = (state.list.iter()).map(|t| (t.name.clone(), Pick::Named(t.name.clone())));
+    let unused = (state.choices.iter())
+        .filter(|c| {
+            !state
+                .list
+                .iter()
+                .any(|t| t.kind == c.id || t.name == c.name)
+        })
+        .map(|c| (c.name.clone(), Pick::Kind(c.id.clone())));
+    named.chain(unused).collect()
+}
+
+/// A quick transition's button: "Cut", or "Fade 300 ms" for one that
+/// takes a length.
+fn quick_label(state: &TransitionState, transition: &str, ms: u32) -> String {
+    let fixed = (state.list.iter()).any(|t| t.name == transition && t.fixed);
+    if fixed {
+        transition.to_owned()
+    } else {
+        format!("{transition} {ms} ms")
+    }
+}
 
 /// Shows what the core sent in every window.
 pub(crate) fn show(shell: &Shell, state: TransitionState) {
     let rows: Vec<PropRow> = state.properties.iter().map(properties::row).collect();
     let same_shape = {
         let old = shell.transition.borrow();
-        old.as_ref().map(|t| &t.current) == Some(&state.current)
+        old.as_ref().map(|t| &t.current_name) == Some(&state.current_name)
             && shell.transition_rows.row_count() == rows.len()
             && (shell.transition_rows.iter())
                 .zip(&rows)
@@ -34,26 +74,34 @@ pub(crate) fn show(shell: &Shell, state: TransitionState) {
     shell.each_app(|app| apply(shell, app));
 }
 
-/// Puts the current transition into one window's `App`.
+/// Puts the transitions into one window's `App`.
 fn apply(shell: &Shell, app: &App) {
     let state = shell.transition.borrow();
     let Some(state) = state.as_ref() else {
         return;
     };
-    let names: Vec<SharedString> = state
+    let picks = picks(state);
+    let names: Vec<SharedString> = picks.iter().map(|(label, _)| label.into()).collect();
+    let current = (picks.iter()).position(|(_, p)| *p == Pick::Named(state.current_name.clone()));
+    app.set_transition_names(ModelRc::new(VecModel::from(names)));
+    app.set_transition_current(current.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
+    app.set_transition_name(state.current_name.as_str().into());
+    app.set_transition_ms(i32::try_from(state.duration_ms).unwrap_or(i32::MAX));
+    app.set_transition_fixed(state.fixed);
+    let kinds: Vec<SharedString> = state
         .choices
         .iter()
         .map(|c| c.name.as_str().into())
         .collect();
-    let current = state.choices.iter().position(|c| c.id == state.current);
-    app.set_transition_names(ModelRc::new(VecModel::from(names)));
-    app.set_transition_current(current.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
-    let name = current
-        .map(|i| state.choices[i].name.as_str())
-        .unwrap_or_default();
-    app.set_transition_name(name.into());
-    app.set_transition_ms(i32::try_from(state.duration_ms).unwrap_or(i32::MAX));
-    app.set_transition_fixed(state.fixed);
+    app.set_transition_kinds(ModelRc::new(VecModel::from(kinds)));
+    app.set_transition_removable(state.list.len() > 1);
+    let quick: Vec<QuickTransitionRow> = (state.quick.iter())
+        .map(|q| QuickTransitionRow {
+            id: i32::try_from(q.id).unwrap_or(-1),
+            label: quick_label(state, &q.transition, q.duration_ms).into(),
+        })
+        .collect();
+    app.set_quick_transitions(ModelRc::new(VecModel::from(quick)));
 }
 
 /// The current transition's property behind settings row `index`.
@@ -107,31 +155,131 @@ fn close(shell: &Shell) {
     }
 }
 
-/// Connects a window's transition row and settings.
+/// Sends the command `make` builds from the current state, if any.
+fn send(make: impl FnOnce(&TransitionState) -> Option<Command>) {
+    if let Some(shell) = current_shell() {
+        let command = shell.transition.borrow().as_ref().and_then(make);
+        if let Some(command) = command {
+            shell.commands.send(command);
+        }
+    }
+}
+
+/// Connects a window's transition row, Transitions panel and settings.
 pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.set_transition_props(ModelRc::from(shell.transition_rows.clone()));
     apply(shell, app);
     app.on_set_transition(|index| {
-        if let Some(shell) = current_shell() {
-            let id = (shell.transition.borrow().as_ref()).and_then(|t| {
-                t.choices
-                    .get(usize::try_from(index).ok()?)
-                    .map(|c| c.id.clone())
-            });
-            if let Some(id) = id {
-                shell.commands.send(Command::SetTransition(id));
-            }
-        }
+        send(|t| {
+            let (_, pick) = picks(t).into_iter().nth(usize::try_from(index).ok()?)?;
+            Some(match pick {
+                Pick::Named(name) => Command::SelectTransition(name),
+                Pick::Kind(id) => Command::SetTransition(id),
+            })
+        });
     });
     app.on_set_transition_ms(|ms| {
-        if let Some(shell) = current_shell()
-            && ms.is_finite()
-            && ms >= 0.0
-        {
-            shell
-                .commands
-                .send(Command::SetTransitionDuration(ms.round() as u32));
+        if ms.is_finite() && ms >= 0.0 {
+            send(|_| Some(Command::SetTransitionDuration(ms.round() as u32)));
         }
     });
     app.on_show_transition_settings(|| defer(open));
+    app.on_add_transition(|kind, name| {
+        send(|t| {
+            let kind = t.choices.get(usize::try_from(kind).ok()?)?.id.clone();
+            Some(Command::AddTransition {
+                kind,
+                name: name.into(),
+            })
+        });
+    });
+    app.on_remove_transition(|| send(|t| Some(Command::RemoveTransition(t.current_name.clone()))));
+    app.on_rename_transition(|name| {
+        send(|t| {
+            Some(Command::RenameTransition(
+                t.current_name.clone(),
+                name.into(),
+            ))
+        });
+    });
+    app.on_add_quick_transition(|| {
+        send(|t| {
+            Some(Command::AddQuickTransition {
+                transition: t.current_name.clone(),
+                duration_ms: t.duration_ms,
+            })
+        });
+    });
+    app.on_remove_quick_transition(|id| {
+        send(|_| Some(Command::RemoveQuickTransition(u32::try_from(id).ok()?)));
+    });
+    app.on_run_quick_transition(|id| {
+        send(|_| Some(Command::QuickTransition(u32::try_from(id).ok()?)));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use onyxcast_core::{QuickTransition, TransitionChoice, TransitionItem};
+
+    fn state() -> TransitionState {
+        let choice = |id: &str, name: &str| TransitionChoice {
+            id: id.into(),
+            name: name.into(),
+        };
+        let item = |name: &str, kind: &str, fixed: bool| TransitionItem {
+            name: name.into(),
+            kind: kind.into(),
+            fixed,
+        };
+        TransitionState {
+            choices: vec![
+                choice("cut_transition", "Cut"),
+                choice("fade_transition", "Fade"),
+                choice("swipe_transition", "Swipe"),
+                choice("slide_transition", "Slide"),
+            ],
+            list: vec![
+                item("Fade", "fade_transition", false),
+                item("Cut", "cut_transition", true),
+                item("Slow fade", "fade_transition", false),
+                item("Slide", "swipe_transition", false),
+            ],
+            current: "fade_transition".into(),
+            current_name: "Slow fade".into(),
+            quick: vec![QuickTransition {
+                id: 1,
+                transition: "Cut".into(),
+                duration_ms: 300,
+            }],
+            duration_ms: 300,
+            fixed: false,
+            properties: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_list_has_named_transitions_then_unused_types() {
+        let picks = picks(&state());
+        let labels: Vec<&str> = picks.iter().map(|(l, _)| l.as_str()).collect();
+        // Swipe has one (called Slide), and Slide's name is taken.
+        assert_eq!(labels, ["Fade", "Cut", "Slow fade", "Slide"]);
+        assert_eq!(picks[2].1, Pick::Named("Slow fade".into()));
+
+        let mut state = state();
+        state.list.pop();
+        let picks = super::picks(&state);
+        let last = picks.last().unwrap();
+        assert_eq!(last.1, Pick::Kind("slide_transition".into()));
+        assert_eq!(picks[3].1, Pick::Kind("swipe_transition".into()));
+    }
+
+    #[test]
+    fn quick_labels_show_lengths_that_apply() {
+        let state = state();
+        assert_eq!(quick_label(&state, "Cut", 300), "Cut");
+        assert_eq!(quick_label(&state, "Slow fade", 1500), "Slow fade 1500 ms");
+        assert_eq!(quick_label(&state, "Gone", 300), "Gone 300 ms");
+    }
 }

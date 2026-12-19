@@ -20,7 +20,8 @@ pub(super) struct Replay {
     saving: Option<(Instant, Option<String>)>,
     // The output holds its own references; these keep ours until it's done.
     _video: Encoder,
-    _audio: Encoder,
+    /// One per recorded track: a replay has the recording's tracks.
+    _audio: Vec<Encoder>,
 }
 
 /// The memory the buffer may use, in MB: about 128 Mbit/s for its length
@@ -67,7 +68,9 @@ impl Engine<'_> {
             .create_output("replay_buffer", "Replay Buffer", &settings)
             .map_err(err)?;
         output.set_video_encoder(&video);
-        output.set_audio_encoder(&audio, 0);
+        for (index, encoder) in audio.iter().enumerate() {
+            output.set_audio_encoder(encoder, index);
+        }
         output.start().map_err(err)?;
         Ok(Replay {
             output,

@@ -4,7 +4,7 @@
 
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Chip, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Button, Chip, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
 
@@ -83,6 +83,8 @@ export component PreviewPanel inherits Rectangle {
     callback key(string, bool) -> bool;
     // A double click: opens the clicked source's properties.
     callback double-clicked();
+    // A right-click at x, y (physical pixels of the area): the context menu.
+    callback context-menu(int, int);
     property <bool> free;
     property <bool> crop;
 
@@ -241,6 +243,9 @@ export component PreviewPanel inherits Rectangle {
                     root.mouse("press", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
                 } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
                     root.mouse("release", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
+                } else if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && !self.pressed {
+                    keys.focus();
+                    root.context-menu(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
                 } else if event.kind == PointerEventKind.move && !self.pressed {
                     root.hover(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
                 }
@@ -321,6 +326,50 @@ component RenameBar inherits HorizontalLayout {
     }
 }
 
+// The scene transition: which one (an inline list), its length (greyed out
+// for fixed ones such as Cut), and a gear for the Transition window. The
+// Scenes and Transitions panels both show it; App holds its state.
+component TransitionRow inherits HorizontalLayout {
+    in property <bool> engine-ready;
+
+    spacing: Theme.space-xs;
+    Choice {
+        horizontal-stretch: 1;
+        min-width: 60px;
+        label: "Scene transition";
+        options: App.transition-names;
+        current: App.transition-current;
+        enabled: root.engine-ready;
+        chosen(i) => {
+            App.set-transition(i);
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        SyncedField {
+            width: 72px;
+            value: App.transition-fixed ? "" : App.transition-ms + " ms";
+            placeholder: App.transition-fixed ? "fixed" : "ms";
+            enabled: root.engine-ready && !App.transition-fixed;
+            accessible-label: "Transition length in milliseconds";
+            accepted(text) => {
+                App.set-transition-ms(text.to-float());
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        Button {
+            text: "Transition settings";
+            icon: Icons.settings;
+            enabled: root.engine-ready;
+            clicked => {
+                App.show-transition-settings();
+            }
+        }
+    }
+}
+
 export component ScenesPanel inherits Panel {
     in property <[SceneRow]> scenes;
     in property <int> current-scene: -1;
@@ -331,6 +380,14 @@ export component ScenesPanel inherits Panel {
     callback rename-scene(int, string);
     // The name of a scene, by id.
     callback scene-name(int) -> string;
+    // A right-click on a scene's row.
+    callback scene-menu(int);
+    // Rename asked for elsewhere (the context menu): starts when the count changes.
+    in property <int> rename-request-id: -1;
+    in property <int> rename-request-count;
+    changed rename-request-count => {
+        root.start-rename(root.rename-request-id);
+    }
     // The scene being renamed, or -1.
     property <int> renaming: -1;
     property <string> rename-text;
@@ -354,6 +411,9 @@ export component ScenesPanel inherits Panel {
             }
             double-clicked => {
                 root.start-rename(scene.id);
+            }
+            context-menu => {
+                root.scene-menu(scene.id);
             }
             // The scene the audience sees right now (in studio mode, while the
             // preview shows another).
@@ -411,42 +471,146 @@ export component ScenesPanel inherits Panel {
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
         }
-        HorizontalLayout {
+        TransitionRow {
+            engine-ready: root.engine-ready;
+        }
+    }
+}
+
+// OBS's Scene Transitions dock: the transition row, adding (a type from an
+// inline list, then a name), removing and renaming named transitions, and
+// the quick transitions: buttons that send the preview live through their
+// transition in studio mode, or make it the one scene switches use.
+export component TransitionsPanel inherits Panel {
+    in property <bool> engine-ready;
+    // "" (the panel), "add" (choosing a type), "name" (naming the new
+    // one) or "rename".
+    property <string> mode;
+    property <int> adding-kind: -1;
+    // A quick transition has nothing to send while both views show the
+    // same scene.
+    property <bool> can-send: !App.studio-mode || App.program-scene != App.current-scene;
+
+    title: root.mode == "add" || root.mode == "name" ? "ADD TRANSITION" : "TRANSITIONS";
+
+    // Inline, not in a popup: a popup over the preview would be hidden
+    // behind its native window.
+    if root.mode == "add": ListFrame {
+        vertical-stretch: 1;
+        for kind[i] in App.transition-kinds: ListRow {
+            text: kind;
+            selectable: false;
+            clicked => {
+                root.adding-kind = i;
+                root.mode = "name";
+            }
+        }
+    }
+    if root.mode == "add": HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Cancel";
+            clicked => {
+                root.mode = "";
+            }
+        }
+    }
+    if root.mode == "name": RenameBar {
+        name: root.adding-kind >= 0 && root.adding-kind < App.transition-kinds.length ? App.transition-kinds[root.adding-kind] : "";
+        done(name) => {
+            App.add-transition(root.adding-kind, name);
+            root.mode = "";
+        }
+        cancelled => {
+            root.mode = "";
+        }
+    }
+    if root.mode == "rename": RenameBar {
+        name: App.transition-name;
+        done(name) => {
+            App.rename-transition(name);
+            root.mode = "";
+        }
+        cancelled => {
+            root.mode = "";
+        }
+    }
+    if root.mode == "": TransitionRow {
+        engine-ready: root.engine-ready;
+    }
+    if root.mode == "": HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+        Button {
+            text: "Add transition";
+            icon: Icons.add;
+            enabled: root.engine-ready;
+            clicked => {
+                root.mode = "add";
+            }
+        }
+        Button {
+            text: "Remove transition";
+            icon: Icons.remove;
+            enabled: root.engine-ready && App.transition-removable;
+            clicked => {
+                App.remove-transition();
+            }
+        }
+        Button {
+            text: "Rename transition";
+            icon: Icons.rename;
+            enabled: root.engine-ready && App.transition-name != "";
+            clicked => {
+                root.mode = "rename";
+            }
+        }
+    }
+    if root.mode == "": Text {
+        text: "Quick transitions";
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+    }
+    if root.mode == "": ListFrame {
+        vertical-stretch: 1;
+        for quick in App.quick-transitions: HorizontalLayout {
             spacing: Theme.space-xs;
-            Choice {
+            padding-bottom: 2px;
+            Button {
                 horizontal-stretch: 1;
-                min-width: 60px;
-                label: "Scene transition";
-                options: App.transition-names;
-                current: App.transition-current;
+                text: quick.label;
+                icon: Icons.transition;
+                show-text: true;
+                enabled: root.engine-ready && root.can-send;
+                clicked => {
+                    App.run-quick-transition(quick.id);
+                }
+            }
+            Button {
+                text: "Remove quick transition " + quick.label;
+                icon: Icons.close;
+                flat: true;
                 enabled: root.engine-ready;
-                chosen(i) => {
-                    App.set-transition(i);
+                clicked => {
+                    App.remove-quick-transition(quick.id);
                 }
             }
-            VerticalLayout {
-                alignment: start;
-                SyncedField {
-                    width: 72px;
-                    value: App.transition-fixed ? "" : App.transition-ms + " ms";
-                    placeholder: App.transition-fixed ? "fixed" : "ms";
-                    enabled: root.engine-ready && !App.transition-fixed;
-                    accessible-label: "Transition length in milliseconds";
-                    accepted(text) => {
-                        App.set-transition-ms(text.to-float());
-                    }
-                }
-            }
-            VerticalLayout {
-                alignment: start;
-                Button {
-                    text: "Transition settings";
-                    icon: Icons.settings;
-                    enabled: root.engine-ready;
-                    clicked => {
-                        App.show-transition-settings();
-                    }
-                }
+        }
+        if App.quick-transitions.length == 0: Text {
+            text: "None yet: add the current transition with +.";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+        }
+    }
+    if root.mode == "": HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Add quick transition: " + App.transition-name + (App.transition-fixed ? "" : " " + App.transition-ms + " ms");
+            icon: Icons.add;
+            enabled: root.engine-ready && App.transition-name != "";
+            clicked => {
+                App.add-quick-transition();
             }
         }
     }
@@ -468,6 +632,16 @@ export component SourcesPanel inherits Panel {
     callback move-source(int, string);
     // The name of a source, by item id.
     callback source-name(int) -> string;
+    // A right-click on a source's row (it is selected first).
+    callback source-menu(int);
+    // Rename asked for elsewhere (the context menu): starts when the count changes.
+    in property <int> rename-request-id: -1;
+    in property <int> rename-request-count;
+    changed rename-request-count => {
+        if !root.adding-source {
+            root.start-rename(root.rename-request-id);
+        }
+    }
     // The item being renamed, or -1.
     property <int> renaming: -1;
     property <string> rename-text;
@@ -516,6 +690,11 @@ export component SourcesPanel inherits Panel {
                 root.selected-source = source.id;
                 root.select-source(source.id);
                 root.show-properties();
+            }
+            context-menu => {
+                root.selected-source = source.id;
+                root.select-source(source.id);
+                root.source-menu(source.id);
             }
             Toggle {
                 hint: "Visible";
@@ -761,74 +940,116 @@ export component ControlsPanel inherits Panel {
     }
 }
 
-// Volume, mute and live levels of the global audio sources.
+// Volume, mute, tracks and live levels of the audio sources.
 export component MixerPanel inherits Panel {
     in property <[AudioRow]> audio;
     in property <[float]> levels;
     callback set-muted(int, bool);
     callback set-fader(int, float);
     callback show-filters(int);
+    // A channel's audio tracks: its id and the new mask (bit 0: track 1).
+    callback set-tracks(int, int);
+    // A right-click on a channel.
+    callback channel-menu(int);
 
     title: "MIXER";
 
     ListFrame {
         vertical-stretch: 1;
-        for channel[row] in root.audio: VerticalLayout {
-            padding: Theme.space-xs;
-            spacing: Theme.space-xs;
-            HorizontalLayout {
-                spacing: Theme.space-sm;
-                Text {
-                    horizontal-stretch: 1;
-                    text: channel.name;
-                    color: channel.muted ? Theme.fg-muted : Theme.fg-primary;
-                    font-size: Theme.size-md;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Text {
-                    text: channel.muted ? "muted" : channel.fader-label;
-                    color: channel.muted ? Theme.live : Theme.fg-muted;
-                    font-family: Theme.family-mono;
-                    font-size: Theme.size-sm;
-                    vertical-alignment: center;
-                }
-            }
-            if channel.has-meter: VerticalLayout {
-                spacing: 2px;
-                MeterBar {
-                    level: root.levels[row * 4];
-                    peak: root.levels[row * 4 + 2];
-                    dimmed: channel.muted;
-                }
-                MeterBar {
-                    level: root.levels[row * 4 + 1];
-                    peak: root.levels[row * 4 + 3];
-                    dimmed: channel.muted;
-                }
-            }
-            HorizontalLayout {
-                spacing: Theme.space-sm;
-                Slider {
-                    label: channel.name + " volume";
-                    value: channel.fader;
-                    changed(v) => {
-                        root.set-fader(channel.id, v);
+        for channel[row] in root.audio: Rectangle {
+            // Under the channel's controls: right-clicks between them.
+            TouchArea {
+                pointer-event(event) => {
+                    if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                        root.channel-menu(channel.id);
                     }
                 }
-                Button {
-                    text: channel.muted ? "Unmute " + channel.name : "Mute " + channel.name;
-                    icon: channel.muted ? Icons.muted : Icons.volume;
-                    checked: channel.muted;
-                    clicked => {
-                        root.set-muted(channel.id, !channel.muted);
+            }
+            VerticalLayout {
+                // The Tracks button shows the channel's track row below it.
+                property <bool> show-tracks;
+                padding: Theme.space-xs;
+                spacing: Theme.space-xs;
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: channel.name;
+                        color: channel.muted ? Theme.fg-muted : Theme.fg-primary;
+                        font-size: Theme.size-md;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: channel.muted ? "muted" : channel.fader-label;
+                        color: channel.muted ? Theme.live : Theme.fg-muted;
+                        font-family: Theme.family-mono;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
                     }
                 }
-                Button {
-                    text: "Filters for " + channel.name;
-                    icon: Icons.filter;
-                    clicked => {
-                        root.show-filters(channel.id);
+                if channel.has-meter: VerticalLayout {
+                    spacing: 2px;
+                    MeterBar {
+                        level: root.levels[row * 4];
+                        peak: root.levels[row * 4 + 2];
+                        dimmed: channel.muted;
+                    }
+                    MeterBar {
+                        level: root.levels[row * 4 + 1];
+                        peak: root.levels[row * 4 + 3];
+                        dimmed: channel.muted;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    Slider {
+                        label: channel.name + " volume";
+                        value: channel.fader;
+                        changed(v) => {
+                            root.set-fader(channel.id, v);
+                        }
+                    }
+                    Button {
+                        text: channel.muted ? "Unmute " + channel.name : "Mute " + channel.name;
+                        icon: channel.muted ? Icons.muted : Icons.volume;
+                        checked: channel.muted;
+                        clicked => {
+                            root.set-muted(channel.id, !channel.muted);
+                        }
+                    }
+                    Button {
+                        text: "Filters for " + channel.name;
+                        icon: Icons.filter;
+                        clicked => {
+                            root.show-filters(channel.id);
+                        }
+                    }
+                    Button {
+                        text: "Tracks for " + channel.name;
+                        icon: Icons.tracks;
+                        checked: show-tracks;
+                        clicked => {
+                            show-tracks = !show-tracks;
+                        }
+                    }
+                }
+                // Like OBS's Advanced Audio Properties: the tracks it is mixed
+                // into. Recordings write the profile's tracks, the stream one.
+                if show-tracks: HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    Text {
+                        text: "Tracks";
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        vertical-alignment: center;
+                    }
+                    TrackButtons {
+                        label: "Tracks of " + channel.name;
+                        mask: channel.tracks;
+                        changed(mask) => {
+                            root.set-tracks(channel.id, mask);
+                        }
                     }
                 }
             }
@@ -1386,6 +1607,9 @@ export component PanelContent inherits Rectangle {
                 App.show-properties();
             }
         }
+        context-menu(x, y) => {
+            App.preview-menu(x, y, self.px-width, self.px-height);
+        }
         key(name, shift) => {
             if App.selected-source < 0 {
                 return false;
@@ -1416,6 +1640,11 @@ export component PanelContent inherits Rectangle {
         scene-name(id) => {
             App.scene-name(id)
         }
+        scene-menu(id) => {
+            App.scene-menu(id);
+        }
+        rename-request-id: App.rename-scene-id;
+        rename-request-count: App.rename-scene-count;
     }
     if root.panel.kind == PanelKind.sources: SourcesPanel {
         width: parent.width;
@@ -1452,6 +1681,11 @@ export component PanelContent inherits Rectangle {
         move-source(id, to) => {
             App.move-source(id, to);
         }
+        source-menu(id) => {
+            App.source-menu(id);
+        }
+        rename-request-id: App.rename-source-id;
+        rename-request-count: App.rename-source-count;
     }
     if root.panel.kind == PanelKind.controls: ControlsPanel {
         width: parent.width;
@@ -1497,12 +1731,24 @@ export component PanelContent inherits Rectangle {
         show-filters(id) => {
             App.show-audio-filters(id);
         }
+        set-tracks(id, mask) => {
+            App.set-audio-tracks(id, mask);
+        }
+        channel-menu(id) => {
+            App.audio-menu(id);
+        }
     }
     if root.panel.kind == PanelKind.stats: StatsPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
         stats: App.stats;
+    }
+    if root.panel.kind == PanelKind.transitions: TransitionsPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+        engine-ready: App.engine-ready;
     }
     if root.panel.kind == PanelKind.chat: ChatPanel {
         width: parent.width;

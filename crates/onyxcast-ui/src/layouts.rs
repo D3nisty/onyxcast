@@ -161,7 +161,11 @@ mod tests {
             assert!(layout.floating.is_empty(), "{id}");
         }
         let streaming = Presets::built_in("streaming").unwrap();
-        assert!(PanelId::ALL.iter().all(|&p| streaming.is_open(p)));
+        // Every built-in panel but Transitions, which is in the library only.
+        for panel in PanelId::ALL {
+            let open = panel != PanelId::Transitions;
+            assert_eq!(streaming.is_open(panel), open, "{panel:?}");
+        }
     }
 
     #[test]

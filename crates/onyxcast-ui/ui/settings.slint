@@ -6,7 +6,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, FormRow, HotkeyField, TextField, Toggle } from "widgets.slint";
+import { Button, FormRow, HotkeyField, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 
@@ -14,6 +14,15 @@ export struct HotkeyRow {
     label: string,
     value: string,
     invalid: bool,
+}
+
+// A global audio channel's device picker: "Default", "Disabled", then the
+// devices; `index` is the chosen one.
+export struct AudioDeviceRow {
+    key: string,
+    label: string,
+    devices: [string],
+    index: int,
 }
 
 component Section inherits Text {
@@ -129,6 +138,10 @@ export component SettingsWindow inherits Window {
     in-out property <string> rec-format: "mkv";
     in-out property <string> rec-quality;
     in-out property <string> rec-replay;
+    // Audio tracks as masks (bit 0: track 1): those recordings and replays
+    // write, and the one the stream sends.
+    in-out property <int> rec-tracks: 1;
+    in-out property <int> stream-track: 1;
 
     // --- Video -------------------------------------------------------------------
     in-out property <string> canvas;
@@ -139,12 +152,9 @@ export component SettingsWindow inherits Window {
     in property <[HotkeyRow]> hotkeys;
 
     // --- Audio devices (apply at once) --------------------------------------------
-    // "Default", "Disabled", then the devices.
-    in property <[string]> desktop-devices: ["Default", "Disabled"];
-    in property <int> desktop-device-index;
-    in property <[string]> mic-devices: ["Default", "Disabled"];
-    in property <int> mic-device-index;
-    // "desktop" or "mic", and the chosen row.
+    // Desktop Audio, Desktop Audio 2, Mic/Aux, Mic/Aux 2–4, as in OBS.
+    in property <[AudioDeviceRow]> audio-devices;
+    // The channel's key (e.g. "mic2") and the chosen row.
     callback choose-audio-device(string, int);
 
     // --- Mixer meters (apply at once) ---------------------------------------------
@@ -481,6 +491,17 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 FormRow {
+                    label: "Stream audio track";
+                    TrackButtons {
+                        label: "Stream audio track";
+                        single: true;
+                        mask: root.stream-track;
+                        changed(mask) => {
+                            root.stream-track = mask;
+                        }
+                    }
+                }
+                FormRow {
                     label: "Keyframe interval";
                     TextField {
                         text <=> root.keyframe;
@@ -543,6 +564,19 @@ export component SettingsWindow inherits Window {
                         color: Theme.fg-muted;
                         vertical-alignment: center;
                     }
+                }
+                FormRow {
+                    label: "Audio tracks";
+                    TrackButtons {
+                        label: "Recorded audio tracks";
+                        mask: root.rec-tracks;
+                        changed(mask) => {
+                            root.rec-tracks = mask;
+                        }
+                    }
+                }
+                Hint {
+                    text: "Each track becomes an audio stream of the recording and the replay; the mixer's Tracks button picks a source's tracks.";
                 }
 
                 Rectangle {
@@ -846,27 +880,15 @@ export component SettingsWindow inherits Window {
                 Hint {
                     text: "The mixer's global devices, for this PC (not per profile). Changes apply at once; Disabled takes the channel out of the mixer.";
                 }
-                PickerRow {
-                    label: "Desktop audio";
+                for channel in root.audio-devices: PickerRow {
+                    label: channel.label;
                     DropDown {
                         horizontal-stretch: 1;
-                        label: "Desktop audio";
-                        options: root.desktop-devices;
-                        current: root.desktop-device-index;
+                        label: channel.label;
+                        options: channel.devices;
+                        current: channel.index;
                         chosen(i) => {
-                            root.choose-audio-device("desktop", i);
-                        }
-                    }
-                }
-                PickerRow {
-                    label: "Mic/Aux";
-                    DropDown {
-                        horizontal-stretch: 1;
-                        label: "Mic/Aux";
-                        options: root.mic-devices;
-                        current: root.mic-device-index;
-                        chosen(i) => {
-                            root.choose-audio-device("mic", i);
+                            root.choose-audio-device(channel.key, i);
                         }
                     }
                 }

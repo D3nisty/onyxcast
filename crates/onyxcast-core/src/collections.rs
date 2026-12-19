@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use crate::QuickTransition;
+use crate::mixer::multiplier_to_fader;
 use crate::profile::is_plain_name;
+use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
 
 /// The collection used when none is chosen; created on first start.
 pub const DEFAULT_COLLECTION: &str = "Default";
@@ -148,6 +151,79 @@ pub(crate) fn obs_collections_in(dir: &Path) -> Vec<ObsCollection> {
     found
 }
 
+/// One of OBS's global audio devices (Settings → Audio), as OBS keeps it in
+/// each scene collection: the device and the channel's mixer state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObsAudioDevice {
+    pub channel: AudioChannel,
+    /// A WASAPI device id, or [`AUDIO_DEFAULT`].
+    pub device: String,
+    pub state: AudioState,
+}
+
+/// The key an OBS collection saves a global audio channel under.
+fn obs_audio_key(channel: AudioChannel) -> &'static str {
+    match channel {
+        AudioChannel::Desktop => "DesktopAudioDevice1",
+        AudioChannel::Desktop2 => "DesktopAudioDevice2",
+        AudioChannel::Mic => "AuxAudioDevice1",
+        AudioChannel::Mic2 => "AuxAudioDevice2",
+        AudioChannel::Mic3 => "AuxAudioDevice3",
+        AudioChannel::Mic4 => "AuxAudioDevice4",
+    }
+}
+
+/// The global audio devices an OBS scene collection file sets. OBS leaves
+/// a disabled channel out, so channels missing here are not in the list.
+/// An unreadable file gives none.
+pub fn obs_audio_devices(file: &Path) -> Vec<ObsAudioDevice> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(without_bom(&text)).ok())
+        .map(|root| parse_obs_audio_devices(&root))
+        .unwrap_or_default()
+}
+
+/// [`obs_audio_devices`] of a parsed collection. Each entry is a source as
+/// `obs_save_source` writes it: `id`, `settings.device_id`, `volume`,
+/// `muted` and `mixers`. Sources of another type (another platform's
+/// capture) are skipped.
+pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
+    AudioChannel::ALL
+        .into_iter()
+        .filter_map(|channel| {
+            let source = root.get(obs_audio_key(channel))?.as_object()?;
+            let wanted = if channel.is_desktop() {
+                "wasapi_output_capture"
+            } else {
+                "wasapi_input_capture"
+            };
+            if source.get("id").and_then(Value::as_str) != Some(wanted) {
+                return None;
+            }
+            let device = (source.get("settings"))
+                .and_then(|s| s.get("device_id"))
+                .and_then(Value::as_str)
+                .filter(|d| !d.is_empty())
+                .unwrap_or(AUDIO_DEFAULT)
+                .to_owned();
+            let defaults = AudioState::default();
+            let state = AudioState {
+                muted: (source.get("muted").and_then(Value::as_bool)).unwrap_or(defaults.muted),
+                fader: (source.get("volume").and_then(Value::as_f64))
+                    .map_or(defaults.fader, |v| multiplier_to_fader(v as f32)),
+                tracks: (source.get("mixers").and_then(Value::as_u64))
+                    .map_or(defaults.tracks, |m| Tracks::from_mask(m as u32)),
+            };
+            Some(ObsAudioDevice {
+                channel,
+                device,
+                state,
+            })
+        })
+        .collect()
+}
+
 /// A name made valid for [`check_collection_name`]: other characters
 /// dropped, trimmed, at most 36 bytes (room for a " 2" suffix).
 fn plain_name(name: &str) -> String {
@@ -162,12 +238,51 @@ fn plain_name(name: &str) -> String {
 }
 
 /// The scene transitions of a collection, as OBS saves them: each one as
-/// `obs_save_source` wrote it (JSON), the current one's name, the duration.
+/// `obs_save_source` wrote it (JSON), the current one's name, the duration,
+/// and the quick transitions (`None`: the file has none saved).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SavedTransitions {
     pub list: Vec<String>,
     pub current: Option<String>,
     pub duration_ms: Option<u32>,
+    pub quick: Option<Vec<QuickTransition>>,
+}
+
+/// OBS's `quick_transitions` entries. Fade to black ones are left out:
+/// Onyxcast has no such mode.
+fn parse_quick(list: &[Value]) -> Vec<QuickTransition> {
+    let mut quick: Vec<QuickTransition> = Vec::new();
+    for entry in list {
+        if entry.get("fade_to_black").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(name) = entry.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let id = (entry.get("id").and_then(Value::as_u64))
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|id| quick.iter().all(|q| q.id != *id))
+            .unwrap_or_else(|| quick.iter().map(|q| q.id).max().unwrap_or(0) + 1);
+        let duration_ms = (entry.get("duration").and_then(Value::as_u64))
+            .and_then(|ms| u32::try_from(ms).ok())
+            .unwrap_or(300);
+        quick.push(QuickTransition {
+            id,
+            transition: name.to_owned(),
+            duration_ms,
+        });
+    }
+    quick
+}
+
+fn quick_json(quick: &QuickTransition) -> Value {
+    json!({
+        "name": quick.transition,
+        "duration": quick.duration_ms,
+        "hotkeys": [],
+        "id": quick.id,
+        "fade_to_black": false,
+    })
 }
 /// A collection file as the core reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -225,6 +340,8 @@ impl CollectionFile {
             current: (object.get("current_transition").and_then(Value::as_str)).map(str::to_owned),
             duration_ms: (object.get("transition_duration").and_then(Value::as_u64))
                 .and_then(|ms| u32::try_from(ms).ok()),
+            quick: (object.get("quick_transitions").and_then(Value::as_array))
+                .map(|list| parse_quick(list)),
         };
         Ok(Self {
             current_scene: object
@@ -277,6 +394,10 @@ impl CollectionFile {
         }
         if let Some(ms) = transitions.duration_ms {
             root.insert("transition_duration".into(), json!(ms));
+        }
+        if let Some(quick) = &transitions.quick {
+            let list = quick.iter().map(quick_json).collect();
+            root.insert("quick_transitions".into(), Value::Array(list));
         }
         root.insert("onyxcast".into(), json!({ "schema": 1 }));
         write_atomically(path, &Value::Object(root)).map_err(|e| e.to_string())
@@ -808,9 +929,25 @@ mod tests {
         let path = dir.join("Test.json");
         let sources = r#"{"sources":[{"name":"Scene","id":"scene"}],"groups":[]}"#;
         let transitions = SavedTransitions {
-            list: vec![r#"{"id":"fade_transition","name":"Fade"}"#.into()],
-            current: Some("Fade".into()),
+            list: vec![
+                r#"{"id":"fade_transition","name":"Fade"}"#.into(),
+                r#"{"id":"fade_transition","name":"Slow fade"}"#.into(),
+                r#"{"id":"obs_stinger_transition","name":"Stinger"}"#.into(),
+            ],
+            current: Some("Slow fade".into()),
             duration_ms: Some(450),
+            quick: Some(vec![
+                QuickTransition {
+                    id: 1,
+                    transition: "Cut".into(),
+                    duration_ms: 300,
+                },
+                QuickTransition {
+                    id: 4,
+                    transition: "Slow fade".into(),
+                    duration_ms: 1500,
+                },
+            ]),
         };
         CollectionFile::write(
             &path,
@@ -831,6 +968,31 @@ mod tests {
         assert_eq!(back["sources"][0]["id"], "scene");
         assert_eq!(Collections::new(&dir).list(), ["Test"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_obs_quick_transitions() {
+        let file = CollectionFile::parse(
+            r#"{"sources":[],"quick_transitions":[
+                {"name":"Cut","duration":300,"hotkeys":[],"id":1,"fade_to_black":false},
+                {"name":"Fade","duration":500,"hotkeys":[],"id":2,"fade_to_black":false},
+                {"name":"Fade","duration":300,"hotkeys":[],"id":3,"fade_to_black":true},
+                {"name":"Swipe","id":2}
+            ]}"#,
+        )
+        .unwrap();
+        let quick = file.transitions.quick.unwrap();
+        let summary: Vec<(u32, &str, u32)> = (quick.iter())
+            .map(|q| (q.id, q.transition.as_str(), q.duration_ms))
+            .collect();
+        // Fade to black is left out; a taken id gets a new one.
+        assert_eq!(
+            summary,
+            [(1, "Cut", 300), (2, "Fade", 500), (3, "Swipe", 300)]
+        );
+        // No key: the defaults apply.
+        let file = CollectionFile::parse(r#"{"sources":[]}"#).unwrap();
+        assert_eq!(file.transitions.quick, None);
     }
 
     #[test]
@@ -866,6 +1028,58 @@ mod tests {
         assert_eq!(collections.list(), ["My Show Main2 2"]);
         std::fs::remove_dir_all(obs).unwrap();
         std::fs::remove_dir_all(ours).unwrap();
+    }
+
+    /// OBS's global audio devices, as an OBS collection saves them: a
+    /// device id, the default device, a missing device id, another
+    /// platform's capture, and the channels OBS left out (disabled).
+    #[test]
+    fn obs_audio_devices_from_a_collection() {
+        let dir = temp_dir("obs-audio");
+        let file = dir.join("Show.json");
+        std::fs::write(
+            &file,
+            "\u{feff}".to_owned()
+                + r#"{
+              "name": "Show", "sources": [],
+              "DesktopAudioDevice1": {"id": "wasapi_output_capture", "name": "Desktop Audio",
+                "settings": {"device_id": "default"}, "volume": 0.5011872, "muted": false,
+                "mixers": 3},
+              "DesktopAudioDevice2": {"id": "pulse_output_capture", "name": "Desktop Audio 2",
+                "settings": {"device_id": "x"}},
+              "AuxAudioDevice1": {"id": "wasapi_input_capture", "name": "Mic/Aux",
+                "settings": {"device_id": "{0.0.1.00000000}.{mic}"}, "muted": true,
+                "mixers": 255},
+              "AuxAudioDevice3": {"id": "wasapi_input_capture", "name": "Mic/Aux 3",
+                "settings": {}}
+            }"#,
+        )
+        .unwrap();
+        let devices = obs_audio_devices(&file);
+        let channels: Vec<AudioChannel> = devices.iter().map(|d| d.channel).collect();
+        assert_eq!(
+            channels,
+            [AudioChannel::Desktop, AudioChannel::Mic, AudioChannel::Mic3]
+        );
+        let desktop = &devices[0];
+        assert_eq!(desktop.device, AUDIO_DEFAULT);
+        assert!(!desktop.state.muted);
+        assert!((desktop.state.fader - 0.9).abs() < 0.01, "-6 dB");
+        assert_eq!(desktop.state.tracks.numbers(), [1, 2]);
+        let mic = &devices[1];
+        assert_eq!(mic.device, "{0.0.1.00000000}.{mic}");
+        assert!(mic.state.muted);
+        assert_eq!(mic.state.fader, 1.0);
+        // OBS's default mask: every track.
+        assert_eq!(mic.state.tracks, Tracks::ALL);
+        // No device id is the default device; no mixers is track 1.
+        assert_eq!(devices[2].device, AUDIO_DEFAULT);
+        assert_eq!(devices[2].state, AudioState::default());
+
+        // No such keys, or no file: nothing to import.
+        assert!(parse_obs_audio_devices(&json!({"sources": []})).is_empty());
+        assert!(obs_audio_devices(&dir.join("missing.json")).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

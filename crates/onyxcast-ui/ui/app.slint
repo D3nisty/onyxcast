@@ -7,6 +7,12 @@ export struct SceneRow {
     name: string,
 }
 
+// A quick transition button: its id and label ("Fade 300 ms").
+export struct QuickTransitionRow {
+    id: int,
+    label: string,
+}
+
 export struct SourceRow {
     id: int,
     name: string,
@@ -59,7 +65,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -104,6 +110,8 @@ export struct AudioRow {
     // e.g. "-6.0 dB" or "-inf dB".
     fader-label: string,
     has-meter: bool,
+    // The audio tracks it is mixed into: bit 0 is track 1.
+    tracks: int,
 }
 
 // One line of the stats panel. `warn`: the value is a problem (dropped
@@ -328,8 +336,10 @@ export global App {
     // mixer channel (by its audio id).
     callback show-source-filters(int);
     callback show-audio-filters(int);
-    // The scene transition (Scenes panel): the types by name, the current
-    // one, its length, whether it sets its own length, and its settings.
+    // The scene transition (Scenes and Transitions panels): the choices
+    // (the collection's transitions by name, then types not made yet), the
+    // current one, its name, its length, whether it sets its own length,
+    // and its settings.
     in property <[string]> transition-names;
     in property <int> transition-current: -1;
     in property <string> transition-name;
@@ -339,6 +349,20 @@ export global App {
     callback set-transition(int);
     callback set-transition-ms(float);
     callback show-transition-settings();
+    // The Transitions panel: the types that can be added, whether the
+    // current transition can be removed (not the last one), and the quick
+    // transitions.
+    in property <[string]> transition-kinds;
+    in property <bool> transition-removable;
+    in property <[QuickTransitionRow]> quick-transitions;
+    // Adds a transition of type `kind` (index into transition-kinds).
+    callback add-transition(int, string);
+    callback remove-transition();
+    callback rename-transition(string);
+    // Adds the current transition and length as a quick transition.
+    callback add-quick-transition();
+    callback remove-quick-transition(int);
+    callback run-quick-transition(int);
     // "up", "down", "top" or "bottom".
     callback move-source(int, string);
     // "fit", "stretch", "center" or "reset".
@@ -366,6 +390,19 @@ export global App {
     callback set-source-visible(int, bool);
     callback rename-scene(int, string);
     callback rename-source(int, string);
+    // Right-clicks, which open a context menu (src/context_menu.rs): on the
+    // preview at x, y in physical pixels of its area (width × height), on a
+    // scene or source row, on a mixer channel.
+    callback preview-menu(int, int, int, int);
+    callback scene-menu(int);
+    callback source-menu(int);
+    callback audio-menu(int);
+    // Rename from a context menu, in place in the Scenes or Sources panel:
+    // what to rename, and a count that changes with every request.
+    in property <int> rename-scene-id: -1;
+    in property <int> rename-scene-count;
+    in property <int> rename-source-id: -1;
+    in property <int> rename-source-count;
     // Names by id, for renaming.
     callback scene-name(int) -> string;
     callback source-name(int) -> string;
@@ -379,6 +416,8 @@ export global App {
     callback stop-streaming();
     callback set-audio-muted(int, bool);
     callback set-audio-fader(int, float);
+    // A mixer channel's audio tracks: its id and the new mask.
+    callback set-audio-tracks(int, int);
     callback open-settings();
     callback next-theme();
     // A plugin panel's widget was used: plugin slot, widget id (, value).
@@ -415,6 +454,9 @@ export global App {
     callback tab-drop(PanelRef, length, length);
     // The drag ended without a drop (e.g. the window lost the mouse).
     callback tab-drag-cancel();
+    // Esc while a panel is dragged, in any window: the drop that follows
+    // does nothing.
+    callback cancel-drag();
 
     // A panel is being dragged, from any window (set by Rust in the main
     // window and every floating one): which, and what a drop does.

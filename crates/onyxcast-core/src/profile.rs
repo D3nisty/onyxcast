@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::{TRACK_COUNT, Tracks};
+
 pub const PROFILE_SCHEMA: u32 = 1;
 pub const DEFAULT_PROFILE: &str = "Default";
 
@@ -41,6 +43,8 @@ pub struct StreamSettings {
     pub delay_secs: u32,
     /// Keep the cut point when reconnecting, so viewers miss nothing.
     pub delay_preserve: bool,
+    /// The audio track (1–6) the stream sends; a stream has one.
+    pub track: usize,
 }
 
 /// The longest stream delay, in seconds (30 minutes, like OBS).
@@ -50,6 +54,16 @@ impl StreamSettings {
     /// The stream delay, clamped to 0–[`MAX_STREAM_DELAY_SECS`].
     pub fn delay(&self) -> u32 {
         self.delay_secs.min(MAX_STREAM_DELAY_SECS)
+    }
+
+    /// The libobs mixer (0–5) of the stream's track; a track out of range
+    /// counts as track 1.
+    pub fn mixer(&self) -> usize {
+        if (1..=TRACK_COUNT).contains(&self.track) {
+            self.track - 1
+        } else {
+            0
+        }
     }
 }
 
@@ -103,6 +117,9 @@ pub struct RecordingSettings {
     /// How many seconds the replay buffer keeps (saved into the same
     /// folder, as `Replay …`).
     pub replay_secs: u32,
+    /// The audio tracks recordings and replays write, one audio stream
+    /// each (track 1 by default).
+    pub tracks: Tracks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +155,7 @@ impl Default for StreamSettings {
             reconnect_delay_secs: 2,
             delay_secs: 0,
             delay_preserve: true,
+            track: 1,
         }
     }
 }
@@ -164,6 +182,7 @@ impl Default for RecordingSettings {
             format: RecordingFormat::Mkv,
             quality: 20,
             replay_secs: DEFAULT_REPLAY_SECS,
+            tracks: Tracks::FIRST,
         }
     }
 }
@@ -256,6 +275,12 @@ impl Profile {
         if !(1..=240).contains(&v.fps) {
             return Err("FPS must be 1–240".into());
         }
+        if self.recording.tracks.is_empty() {
+            return Err("Choose at least one audio track to record".into());
+        }
+        if !(1..=TRACK_COUNT).contains(&self.stream.track) {
+            return Err(format!("The stream track must be 1–{TRACK_COUNT}"));
+        }
         if self.stream.delay_secs > MAX_STREAM_DELAY_SECS {
             return Err(format!("Stream delay must be 0–{MAX_STREAM_DELAY_SECS} s"));
         }
@@ -311,6 +336,9 @@ impl Profiles {
                 Ok(mut profile) => {
                     profile.schema = PROFILE_SCHEMA;
                     profile.stream.delay_secs = profile.stream.delay();
+                    if profile.recording.tracks.is_empty() {
+                        profile.recording.tracks = Tracks::FIRST;
+                    }
                     match profile.validate() {
                         Ok(()) => (profile, None),
                         Err(why) => (profile, Some(format!("Profile {name}: {why}"))),
@@ -490,6 +518,48 @@ mod tests {
         let (loaded, problem) = profiles.load("Delay");
         assert_eq!(problem, None);
         assert_eq!(loaded.stream.delay_secs, MAX_STREAM_DELAY_SECS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audio_tracks() {
+        // Track 1 is recorded and streamed by default.
+        let p = Profile::default();
+        assert_eq!(p.recording.tracks.numbers(), [1]);
+        assert_eq!((p.stream.track, p.stream.mixer()), (1, 0));
+
+        let mut p = Profile::default();
+        p.recording.tracks = Tracks::default().with(1, false);
+        assert!(p.validate().unwrap_err().contains("track"));
+        let mut p = Profile::default();
+        p.stream.track = 7;
+        assert!(p.validate().unwrap_err().contains("track"));
+        assert_eq!(p.stream.mixer(), 0);
+        p.stream.track = 6;
+        assert_eq!((p.validate(), p.stream.mixer()), (Ok(()), 5));
+
+        let dir = std::env::temp_dir().join(format!("onyxcast-ptracks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = Profiles::new(&dir);
+        let mut p = Profile::default();
+        p.recording.tracks = Tracks::FIRST.with(2, true).with(5, true);
+        p.stream.track = 2;
+        profiles.save("Tracks", &p).unwrap();
+        let file = dir.join("Tracks").join("profile.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("tracks = [") && text.contains("track = 2"),
+            "{text}"
+        );
+        assert_eq!(profiles.load("Tracks"), (p, None));
+        // Old files record and stream track 1; an empty list means track 1.
+        std::fs::write(&file, "[recording]\nquality = 22\n").unwrap();
+        let (loaded, problem) = profiles.load("Tracks");
+        assert_eq!(problem, None);
+        assert_eq!(loaded.recording.tracks, Tracks::FIRST);
+        assert_eq!(loaded.stream.track, 1);
+        std::fs::write(&file, "[recording]\ntracks = []\n").unwrap();
+        assert_eq!(profiles.load("Tracks").0.recording.tracks, Tracks::FIRST);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

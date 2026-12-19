@@ -34,17 +34,19 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 pub use collections::{
-    Collections, DEFAULT_COLLECTION, ExportReport, ObsBrowserDock, ObsCollection,
-    check_collection_name, export_obs_browser_docks, obs_browser_docks, obs_collections,
+    Collections, DEFAULT_COLLECTION, ExportReport, ObsAudioDevice, ObsBrowserDock, ObsCollection,
+    check_collection_name, export_obs_browser_docks, obs_audio_devices, obs_browser_docks,
+    obs_collections,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,
-    db_to_meter, fader_to_db, fader_to_multiplier,
+    TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_obs::{
     Accelerator, GlobalHotkeys, NativeView, NativeWindow, OutputStats, PreviewWindow,
     client_origin, cursor_position, delete_secret, is_minimized, is_on_a_monitor,
-    is_process_running, load_secret, local_clock, restored_rect, set_dark_title_bar, store_secret,
+    is_process_running, load_secret, local_clock, make_popup, restored_rect, set_dark_title_bar,
+    store_secret, window_at, work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
@@ -61,6 +63,7 @@ pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AudioSettings, BrowserDockSettings,
     DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeySettings,
     LibraryCategory, OverlayPosition, SETTINGS_SCHEMA, Settings, TwitchSettings, app_dir,
+    default_device,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 pub use stream_services::{
@@ -200,6 +203,8 @@ pub enum Command {
     AddScene,
     RemoveScene(SceneId),
     SelectScene(SceneId),
+    /// Moves a scene in the scene list: `Up` is towards the first scene.
+    MoveScene(SceneId, Order),
     /// Renames a scene. Names are trimmed and must be unique among scenes
     /// and sources (libobs finds both by name); a taken or empty name is
     /// refused with a notice.
@@ -251,6 +256,12 @@ pub enum Command {
     /// a device id, or [`AUDIO_DISABLED`] to remove the channel. Mute and
     /// fader stay.
     SetAudioDevice(AudioChannel, String),
+    /// The audio tracks a mixer entry is mixed into (OBS's Advanced Audio
+    /// Properties). A scene's source keeps them in the collection.
+    SetAudioTracks(AudioId, Tracks),
+    /// Sets a global channel's mute, fader and tracks, also while it is
+    /// disabled (it starts with them when enabled), e.g. from an OBS import.
+    SetAudioChannelState(AudioChannel, AudioState),
     /// Asks for the audio devices; answered with [`Event::AudioDevices`].
     ListAudioDevices,
     /// Whether the UI shows stats. Stats are also sent while streaming or
@@ -329,9 +340,32 @@ pub enum Command {
         filter: String,
         name: String,
     },
-    /// Uses this transition type (an id from [`TransitionState::choices`])
-    /// for scene switches; its settings are kept per type.
+    /// Uses a transition of this type (an id from [`TransitionState::choices`])
+    /// for scene switches: the first one of the type, made if there is none.
     SetTransition(String),
+    /// Uses the transition with this name (from [`TransitionState::list`]).
+    SelectTransition(String),
+    /// Adds a transition of type `kind`, named `name` (the type's name if
+    /// empty; made unique), and uses it.
+    AddTransition {
+        kind: String,
+        name: String,
+    },
+    /// Removes the transition with this name; the last one stays.
+    RemoveTransition(String),
+    /// Renames a transition; names are unique among transitions.
+    RenameTransition(String, String),
+    /// Adds a quick transition: the transition named `transition`, taking
+    /// `duration_ms`.
+    AddQuickTransition {
+        transition: String,
+        duration_ms: u32,
+    },
+    RemoveQuickTransition(u32),
+    /// Runs a quick transition (by id): in studio mode it sends the preview
+    /// live through it; otherwise it becomes the transition and length that
+    /// scene switches use.
+    QuickTransition(u32),
     /// How long a transition takes, in milliseconds (not for fixed ones
     /// like Cut or Stinger).
     SetTransitionDuration(u32),
@@ -410,12 +444,36 @@ pub struct TransitionChoice {
     pub name: String,
 }
 
+/// One of the collection's transitions: its unique name and type id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransitionItem {
+    pub name: String,
+    pub kind: String,
+    /// It sets its own length (Cut, Stinger).
+    pub fixed: bool,
+}
+
+/// A quick transition: a button that runs `transition` (a name) over
+/// `duration_ms`. Saved in the collection as OBS's `quick_transitions`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuickTransition {
+    pub id: u32,
+    pub transition: String,
+    pub duration_ms: u32,
+}
+
 /// The scene transition ([`Event::Transition`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransitionState {
+    /// The types that can be added.
     pub choices: Vec<TransitionChoice>,
-    /// The current type's id.
+    /// The collection's transitions, in the order they were made.
+    pub list: Vec<TransitionItem>,
+    /// The current transition's type id.
     pub current: String,
+    /// The current transition's name.
+    pub current_name: String,
+    pub quick: Vec<QuickTransition>,
     pub duration_ms: u32,
     /// The transition sets its own length (Cut, Stinger).
     pub fixed: bool,
@@ -647,7 +705,8 @@ pub enum Event {
     Stream(StreamState),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
-    /// The devices desktop audio and the mic can use, without "Default".
+    /// The devices desktop audio channels and the mic/aux channels can
+    /// use, without "Default".
     AudioDevices {
         desktop: Vec<ListItem>,
         mic: Vec<ListItem>,

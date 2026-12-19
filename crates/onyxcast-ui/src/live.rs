@@ -101,6 +101,13 @@ impl Live {
         )
     }
 
+    /// The mixer entry `id`, as the core last sent it.
+    pub(crate) fn audio_entry(&self, id: u64) -> Option<AudioInfo> {
+        (self.audio_info.borrow().iter())
+            .find(|a| a.id == id)
+            .cloned()
+    }
+
     pub(crate) fn stop(&self) {
         self.meter_timer.stop();
         self.stream_timer.stop();
@@ -161,6 +168,7 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
                     "-inf dB".into()
                 },
                 has_meter: a.meter.is_some(),
+                tracks: a.state.tracks.mask() as i32,
             }
         })
         .collect();
@@ -193,14 +201,14 @@ fn channel_row(entries: &[AudioInfo], channel: AudioChannel) -> i32 {
 enum MeterScope {
     /// The mixer panel: every row.
     Mixer,
-    /// The mini window: desktop audio and the mic only.
+    /// The mini window: the first desktop audio and mic only.
     Mini,
 }
 
 impl MeterScope {
     /// Whether a row with this channel gets its meter moved.
     fn covers(self, channel: Option<AudioChannel>) -> bool {
-        self == Self::Mixer || channel.is_some()
+        self == Self::Mixer || channel.is_some_and(AudioChannel::is_primary)
     }
 }
 
@@ -545,5 +553,9 @@ mod tests {
         assert!(MeterScope::Mini.covers(Some(AudioChannel::Mic)));
         // A scene's audio source isn't in the mini window.
         assert!(!MeterScope::Mini.covers(None));
+        // Nor are Desktop Audio 2 and Mic/Aux 2–4.
+        assert!(!MeterScope::Mini.covers(Some(AudioChannel::Desktop2)));
+        assert!(!MeterScope::Mini.covers(Some(AudioChannel::Mic3)));
+        assert!(MeterScope::Mixer.covers(Some(AudioChannel::Mic4)));
     }
 }

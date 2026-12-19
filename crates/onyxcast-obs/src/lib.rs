@@ -70,7 +70,7 @@ pub use transitions::TransitionType;
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use window::{
     NativeView, PreviewWindow, client_origin, cursor_position, is_minimized, is_on_a_monitor,
-    restored_rect, set_dark_title_bar,
+    make_popup, restored_rect, set_dark_title_bar, window_at, work_area, z_depth,
 };
 
 /// Errors from the libobs wrapper.

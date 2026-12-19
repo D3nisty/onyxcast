@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use onyxcast_core::{Command, PreviewWindow, client_origin, is_minimized, is_on_a_monitor};
+use onyxcast_core::{
+    Command, NativeWindow, PreviewWindow, client_origin, is_minimized, is_on_a_monitor, z_depth,
+};
 use slint::{
     CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition,
     SharedString, Timer, TimerMode, VecModel,
@@ -196,7 +198,6 @@ pub(crate) fn connect_main(shell: &Shell) {
             });
         });
     });
-    main.on_cancel_drag(|| defer(cancel_drag));
     main.on_library_move(|kind, to| {
         defer(move |shell| {
             change_library(shell, |c| library::move_panel(c, panel_id(kind), &to));
@@ -268,21 +269,28 @@ pub(crate) fn connect_main(shell: &Shell) {
         let Some(shell) = current_shell() else {
             return -1;
         };
-        let layout = shell.dock.layout.borrow();
         let from = usize::try_from(index).ok();
-        (layout.grid_cycle(from, back)).map_or(-1, |i| i as i32)
+        let next = match shell.dock.layout.borrow().arrange {
+            Arrange::Grid => shell.dock.layout.borrow().grid_cycle(from, back),
+            Arrange::Docked => shell.dock.frame.borrow().cycle(from, back),
+        };
+        next.map_or(-1, |i| i as i32)
     });
     main.on_mini_mode(|| defer(|shell| set_mini(shell, true)));
 }
 
-/// An arrow key on grid group `index` (edit mode): one cell over, or with
-/// `resize` one cell bigger or smaller.
+/// An arrow key on group `index` of the main window (edit mode). On the
+/// grid: one cell over, or with `resize` one cell bigger or smaller.
+/// Docked: see [`dock_key`].
 fn grid_key(shell: &Shell, index: i32, dx: i32, dy: i32, resize: bool) {
     let (Ok(index), Some(step)) = (usize::try_from(index), Step::from_delta(dx, dy)) else {
         return;
     };
-    if !editing(shell) || shell.dock.layout.borrow().arrange != Arrange::Grid {
+    if !editing(shell) {
         return;
+    }
+    if shell.dock.layout.borrow().arrange == Arrange::Docked {
+        return dock_key(shell, index, step, resize);
     }
     let mut result = None;
     change(shell, |l| result = l.grid_nudge(index, step, resize));
@@ -292,6 +300,35 @@ fn grid_key(shell: &Shell, index: i32, dx: i32, dy: i32, resize: bool) {
         None => shell.notice("That is the edge of the layout."),
         Some(_) => {}
     }
+}
+
+/// Alt+arrow (move) or Shift+arrow (`resize`) on docked group `index` of
+/// the main window: to the next spot that way, or its splitter one step
+/// over. The group stays picked wherever it went.
+fn dock_key(shell: &Shell, index: usize, step: Step, resize: bool) {
+    let Some(group) = shell.dock.frame.borrow().groups.get(index).cloned() else {
+        return;
+    };
+    let (GroupRef::Docked(path), Some(&panel)) = (&group.group, group.tabs.tabs.first()) else {
+        return;
+    };
+    let area = dock_area(shell);
+    if resize {
+        let mut changed = false;
+        change(shell, |l| changed = l.dock_resize(path, step, area));
+        if !changed {
+            shell.notice("It can't get any bigger or smaller that way.");
+        }
+    } else {
+        let mut moved = None;
+        change(shell, |l| moved = l.dock_nudge(path, step, area));
+        if moved.is_none() {
+            shell.notice("That is the edge of the layout.");
+        }
+    }
+    let picked =
+        (shell.dock.frame.borrow().groups.iter()).position(|g| g.tabs.tabs.contains(&panel));
+    shell.main.set_selected_box(picked.map_or(-1, |i| i as i32));
 }
 
 /// The docking callbacks of a window's `App` global.
@@ -339,6 +376,7 @@ pub(crate) fn bind_app(app: &App, host: Host) {
             drop_panel(shell, panel_id(kind), point);
         });
     });
+    app.on_cancel_drag(|| defer(cancel_drag));
     app.on_tab_drag_cancel(|| {
         defer(|shell| {
             shell.dock.drag_cancelled.set(false);
@@ -907,33 +945,62 @@ fn point_in(window: &slint::Window, screen: (i32, i32)) -> Option<(f32, f32)> {
     inside.then_some((x, y))
 }
 
-/// Where a drag is: over a floating window (they sit above the main window)
-/// or the main window, and what dropping there would do.
+/// The window seen at a point: of the windows over it, the one with the
+/// smallest Z-order depth (see [`z_depth`]). Windows whose depth can't be
+/// read come last.
+fn topmost(under: Vec<(Host, Option<usize>)>) -> Option<Host> {
+    (under.into_iter())
+        .min_by_key(|&(_, depth)| depth.unwrap_or(usize::MAX))
+        .map(|(host, _)| host)
+}
+
+/// The dock window (main or floating) seen at a screen point. Where they
+/// overlap, the real Z-order decides, so a floating window over the main
+/// window wins and one behind it doesn't.
+fn window_under(shell: &Shell, screen: (i32, i32)) -> Option<Host> {
+    let dock = &shell.dock;
+    if dock.mini_active.get() {
+        return None;
+    }
+    let mut under: Vec<(Host, Option<NativeWindow>)> = (dock.floats.borrow().iter())
+        .filter(|e| point_in(e.window.window(), screen).is_some())
+        .map(|e| (Host::Float(e.id), native_handle(e.window.window())))
+        .collect();
+    if point_in(shell.main.window(), screen).is_some() {
+        under.push((Host::Main, native_handle(shell.main.window())));
+    }
+    if under.len() < 2 {
+        return under.first().map(|&(host, _)| host);
+    }
+    topmost(
+        (under.into_iter())
+            .map(|(host, handle)| (host, handle.and_then(z_depth)))
+            .collect(),
+    )
+}
+
+/// Where a drag is: over a floating window or the main window, whichever is
+/// on top there, and what dropping there would do.
 fn pointer(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) -> Option<Pointer> {
     let (screen, _) = point?;
     let dock = &shell.dock;
     let main = &shell.main;
     let scale = main.window().scale_factor();
-    let in_float = (!dock.mini_active.get())
-        .then(|| {
-            (dock.floats.borrow().iter()).find_map(|e| {
-                let (x, y) = point_in(e.window.window(), screen)?;
-                let (dx, dy) = (x - e.window.get_dock_x(), y - e.window.get_dock_y());
-                let drop = e.frame.borrow().drop_at(panel, dx, dy);
-                Some(Pointer {
-                    screen,
-                    scale: e.window.window().scale_factor(),
-                    over: Some((Host::Float(e.id), x, y)),
-                    float: false,
-                    drop,
-                })
-            })
-        })
-        .flatten();
-    if in_float.is_some() {
-        return in_float;
+    let under = window_under(shell, screen);
+    if let Some(Host::Float(id)) = under {
+        let floats = dock.floats.borrow();
+        let entry = floats.iter().find(|e| e.id == id)?;
+        let (x, y) = point_in(entry.window.window(), screen)?;
+        let (dx, dy) = (x - entry.window.get_dock_x(), y - entry.window.get_dock_y());
+        return Some(Pointer {
+            screen,
+            scale: entry.window.window().scale_factor(),
+            over: Some((Host::Float(id), x, y)),
+            float: false,
+            drop: entry.frame.borrow().drop_at(panel, dx, dy),
+        });
     }
-    let local = (!dock.mini_active.get())
+    let local = (under == Some(Host::Main))
         .then(|| point_in(main.window(), screen))
         .flatten();
     let (dx, dy) = local.map_or((0.0, 0.0), |(x, y)| {
@@ -1512,6 +1579,7 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::Chat => PanelKind::Chat,
         PanelId::Activity => PanelKind::Activity,
         PanelId::StreamInfo => PanelKind::StreamInfo,
+        PanelId::Transitions => PanelKind::Transitions,
         PanelId::Plugin(_) => PanelKind::Plugin,
         PanelId::Browser(_) => PanelKind::Browser,
     };
@@ -1530,6 +1598,7 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::Chat => PanelId::Chat,
         PanelKind::Activity => PanelId::Activity,
         PanelKind::StreamInfo => PanelId::StreamInfo,
+        PanelKind::Transitions => PanelId::Transitions,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)
@@ -1585,5 +1654,33 @@ pub(crate) fn set_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows
     }
     for i in (rows.len()..old).rev() {
         model.remove(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_on_top_takes_the_drop() {
+        let (a, b) = (Host::Float(1), Host::Float(2));
+        assert_eq!(topmost(Vec::new()), None);
+        assert_eq!(topmost(vec![(Host::Main, Some(3))]), Some(Host::Main));
+        // A floating window over the main window wins, and one behind it
+        // loses; of two overlapping floats the upper one wins.
+        assert_eq!(topmost(vec![(a, Some(2)), (Host::Main, Some(5))]), Some(a));
+        assert_eq!(
+            topmost(vec![(a, Some(9)), (Host::Main, Some(5))]),
+            Some(Host::Main)
+        );
+        assert_eq!(
+            topmost(vec![(a, Some(4)), (b, Some(1)), (Host::Main, Some(7))]),
+            Some(b)
+        );
+        // A window whose place can't be read comes last.
+        assert_eq!(
+            topmost(vec![(a, None), (Host::Main, Some(7))]),
+            Some(Host::Main)
+        );
     }
 }

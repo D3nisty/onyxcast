@@ -18,7 +18,7 @@ use onyxcast_core::{
     Core, CoreConfig, Crop, Event, FilterOwner, Frame, FrameSink, FrameSource, FrameSourceType,
     GoalView, MouseAction, Order, OverlayPosition, Profile, PropertyValue, RecordingFormat,
     RecordingState, ReplayState, Setting, SettingsView, SourceFilters, SourceInfo, SourceKind,
-    SourceProperties, StreamState, TransformChange, VideoEncoder, store_stream_key,
+    SourceProperties, StreamState, Tracks, TransformChange, VideoEncoder, store_stream_key,
 };
 use onyxcast_core::{
     InteractInfo, InteractMouse, KeyEvent, Modifiers, MouseButton, TransitionState,
@@ -174,8 +174,8 @@ fn scenes_sources_and_recording() {
     let audio = mixer(&rx);
     assert_eq!(
         audio.iter().filter_map(|a| a.channel).collect::<Vec<_>>(),
-        AudioChannel::ALL,
-        "desktop audio and mic"
+        [AudioChannel::Desktop, AudioChannel::Mic],
+        "desktop audio and mic; the others start disabled"
     );
     let mic = audio
         .iter()
@@ -229,6 +229,14 @@ fn scenes_sources_and_recording() {
     assert_eq!(all.len(), 2);
     assert_ne!(current, Some(first));
     assert!(sources(&rx).is_empty());
+
+    // Scenes move in the list (the context menu's Move up and Move down);
+    // the current scene stays.
+    let second = current.unwrap();
+    core.send(Command::MoveScene(second, Order::Up));
+    assert_eq!(scenes(&rx), (vec![second, first], Some(second)));
+    core.send(Command::MoveScene(second, Order::Bottom));
+    assert_eq!(scenes(&rx).0, [first, second]);
 
     // Switching back shows the first scene's sources again.
     core.send(Command::SelectScene(first));
@@ -582,12 +590,54 @@ fn audio_devices(core: &Core, rx: &mpsc::Receiver<Event>, mic: u64) {
     assert_eq!(channels(&mixer(rx)), [AudioChannel::Desktop]);
     core.send(Command::SetAudioDevice(AudioChannel::Mic, "default".into()));
     let entries = mixer(rx);
-    assert_eq!(channels(&entries), AudioChannel::ALL);
+    assert_eq!(
+        channels(&entries),
+        [AudioChannel::Desktop, AudioChannel::Mic]
+    );
     let back = entries
         .iter()
         .find(|a| a.channel == Some(AudioChannel::Mic))
         .unwrap();
     assert!(back.state.muted, "the mic keeps its mute");
+    assert_eq!(back.state.tracks, Tracks::FIRST, "track 1 by default");
+
+    // Tracks: a channel moves to tracks 1 and 3.
+    let tracks = Tracks::FIRST.with(3, true);
+    core.send(Command::SetAudioTracks(back.id, tracks));
+    let entries = mixer(rx);
+    let mic_entry = entries.iter().find(|a| a.id == back.id).unwrap();
+    assert_eq!(mic_entry.state.tracks, tracks);
+
+    // Mic/Aux 2: state set while disabled is used once it is enabled, and
+    // it comes after the first mic.
+    let state = onyxcast_core::AudioState {
+        muted: true,
+        fader: 0.5,
+        tracks: Tracks::FIRST.with(1, false).with(2, true),
+    };
+    core.send(Command::SetAudioChannelState(AudioChannel::Mic2, state));
+    core.send(Command::SetAudioDevice(
+        AudioChannel::Mic2,
+        "default".into(),
+    ));
+    let entries = mixer(rx);
+    assert_eq!(
+        channels(&entries),
+        [AudioChannel::Desktop, AudioChannel::Mic, AudioChannel::Mic2]
+    );
+    let mic2 = entries
+        .iter()
+        .find(|a| a.channel == Some(AudioChannel::Mic2))
+        .unwrap();
+    assert_eq!((mic2.name.as_str(), mic2.state), ("Mic/Aux 2", state));
+    core.send(Command::SetAudioDevice(
+        AudioChannel::Mic2,
+        AUDIO_DISABLED.into(),
+    ));
+    assert_eq!(
+        channels(&mixer(rx)),
+        [AudioChannel::Desktop, AudioChannel::Mic]
+    );
     // Switching a live channel's device keeps the entry.
     if let Some(device) = desktop.first() {
         core.send(Command::SetAudioDevice(
@@ -925,6 +975,80 @@ fn transitions(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
     let state = transition(rx);
     assert_eq!(state.current, "cut_transition");
     assert!(state.fixed);
+
+    named_transitions(core, rx, scenes_dir);
+}
+
+/// Several transitions of a type, with unique names, and quick transitions;
+/// all saved with the collection.
+fn named_transitions(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path) {
+    let add = |kind: &str, name: &str| {
+        core.send(Command::AddTransition {
+            kind: kind.into(),
+            name: name.into(),
+        });
+        transition(rx)
+    };
+    assert_eq!(add("fade_transition", "").current_name, "Fade 2");
+    let state = add("fade_transition", "Slow fade");
+    assert_eq!(state.current, "fade_transition");
+    assert_eq!(state.current_name, "Slow fade");
+    let names: Vec<&str> = state.list.iter().map(|t| t.name.as_str()).collect();
+    // Cut was made for the default quick transition.
+    assert_eq!(names, ["Fade", "Cut", "Swipe", "Fade 2", "Slow fade"]);
+    let quick: Vec<&str> = state.quick.iter().map(|q| q.transition.as_str()).collect();
+    assert_eq!(
+        quick,
+        ["Cut", "Fade"],
+        "a new collection's quick transitions"
+    );
+
+    core.send(Command::RenameTransition(
+        "Fade 2".into(),
+        "Slow fade".into(),
+    ));
+    assert!(notice(rx).contains("already"));
+    core.send(Command::RenameTransition(
+        "Fade 2".into(),
+        "Quick fade".into(),
+    ));
+    transition(rx);
+
+    core.send(Command::AddQuickTransition {
+        transition: "Slow fade".into(),
+        duration_ms: 1200,
+    });
+    let state = transition(rx);
+    let slow = state.quick.last().unwrap();
+    assert_eq!(
+        (slow.transition.as_str(), slow.duration_ms),
+        ("Slow fade", 1200)
+    );
+    let saved = saved_with(&scenes_dir.join("Default.json"), "\"duration\": 1200");
+    assert!(saved.contains("\"name\": \"Quick fade\""), "{saved}");
+    assert!(
+        saved.contains("\"current_transition\": \"Slow fade\""),
+        "{saved}"
+    );
+
+    // Outside studio mode a quick transition becomes the one scenes use.
+    core.send(Command::SelectTransition("Cut".into()));
+    transition(rx);
+    core.send(Command::QuickTransition(slow.id));
+    let state = transition(rx);
+    assert_eq!(
+        (state.current_name.as_str(), state.duration_ms),
+        ("Slow fade", 1200)
+    );
+
+    // Removing one takes its quick transitions along; the next is used.
+    core.send(Command::RemoveTransition("Slow fade".into()));
+    let state = transition(rx);
+    assert!(state.list.iter().all(|t| t.name != "Slow fade"));
+    assert!(state.quick.iter().all(|q| q.transition != "Slow fade"));
+    assert_eq!(state.current_name, "Fade");
+    core.send(Command::SelectTransition("Cut".into()));
+    assert_eq!(transition(rx).current_name, "Cut");
 }
 
 /// The scene list with the current and the live (studio) scene.

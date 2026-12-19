@@ -98,7 +98,7 @@ pub enum Action {
     StopStreaming,
     StartRecording,
     StopRecording,
-    /// `channel` is `"desktop"` or `"mic"`.
+    /// `channel` is a channel key: `"desktop"`, `"mic"`, `"mic2"`, …
     SetMuted {
         channel: String,
         muted: bool,
@@ -146,7 +146,7 @@ pub enum Action {
 /// A mixer channel as plugins see it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioChannelState {
-    /// `"desktop"` or `"mic"`.
+    /// `"desktop"`, `"desktop2"`, `"mic"`, `"mic2"`, `"mic3"` or `"mic4"`.
     pub channel: String,
     pub name: String,
     pub muted: bool,

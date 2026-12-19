@@ -238,13 +238,6 @@ pub(crate) fn recording_state(state: &RecordingState) -> HostEvent {
     )
 }
 
-fn channel_name(channel: AudioChannel) -> &'static str {
-    match channel {
-        AudioChannel::Desktop => "desktop",
-        AudioChannel::Mic => "mic",
-    }
-}
-
 pub(crate) fn audio(entries: &[onyxcast_core::AudioInfo]) -> HostEvent {
     HostEvent::Audio(
         entries
@@ -252,7 +245,7 @@ pub(crate) fn audio(entries: &[onyxcast_core::AudioInfo]) -> HostEvent {
             // Plugins see the global channels, which they can address.
             .filter_map(|a| Some((a.channel?, a)))
             .map(|(channel, a)| onyxcast_plugins::AudioChannelState {
-                channel: channel_name(channel).into(),
+                channel: channel.key().into(),
                 name: a.name.clone(),
                 muted: a.state.muted,
                 fader: a.state.fader,
@@ -395,9 +388,7 @@ fn select_profile(shell: &Shell, title: &str, name: &str) {
 
 fn perform(shell: &Shell, title: &str, action: Action) {
     let audio_id = |channel: &str| {
-        AudioChannel::ALL
-            .into_iter()
-            .find(|&c| channel_name(c) == channel)
+        AudioChannel::from_key(channel)
             .and_then(|c| shell.live.audio(c))
             .map(|a| a.id)
     };

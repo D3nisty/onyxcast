@@ -70,6 +70,11 @@ export global Icons {
     out property <string> download: "\u{E896}";
     // Send something elsewhere (e.g. our docks to OBS).
     out property <string> upload: "\u{E898}";
+    // Audio tracks (a mixer channel's Tracks row).
+    out property <string> tracks: "\u{E8D6}";
+    // A context menu entry with a submenu, folded and unfolded.
+    out property <string> submenu: "\u{E76C}";
+    out property <string> submenu-open: "\u{E70D}";
 }
 
 export component Button inherits Rectangle {
@@ -289,6 +294,32 @@ export component Toggle inherits Rectangle {
     }
 }
 
+// OBS's audio tracks 1–6 as a row of small mode buttons. `mask`: the
+// tracks that are on, bit 0 for track 1. A click sends the new mask: the
+// track switched on or off, or with `single` only that track.
+export component TrackButtons inherits HorizontalLayout {
+    in property <int> mask;
+    in property <bool> single;
+    // What the row is for, for screen readers, e.g. "Recorded tracks".
+    in property <string> label: "Tracks";
+    callback changed(/* mask */ int);
+
+    spacing: Theme.space-xs;
+    alignment: start;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+
+    for bit[i] in [1, 2, 4, 8, 16, 32]: Button {
+        property <bool> on: Math.mod(Math.floor(root.mask / bit), 2) == 1;
+        width: Theme.control-height;
+        text: "\{i + 1}";
+        checked: self.on;
+        clicked => {
+            root.changed(root.single ? bit : self.on ? root.mask - bit : root.mask + bit);
+        }
+    }
+}
+
 // A titled panel. Panels are self-contained, so a layout can put them
 // anywhere. In a dock group, which has its own frame and tab, `chrome` is
 // off: no title, border or background.
@@ -322,6 +353,8 @@ export component ListRow inherits Rectangle {
     in property <bool> selectable: true;
     callback clicked();
     callback double-clicked();
+    // A right-click (on release, as Windows does): opens its context menu.
+    callback context-menu();
 
     height: Theme.row-height;
     border-radius: Theme.radius-md;
@@ -340,6 +373,11 @@ export component ListRow inherits Rectangle {
         }
         double-clicked => {
             root.double-clicked();
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.context-menu();
+            }
         }
     }
 
