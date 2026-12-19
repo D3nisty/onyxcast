@@ -202,6 +202,20 @@ impl Source {
         })
     }
 
+    /// A boolean setting, with its default when it was never set (false
+    /// for an unknown key).
+    pub fn setting_bool(&self, key: &str) -> bool {
+        let key = crate::data::cstring(key);
+        // SAFETY: the source is live; obs_source_get_settings returns a new
+        // reference, which the Data wrapper releases after the read.
+        let raw = unsafe { sys::obs_source_get_settings(self.as_ptr()) };
+        std::ptr::NonNull::new(raw).is_some_and(|raw| {
+            let data = crate::data::Data::from_owned(raw);
+            // SAFETY: data is live for this call; key is NUL-terminated.
+            unsafe { sys::obs_data_get_bool(data.as_ptr(), key.as_ptr()) }
+        })
+    }
+
     /// Applies new settings (merged into the current ones).
     pub fn update(&self, settings: &Data) {
         // SAFETY: source and settings are live; libobs copies the settings.

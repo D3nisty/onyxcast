@@ -2389,9 +2389,13 @@ fn snap(pos: f32, size: f32, canvas: f32, reach: f32) -> f32 {
 }
 
 /// Whether a scene source belongs in the mixer: it outputs audio and that
-/// audio is on (see [`in_mixer`]).
+/// audio is on (see [`in_mixer`]). A browser source counts only while OBS
+/// controls its audio ("reroute_audio"): obs-browser leaves libobs' audio
+/// flag on for a new source until its first deferred update, so the flag
+/// alone briefly lists every new browser.
 fn carries_sound(source: &Source) -> bool {
-    in_mixer(source.has_audio(), source.audio_active())
+    let rerouted = source.type_id() != "browser_source" || source.setting_bool("reroute_audio");
+    rerouted && in_mixer(source.has_audio(), source.audio_active())
 }
 
 /// A source with audio output (`OBS_SOURCE_AUDIO`) is in the mixer only
