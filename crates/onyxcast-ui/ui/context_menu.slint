@@ -15,6 +15,9 @@ import { Button, Icons, TextField } from "widgets.slint";
 // unfolded (`expanded`). `checked`: -1 not a toggle, 0 off, 1 on.
 export struct MenuRow {
     label: string,
+    // What screen readers say when that is more than the label (a
+    // monitor's full description); empty: the label.
+    spoken: string,
     icon: string,
     shortcut: string,
     separator: bool,
@@ -29,8 +32,10 @@ export component ContextMenu inherits Window {
     in property <[MenuRow]> rows;
     // The highlighted row (mouse or keys), or -1.
     in-out property <int> current: -1;
-    // The size the rows need, in logical pixels; Rust sizes the window to it.
-    out property <length> content-width: max(180px, column.preferred-width + 2px);
+    // The size the rows need, in logical pixels; Rust sizes the window to it
+    // (and to the work area). At least 180px; wider for a long entry, up to
+    // 360px, past which labels elide with "…" (QA F48).
+    out property <length> content-width: clamp(column.preferred-width + 2px, 180px, 360px);
     out property <length> content-height: column.preferred-height + 2px;
     // The window's scale factor. Slint sets the monitor's when it creates
     // the native window (after the first show), so Rust must apply the
@@ -113,6 +118,9 @@ export component ContextMenu inherits Window {
             alignment: start;
             for row[i] in root.rows: Rectangle {
                 height: row.separator ? 2 * Theme.space-xs + 1px : Theme.row-height;
+                // The whole label's width, so the menu widens for it (a
+                // Rectangle doesn't pass on its children's).
+                preferred-width: row.separator ? 0px : line.preferred-width;
                 border-radius: Theme.radius-sm;
                 background: !row.separator && row.enabled && i == root.current ? Theme.accent.with-alpha(0.25) : transparent;
 
@@ -124,7 +132,7 @@ export component ContextMenu inherits Window {
                 }
                 if !row.separator: TouchArea {
                     accessible-role: button;
-                    accessible-label: row.label;
+                    accessible-label: row.spoken != "" ? row.spoken : row.label;
                     accessible-enabled: row.enabled;
                     accessible-checkable: row.checked >= 0;
                     accessible-checked: row.checked == 1;
@@ -143,7 +151,8 @@ export component ContextMenu inherits Window {
                         root.picked(i);
                     }
                 }
-                if !row.separator: HorizontalLayout {
+                line := HorizontalLayout {
+                    visible: !row.separator;
                     padding-left: Theme.space-sm + row.depth * Theme.space-md;
                     padding-right: Theme.space-sm;
                     spacing: Theme.space-sm;
@@ -162,6 +171,7 @@ export component ContextMenu inherits Window {
                         text: row.label;
                         color: row.enabled ? Theme.fg-primary : Theme.fg-muted.with-alpha(0.6);
                         vertical-alignment: center;
+                        overflow: elide;
                         accessible-role: none;
                     }
                     if row.shortcut != "": Text {

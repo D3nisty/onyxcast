@@ -903,6 +903,109 @@ pub fn window_placement(window: NativeWindow) -> Option<WindowPlacement> {
     })
 }
 
+/// The window in front of all others (the foreground window), as far as the
+/// start-up focus rule needs it (`docs/concept.md` §5.2): whose it is, and
+/// whether it fills its monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForegroundWindow {
+    /// It belongs to this process.
+    pub ours: bool,
+    /// The desktop or the shell (Progman, WorkerW): it covers the monitor
+    /// but is no app in front.
+    pub desktop: bool,
+    /// Maximised: a normal window, even where it covers the whole monitor
+    /// (a taskbar that hides itself).
+    pub maximized: bool,
+    /// Its outer rect and its monitor's: left, top, right, bottom in
+    /// physical pixels.
+    pub rect: (i32, i32, i32, i32),
+    pub monitor: (i32, i32, i32, i32),
+}
+
+impl ForegroundWindow {
+    /// Another app's window that covers its whole monitor without being
+    /// maximised: a game or video in fullscreen, exclusive or borderless.
+    pub fn is_fullscreen_app(&self) -> bool {
+        let (left, top, right, bottom) = self.rect;
+        let (m_left, m_top, m_right, m_bottom) = self.monitor;
+        let covers = m_right > m_left
+            && m_bottom > m_top
+            && left <= m_left
+            && top <= m_top
+            && right >= m_right
+            && bottom >= m_bottom;
+        covers && !self.ours && !self.desktop && !self.maximized
+    }
+}
+
+/// The foreground window now, or `None` if there is none (e.g. while the
+/// desktop is locked).
+pub fn foreground_window() -> Option<ForegroundWindow> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowRect,
+        GetWindowThreadProcessId, IsZoomed,
+    };
+
+    // SAFETY: a plain query; null when no window is in front.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut class = [0u16; 64];
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries on a window handle that may go away meanwhile
+    // (the calls then fail); every out parameter is valid and sized.
+    let (ours, shell, maximized, has_rect, class_len, has_monitor) = unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let has_rect = GetWindowRect(hwnd, &mut rect) != 0;
+        let class_len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+        let monitor =
+            windows_sys::Win32::Graphics::Gdi::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let has_monitor = GetMonitorInfoW(monitor, &mut info) != 0;
+        (
+            pid == GetCurrentProcessId(),
+            GetShellWindow() == hwnd,
+            IsZoomed(hwnd) != 0,
+            has_rect,
+            class_len,
+            has_monitor,
+        )
+    };
+    if !has_rect || !has_monitor {
+        return None;
+    }
+    let class = String::from_utf16_lossy(&class[..usize::try_from(class_len).unwrap_or(0)]);
+    let m = info.rcMonitor;
+    Some(ForegroundWindow {
+        ours,
+        desktop: shell || class == "Progman" || class == "WorkerW",
+        maximized,
+        rect: (rect.left, rect.top, rect.right, rect.bottom),
+        monitor: (m.left, m.top, m.right, m.bottom),
+    })
+}
+
+/// Whether top-level `window` is the foreground window (the user brought
+/// it to the front).
+pub fn is_foreground(window: NativeWindow) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: a plain query.
+    let front = unsafe { GetForegroundWindow() };
+    !front.is_null() && front == window.0 as HWND
+}
+
 /// How many windows are above top-level `window` in the Z-order (0: it is
 /// on top of everything), or `None` if it is not a window. Of two windows
 /// over the same point, the one with the smaller depth is the one seen.
@@ -934,5 +1037,61 @@ mod tests {
     #[test]
     fn no_depth_without_a_window() {
         assert_eq!(z_depth(NativeWindow(0)), None);
+    }
+
+    #[test]
+    fn fullscreen_apps_in_front() {
+        let game = ForegroundWindow {
+            ours: false,
+            desktop: false,
+            maximized: false,
+            rect: (0, 0, 1920, 1080),
+            monitor: (0, 0, 1920, 1080),
+        };
+        assert!(game.is_fullscreen_app());
+        // On a monitor left of the primary one, and a bit larger than it.
+        let left = ForegroundWindow {
+            rect: (-1928, -8, 8, 1088),
+            monitor: (-1920, 0, 0, 1080),
+            ..game
+        };
+        assert!(left.is_fullscreen_app());
+        // A window that doesn't cover its monitor, a maximised one (also
+        // with a taskbar that hides itself), the desktop, our own window.
+        let browser = ForegroundWindow {
+            rect: (-1928, 166, 8, 1214),
+            monitor: (-1920, 174, 0, 1254),
+            ..game
+        };
+        assert!(!browser.is_fullscreen_app());
+        assert!(
+            !ForegroundWindow {
+                maximized: true,
+                rect: (-8, -8, 1928, 1088),
+                ..game
+            }
+            .is_fullscreen_app()
+        );
+        assert!(
+            !ForegroundWindow {
+                desktop: true,
+                ..game
+            }
+            .is_fullscreen_app()
+        );
+        assert!(!ForegroundWindow { ours: true, ..game }.is_fullscreen_app());
+        // No monitor size to compare with.
+        assert!(
+            !ForegroundWindow {
+                monitor: (0, 0, 0, 0),
+                ..game
+            }
+            .is_fullscreen_app()
+        );
+    }
+
+    #[test]
+    fn not_in_front_without_a_window() {
+        assert!(!is_foreground(NativeWindow(0)));
     }
 }

@@ -28,6 +28,7 @@ use slint::{
 
 use crate::dock::PanelId;
 use crate::docking::{Host, panel_visible};
+use crate::projectors::ScreenLabel;
 use crate::{
     App, AppWindow, ContextMenu, MenuRow, RenameWindow, Shell, current_shell, defer, native_handle,
     style_window,
@@ -113,6 +114,9 @@ pub(crate) enum Action {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Entry {
     pub(crate) label: String,
+    /// What screen readers say for it when that is more than the label
+    /// (a monitor's full description, QA F48); empty: the label.
+    pub(crate) spoken: String,
     /// A glyph of the icon font, or empty.
     pub(crate) icon: &'static str,
     /// The keyboard shortcut that does the same, shown on the right.
@@ -166,6 +170,11 @@ impl Entry {
 
     fn shortcut(mut self, text: &str) -> Self {
         self.shortcut = text.to_owned();
+        self
+    }
+
+    fn spoken(mut self, text: String) -> Self {
+        self.spoken = text;
         self
     }
 
@@ -336,14 +345,19 @@ fn unhide_label(hidden: usize) -> String {
 
 /// A "Projector" submenu that opens a projector of `what`: fullscreen on
 /// each of the `monitors` (their labels), or windowed.
-pub(crate) fn projector_submenu(label: &str, what: ProjectorFor, monitors: &[String]) -> Entry {
+pub(crate) fn projector_submenu(
+    label: &str,
+    what: ProjectorFor,
+    monitors: &[ScreenLabel],
+) -> Entry {
     let mut entries: Vec<Entry> = (monitors.iter().enumerate())
         .map(|(i, monitor)| {
             Entry::new(
-                &format!("Fullscreen: {monitor}"),
+                &format!("Fullscreen: {}", monitor.short),
                 "",
                 Action::OpenProjector(what, Some(i)),
             )
+            .spoken(format!("Fullscreen: {}", monitor.full))
         })
         .collect();
     entries.push(Entry::new(
@@ -356,7 +370,7 @@ pub(crate) fn projector_submenu(label: &str, what: ProjectorFor, monitors: &[Str
 
 /// The projector submenus a preview menu ends with: the program, and in
 /// studio mode the preview as well.
-pub(crate) fn preview_projectors(studio: bool, monitors: &[String]) -> Vec<Entry> {
+pub(crate) fn preview_projectors(studio: bool, monitors: &[ScreenLabel]) -> Vec<Entry> {
     if studio {
         vec![
             projector_submenu("Preview projector", ProjectorFor::Preview, monitors),
@@ -375,13 +389,14 @@ pub(crate) fn preview_projectors(studio: bool, monitors: &[String]) -> Vec<Entry
 /// the one it is on), windowed, always on top, close.
 pub(crate) fn projector_menu(
     id: u64,
-    monitors: &[String],
+    monitors: &[ScreenLabel],
     fullscreen: Option<usize>,
     on_top: bool,
 ) -> Vec<Entry> {
     let screens = (monitors.iter().enumerate())
         .map(|(i, monitor)| {
-            Entry::new(monitor, "", Action::ProjectorFullscreen(id, i))
+            Entry::new(&monitor.short, "", Action::ProjectorFullscreen(id, i))
+                .spoken(monitor.full.clone())
                 .checked(fullscreen == Some(i))
         })
         .collect();
@@ -735,9 +750,9 @@ fn hidden_audio(shell: &Shell) -> usize {
 }
 
 /// The monitors as projector menus list them.
-fn monitor_labels() -> Vec<String> {
+fn monitor_labels() -> Vec<ScreenLabel> {
     (monitors().iter().enumerate())
-        .map(|(i, m)| crate::projectors::monitor_label(i, m))
+        .map(|(i, m)| crate::projectors::screen_label(i, m))
         .collect()
 }
 
@@ -925,6 +940,7 @@ fn fill_rows(shell: &Shell) {
             let e = entry_at(&entries, path)?;
             Some(MenuRow {
                 label: e.label.as_str().into(),
+                spoken: e.spoken.as_str().into(),
                 icon: e.icon.into(),
                 shortcut: e.shortcut.as_str().into(),
                 separator: e.separator,
@@ -962,6 +978,9 @@ fn fit(shell: &Shell, window: &ContextMenu) {
     let height = menu_height(&menus.entries.borrow(), menus.expanded.get(), metrics);
     let (width, height) = physical_size((window.get_content_width(), height), scale);
     let area = work_area(at.0, at.1).unwrap_or((at.0, at.1, at.0 + width, at.1 + height));
+    // A menu widened for a long entry (QA F48) still fits the work area of
+    // the clicked monitor; the labels elide.
+    let width = width.min((area.2 - area.0).max(1));
     let (x, y) = place(at, (width, height), area);
     slint_window.set_size(PhysicalSize::new(width as u32, height as u32));
     slint_window.set_position(PhysicalPosition::new(x, y));
@@ -1324,6 +1343,23 @@ mod tests {
         entries.iter().map(|e| e.label.as_str()).collect()
     }
 
+    /// A primary 2560×1440 monitor and a 1920×1080 one to its left.
+    fn screens() -> Vec<ScreenLabel> {
+        let monitor = |device: &str, rect, primary| onyxcast_core::Monitor {
+            device: device.into(),
+            name: String::new(),
+            rect,
+            primary,
+        };
+        vec![
+            crate::projectors::screen_label(0, &monitor(r"\\.\DISPLAY1", (0, 0, 2560, 1440), true)),
+            crate::projectors::screen_label(
+                1,
+                &monitor(r"\\.\DISPLAY2", (-1920, 200, 0, 1280), false),
+            ),
+        ]
+    }
+
     fn find<'e>(entries: &'e [Entry], label: &str) -> &'e Entry {
         (entries.iter().find(|e| e.label == label)).unwrap_or_else(|| panic!("no {label}"))
     }
@@ -1513,13 +1549,23 @@ mod tests {
 
     #[test]
     fn projector_submenus() {
-        let monitors = ["Display 1".to_owned(), "Display 2".to_owned()];
+        let monitors = screens();
         let entry = projector_submenu("Projector", ProjectorFor::Scene(3), &monitors);
         assert_eq!(entry.label, "Projector");
         assert_eq!(
             labels(&entry.submenu),
-            ["Fullscreen: Display 1", "Fullscreen: Display 2", "Windowed"]
+            [
+                "Fullscreen: Display 1 (2560×1440, primary)",
+                "Fullscreen: Display 2 (1920×1080)",
+                "Windowed"
+            ]
         );
+        // Screen readers get the whole description (QA F48).
+        assert_eq!(
+            entry.submenu[1].spoken,
+            "Fullscreen: Display 2: 1920×1080 @ -1920,200"
+        );
+        assert_eq!(entry.submenu[2].spoken, "");
         assert_eq!(
             entry.submenu[1].action,
             Some(Action::OpenProjector(ProjectorFor::Scene(3), Some(1)))
@@ -1545,7 +1591,7 @@ mod tests {
 
     #[test]
     fn a_projectors_own_menu() {
-        let monitors = ["Display 1".to_owned(), "Display 2".to_owned()];
+        let monitors = screens();
         let entries = projector_menu(9, &monitors, Some(1), false);
         assert_eq!(
             labels(&entries),
@@ -1557,6 +1603,8 @@ mod tests {
             [Some(false), Some(true)]
         );
         assert_eq!(screens[0].action, Some(Action::ProjectorFullscreen(9, 0)));
+        assert_eq!(screens[0].label, "Display 1 (2560×1440, primary)");
+        assert_eq!(screens[0].spoken, "Display 1: 2560×1440 @ 0,0 (primary)");
         assert_eq!(find(&entries, "Windowed").checked, Some(false));
         assert_eq!(
             find(&entries, "Always on top").action,

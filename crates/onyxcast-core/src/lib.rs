@@ -44,11 +44,12 @@ pub use mixer::{
     TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_obs::{
-    Accelerator, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats, PreviewWindow,
-    ProjectorEvent, ProjectorWindow, WindowPlacement, client_origin, cursor_position,
-    delete_secret, is_minimized, is_on_a_monitor, is_process_running, load_secret, local_clock,
-    make_popup, monitor_scale, monitors, restored_rect, set_dark_title_bar, store_secret,
-    utc_offset_minutes, window_at, window_placement, work_area, z_depth,
+    Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,
+    PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, client_origin,
+    cursor_position, delete_secret, foreground_window, is_foreground, is_minimized,
+    is_on_a_monitor, is_process_running, load_secret, local_clock, make_popup, monitor_scale,
+    monitors, restored_rect, set_dark_title_bar, store_secret, utc_offset_minutes, window_at,
+    window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,

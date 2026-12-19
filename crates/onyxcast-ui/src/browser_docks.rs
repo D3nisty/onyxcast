@@ -508,7 +508,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_edit_browser_dock(|slot| defer(move |shell| open(shell, usize::try_from(slot).ok())));
     app.on_delete_browser_dock(|slot| {
         if let Ok(slot) = usize::try_from(slot) {
-            defer(move |shell| delete_slot(shell, slot));
+            defer(move |shell| ask_delete(shell, slot));
         }
     });
     app.on_import_obs_docks(|| defer(import_obs));
@@ -765,17 +765,42 @@ fn export_text(report: onyxcast_core::ExportReport) -> String {
     text
 }
 
-/// Delete: takes the dock out of the layouts, the library and the
-/// settings, and closes its page.
+/// Delete in the dialog: asks first, as the library row's menu does.
 fn delete(shell: &Shell) {
     if let Some(slot) = shell.browser_docks.editing.get() {
-        delete_slot(shell, slot);
+        ask_delete(shell, slot);
     }
 }
 
+/// The question before a dock is deleted.
+fn delete_question(title: &str) -> String {
+    format!("Delete browser dock “{title}”? Its address is removed too.")
+}
+
+/// Asks before deleting the dock in `slot` (OBS-style, Delete or Cancel),
+/// then deletes it if it is still the same dock.
+pub(crate) fn ask_delete(shell: &Shell, slot: usize) {
+    let Some(dock) = settings_of(shell, slot) else {
+        return;
+    };
+    let id = dock.id.clone();
+    crate::confirm::ask(
+        shell,
+        "Delete Browser Dock",
+        &delete_question(&dock.title),
+        "Delete",
+        move |shell| {
+            if settings_of(shell, slot).is_some_and(|d| d.id == id) {
+                delete_slot(shell, slot);
+            }
+        },
+    );
+}
+
 /// Deletes the dock in `slot` (the dialog's Delete, or the library row's
-/// menu).
-pub(crate) fn delete_slot(shell: &Shell, slot: usize) {
+/// menu, once confirmed): takes it out of the layouts, the library and the
+/// settings, removes its address and closes its page.
+fn delete_slot(shell: &Shell, slot: usize) {
     let docks = &shell.browser_docks;
     if settings_of(shell, slot).is_none() {
         return;
@@ -823,7 +848,8 @@ mod tests {
     use onyxcast_core::BrowserDockSettings;
 
     use super::{
-        export_text, is_obs_uuid, new_id, normalize_url, page_host, page_zoom, plain_id, step_zoom,
+        delete_question, export_text, is_obs_uuid, new_id, normalize_url, page_host, page_zoom,
+        plain_id, step_zoom,
     };
 
     /// New ids look like OBS' dock uuids (QA F36): 32 lowercase hex
@@ -878,6 +904,15 @@ mod tests {
         assert_eq!(text(2, 1), "Exported 2 docks to OBS (1 already there).");
         assert_eq!(text(1, 0), "Exported 1 dock to OBS.");
         assert_eq!(text(0, 3), "OBS Studio has these browser docks already.");
+    }
+
+    /// The question before a delete names the dock, never its address.
+    #[test]
+    fn delete_asks_first() {
+        assert_eq!(
+            delete_question("Chat"),
+            "Delete browser dock “Chat”? Its address is removed too."
+        );
     }
 
     #[test]

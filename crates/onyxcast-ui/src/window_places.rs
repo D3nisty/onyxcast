@@ -8,13 +8,110 @@
 //! focus as much as with a window that Windows places itself. A saved
 //! place that is no longer on screen (the monitor is gone or moved) gives
 //! way to the primary monitor's work area.
+//!
+//! **Focus at start** (§5.2): when another app is in front in fullscreen
+//! as the app starts (a game; the app was started from a hotkey tool, a
+//! Stream Deck or a script), the main window is shown without activating
+//! it, so the game keeps the focus. A saved maximised state then waits
+//! until the user brings the window forward, since maximising activates a
+//! window. Any other start (the user clicked it in Explorer or the Start
+//! menu, so that is in front) shows it in front as usual.
+
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
 
 use onyxcast_core::{
-    Monitor, WindowSettings, monitor_scale, monitors, window_placement, work_area,
+    Monitor, WindowSettings, foreground_window, is_foreground, monitor_scale, monitors,
+    window_placement, work_area,
 };
-use slint::{ComponentHandle, LogicalSize, PhysicalPosition};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, LogicalSize, PhysicalPosition, Timer, TimerMode};
 
 use crate::{Shell, native_handle};
+
+thread_local! {
+    /// The next window Slint creates (the main window) is shown without
+    /// activating it.
+    static CREATE_INACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// The main window was created that way: winit then shows it without
+    /// activating it every time, also when it comes back from mini mode.
+    static MAIN_INACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// The main window was maximised at the last exit and is maximised
+    /// once the user brings it forward.
+    static MAXIMIZE_WHEN_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// Watches for that.
+    static WATCH: RefCell<Option<Timer>> = const { RefCell::new(None) };
+}
+
+/// Whether the app starts behind another app: the window in front is
+/// another program's and fills its monitor without being maximised (a
+/// fullscreen game or video, on any monitor: activating the app on another
+/// monitor would still take the game's focus, and an exclusive-fullscreen
+/// game would minimise).
+pub(crate) fn starts_in_background() -> bool {
+    foreground_window().is_some_and(|window| window.is_fullscreen_app())
+}
+
+/// Selects Slint's backend (winit with the software renderer, as without
+/// selecting one) with a hook that creates the first window, the main
+/// window, without activation when `background`. Call before any Slint
+/// window exists.
+pub(crate) fn select_backend(background: bool) {
+    CREATE_INACTIVE.set(background);
+    let selected = slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attributes| {
+            if CREATE_INACTIVE.replace(false) {
+                MAIN_INACTIVE.set(true);
+                attributes.with_active(false)
+            } else {
+                attributes
+            }
+        })
+        .select();
+    if let Err(err) = selected {
+        log::warn!("cannot set up the window backend: {err}");
+    }
+    if background {
+        log::info!("a fullscreen app is in front: opening without taking the focus");
+    }
+}
+
+/// Brings the main window forward when it comes back from mini mode: a
+/// window created without activation is shown that way every time.
+pub(crate) fn activate_main(shell: &Shell) {
+    if MAIN_INACTIVE.get() {
+        shell
+            .main
+            .window()
+            .with_winit_window(|window| window.focus_window());
+    }
+}
+
+/// Starts waiting for the user to bring the main window forward, if it is
+/// to be maximised then (see [`apply`]).
+pub(crate) fn after_show(shell: &Shell) {
+    if !MAXIMIZE_WHEN_ACTIVE.get() {
+        return;
+    }
+    let main = shell.main.as_weak();
+    let timer = Timer::default();
+    timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+        let Some(main) = main.upgrade() else {
+            return;
+        };
+        let window = main.window();
+        if native_handle(window).is_some_and(is_foreground) {
+            MAXIMIZE_WHEN_ACTIVE.set(false);
+            window.set_maximized(true);
+            WATCH.with_borrow(|watch| {
+                if let Some(timer) = watch {
+                    timer.stop();
+                }
+            });
+        }
+    });
+    WATCH.set(Some(timer));
+}
 
 /// Left, top, right, bottom in physical pixels.
 type Area = (i32, i32, i32, i32);
@@ -115,8 +212,9 @@ pub(crate) fn capture(window: &slint::Window) -> Option<WindowSettings> {
 
 /// Puts a window that has not been shown yet where `saved` says. Only
 /// sets what the window is created with; showing it stays with the
-/// caller.
-pub(crate) fn apply(window: &slint::Window, saved: &WindowSettings) {
+/// caller. `background`: the app starts behind a fullscreen app, so a
+/// maximised window waits for the user to bring it forward ([`after_show`]).
+pub(crate) fn apply(window: &slint::Window, saved: &WindowSettings, background: bool) {
     let primary = work_area(0, 0).unwrap_or((0, 0, 1920, 1040));
     let Some(place) = restore_place(saved, &monitors(), primary, monitor_scale(0, 0)) else {
         return;
@@ -124,14 +222,22 @@ pub(crate) fn apply(window: &slint::Window, saved: &WindowSettings) {
     window.set_position(PhysicalPosition::new(place.x, place.y));
     window.set_size(LogicalSize::new(place.width, place.height));
     if saved.maximized {
-        window.set_maximized(true);
+        if background {
+            MAXIMIZE_WHEN_ACTIVE.set(true);
+        } else {
+            window.set_maximized(true);
+        }
     }
 }
 
 /// Saves where the main window is, and the mini window if it was opened,
 /// when that changed. At exit, while the windows still exist.
 pub(crate) fn save(shell: &Shell) {
-    let main = capture(shell.main.window());
+    let main = capture(shell.main.window()).map(|mut main| {
+        // Still waiting to be maximised: it stays so for the next start.
+        main.maximized |= MAXIMIZE_WHEN_ACTIVE.get();
+        main
+    });
     let mini = crate::docking::mini_place(shell);
     let changed = {
         let mut settings = shell.settings.borrow_mut();

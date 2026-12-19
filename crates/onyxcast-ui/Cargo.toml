@@ -25,6 +25,11 @@ slint = { version = "1.19.1", default-features = false, features = [
     "backend-winit",
     "renderer-software",
     "raw-window-handle-06",
+    # CJK fallback fonts for the UI's text (QA F49, src/fonts.rs).
+    "unstable-fontique-012",
+    # Showing the main window without activating it when a fullscreen app
+    # is in front at start (src/window_places.rs).
+    "unstable-winit-030",
 ] }
 # Native file and folder pickers for "Browse…" in source properties.
 rfd = "0.18.0"

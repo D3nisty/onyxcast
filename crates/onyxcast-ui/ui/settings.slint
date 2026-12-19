@@ -240,12 +240,29 @@ export component SettingsWindow inherits Window {
     }
 
     public function scroll-to-top() {
+        root.audio-target = -1;
         scroll.content-y = 0;
     }
 
+    // The AUDIO device row kept in view until the user scrolls, or -1. The
+    // form's layout settles after the window opens (text above wraps anew
+    // at the final width, lists fill in), which moved the AUDIO heading
+    // out of view after a one-time scroll (QA N06).
+    property <int> audio-target: -1;
+
     // Scrolls to the AUDIO section, its heading at the top, or further
-    // down if device row `row` would be out of view.
+    // down if device row `row` would be out of view; and keeps it so while
+    // the layout settles.
     public function scroll-to-audio(row: int) {
+        root.audio-target = row;
+        root.keep-audio-in-view();
+    }
+
+    function keep-audio-in-view() {
+        if root.audio-target < 0 {
+            return;
+        }
+        let row = root.audio-target;
         let top = audio-heading.y - Theme.space-sm;
         let row-bottom = audio-hint.y + audio-hint.height + (row + 1) * (Theme.control-height + Theme.space-sm);
         let wanted = max(top, row-bottom - scroll.visible-height);
@@ -256,6 +273,16 @@ export component SettingsWindow inherits Window {
     VerticalLayout {
         scroll := ScrollView {
             vertical-stretch: 1;
+            // The user scrolled: the AUDIO section no longer holds on.
+            scrolled => {
+                root.audio-target = -1;
+            }
+            changed visible-height => {
+                root.keep-audio-in-view();
+            }
+            changed content-height => {
+                root.keep-audio-in-view();
+            }
             // The preferred height, not the default (the minimum one): at
             // its minimum an open drop-down list got only two rows (QA F45).
             content-height: max(self.visible-height, form.preferred-height);
@@ -937,6 +964,9 @@ export component SettingsWindow inherits Window {
                 }
                 audio-heading := Section {
                     text: "AUDIO";
+                    changed y => {
+                        root.keep-audio-in-view();
+                    }
                 }
                 audio-hint := Hint {
                     text: "The mixer's global devices, for this PC (not per profile). Changes apply at once; Disabled takes the channel out of the mixer.";

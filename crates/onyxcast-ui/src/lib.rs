@@ -17,10 +17,12 @@ slint::include_modules!();
 mod alerts;
 mod browser_docks;
 mod chat_overlay;
+mod confirm;
 mod context_menu;
 mod dock;
 mod docking;
 mod filters;
+mod fonts;
 mod hotkeys;
 mod interact;
 mod layouts;
@@ -122,6 +124,8 @@ pub(crate) struct Shell {
     notices: notices::Notices,
     /// Projector windows (`docs/concept.md` §5.16).
     projectors: projectors::Projectors,
+    /// The question asked before something is deleted.
+    confirm: confirm::Confirm,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -205,7 +209,12 @@ pub(crate) fn defer(f: impl FnOnce(&Shell) + 'static) {
 /// Opens the main window, starts the core and runs until the window closes.
 /// Shuts the core down (finishing a running recording) before returning.
 pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
+    // What is in front as we start decides whether we may take the focus
+    // (§5.2): ask before our own window exists.
+    let background = window_places::starts_in_background();
+    window_places::select_backend(background);
     let main = MainWindow::new()?;
+    fonts::add_cjk_fallbacks();
 
     let settings_path = Settings::default_path();
     let mut settings = settings_path
@@ -317,6 +326,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
+        confirm: confirm::Confirm::default(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -364,9 +374,10 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     // so the window is created there and shown once, as before.
     let saved = shell.settings.borrow().main_window.clone();
     if let Some(saved) = saved {
-        window_places::apply(shell.main.window(), &saved);
+        window_places::apply(shell.main.window(), &saved, background);
     }
     shell.main.show()?;
+    window_places::after_show(&shell);
     docking::start(&shell);
     drop(shell);
     slint::run_event_loop()?;
@@ -417,6 +428,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
             let _ = window.hide();
         }
         context_menu::hide_all(shell);
+        confirm::close(shell);
         docking::close_windows(shell);
     }
     let _ = slint::quit_event_loop();
@@ -461,7 +473,8 @@ app_window!(
     InteractWindow,
     BrowserDockWindow,
     ContextMenu,
-    RenameWindow
+    RenameWindow,
+    ConfirmWindow
 );
 
 impl Shell {
@@ -488,6 +501,9 @@ impl Shell {
             f(window);
         }
         self.menus.each_window(&f);
+        if let Some(window) = &*self.confirm.window.borrow() {
+            f(window);
+        }
     }
 
     /// Runs `f` with every window's `App` global.

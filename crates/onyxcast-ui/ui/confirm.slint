@@ -1,0 +1,91 @@
+// An OBS-style question before something is deleted (src/confirm.rs): its
+// own small window with the question, the action and Cancel. Enter is the
+// action, Esc is Cancel.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons } from "widgets.slint";
+
+export component ConfirmWindow inherits Window {
+    // The window's title, e.g. "Delete Browser Dock".
+    in property <string> heading;
+    // The question, e.g. "Delete browser dock “Chat”? Its address is removed too."
+    in property <string> message;
+    // The action's button, e.g. "Delete".
+    in property <string> action: "Delete";
+    callback confirmed();
+    callback cancelled();
+
+    title: root.heading;
+    preferred-width: 380px;
+    min-width: 240px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Takes the keys; Rust calls it once the window is shown.
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancelled();
+                return accept;
+            }
+            if event.text == Key.Return {
+                root.confirmed();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-md;
+            alignment: start;
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Text {
+                    text: Icons.warning;
+                    font-family: Theme.family-icon;
+                    font-size: Theme.size-lg;
+                    color: Theme.fg-muted;
+                    vertical-alignment: top;
+                    accessible-role: none;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.message;
+                    color: Theme.fg-primary;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: end;
+                Button {
+                    icon: Icons.remove;
+                    text: root.action;
+                    show-text: true;
+                    primary: true;
+                    clicked => {
+                        root.confirmed();
+                    }
+                }
+                Button {
+                    text: "Cancel";
+                    show-text: true;
+                    clicked => {
+                        root.cancelled();
+                    }
+                }
+            }
+        }
+    }
+}

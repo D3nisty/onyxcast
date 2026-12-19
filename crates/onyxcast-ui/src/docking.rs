@@ -216,7 +216,7 @@ pub(crate) fn connect_main(shell: &Shell) {
                     crate::browser_docks::open(shell, Some(slot));
                 }
                 Some(library::RowMenuAction::DeleteDock(slot)) => {
-                    crate::browser_docks::delete_slot(shell, slot);
+                    crate::browser_docks::ask_delete(shell, slot);
                 }
                 None => log::warn!("unknown panel menu entry {key:?}"),
             }
@@ -1253,7 +1253,15 @@ fn set_mini(shell: &Shell, on: bool) {
         }
     } else {
         dock.mini_active.set(false);
+        // Expand in the mini window brings the main window to the front; a
+        // hotkey pressed in a game doesn't.
+        let mini_in_front = (dock.mini.borrow().as_ref())
+            .and_then(|mini| native_handle(mini.window()))
+            .is_some_and(onyxcast_core::is_foreground);
         show(shell, &shell.main);
+        if mini_in_front {
+            crate::window_places::activate_main(shell);
+        }
         for entry in dock.floats.borrow().iter() {
             show(shell, &entry.window);
         }
@@ -1342,7 +1350,7 @@ fn open_mini(shell: &Shell) -> Option<MiniWindow> {
     // Where it was at the last exit; else top right of the main window.
     let saved = shell.settings.borrow().mini_window.clone();
     match saved {
-        Some(saved) => crate::window_places::apply(mini.window(), &saved),
+        Some(saved) => crate::window_places::apply(mini.window(), &saved, false),
         None => place_near_main(shell, mini.window(), |(x, y, width, _), scale| {
             (
                 x + width - (400.0 * scale) as i32,

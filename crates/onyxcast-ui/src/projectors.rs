@@ -80,7 +80,27 @@ pub(crate) fn title(target: &ProjectorTarget, fullscreen: bool) -> String {
     }
 }
 
-/// A monitor as menus list it: "Display 2: 2560×1440 @ 1920,0".
+/// A monitor as menus list it: a short label that fits a menu row
+/// ("Display 1 (2560×1440, primary)", QA F48) and the full one for screen
+/// readers, with the monitor's place on the virtual screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ScreenLabel {
+    pub short: String,
+    pub full: String,
+}
+
+/// The [`ScreenLabel`] of the `index`th monitor.
+pub(crate) fn screen_label(index: usize, monitor: &Monitor) -> ScreenLabel {
+    let (left, top, right, bottom) = monitor.rect;
+    let size = format!("{}×{}", right - left, bottom - top);
+    let primary = if monitor.primary { ", primary" } else { "" };
+    ScreenLabel {
+        short: format!("Display {} ({size}{primary})", index + 1),
+        full: monitor_label(index, monitor),
+    }
+}
+
+/// A monitor's full label: "Display 2: 2560×1440 @ 1920,0".
 pub(crate) fn monitor_label(index: usize, monitor: &Monitor) -> String {
     let (left, top, right, bottom) = monitor.rect;
     let primary = if monitor.primary { " (primary)" } else { "" };
@@ -543,6 +563,15 @@ mod tests {
         assert_eq!(monitor_label(0, &m), "Display 1: 2560×1440 @ 0,0 (primary)");
         let m = monitor(r"\\.\DISPLAY2", (-1920, 200, 0, 1280), false);
         assert_eq!(monitor_label(1, &m), "Display 2: 1920×1080 @ -1920,200");
+        assert_eq!(
+            screen_label(1, &m),
+            ScreenLabel {
+                short: "Display 2 (1920×1080)".into(),
+                full: "Display 2: 1920×1080 @ -1920,200".into(),
+            }
+        );
+        let m = monitor(r"\\.\DISPLAY1", (0, 0, 2560, 1440), true);
+        assert_eq!(screen_label(0, &m).short, "Display 1 (2560×1440, primary)");
     }
 
     #[test]
