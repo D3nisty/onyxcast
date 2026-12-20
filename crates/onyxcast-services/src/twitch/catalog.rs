@@ -8,9 +8,18 @@ use std::sync::{Arc, RwLock};
 use serde_json::Value;
 
 use super::api::{Session, User};
-use crate::{Badge, ChatPart};
+use super::emotes::{self, SevenTvEmote, is_plain_id};
+use crate::{Badge, ChatPart, EmoteGroup, EmoteLists};
 
 const SEVENTV: &str = "https://7tv.io/v3";
+
+/// A 7TV reply: the body, or what went wrong.
+enum Fetched {
+    Body(Value),
+    /// 404: e.g. a channel without a 7TV account.
+    NotFound,
+    Failed,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Catalog {
@@ -23,45 +32,113 @@ pub(crate) struct Catalog {
 pub(crate) type SharedCatalog = Arc<RwLock<Catalog>>;
 
 impl Catalog {
-    /// Loads the badges and 7TV emotes for `user`'s channel. Parts that
-    /// fail (e.g. a channel without 7TV) are left out.
-    pub(crate) fn load(session: &Session, user: &User) -> Self {
+    /// Loads the badges and 7TV emotes for `user`'s channel, and the
+    /// emotes for the picker. Parts that fail (e.g. a channel without 7TV)
+    /// are left out. Badges, 7TV and Twitch's emotes load at the same time.
+    pub(crate) fn load(session: &Session, user: &User) -> (Self, EmoteLists) {
+        let (badges, (global, channel), (twitch, needs_login)) = std::thread::scope(|scope| {
+            let badges = scope.spawn(|| load_badges(session, user));
+            let seventv = scope.spawn(|| load_seventv(user));
+            let twitch = emotes::load_twitch(session, user);
+            (
+                badges.join().unwrap_or_default(),
+                seventv.join().unwrap_or_default(),
+                twitch,
+            )
+        });
         let mut catalog = Self::default();
-        for path in [
-            "/chat/badges/global".to_owned(),
-            format!("/chat/badges?broadcaster_id={}", user.id),
-        ] {
-            match session.helix("GET", &path, None) {
-                Ok(body) => catalog.add_badges(&body),
-                Err(e) => log::warn!("Twitch badges: {e}"),
-            }
-        }
-        let agent = crate::net::agent();
-        let get = |url: &str| -> Option<Value> {
-            let mut response = agent.get(url).call().ok()?;
-            if response.status() != 200 {
-                return None;
-            }
-            response.body_mut().read_json::<Value>().ok()
-        };
-        match get(&format!("{SEVENTV}/emote-sets/global")) {
-            Some(set) => catalog.add_seventv(&set),
-            None => log::info!("7TV: global emotes not available"),
+        for body in &badges {
+            catalog.add_badges(body);
         }
         // A channel set overrides global emotes of the same name.
-        match get(&format!("{SEVENTV}/users/twitch/{}", user.id)) {
-            Some(account) => catalog.add_seventv(&account["emote_set"]),
-            None => log::info!("7TV: no emotes for this channel"),
-        }
-        let (badges, emotes) = (catalog.badges.len(), catalog.seventv.len());
-        log::info!(
-            "chat: {badges} badge{}, {emotes} 7TV emote{}",
-            if badges == 1 { "" } else { "s" },
-            if emotes == 1 { "" } else { "s" }
+        catalog.add_seventv(&global);
+        catalog.add_seventv(&channel);
+        let channels = emotes::load_channels(session, &emotes::owners(&twitch, &user.id));
+        let own = channels.get(&user.id).map_or_else(
+            || EmoteGroup {
+                name: user.display_name.clone(),
+                image: None,
+            },
+            emotes::Channel::group,
         );
-        catalog
+        let (twitch, twitch_groups) = emotes::arrange(twitch, &user.id, &channels);
+        let (seventv, seventv_groups) = emotes::seventv_list(&channel, &global, own);
+        let lists = EmoteLists {
+            twitch,
+            twitch_groups,
+            seventv,
+            seventv_groups,
+            needs_login,
+            seventv_channel: !channel.is_empty(),
+        };
+        let (badges, seventv) = (catalog.badges.len(), catalog.seventv.len());
+        log::info!(
+            "chat: {badges} badge{}, {seventv} 7TV emote{}, {} Twitch emote{} to send",
+            if badges == 1 { "" } else { "s" },
+            if seventv == 1 { "" } else { "s" },
+            lists.twitch.len(),
+            if lists.twitch.len() == 1 { "" } else { "s" },
+        );
+        (catalog, lists)
     }
+}
 
+/// The global badges and the channel's (Helix replies).
+fn load_badges(session: &Session, user: &User) -> Vec<Value> {
+    let mut bodies = Vec::new();
+    for path in [
+        "/chat/badges/global".to_owned(),
+        format!("/chat/badges?broadcaster_id={}", user.id),
+    ] {
+        match session.helix("GET", &path, None) {
+            Ok(body) => bodies.push(body),
+            Err(e) => log::warn!("Twitch badges: {e}"),
+        }
+    }
+    bodies
+}
+
+/// 7TV's global set and the channel's (empty where there is none).
+fn load_seventv(user: &User) -> (Vec<SevenTvEmote>, Vec<SevenTvEmote>) {
+    let agent = crate::net::agent();
+    let get = |url: &str| -> Fetched {
+        let Ok(mut response) = agent.get(url).call() else {
+            return Fetched::Failed;
+        };
+        match response.status().as_u16() {
+            200 => {
+                (response.body_mut().read_json::<Value>()).map_or(Fetched::Failed, Fetched::Body)
+            }
+            404 => Fetched::NotFound,
+            _ => Fetched::Failed,
+        }
+    };
+    let global = match get(&format!("{SEVENTV}/emote-sets/global")) {
+        Fetched::Body(set) => emotes::parse_seventv(&set),
+        _ => {
+            log::info!("7TV: global emotes not available");
+            Vec::new()
+        }
+    };
+    // Only the channel's Twitch user id goes to 7TV.
+    let channel = match get(&format!(
+        "{SEVENTV}/users/twitch/{}",
+        crate::net::encode(&user.id)
+    )) {
+        Fetched::Body(account) => emotes::parse_seventv(&account["emote_set"]),
+        Fetched::NotFound => {
+            log::info!("7TV: this channel has no 7TV account");
+            Vec::new()
+        }
+        Fetched::Failed => {
+            log::info!("7TV: channel emotes not available");
+            Vec::new()
+        }
+    };
+    (global, channel)
+}
+
+impl Catalog {
     /// Adds a Helix `chat/badges` reply.
     fn add_badges(&mut self, body: &Value) {
         for set in body["data"].as_array().into_iter().flatten() {
@@ -82,20 +159,10 @@ impl Catalog {
         }
     }
 
-    /// Adds a 7TV emote set.
-    fn add_seventv(&mut self, set: &Value) {
-        for emote in set["emotes"].as_array().into_iter().flatten() {
-            let name = emote["name"].as_str().unwrap_or_default();
-            let host = emote["data"]["host"]["url"].as_str().unwrap_or_default();
-            if name.is_empty() || name.contains(char::is_whitespace) {
-                continue;
-            }
-            if let Some(path) = host.strip_prefix("//cdn.7tv.app/") {
-                self.seventv.insert(
-                    name.to_owned(),
-                    format!("https://cdn.7tv.app/{path}/2x.webp"),
-                );
-            }
+    /// Adds 7TV emotes; later ones replace earlier ones of the same name.
+    fn add_seventv(&mut self, set: &[SevenTvEmote]) {
+        for emote in set {
+            self.seventv.insert(emote.name.clone(), emote.chat_image());
         }
     }
 
@@ -176,11 +243,6 @@ impl Catalog {
     }
 }
 
-/// Emote ids go into a URL: letters, digits and `_` only.
-fn is_plain_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -192,11 +254,87 @@ mod tests {
         c.add_badges(&json!({ "data": [{ "set_id": "moderator", "versions": [
             { "id": "1", "image_url_2x": "https://static-cdn.jtvnw.net/badges/v1/mod/2" }
         ]}]}));
-        c.add_seventv(&json!({ "emotes": [
+        c.add_seventv(&emotes::parse_seventv(&json!({ "emotes": [
             { "name": "catJAM", "data": { "host": { "url": "//cdn.7tv.app/emote/01ABC" } } },
-            { "name": "bad", "data": { "host": { "url": "//evil.example/x" } } }
-        ]}));
+            { "name": "bad", "data": { "host": { "url": "//evil.example/x" } } },
+            { "name": ":)", "data": { "host": { "url": "//cdn.7tv.app/emote/SMILE" } } }
+        ]})));
         c
+    }
+
+    fn seventv(name: &str, id: &str) -> ChatPart {
+        ChatPart::Emote {
+            name: name.into(),
+            image: format!("https://cdn.7tv.app/emote/{id}/2x.webp"),
+        }
+    }
+
+    #[test]
+    fn seventv_words_edge_cases() {
+        let c = catalog();
+        let jam = || seventv("catJAM", "01ABC");
+        // At the start and the end, and twice in a row.
+        assert_eq!(
+            c.parts(&json!([]), "catJAM hi catJAM catJAM"),
+            [jam(), text("hi"), jam(), jam()]
+        );
+        // Only whole words: punctuation or other letters stuck to the name
+        // keep it text (as 7TV's own chat does).
+        assert_eq!(
+            c.parts(&json!([]), "catJAM, (catJAM) catJAMcatJAM catjam"),
+            [text("catJAM, (catJAM) catJAMcatJAM catjam")]
+        );
+        // Names made of punctuation are whole words too.
+        assert_eq!(
+            c.parts(&json!([]), "ok :) :)!"),
+            [text("ok"), seventv(":)", "SMILE"), text(":)!")]
+        );
+        // Extra spaces don't matter; empty text gives nothing.
+        assert_eq!(c.parts(&json!([]), "  a   catJAM  "), [text("a"), jam()]);
+        assert!(c.parts(&json!([]), "").is_empty());
+    }
+
+    #[test]
+    fn overlapping_emotes() {
+        let mut c = catalog();
+        // The channel's set replaces a global emote of the same name.
+        c.add_seventv(&[SevenTvEmote {
+            name: "catJAM".into(),
+            path: "emote/CHANNEL".into(),
+        }]);
+        assert_eq!(
+            c.parts(&json!([]), "catJAM"),
+            [seventv("catJAM", "CHANNEL")]
+        );
+        // A Twitch emote fragment wins over a 7TV emote of the same name;
+        // 7TV only looks at text fragments.
+        let parts = c.parts(
+            &json!([
+                { "type": "emote", "text": "catJAM", "emote": { "id": "77", "format": ["static"] } },
+                { "type": "text", "text": " catJAM" }
+            ]),
+            "catJAM catJAM",
+        );
+        assert_eq!(
+            parts,
+            [
+                ChatPart::Emote {
+                    name: "catJAM".into(),
+                    image: "https://static-cdn.jtvnw.net/emoticons/v2/77/static/dark/2.0".into()
+                },
+                seventv("catJAM", "CHANNEL"),
+            ]
+        );
+        // Text around a Twitch emote joins the text before it.
+        let parts = c.parts(
+            &json!([
+                { "type": "text", "text": "a " },
+                { "type": "mention", "text": "@bob" },
+                { "type": "text", "text": " b" }
+            ]),
+            "",
+        );
+        assert_eq!(parts, [text("a @bob b")]);
     }
 
     fn text(t: &str) -> ChatPart {

@@ -7,6 +7,7 @@
 //! [`SecretStore`] the app provides; they never reach a log, and the
 //! `Debug` output of anything holding one hides it.
 
+mod cache;
 mod images;
 mod net;
 mod tips;
@@ -17,7 +18,11 @@ use std::time::SystemTime;
 
 use onyxcast_i18n::{tr, trn};
 
-pub use images::{Frames, ImageStore, RemoteImage, decode as decode_image, loaded as loaded_image};
+pub use cache::{DiskCache, Lru};
+pub use images::{
+    DISK_BUDGET, Frames, ImageStore, MEMORY_BUDGET, RemoteImage, SMALL, STILL,
+    decode as decode_image, loaded as loaded_image,
+};
 pub use twitch::Twitch;
 
 /// Where the secrets live (the Windows Credential Manager in the app).
@@ -124,6 +129,57 @@ pub enum ChatPart {
         name: String,
         image: String,
     },
+}
+
+/// Where an emote comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EmoteProvider {
+    Twitch,
+    SevenTv,
+}
+
+/// An emote the user can send: typing `name` in chat shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Emote {
+    pub provider: EmoteProvider,
+    /// The code to type, e.g. `"Kappa"`.
+    pub name: String,
+    /// Its picture for the picker (https; animated where the emote is;
+    /// 7TV's end in [`SMALL`]).
+    pub image: String,
+    /// The channel it comes from: an index into its list's groups.
+    pub group: usize,
+}
+
+/// The emotes of one channel, or the global ones, in the picker's channel
+/// filter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmoteGroup {
+    /// The channel's name; empty for the global emotes.
+    pub name: String,
+    /// The channel's profile picture (https, small), if known.
+    pub image: Option<String>,
+}
+
+/// The emotes for the picker, after login and on each refresh.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmoteLists {
+    /// Every Twitch emote the user may use (subscriptions, follower, bits,
+    /// globals…), the channel's own first. Without `user:read:emotes` only
+    /// the channel's own and the global ones.
+    pub twitch: Vec<Emote>,
+    /// The channels of `twitch`, in its order: the user's own, the others
+    /// by name, then the global emotes.
+    pub twitch_groups: Vec<EmoteGroup>,
+    /// The channel's 7TV set, then 7TV's global set.
+    pub seventv: Vec<Emote>,
+    /// The groups of `seventv`: the channel's set, then the global one.
+    pub seventv_groups: Vec<EmoteGroup>,
+    /// The login lacks `user:read:emotes`: logging in again lists the
+    /// emotes of the user's subscriptions too.
+    pub needs_login: bool,
+    /// The channel has a 7TV account (else only global 7TV emotes).
+    pub seventv_channel: bool,
 }
 
 /// Something that happened on the channel.
@@ -237,6 +293,8 @@ pub enum ServiceEvent {
     },
     /// Results of a category search, best first.
     Categories(Vec<Category>),
+    /// The emotes the user can send (after login and refreshes).
+    Emotes(EmoteLists),
     /// Something the user asked for failed (sending chat, changing the
     /// title, …). For a notice.
     Problem(Service, String),

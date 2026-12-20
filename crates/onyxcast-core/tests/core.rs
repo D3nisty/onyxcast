@@ -565,6 +565,7 @@ fn scenes_sources_and_recording() {
         image: None,
         sound: None,
         volume: 0.5,
+        monitor: false,
         position: OverlayPosition::Center,
     })));
 

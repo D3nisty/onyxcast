@@ -13,9 +13,14 @@ const ID: &str = "https://id.twitch.tv/oauth2";
 const HELIX: &str = "https://api.twitch.tv/helix";
 
 /// What Onyxcast asks for: reading and sending chat, follows, subs, bits,
-/// and changing the title and category.
+/// changing the title and category, and listing the emotes the user may
+/// send (the emote picker).
 pub(crate) const SCOPES: &str = "user:read:chat user:write:chat moderator:read:followers \
-     channel:read:subscriptions bits:read channel:manage:broadcast";
+     channel:read:subscriptions bits:read channel:manage:broadcast user:read:emotes";
+
+/// Listing every emote the user may use ("Get User Emotes"). Logins from
+/// before the emote picker lack it.
+pub(crate) const EMOTES_SCOPE: &str = "user:read:emotes";
 
 /// A started device login: the user enters `user_code` at `uri`.
 pub(crate) struct DeviceLogin {
@@ -30,6 +35,8 @@ pub(crate) struct DeviceLogin {
 pub(crate) struct Tokens {
     pub access: String,
     pub refresh: String,
+    /// What the login allows (Twitch lists it with every token).
+    pub scopes: Vec<String>,
 }
 
 impl std::fmt::Debug for Tokens {
@@ -93,6 +100,14 @@ impl Session {
 
     pub(crate) fn user(&self) -> Option<User> {
         self.user.lock().ok()?.clone()
+    }
+
+    /// Whether the current login allows `scope`.
+    pub(crate) fn has_scope(&self, scope: &str) -> bool {
+        (self.tokens.lock().ok()).is_some_and(|t| {
+            t.as_ref()
+                .is_some_and(|t| t.scopes.iter().any(|s| s == scope))
+        })
     }
 
     fn form(&self, url: &str, fields: &[(&str, &str)]) -> Result<(u16, Value), String> {
@@ -370,10 +385,15 @@ impl Session {
     }
 }
 
+/// Tokens from a token reply. `scope` is a list; a missing one counts as
+/// no scopes, so features that need one ask for a new login.
 fn tokens(body: &Value) -> Option<Tokens> {
     Some(Tokens {
         access: body["access_token"].as_str()?.to_owned(),
         refresh: body["refresh_token"].as_str()?.to_owned(),
+        scopes: (body["scope"].as_array().into_iter().flatten())
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect(),
     })
 }
 
@@ -382,5 +402,45 @@ fn error_message(body: &Value, status: u16) -> String {
     match body["message"].as_str() {
         Some(message) if !message.is_empty() => format!("Twitch: {message} ({status})"),
         _ => tr!("Twitch answered {0}", status),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoSecrets;
+
+    impl SecretStore for NoSecrets {
+        fn load(&self, _: SecretKey) -> Option<String> {
+            None
+        }
+        fn store(&self, _: SecretKey, _: &str) {}
+    }
+
+    #[test]
+    fn asks_for_the_emotes_scope() {
+        assert!(SCOPES.split_whitespace().any(|s| s == EMOTES_SCOPE));
+    }
+
+    #[test]
+    fn scopes_come_with_the_tokens() {
+        let reply = json!({
+            "access_token": "a", "refresh_token": "r",
+            "scope": ["user:read:chat", "user:read:emotes"], "token_type": "bearer"
+        });
+        let session = Session::new("id".into(), Arc::new(NoSecrets));
+        assert!(!session.has_scope(EMOTES_SCOPE));
+        *session.tokens.lock().unwrap() = tokens(&reply);
+        assert!(session.has_scope(EMOTES_SCOPE));
+        assert!(!session.has_scope("channel:bot"));
+        // A login from before the picker: no emotes scope.
+        let old = json!({ "access_token": "a", "refresh_token": "r", "scope": ["user:read:chat"] });
+        *session.tokens.lock().unwrap() = tokens(&old);
+        assert!(!session.has_scope(EMOTES_SCOPE));
+        // No scope list at all counts as none.
+        let bare = tokens(&json!({ "access_token": "a", "refresh_token": "r" })).unwrap();
+        assert!(bare.scopes.is_empty());
+        assert!(tokens(&json!({ "access_token": "a" })).is_none());
     }
 }

@@ -1,14 +1,24 @@
 //! Chat images (emotes and badges): downloaded once, decoded to RGBA
-//! frames, kept for the session. Animated GIF and WebP keep every frame.
+//! frames. Animated GIF and WebP keep every frame. Decoded pictures are
+//! kept up to [`MEMORY_BUDGET`] (least recently used go first), the
+//! downloaded files on disk up to [`DISK_BUDGET`].
+//!
+//! A URL ending in [`STILL`] asks for the first frame only, one ending in
+//! [`SMALL`] for a picture at most [`SMALL_SIDE`] pixels (the emote
+//! picker); both share the downloaded file with the URL without them.
+//!
+//! The newest request is served first: what just came into view loads
+//! before what scrolled away.
 
-use std::collections::HashMap;
 use std::io::{Cursor, Read};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, ImageFormat, RgbaImage};
+
+use crate::cache::{DiskCache, Lru};
 
 /// Largest image accepted, in bytes.
 const MAX_BYTES: u64 = 4 << 20;
@@ -17,7 +27,18 @@ const MAX_FRAMES: usize = 300;
 /// Largest side kept, in pixels (emotes are at most 128).
 const MAX_SIDE: u32 = 256;
 /// Parallel downloads.
-const WORKERS: usize = 4;
+const WORKERS: usize = 8;
+/// Largest side of a [`SMALL`] picture, in pixels (twice the picker's
+/// emote, for sharp pictures on high-DPI screens).
+pub const SMALL_SIDE: u32 = 64;
+/// Decoded pictures kept in memory, in bytes.
+pub const MEMORY_BUDGET: u64 = 64 << 20;
+/// Downloaded files kept on disk, in bytes.
+pub const DISK_BUDGET: u64 = 50 << 20;
+/// The URL fragment that asks for a still picture.
+pub const STILL: &str = "#still";
+/// The URL fragment that asks for a small picture (animated if it is).
+pub const SMALL: &str = "#small";
 
 /// A decoded picture: one frame, or an animation.
 #[derive(Debug)]
@@ -31,6 +52,11 @@ pub struct Frames {
 }
 
 impl Frames {
+    /// The decoded size in bytes.
+    pub fn bytes(&self) -> u64 {
+        self.frames.iter().map(|f| f.len() as u64).sum()
+    }
+
     pub fn is_animated(&self) -> bool {
         self.frames.len() > 1
     }
@@ -86,26 +112,54 @@ type Listener = Box<dyn Fn(&Arc<RemoteImage>) + Send + Sync>;
 /// Downloads and keeps chat images. Shared by the chat panel and the chat
 /// on stream.
 pub struct ImageStore {
-    images: Mutex<HashMap<String, Arc<RemoteImage>>>,
-    queue: Mutex<Sender<Arc<RemoteImage>>>,
+    images: Arc<Mutex<Lru<Arc<RemoteImage>>>>,
+    shared: Arc<Shared>,
     listeners: Arc<Mutex<Vec<Listener>>>,
 }
 
+/// The images waiting for a download thread, newest last.
+#[derive(Default)]
+struct Queue {
+    waiting: Vec<Arc<RemoteImage>>,
+    /// The store is gone: the threads end.
+    closed: bool,
+}
+
+/// What the download threads share.
+struct Shared {
+    queue: Mutex<Queue>,
+    wake: Condvar,
+    listeners: Arc<Mutex<Vec<Listener>>>,
+    images: Arc<Mutex<Lru<Arc<RemoteImage>>>>,
+    disk: Option<DiskCache>,
+}
+
 impl ImageStore {
+    /// A store without a disk cache.
     pub fn new() -> Arc<Self> {
-        let (queue, rx) = mpsc::channel::<Arc<RemoteImage>>();
-        let rx = Arc::new(Mutex::new(rx));
+        Self::with_cache(None)
+    }
+
+    /// A store that keeps downloaded files in `dir` (made when needed).
+    pub fn with_cache(dir: Option<PathBuf>) -> Arc<Self> {
         let listeners: Arc<Mutex<Vec<Listener>>> = Arc::default();
+        let images = Arc::new(Mutex::new(Lru::new(MEMORY_BUDGET)));
+        let shared = Arc::new(Shared {
+            queue: Mutex::default(),
+            wake: Condvar::new(),
+            listeners: listeners.clone(),
+            images: images.clone(),
+            disk: dir.map(|dir| DiskCache::new(dir, DISK_BUDGET)),
+        });
         for i in 0..WORKERS {
-            let rx = rx.clone();
-            let listeners = listeners.clone();
+            let shared = shared.clone();
             let _ = std::thread::Builder::new()
                 .name(format!("Chat images {i}"))
-                .spawn(move || work(&rx, &listeners));
+                .spawn(move || work(&shared));
         }
         Arc::new(Self {
-            images: Mutex::default(),
-            queue: Mutex::new(queue),
+            images,
+            shared,
             listeners,
         })
     }
@@ -122,11 +176,12 @@ impl ImageStore {
             url: url.to_owned(),
             state: OnceLock::new(),
         });
-        images.insert(url.to_owned(), image.clone());
+        images.insert(url, image.clone(), 0);
         if !url.starts_with("https://") {
             let _ = image.state.set(None);
-        } else if let Ok(queue) = self.queue.lock() {
-            let _ = queue.send(image.clone());
+        } else if let Ok(mut queue) = self.shared.queue.lock() {
+            queue.waiting.push(image.clone());
+            self.shared.wake.notify_one();
         }
         image
     }
@@ -140,6 +195,29 @@ impl ImageStore {
     }
 }
 
+impl Drop for ImageStore {
+    fn drop(&mut self) {
+        if let Ok(mut queue) = self.shared.queue.lock() {
+            queue.closed = true;
+        }
+        self.shared.wake.notify_all();
+    }
+}
+
+/// The next image to load, the newest first; `None` once the store is gone.
+fn next(shared: &Shared) -> Option<Arc<RemoteImage>> {
+    let mut queue = shared.queue.lock().ok()?;
+    loop {
+        if queue.closed {
+            return None;
+        }
+        if let Some(image) = queue.waiting.pop() {
+            return Some(image);
+        }
+        queue = shared.wake.wait(queue).ok()?;
+    }
+}
+
 fn failed(url: &str) -> Arc<RemoteImage> {
     let image = RemoteImage {
         url: url.to_owned(),
@@ -149,22 +227,35 @@ fn failed(url: &str) -> Arc<RemoteImage> {
     Arc::new(image)
 }
 
-fn work(rx: &Mutex<Receiver<Arc<RemoteImage>>>, listeners: &Mutex<Vec<Listener>>) {
+fn work(shared: &Shared) {
     let agent = crate::net::agent();
     loop {
-        let next = rx.lock().ok().and_then(|rx| rx.recv().ok());
-        let Some(image) = next else {
+        let Some(image) = next(shared) else {
             return;
         };
-        let frames = download(&agent, &image.url).and_then(|bytes| match decode(&bytes) {
-            Ok(frames) => Some(Arc::new(frames)),
-            Err(e) => {
-                log::debug!("chat image could not be decoded: {e}");
-                None
+        let (url, fit) = Fit::of(&image.url);
+        let cached = shared.disk.as_ref().and_then(|disk| disk.read(url));
+        let from_disk = cached.is_some();
+        let frames = cached.or_else(|| download(&agent, url)).and_then(|bytes| {
+            match decode_with(&bytes, fit) {
+                Ok(frames) => {
+                    if !from_disk && let Some(disk) = &shared.disk {
+                        disk.write(url, &bytes);
+                    }
+                    Some(Arc::new(frames))
+                }
+                Err(e) => {
+                    log::debug!("chat image could not be decoded: {e}");
+                    None
+                }
             }
         });
+        let cost = frames.as_ref().map_or(0, |f| f.bytes());
         let _ = image.state.set(frames);
-        if let Ok(listeners) = listeners.lock() {
+        if let Ok(mut images) = shared.images.lock() {
+            images.set_cost(&image.url, cost);
+        }
+        if let Ok(listeners) = shared.listeners.lock() {
             for listener in listeners.iter() {
                 listener(&image);
             }
@@ -188,10 +279,48 @@ fn download(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// How a picture is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// Every frame, at most [`MAX_SIDE`].
+    Full,
+    /// The first frame only.
+    Still,
+    /// Every frame, at most [`SMALL_SIDE`].
+    Small,
+}
+
+impl Fit {
+    /// The address to download and how to keep the picture.
+    fn of(url: &str) -> (&str, Self) {
+        if let Some(url) = url.strip_suffix(STILL) {
+            (url, Self::Still)
+        } else if let Some(url) = url.strip_suffix(SMALL) {
+            (url, Self::Small)
+        } else {
+            (url, Self::Full)
+        }
+    }
+
+    fn side(self) -> u32 {
+        if self == Self::Small {
+            SMALL_SIDE
+        } else {
+            MAX_SIDE
+        }
+    }
+}
+
 /// Decodes PNG, JPEG, GIF or WebP, every frame of an animation.
 pub fn decode(bytes: &[u8]) -> Result<Frames, String> {
+    decode_with(bytes, Fit::Full)
+}
+
+/// Decodes a picture as `fit` asks.
+fn decode_with(bytes: &[u8], fit: Fit) -> Result<Frames, String> {
     let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
     let animation = match format {
+        _ if fit == Fit::Still => None,
         ImageFormat::Gif => {
             let decoder = GifDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
             Some(decoder.into_frames())
@@ -224,7 +353,7 @@ pub fn decode(bytes: &[u8]) -> Result<Frames, String> {
     let images: Vec<(RgbaImage, u32)> = images
         .into_iter()
         .filter(|(i, _)| i.dimensions() == (width, height))
-        .map(|(i, ms)| (shrink(i), ms))
+        .map(|(i, ms)| (shrink(i, fit.side()), ms))
         .collect();
     let (width, height) = images[0].0.dimensions();
     Ok(Frames {
@@ -235,13 +364,13 @@ pub fn decode(bytes: &[u8]) -> Result<Frames, String> {
     })
 }
 
-/// Scales pictures larger than [`MAX_SIDE`] down.
-fn shrink(image: RgbaImage) -> RgbaImage {
+/// Scales pictures larger than `side` down.
+fn shrink(image: RgbaImage, side: u32) -> RgbaImage {
     let (w, h) = image.dimensions();
-    if w <= MAX_SIDE && h <= MAX_SIDE {
+    if w <= side && h <= side {
         return image;
     }
-    let scale = f64::from(MAX_SIDE) / f64::from(w.max(h));
+    let scale = f64::from(side) / f64::from(w.max(h));
     let (nw, nh) = (
         ((f64::from(w) * scale) as u32).max(1),
         ((f64::from(h) * scale) as u32).max(1),
@@ -279,6 +408,43 @@ mod tests {
         let big = decode(&png(512, 256)).unwrap();
         assert_eq!((big.width, big.height), (256, 128));
         assert!(decode(b"not an image").is_err());
+    }
+
+    #[test]
+    fn still_keeps_the_first_frame() {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame};
+        let mut gif = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut gif);
+            for value in [10u8, 200] {
+                let frame = Frame::from_parts(
+                    RgbaImage::from_pixel(4, 4, image::Rgba([value, 0, 0, 255])),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(100, 1),
+                );
+                encoder.encode_frame(frame).unwrap();
+            }
+        }
+        let all = decode(&gif).unwrap();
+        assert_eq!(all.frames.len(), 2);
+        assert_eq!(all.bytes(), 2 * 4 * 4 * 4);
+        let still = decode_with(&gif, Fit::Still).unwrap();
+        assert_eq!(still.frames.len(), 1);
+        assert!(!still.is_animated());
+        assert_eq!(still.frames[0][0], all.frames[0][0]);
+        // Small keeps the animation.
+        assert_eq!(decode_with(&gif, Fit::Small).unwrap().frames.len(), 2);
+    }
+
+    #[test]
+    fn small_shrinks_and_fragments_are_read() {
+        let small = decode_with(&png(128, 64), Fit::Small).unwrap();
+        assert_eq!((small.width, small.height), (64, 32));
+        assert_eq!(Fit::of("https://a/b#small"), ("https://a/b", Fit::Small));
+        assert_eq!(Fit::of("https://a/b#still"), ("https://a/b", Fit::Still));
+        assert_eq!(Fit::of("https://a/b"), ("https://a/b", Fit::Full));
     }
 
     #[test]

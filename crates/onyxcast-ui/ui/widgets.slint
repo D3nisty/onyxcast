@@ -87,6 +87,11 @@ export global Icons {
     // A context menu entry with a submenu, folded and unfolded.
     out property <string> submenu: "\u{E76C}";
     out property <string> submenu-open: "\u{E70D}";
+    // The chat's emote picker (Emoji2).
+    out property <string> emoji: "\u{E76E}";
+    out property <string> search: "\u{E721}";
+    // The emote picker's "all channels" filter (AllApps).
+    out property <string> all: "\u{E71D}";
 }
 
 export component Button inherits Rectangle {
@@ -115,6 +120,12 @@ export component Button inherits Rectangle {
     // disabled (e.g. why a button can't be used). Empty: none, unless the
     // label is cut short (a narrow panel): then the whole label.
     in property <string> tooltip;
+    // The glyph's size, for a button that should stand out a little.
+    in property <length> icon-size: Theme.size-md + 1px;
+    // Off: a click leaves the focus where it is (a button inside a picker
+    // that closes once the focus leaves it), and Tab skips the button.
+    in property <bool> takes-focus: true;
+    out property <bool> has-focus: focus.has-focus;
     callback clicked();
 
     property <bool> icon-only: root.icon != "" && !root.show-text;
@@ -152,7 +163,9 @@ export component Button inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            focus.focus();
+            if root.takes-focus {
+                focus.focus();
+            }
             root.clicked();
         }
     }
@@ -162,7 +175,7 @@ export component Button inherits Rectangle {
     // every button and slider needed two clicks.
     focus := FocusScope {
         focus-on-click: false;
-        enabled: root.enabled;
+        enabled: root.enabled && root.takes-focus;
         key-pressed(event) => {
             if event.text == " " || event.text == "\n" {
                 root.clicked();
@@ -179,7 +192,7 @@ export component Button inherits Rectangle {
             text: root.icon;
             font-family: Theme.family-icon;
             color: root.filled ? Theme.fg-on-accent : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
-            font-size: Theme.size-md + 1px;
+            font-size: root.icon-size;
             vertical-alignment: center;
             accessible-role: none;
         }
@@ -475,6 +488,9 @@ export component TextField inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> invalid;
     out property <bool> has-focus: input.has-focus;
+    // The cursor and the other end of the selection, as byte offsets.
+    out property <int> cursor: input.cursor-position-byte-offset;
+    out property <int> anchor: input.anchor-position-byte-offset;
     callback edited(string);
     callback accepted(string);
 
@@ -482,6 +498,16 @@ export component TextField inherits Rectangle {
     public function focus-input() {
         input.focus();
         input.select-all();
+    }
+
+    // Puts the cursor in the field, keeping where it was.
+    public function focus-keep() {
+        input.focus();
+    }
+
+    // Moves the cursor to a byte offset, without a selection.
+    public function set-cursor(offset: int) {
+        input.set-selection-offsets(offset, offset);
     }
 
     height: Theme.control-height;

@@ -18,6 +18,7 @@
 
 #![cfg(windows)]
 
+mod chime;
 mod collections;
 mod engine;
 pub use engine::{Handle, handle_at};
@@ -34,6 +35,7 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use chime::default_alert_sound;
 pub use collections::{
     Collections, DEFAULT_COLLECTION, ExportReport, ObsAudioDevice, ObsBrowserDock, ObsCollection,
     check_collection_name, export_obs_browser_docks, has_scheme, obs_audio_devices,
@@ -65,7 +67,7 @@ pub use profile::{
     VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use settings::{
-    AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AudioSettings, BrowserDockSettings,
+    AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeyGroup,
     HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind, ProjectorSettings,
     ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, WindowSettings, app_dir,

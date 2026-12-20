@@ -31,6 +31,9 @@ pub struct AlertView {
     pub sound: Option<PathBuf>,
     /// The sound's volume, 0 to 1.
     pub volume: f32,
+    /// Play the sound on the streamer's speakers too (audio monitoring),
+    /// not only into the stream and recordings.
+    pub monitor: bool,
     pub position: OverlayPosition,
 }
 
@@ -201,8 +204,13 @@ impl Overlay {
             part.source
                 .update(&Data::new().set_string("local_file", &path.to_string_lossy()));
             part.source.set_volume(alert.volume.clamp(0.0, 1.0));
-            // Showing the item activates the source, which restarts it.
+            part.source.set_monitoring(alert.monitor);
             part.show(true);
+            // Showing the item activates the source, which restarts it, but
+            // only if it was really off: libobs hides an item with sound at
+            // its next audio tick, so an alert replacing a playing one
+            // (hidden and shown above in one go) would not start again.
+            part.source.media_restart();
         }
     }
 

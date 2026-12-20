@@ -408,10 +408,16 @@ export component SettingsWindow inherits Window {
     in-out property <bool> alert-raids: true;
     in-out property <bool> alert-tips: true;
     in-out property <string> alert-image;
+    // "default" (the built-in chime), "none" or "file" (alert-sound).
+    in-out property <string> alert-sound-kind: "default";
     in-out property <string> alert-sound;
     in-out property <string> alert-volume: "75";
+    // Play alert sounds on the streamer's speakers too (audio monitoring).
+    in-out property <bool> alert-monitor: true;
     // Shows a sample alert with the form's settings (not saved).
     callback test-alert();
+    // The alert sound's kind was changed (clears a problem with it).
+    callback alert-sound-kind-changed();
     // Opens a file dialog for a path field: "alert-image", "alert-sound" or
     // "rec-folder".
     callback browse(string);
@@ -610,6 +616,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "alert-volume" {
             return { top: alert-volume-row.y, height: alert-volume-row.height };
+        }
+        if anchor == "alert-monitor" {
+            return { top: alert-monitor-row.y, height: alert-monitor-row.height };
         }
         if anchor == "goal" {
             return { top: goal-heading.y, height: goal-position-row.y + goal-position-row.height - goal-heading.y };
@@ -1517,19 +1526,33 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-                    alert-sound-row := FormRow {
+                    alert-sound-row := PickerRow {
                         label: @tr("Sound");
-                        HorizontalLayout {
+                        VerticalLayout {
                             spacing: Theme.space-xs;
-                            TextField {
-                                placeholder: @tr("Optional: an MP3, WAV or OGG");
-                                text <=> root.alert-sound;
-                            }
-                            Button {
-                                text: @tr("Browse…");
-                                clicked => {
-                                    root.browse("alert-sound");
+                            HorizontalLayout {
+                                spacing: Theme.space-xs;
+                                Choice {
+                                    options: ["default", "none", "file"];
+                                    labels: [@tr("Default chime"), @tr("None"), @tr("File")];
+                                    value <=> root.alert-sound-kind;
+                                    changed value => {
+                                        root.alert-sound-kind-changed();
+                                    }
                                 }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: @tr("Browse…");
+                                    clicked => {
+                                        root.browse("alert-sound");
+                                    }
+                                }
+                            }
+                            if root.alert-sound-kind == "file": TextField {
+                                placeholder: @tr("An MP3, WAV or OGG file");
+                                text <=> root.alert-sound;
                             }
                         }
                     }
@@ -1539,6 +1562,13 @@ export component SettingsWindow inherits Window {
                             options: ["25", "50", "75", "100"];
                             labels: [@tr("{} %", 25), @tr("{} %", 50), @tr("{} %", 75), @tr("{} %", 100)];
                             value <=> root.alert-volume;
+                        }
+                    }
+                    alert-monitor-row := FormRow {
+                        label: @tr("Hear it");
+                        Toggle {
+                            text: @tr("Play alert sounds on my speakers");
+                            checked <=> root.alert-monitor;
                         }
                     }
 

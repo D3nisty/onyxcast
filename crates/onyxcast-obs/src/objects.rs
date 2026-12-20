@@ -251,6 +251,30 @@ impl Source {
         unsafe { sys::obs_source_get_volume(self.as_ptr()) }
     }
 
+    /// Audio monitoring: whether the source also plays on the monitoring
+    /// device (see [`crate::Context::set_audio_monitoring_device`]), so the
+    /// streamer hears it. Its sound goes to the output either way. libobs
+    /// 33 has only on and off: OBS's old "monitor only" type is gone
+    /// (`obs_source_set_monitoring_type` is deprecated and maps to this).
+    pub fn set_monitoring(&self, enabled: bool) {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_set_monitoring_enabled(self.as_ptr(), enabled) };
+    }
+
+    /// Whether audio monitoring is on (see [`Self::set_monitoring`]).
+    pub fn is_monitoring(&self) -> bool {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_get_monitoring_enabled(self.as_ptr()) }
+    }
+
+    /// Plays a media source (`ffmpeg_source`, VLC) from the start. libobs
+    /// queues the restart for the source's next tick; sources that are not
+    /// controllable media ignore it.
+    pub fn media_restart(&self) {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_media_restart(self.as_ptr()) };
+    }
+
     /// Sets the audio tracks the source is mixed into: bit 0 is track 1,
     /// up to bit 5 for track 6 (OBS's Advanced Audio Properties).
     pub fn set_audio_mixers(&self, mixers: u32) {

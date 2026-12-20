@@ -6,7 +6,8 @@
 //! go to the Windows Credential Manager as `Onyxcast/<name>`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -14,8 +15,8 @@ use std::time::{Duration, Instant, SystemTime};
 use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
-    Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, RemoteImage, SecretKey,
-    SecretStore, Service, ServiceEvent, Tips, Twitch,
+    Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru, RemoteImage,
+    SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch,
 };
 use slint::{
     Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
@@ -73,13 +74,16 @@ pub(crate) struct Services {
     state: RefCell<State>,
     last_plugin_chat: Cell<Option<Instant>>,
     /// Emote and badge pictures, shared with the chat on stream.
-    images: Arc<ImageStore>,
+    pub images: Arc<ImageStore>,
     /// The chat on stream.
     feed: Arc<ChatFeed>,
     /// What each `chat` row was made from, to remake it once its pictures load.
     chat_sources: RefCell<VecDeque<ChatSource>>,
-    /// Pictures as Slint images, by URL.
-    pictures: RefCell<HashMap<String, Picture>>,
+    /// Pictures as Slint images, by URL; the least recently used go once
+    /// they pass the memory budget.
+    pictures: RefCell<Lru<Picture>>,
+    /// The emote picker.
+    pub emotes: crate::emotes::Picker,
     refresh_timer: Timer,
     animation_timer: Timer,
     started: Instant,
@@ -96,10 +100,10 @@ struct ChatSource {
 
 /// A loaded picture.
 #[derive(Clone)]
-struct Picture {
-    frames: ModelRc<Image>,
+pub(crate) struct Picture {
+    pub frames: ModelRc<Image>,
     /// 0 for a still picture.
-    frame_ms: i32,
+    pub frame_ms: i32,
     aspect: f32,
 }
 
@@ -114,8 +118,10 @@ struct State {
 }
 
 impl Services {
-    pub(crate) fn new(feed: Arc<ChatFeed>) -> Self {
-        let images = ImageStore::new();
+    /// `cache_dir`: where downloaded emotes and badges are kept
+    /// (`%APPDATA%\Onyxcast\cache\emotes`).
+    pub(crate) fn new(feed: Arc<ChatFeed>, cache_dir: Option<PathBuf>) -> Self {
+        let images = ImageStore::with_cache(cache_dir);
         images.on_loaded(|_| {
             let _ = slint::invoke_from_event_loop(|| {
                 if let Some(shell) = current_shell() {
@@ -127,7 +133,8 @@ impl Services {
             images,
             feed,
             chat_sources: RefCell::default(),
-            pictures: RefCell::default(),
+            pictures: RefCell::new(Lru::new(onyxcast_services::MEMORY_BUDGET)),
+            emotes: crate::emotes::Picker::new(),
             refresh_timer: Timer::default(),
             animation_timer: Timer::default(),
             started: Instant::now(),
@@ -155,7 +162,7 @@ impl Services {
         drop(self.tips.borrow_mut().take());
     }
 
-    fn with_twitch(&self, f: impl FnOnce(&Twitch)) {
+    pub(crate) fn with_twitch(&self, f: impl FnOnce(&Twitch)) {
         if let Some(twitch) = &*self.twitch.borrow() {
             f(twitch);
         }
@@ -214,6 +221,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
         fill_tips(app, &state);
         fill_channel(app, &state);
     }
+    crate::emotes::bind_app(shell, app);
     app.on_send_chat(|text| crate::defer(move |shell| send_chat(shell, &text)));
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
     app.on_load_channel(|| crate::defer(|shell| shell.services.with_twitch(Twitch::load_channel)));
@@ -358,6 +366,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                         fill_twitch(app, &state.twitch);
                         fill_channel(app, &state);
                     });
+                    crate::emotes::connection_changed(shell, &state.twitch);
                 }
                 Service::Streamlabs => state.streamlabs = connection,
                 Service::StreamElements => state.streamelements = connection,
@@ -425,6 +434,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 })
                 .collect::<Vec<_>>(),
         ),
+        ServiceEvent::Emotes(lists) => crate::emotes::set_lists(shell, lists),
         ServiceEvent::Problem(service, text) => {
             shell.notice(&said(service, &text));
         }
@@ -576,9 +586,9 @@ fn picture_token(picture: Picture) -> ChatToken {
 }
 
 /// A loaded picture as Slint images (made once per URL).
-fn picture(shell: &Shell, image: &RemoteImage) -> Option<Picture> {
+pub(crate) fn picture(shell: &Shell, image: &RemoteImage) -> Option<Picture> {
     let services = &shell.services;
-    if let Some(picture) = services.pictures.borrow().get(image.url()) {
+    if let Some(picture) = services.pictures.borrow_mut().get(image.url()) {
         return Some(picture.clone());
     }
     let frames = image.frames()?;
@@ -602,7 +612,7 @@ fn picture(shell: &Shell, image: &RemoteImage) -> Option<Picture> {
         frame_ms,
         aspect: frames.width as f32 / frames.height.max(1) as f32,
     };
-    (services.pictures.borrow_mut()).insert(image.url().to_owned(), picture.clone());
+    (services.pictures.borrow_mut()).insert(image.url(), picture.clone(), frames.bytes());
     if frame_ms > 0 {
         update_animation(shell);
     }
@@ -669,6 +679,8 @@ fn refresh_chat(shell: &Shell) {
             services.chat.set_row_data(row, line);
         }
     }
+    drop(sources);
+    crate::emotes::refresh(shell);
 }
 
 /// Short labels for the badges worth showing.

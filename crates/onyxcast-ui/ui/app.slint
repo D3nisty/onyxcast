@@ -149,6 +149,31 @@ export struct ChatLine {
     words: [ChatToken],
 }
 
+// An emote in the picker: its code and, once loaded, its picture
+// (several `frame-ms` apart for an animation, like `ChatToken`).
+export struct EmoteCell {
+    name: string,
+    frames: [image],
+    frame-ms: int,
+    loaded: bool,
+}
+
+// A channel in the picker's filter, or the global emotes (`global`).
+// `picture`: the channel's, once loaded.
+export struct EmoteGroupCell {
+    name: string,
+    picture: image,
+    loaded: bool,
+    global: bool,
+}
+
+// The chat input after an emote was put in: its text and the cursor
+// (a byte offset, as `TextInput` counts).
+export struct EmoteInsert {
+    text: string,
+    cursor: int,
+}
+
 // One entry of the activity feed. `kind`: "follow", "subscription",
 // "resubscription", "gift", "cheer", "raid" or "tip".
 export struct ActivityLine {
@@ -317,6 +342,14 @@ export global App {
     in property <[ChatLine]> chat;
     // Milliseconds, counting while animated emotes are in the chat.
     in property <int> chat-ms;
+    // The emote picker (docs/concept.md §5.6): the emotes of the tab and
+    // search last asked for (`emote-filter`), and why the list is empty.
+    in property <[EmoteCell]> emote-cells;
+    in property <string> emote-status;
+    // The channels of the tab (none for Recent), for the channel filter.
+    in property <[EmoteGroupCell]> emote-groups;
+    // The Twitch login lacks the scope to list subscription emotes.
+    in property <bool> emotes-need-login;
     // Newest first.
     in property <[ActivityLine]> activity;
     in property <string> channel-title;
@@ -459,6 +492,21 @@ export global App {
     callback plugin-input(int, string, string);
     // Platform services.
     callback send-chat(string);
+    // The emote picker: shows a tab (0 Twitch, 1 7TV, 2 Recent) filtered
+    // by a channel (an index into `emote-groups`, -1 all) and a search;
+    // opened (refreshes stale lists); a cell came into view (index, code:
+    // loads its picture); an emote was used (Recent).
+    callback emote-filter(/* tab */ int, /* group */ int, /* query */ string);
+    callback emote-picker-opened();
+    callback emote-shown(int, string);
+    callback emote-used(string);
+    // Puts an emote's code into the chat input's text in place of the
+    // selection (byte offsets), with spaces around it as needed.
+    pure callback emote-insert(/* text */ string, /* from */ int, /* to */ int, /* code */ string) -> EmoteInsert;
+    // Starts the Twitch login again (for the emotes scope), and opens
+    // twitch.tv/activate while it waits.
+    callback twitch-login();
+    callback open-twitch-activation();
     callback clear-activity();
     callback load-channel();
     callback search-categories(string);

@@ -21,6 +21,7 @@ mod confirm;
 mod context_menu;
 mod dock;
 mod docking;
+mod emotes;
 mod filters;
 mod fonts;
 mod hotkeys;
@@ -271,6 +272,10 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let (browser_docks, dock_urls_moved) =
         browser_docks::BrowserDocks::load(&mut settings.browser_docks);
     let dock = Dock::new(settings.layout.as_deref());
+    // Downloaded emotes and badges, next to the settings.
+    let emote_cache = (settings_path.as_deref())
+        .and_then(std::path::Path::parent)
+        .map(|dir| dir.join("cache").join("emotes"));
 
     let shell = Rc::new(Shell {
         main,
@@ -301,7 +306,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         obs_collections: RefCell::new(Vec::new()),
         plugins,
         browser_docks,
-        services: services::Services::new(chat_feed),
+        services: services::Services::new(chat_feed, emote_cache),
         alerts: alerts::Alerts::default(),
         properties: RefCell::new(None),
         property_rows: Rc::new(VecModel::default()),

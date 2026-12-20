@@ -26,6 +26,8 @@ pub(crate) struct Alerts {
     queue: RefCell<VecDeque<AlertView>>,
     /// An alert is on screen (or in the pause after one).
     busy: Cell<bool>,
+    /// The alert on screen is a test one.
+    testing: Cell<bool>,
     timer: Timer,
 }
 
@@ -35,7 +37,8 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
     let alert = {
         let settings = shell.settings.borrow();
         let alerts = &settings.alerts;
-        (alerts.enabled && wanted(alerts, &activity.kind)).then(|| view(alerts, activity))
+        (alerts.enabled && wanted(alerts, &activity.kind))
+            .then(|| view(alerts, activity, alerts.sound_file()))
     };
     if let Some(alert) = alert {
         enqueue(shell, alert);
@@ -51,7 +54,17 @@ pub(crate) fn test(shell: &Shell, settings: &AlertSettings) {
         message: tr!("This is a test alert").into(),
         at: std::time::SystemTime::now(),
     };
-    enqueue(shell, view(settings, &sample));
+    let alert = view(settings, &sample, settings.sound_file());
+    // Testing again replaces the test on screen (its sound starts over);
+    // a real alert on screen finishes first, then the test comes next.
+    if shell.alerts.testing.get() {
+        shell.alerts.timer.stop();
+        show(shell, alert, true);
+    } else if shell.alerts.busy.get() {
+        shell.alerts.queue.borrow_mut().push_front(alert);
+    } else {
+        show(shell, alert, true);
+    }
 }
 
 fn enqueue(shell: &Shell, alert: AlertView) {
@@ -71,9 +84,16 @@ fn enqueue(shell: &Shell, alert: AlertView) {
 fn show_next(shell: &Shell) {
     let Some(alert) = shell.alerts.queue.borrow_mut().pop_front() else {
         shell.alerts.busy.set(false);
+        shell.alerts.testing.set(false);
         return;
     };
+    show(shell, alert, false);
+}
+
+/// Puts `alert` on screen for the set time, then shows the next.
+fn show(shell: &Shell, alert: AlertView, test: bool) {
     shell.alerts.busy.set(true);
+    shell.alerts.testing.set(test);
     let seconds = shell.settings.borrow().alerts.duration_secs.clamp(1, 60);
     shell.commands.send(Command::ShowAlert(Some(alert)));
     shell.alerts.timer.start(
@@ -84,6 +104,7 @@ fn show_next(shell: &Shell) {
                 return;
             };
             shell.commands.send(Command::ShowAlert(None));
+            shell.alerts.testing.set(false);
             shell
                 .alerts
                 .timer
@@ -107,8 +128,13 @@ fn wanted(settings: &AlertSettings, kind: &ActivityKind) -> bool {
     }
 }
 
-/// The alert's text for an event.
-fn view(settings: &AlertSettings, activity: &Activity) -> AlertView {
+/// The alert for an event, with the sound file to play (see
+/// [`AlertSettings::sound_file`]).
+fn view(
+    settings: &AlertSettings,
+    activity: &Activity,
+    sound: Option<std::path::PathBuf>,
+) -> AlertView {
     let who = activity.user.as_deref().unwrap_or(tr!("Anonymous"));
     let title = match &activity.kind {
         ActivityKind::Follow => tr!("{0} followed!", who),
@@ -137,8 +163,9 @@ fn view(settings: &AlertSettings, activity: &Activity) -> AlertView {
         title: clean(&title, MAX_TITLE),
         message: clean(&activity.message, MAX_MESSAGE),
         image: settings.image.clone().filter(|p| p.is_file()),
-        sound: settings.sound.clone().filter(|p| p.is_file()),
+        sound,
         volume: settings.volume,
+        monitor: settings.monitor_sound,
         position: settings.position,
     }
 }
@@ -262,7 +289,7 @@ mod tests {
             message: "Great\nstream!".into(),
             at: std::time::SystemTime::now(),
         };
-        let alert = view(&settings, &activity);
+        let alert = view(&settings, &activity, None);
         assert_eq!(alert.title, "Ada tipped €2.50!");
         assert_eq!(alert.message, "Great stream!");
         assert!(wanted(&settings, &activity.kind));
@@ -274,7 +301,7 @@ mod tests {
                 kind,
                 ..activity.clone()
             };
-            view(&settings, &activity).title
+            view(&settings, &activity, None).title
         };
         assert_eq!(title(ActivityKind::Cheer { bits: 1 }), "Ada cheered 1 bit!");
         assert_eq!(

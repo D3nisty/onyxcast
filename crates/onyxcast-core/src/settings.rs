@@ -358,10 +358,14 @@ pub struct AlertSettings {
     pub position: OverlayPosition,
     /// An image shown above the text (PNG, JPG, GIF).
     pub image: Option<PathBuf>,
-    /// A sound played with each alert (MP3, WAV, OGG).
-    pub sound: Option<PathBuf>,
+    /// The sound played with each alert: `sound = "default"` (the built-in
+    /// chime; also when the key is missing), `"none"` or a file's path.
+    pub sound: AlertSound,
     /// The sound's volume, 0 to 1.
     pub volume: f32,
+    /// Play the sound on the streamer's own speakers too (audio
+    /// monitoring), not only into the stream.
+    pub monitor_sound: bool,
     pub follows: bool,
     pub subs: bool,
     pub gifts: bool,
@@ -377,8 +381,9 @@ impl Default for AlertSettings {
             duration_secs: 5,
             position: OverlayPosition::Center,
             image: None,
-            sound: None,
+            sound: AlertSound::Default,
             volume: 0.75,
+            monitor_sound: true,
             follows: true,
             subs: true,
             gifts: true,
@@ -386,6 +391,62 @@ impl Default for AlertSettings {
             raids: true,
             tips: true,
         }
+    }
+}
+
+impl AlertSettings {
+    /// The file to play with an alert: the built-in chime (written when
+    /// needed), the chosen file if it is there, or `None`.
+    pub fn sound_file(&self) -> Option<PathBuf> {
+        match &self.sound {
+            AlertSound::Default => crate::chime::default_alert_sound(),
+            AlertSound::None => None,
+            AlertSound::File(path) if path.is_file() => Some(path.clone()),
+            AlertSound::File(path) => {
+                log::warn!("alert sound {} is missing", path.display());
+                None
+            }
+        }
+    }
+}
+
+/// Which sound alerts play. Saved as one string: `"default"`, `"none"` or
+/// a path, so files from before the built-in chime (a path, or no key)
+/// load unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum AlertSound {
+    /// The chime Onyxcast makes itself.
+    #[default]
+    Default,
+    /// Silent alerts.
+    None,
+    /// An MP3, WAV, OGG… of the user's.
+    File(PathBuf),
+}
+
+impl AlertSound {
+    const DEFAULT: &'static str = "default";
+    const NONE: &'static str = "none";
+}
+
+impl Serialize for AlertSound {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Default => serializer.serialize_str(Self::DEFAULT),
+            Self::None => serializer.serialize_str(Self::NONE),
+            Self::File(path) => serializer.serialize_str(&path.to_string_lossy()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AlertSound {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(match text.trim() {
+            "" | Self::DEFAULT => Self::Default,
+            Self::NONE => Self::None,
+            _ => Self::File(PathBuf::from(text)),
+        })
     }
 }
 
@@ -436,6 +497,8 @@ pub struct TwitchSettings {
     /// The Client ID of the user's Twitch application (dev.twitch.tv, client
     /// type "Public"). A Client ID is not a secret; empty turns Twitch off.
     pub client_id: String,
+    /// The emote picker's Recent tab: codes only, newest first.
+    pub recent_emotes: Vec<String>,
 }
 
 /// System-wide hotkeys (they work while a game has focus). Each is an
@@ -802,6 +865,56 @@ mod tests {
         settings.settings_window.all_services = true;
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn alert_sounds_round_trip_and_old_files_load() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-alerts-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Settings::load(&path).alerts
+        };
+
+        // Older files: no `sound` key means the chime, heard locally.
+        let alerts = load("[alerts]\nvolume = 0.5\n");
+        assert_eq!(alerts.sound, AlertSound::Default);
+        assert!(alerts.monitor_sound);
+        assert_eq!(alerts.volume, 0.5);
+        // A path from before keeps working.
+        let alerts = load("[alerts]\nsound = 'C:\\Sounds\\ding.mp3'\n");
+        assert_eq!(
+            alerts.sound,
+            AlertSound::File(PathBuf::from(r"C:\Sounds\ding.mp3"))
+        );
+        assert_eq!(load("[alerts]\nsound = \"none\"\n").sound, AlertSound::None);
+        assert_eq!(load("[alerts]\nsound = \"\"\n").sound, AlertSound::Default);
+
+        for sound in [
+            AlertSound::Default,
+            AlertSound::None,
+            AlertSound::File(PathBuf::from(r"D:\My Sounds\tada.wav")),
+        ] {
+            let mut settings = Settings::default();
+            settings.alerts.sound = sound;
+            settings.alerts.monitor_sound = false;
+            settings.save(&path).unwrap();
+            assert_eq!(Settings::load(&path), settings);
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("monitor_sound = false"), "{text}");
+
+        // "none" plays nothing; a missing file neither.
+        let mut alerts = AlertSettings {
+            sound: AlertSound::None,
+            ..AlertSettings::default()
+        };
+        assert_eq!(alerts.sound_file(), None);
+        alerts.sound = AlertSound::File(dir.join("gone.wav"));
+        assert_eq!(alerts.sound_file(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

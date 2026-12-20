@@ -334,6 +334,11 @@ impl<'a> Engine<'a> {
         .map_err(|e| e.to_string())?;
         ctx.reset_audio(&AudioSettings::default())
             .map_err(|e| e.to_string())?;
+        // Monitored sources (the alert sound) play on the system's default
+        // output, as in OBS with its Monitoring Device left at "Default".
+        if !ctx.set_audio_monitoring_device("Default", "default") {
+            log::warn!("audio monitoring is not available: alert sounds only reach the stream");
+        }
         let mut video = video_settings(&profile.video);
         let mut video_problem = None;
         if let Err(err) = ctx.reset_video(&video) {

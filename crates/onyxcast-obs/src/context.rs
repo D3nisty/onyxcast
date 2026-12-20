@@ -531,6 +531,34 @@ impl Context {
         unsafe { sys::obs_set_output_source(channel, raw) };
     }
 
+    /// Sets the device that monitored sources play on (OBS's Settings →
+    /// Audio → Advanced → Monitoring Device). `("Default", "default")` is
+    /// the system's default output. False if libobs refused it.
+    pub fn set_audio_monitoring_device(&self, name: &str, id: &str) -> bool {
+        let (cname, cid) = (cstring(name), cstring(id));
+        // SAFETY: libobs is running; both strings are valid for the call
+        // and libobs copies them.
+        unsafe { sys::obs_set_audio_monitoring_device(cname.as_ptr(), cid.as_ptr()) }
+    }
+
+    /// The monitoring device as `(name, id)`.
+    pub fn audio_monitoring_device(&self) -> (String, String) {
+        let mut name: *const c_char = ptr::null();
+        let mut id: *const c_char = ptr::null();
+        // SAFETY: libobs is running; it writes pointers to its own strings,
+        // which stay valid until the device changes, on this thread.
+        unsafe { sys::obs_get_audio_monitoring_device(&mut name, &mut id) };
+        let text = |p: *const c_char| {
+            if p.is_null() {
+                String::new()
+            } else {
+                // SAFETY: a non-null pointer from libobs to a C string.
+                unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+            }
+        };
+        (text(name), text(id))
+    }
+
     /// The choices of a string list property of a source type, without a
     /// source, e.g. the `device_id` list of `wasapi_input_capture` (the
     /// audio devices, as OBS's global audio settings list them). Empty if

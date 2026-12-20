@@ -92,7 +92,8 @@ struct Entry {
     label: &'static str,
     /// Where it is on its page: an anchor of `span` in ui/settings.slint.
     anchor: &'static str,
-    /// Other words people may look for it by (English; not shown).
+    /// Other words people may look for it by (English; not shown). Ones
+    /// that are texts of the page (e.g. a choice) are found translated too.
     keywords: &'static [&'static str],
 }
 
@@ -171,8 +172,9 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Accounts, ALERTS, tr_noop!("Duration"), "alert-duration", &["alert duration", "seconds", "how long"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Position"), "alert-position", &["alert position", "top", "centre", "center", "bottom", "place"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Image"), "alert-image", &["alert image", "gif", "png", "picture", "animation"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Sound"), "alert-sound", &["alert sound", "mp3", "wav", "ogg", "audio"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Sound"), "alert-sound", &["alert sound", "mp3", "wav", "ogg", "audio", "chime", "Default chime", "default sound", "no sound"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Sound volume"), "alert-volume", &["alert volume", "loudness", "volume"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Play alert sounds on my speakers"), "alert-monitor", &["Hear it", "monitoring", "monitor", "hear", "speakers", "headphones", "listen", "locally"]),
     entry(Tab::Accounts, GOAL, tr_noop!("Goal bar"), "goal", &["goal", "progress", "target", "follower goal", "sub goal", "bits", "tips"]),
     // Hotkeys
     entry(Tab::Hotkeys, HOTKEYS, tr_noop!("Global hotkeys"), "hotkeys", &["shortcuts", "keyboard", "keys", "bindings", "key bindings"]),
@@ -253,6 +255,11 @@ fn search_in(language: Language, query: &str, hotkeys: &[(String, String, String
             e.tab.name(),
         ];
         texts.extend_from_slice(e.keywords);
+        let translated: Vec<String> = (e.keywords.iter())
+            .map(|k| local(k))
+            .filter(|t| !e.keywords.contains(&t.as_str()))
+            .collect();
+        texts.extend(translated.iter().map(String::as_str));
         if matches(&texts) {
             let rank = rank(&label).min(rank(e.label));
             let place = place(language, &tab, &section);
@@ -390,6 +397,9 @@ mod tests {
             ("Sprache", "language")
         );
         assert_eq!(german("language")[0].label, "Sprache");
+        // Texts of the page among the keywords: found translated (N26).
+        assert_eq!(german("mithören")[0].anchor, "alert-monitor");
+        assert_eq!(german("gong")[0].anchor, "alert-sound");
         // Hotkeys: by the group's heading or its English key.
         let rows = [(
             "Mikrofon/AUX stummschalten".to_owned(),

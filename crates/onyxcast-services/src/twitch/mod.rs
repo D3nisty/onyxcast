@@ -5,12 +5,14 @@
 
 mod api;
 mod catalog;
+mod emotes;
 mod eventsub;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use api::{ApiError, Poll, Session};
 use catalog::{Catalog, SharedCatalog};
@@ -19,6 +21,9 @@ use onyxcast_i18n::tr;
 use crate::net::StopFlag;
 use crate::{Connection, EventSink, SecretStore, Service, ServiceEvent};
 
+/// Emote lists, badges and 7TV sets are loaded again at most this often.
+const CATALOG_REFRESH: Duration = Duration::from_secs(30 * 60);
+
 enum Command {
     Login,
     Logout,
@@ -26,6 +31,7 @@ enum Command {
     LoadChannel,
     SetChannel { title: String, category_id: String },
     SearchCategories(String),
+    RefreshEmotes,
     Quit,
 }
 
@@ -90,6 +96,12 @@ impl Twitch {
                 .send(Command::SearchCategories(query.to_owned()));
         }
     }
+
+    /// Loads the emote lists again ([`ServiceEvent::Emotes`]) if the last
+    /// load is more than 30 minutes old. They load by themselves at login.
+    pub fn refresh_emotes(&self) {
+        let _ = self.commands.send(Command::RefreshEmotes);
+    }
 }
 
 impl Drop for Twitch {
@@ -113,6 +125,10 @@ struct Manager {
     listener: Option<Listener>,
     /// Badge pictures and 7TV emotes for chat, loaded after login.
     catalog: SharedCatalog,
+    /// When the catalog and emote lists were last asked for.
+    catalog_loaded: Option<Instant>,
+    /// Counts logins; a load for an earlier one is dropped.
+    generation: Arc<AtomicU64>,
 }
 
 impl Manager {
@@ -123,6 +139,8 @@ impl Manager {
             events,
             listener: None,
             catalog: SharedCatalog::default(),
+            catalog_loaded: None,
+            generation: Arc::default(),
         }
     }
 
@@ -161,6 +179,16 @@ impl Manager {
 
     /// Returns false to quit.
     fn handle(&mut self, command: Command, rx: &Receiver<Command>) -> bool {
+        // Quietly nothing while logged out: the picker just stays empty.
+        if let Command::RefreshEmotes = command {
+            let stale = self
+                .catalog_loaded
+                .is_none_or(|at| at.elapsed() >= CATALOG_REFRESH);
+            if stale && self.listener.is_some() {
+                self.load_catalog();
+            }
+            return true;
+        }
         let needs_login = !matches!(command, Command::Login | Command::Logout | Command::Quit);
         if needs_login && self.session.user().is_none() {
             (self.events)(ServiceEvent::Problem(
@@ -171,6 +199,7 @@ impl Manager {
         }
         match command {
             Command::Quit => return false,
+            Command::RefreshEmotes => {}
             Command::Login if !self.enabled => self.state(Connection::Failed {
                 reason: tr!("set a Client ID first").into(),
             }),
@@ -280,32 +309,46 @@ impl Manager {
             .name("Twitch EventSub".into())
             .spawn({
                 let catalog = self.catalog.clone();
-                move || {
-                    // Chat works at once; badges and emotes show once loaded.
-                    let loader = {
-                        let (session, user, catalog) =
-                            (session.clone(), user.clone(), catalog.clone());
-                        std::thread::Builder::new()
-                            .name("Chat catalog".into())
-                            .spawn(move || {
-                                let loaded = Catalog::load(&session, &user);
-                                if let Ok(mut slot) = catalog.write() {
-                                    *slot = loaded;
-                                }
-                            })
-                    };
-                    eventsub::run(&session, &user, &catalog, &events, &flag);
-                    if let Ok(loader) = loader {
-                        let _ = loader.join();
-                    }
-                }
+                move || eventsub::run(&session, &user, &catalog, &events, &flag)
             });
         if let Ok(thread) = thread {
             self.listener = Some(Listener { stop, thread });
         }
+        // Chat works at once; badges and emotes show once loaded.
+        self.load_catalog();
+    }
+
+    /// Loads badges, 7TV sets and the emote lists on their own thread.
+    fn load_catalog(&mut self) {
+        let Some(user) = self.session.user() else {
+            return;
+        };
+        self.catalog_loaded = Some(Instant::now());
+        let generation = self.generation.load(Ordering::SeqCst);
+        let (session, catalog, events, current) = (
+            self.session.clone(),
+            self.catalog.clone(),
+            self.events.clone(),
+            self.generation.clone(),
+        );
+        let _ = std::thread::Builder::new()
+            .name("Chat catalog".into())
+            .spawn(move || {
+                let (loaded, lists) = Catalog::load(&session, &user);
+                // Logged out or in again meanwhile: not for this login.
+                if current.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                if let Ok(mut slot) = catalog.write() {
+                    *slot = loaded;
+                }
+                events(ServiceEvent::Emotes(lists));
+            });
     }
 
     fn disconnect(&mut self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.catalog_loaded = None;
         if let Some(listener) = self.listener.take() {
             listener.stop.stop();
             let _ = listener.thread.join();

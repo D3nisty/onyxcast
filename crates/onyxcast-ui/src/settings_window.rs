@@ -13,7 +13,7 @@ use std::str::FromStr;
 use std::sync::OnceLock;
 
 use onyxcast_core::{
-    AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
+    AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AlertSound, AudioChannel, Command,
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
     ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, OwnServer, Profile,
     RecordingFormat, RecordingSettings, SplitMode, StreamService, StreamSettings, StreamState,
@@ -648,6 +648,17 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         });
     });
     window.on_browse(|what| defer(move |shell| browse(shell, &what)));
+    // A problem with the alert sound goes once another sound is chosen.
+    window.on_alert_sound_kind_changed(|| {
+        defer(|shell| {
+            with_window(shell, |w| {
+                let message = w.get_message();
+                if w.get_message_error() && message.contains(tr!("Alert sound")) {
+                    say(w, "", false);
+                }
+            });
+        });
+    });
     window.on_test_alert(|| {
         defer(|shell| {
             with_window(shell, |w| {
@@ -783,7 +794,10 @@ fn browse(shell: &Shell, what: &str) {
                 if let Some(shell) = crate::current_shell() {
                     with_window(&shell, |w| match what.as_str() {
                         "alert-image" => w.set_alert_image(path.into()),
-                        "alert-sound" => w.set_alert_sound(path.into()),
+                        "alert-sound" => {
+                            w.set_alert_sound(path.into());
+                            w.set_alert_sound_kind("file".into());
+                        }
                         _ => w.set_rec_folder(path.into()),
                     });
                 }
@@ -933,8 +947,15 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
             .map_or_else(String::new, |p| p.display().to_string())
     };
     w.set_alert_image(path(&a.image).into());
-    w.set_alert_sound(path(&a.sound).into());
+    let (kind, file) = match &a.sound {
+        AlertSound::Default => ("default", String::new()),
+        AlertSound::None => ("none", String::new()),
+        AlertSound::File(file) => ("file", file.display().to_string()),
+    };
+    w.set_alert_sound_kind(kind.into());
+    w.set_alert_sound(file.into());
     w.set_alert_volume(((a.volume * 100.0).round() as u32).to_string().into());
+    w.set_alert_monitor(a.monitor_sound);
 
     let g = &settings.goal;
     w.set_goal_kind(
@@ -977,11 +998,26 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
         ),
         position: position_from(&w.get_alert_position()),
         image: bad.take(file(w.get_alert_image(), tr!("Alert image")), None),
-        sound: bad.take(file(w.get_alert_sound(), tr!("Alert sound")), None),
+        sound: match w.get_alert_sound_kind().as_str() {
+            "none" => AlertSound::None,
+            "file" => match file(w.get_alert_sound(), tr!("Alert sound")) {
+                Ok(Some(path)) => AlertSound::File(path),
+                Ok(None) => {
+                    bad.note(tr!("Alert sound: choose a file, or the default chime").to_owned());
+                    AlertSound::Default
+                }
+                Err(why) => {
+                    bad.note(why);
+                    AlertSound::Default
+                }
+            },
+            _ => AlertSound::Default,
+        },
         volume: bad
             .take(number(&w.get_alert_volume(), tr!("Sound volume")), 75)
             .min(100) as f32
             / 100.0,
+        monitor_sound: w.get_alert_monitor(),
         follows: w.get_alert_follows(),
         subs: w.get_alert_subs(),
         gifts: w.get_alert_gifts(),
