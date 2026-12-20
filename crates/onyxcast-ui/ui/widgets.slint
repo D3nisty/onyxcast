@@ -91,6 +91,9 @@ export global Icons {
 
 export component Button inherits Rectangle {
     in property <string> text;
+    // The whole label when `text` is a short form (a narrow panel):
+    // screen readers announce this one.
+    in property <string> full-text;
     // The main action of its panel: filled with the accent colour.
     in property <bool> primary;
     // A chosen option among several (e.g. the current scene): tinted with
@@ -109,11 +112,15 @@ export component Button inherits Rectangle {
     // No fill until hovered: for quiet actions in headers and bars.
     in property <bool> flat;
     // Shown near the pointer after a moment of hovering, also while
-    // disabled (e.g. why a button can't be used). Empty: none.
+    // disabled (e.g. why a button can't be used). Empty: none, unless the
+    // label is cut short (a narrow panel): then the whole label.
     in property <string> tooltip;
     callback clicked();
 
     property <bool> icon-only: root.icon != "" && !root.show-text;
+    // The label doesn't fit and shows elided (QA F52).
+    property <bool> elided: !root.icon-only && root.text != "" && content.preferred-width > root.width + 0.5px;
+    property <string> tip: root.tooltip != "" ? root.tooltip : root.elided ? (root.full-text != "" ? root.full-text : root.text) : "";
     property <color> fill: root.tone == "live" ? Theme.live : root.tone == "rec" ? Theme.rec : root.primary ? Theme.accent : transparent;
     property <bool> filled: root.tone != "" || root.primary;
 
@@ -131,7 +138,7 @@ export component Button inherits Rectangle {
             : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.flat ? transparent : Theme.bg-raised;
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
-    accessible-label: root.text;
+    accessible-label: root.full-text != "" ? root.full-text : root.text;
     accessible-enabled: root.enabled;
     accessible-checkable: root.toggle;
     accessible-checked: root.toggle && root.checked;
@@ -187,7 +194,7 @@ export component Button inherits Rectangle {
         }
     }
 
-    if root.tooltip != "": Tooltip {
+    if root.tip != "": Tooltip {
         Rectangle {
             background: Theme.bg-raised;
             border-radius: Theme.radius-sm;
@@ -196,7 +203,7 @@ export component Button inherits Rectangle {
             VerticalLayout {
                 padding: Theme.space-xs + 2px;
                 Text {
-                    text: root.tooltip;
+                    text: root.tip;
                     color: Theme.fg-primary;
                     font-family: Theme.family-ui;
                     font-size: Theme.size-sm;
@@ -248,6 +255,7 @@ export component Lamp inherits Rectangle {
             letter-spacing: 1px;
             color: root.on ? Theme.fg-on-accent : root.pending ? root.tint : Theme.fg-muted;
             vertical-alignment: center;
+            overflow: elide;
         }
         if root.detail != "": Text {
             text: root.detail;
@@ -329,6 +337,7 @@ export component Toggle inherits Rectangle {
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             vertical-alignment: center;
+            overflow: elide;
             accessible-role: none;
         }
     }
@@ -341,7 +350,7 @@ export component TrackButtons inherits HorizontalLayout {
     in property <int> mask;
     in property <bool> single;
     // What the row is for, for screen readers, e.g. "Recorded tracks".
-    in property <string> label: "Tracks";
+    in property <string> label: @tr("Tracks");
     callback changed(/* mask */ int);
 
     spacing: Theme.space-xs;
@@ -352,8 +361,8 @@ export component TrackButtons inherits HorizontalLayout {
     for bit[i] in [1, 2, 4, 8, 16, 32]: Button {
         property <bool> on: Math.mod(Math.floor(root.mask / bit), 2) == 1;
         width: Theme.control-height;
-        text: "\{i + 1}";
-        accessible-label: "Track \{i + 1}";
+        text: i + 1;
+        accessible-label: @tr("Track {}", i + 1);
         toggle: true;
         checked: self.on;
         clicked => {
@@ -381,6 +390,7 @@ export component Panel inherits Rectangle {
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             font-weight: 600;
+            overflow: elide;
             accessible-role: none;
         }
         @children
@@ -708,8 +718,8 @@ export component HotkeyField inherits Rectangle {
     border-color: root.invalid ? Theme.live : focus.has-focus ? Theme.focus : Theme.border;
     background: focus.has-focus ? Theme.accent.with-alpha(0.15) : Theme.bg-app;
     accessible-role: button;
-    accessible-label: (root.action != "" ? root.action + ": " : "") + (root.value == "" ? "Not set" : root.value);
-    accessible-description: "Click, then press the keys; Delete clears";
+    accessible-label: root.action != "" ? @tr("{0}: {1}", root.action, root.value == "" ? @tr("Not set") : root.value) : root.value == "" ? @tr("Not set") : root.value;
+    accessible-description: @tr("Click, then press the keys; Delete clears");
 
     TouchArea {
         clicked => {
@@ -736,7 +746,7 @@ export component HotkeyField inherits Rectangle {
     Text {
         x: Theme.space-sm;
         width: parent.width - 2 * Theme.space-sm;
-        text: focus.has-focus ? "Press keys… (Del clears, Esc cancels)" : root.value == "" ? "Not set" : root.value;
+        text: focus.has-focus ? @tr("Press keys… (Del clears, Esc cancels)") : root.value == "" ? @tr("Not set") : root.value;
         color: focus.has-focus || root.value == "" ? Theme.fg-muted : Theme.fg-primary;
         font-family: root.value != "" && !focus.has-focus ? Theme.family-mono : Theme.family-ui;
         font-size: Theme.size-md;

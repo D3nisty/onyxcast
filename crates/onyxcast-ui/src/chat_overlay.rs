@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use onyxcast_core::{
     CHAT_SOURCE, Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView,
 };
+use onyxcast_i18n::tr;
 use onyxcast_services::RemoteImage;
 
 /// Messages kept for the chat on stream.
@@ -87,11 +88,11 @@ impl ChatFeed {
 pub(crate) fn source_type(feed: Arc<ChatFeed>) -> FrameSourceType {
     FrameSourceType {
         id: CHAT_SOURCE,
-        name: "Chat",
+        name: tr!("Chat"),
         settings: vec![
             Setting::Int {
                 name: "width",
-                label: "Width",
+                label: tr!("Width"),
                 min: 100,
                 max: 3840,
                 step: 10,
@@ -100,7 +101,7 @@ pub(crate) fn source_type(feed: Arc<ChatFeed>) -> FrameSourceType {
             },
             Setting::Int {
                 name: "height",
-                label: "Height",
+                label: tr!("Height"),
                 min: 100,
                 max: 2160,
                 step: 10,
@@ -109,7 +110,7 @@ pub(crate) fn source_type(feed: Arc<ChatFeed>) -> FrameSourceType {
             },
             Setting::Int {
                 name: "font_size",
-                label: "Text size",
+                label: tr!("Text size"),
                 min: 10,
                 max: 96,
                 step: 1,
@@ -118,7 +119,7 @@ pub(crate) fn source_type(feed: Arc<ChatFeed>) -> FrameSourceType {
             },
             Setting::Int {
                 name: "hide_after",
-                label: "Hide messages after (0: never)",
+                label: tr!("Hide messages after (0: never)"),
                 min: 0,
                 max: 600,
                 step: 5,
@@ -127,22 +128,22 @@ pub(crate) fn source_type(feed: Arc<ChatFeed>) -> FrameSourceType {
             },
             Setting::Bool {
                 name: "badges",
-                label: "Show badges",
+                label: tr!("Show badges"),
                 default: true,
             },
             Setting::Bool {
                 name: "shadow",
-                label: "Shadow behind text",
+                label: tr!("Shadow behind text"),
                 default: true,
             },
             Setting::Color {
                 name: "text_color",
-                label: "Text colour",
+                label: tr!("Text colour"),
                 default: 0xFFFF_FFFF,
             },
             Setting::Color {
                 name: "background",
-                label: "Background",
+                label: tr!("Background"),
                 default: 0x0000_0000,
             },
         ],

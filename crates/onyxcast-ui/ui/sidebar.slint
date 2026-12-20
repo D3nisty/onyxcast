@@ -127,6 +127,7 @@ component MenuEntry inherits Rectangle {
             text: root.text;
             color: root.enabled ? Theme.fg-primary : Theme.fg-muted.with-alpha(0.6);
             vertical-alignment: center;
+            overflow: elide;
             accessible-role: none;
         }
     }
@@ -160,7 +161,7 @@ component PanelRow inherits Rectangle {
     border-radius: Theme.radius-md;
     background: root.dragging ? Theme.accent.with-alpha(0.25) : root.hot ? Theme.bg-raised : transparent;
     accessible-role: button;
-    accessible-label: root.entry.title + (root.entry.open ? "" : ", hidden");
+    accessible-label: root.entry.open ? root.entry.title : @tr("{}, hidden", root.entry.title);
     accessible-action-default => {
         root.open();
     }
@@ -227,7 +228,7 @@ component PanelRow inherits Rectangle {
                 // Only browser docks have it.
                 width: root.browser ? Theme.row-height - 4px : 0px;
                 icon: Icons.edit;
-                label: "Change " + root.entry.title;
+                label: @tr("Change {}", root.entry.title);
                 enabled: root.browser;
                 shown: root.hot;
                 clicked => {
@@ -239,7 +240,7 @@ component PanelRow inherits Rectangle {
             alignment: center;
             move := RowButton {
                 icon: Icons.move-to;
-                label: "Move " + root.entry.title + " up, down or to another category";
+                label: @tr("Move {} up, down or to another category", root.entry.title);
                 shown: root.hot;
                 clicked => {
                     menu.show();
@@ -250,7 +251,7 @@ component PanelRow inherits Rectangle {
             alignment: center;
             eye := RowButton {
                 icon: root.entry.open ? Icons.view : Icons.hide;
-                label: (root.entry.open ? "Hide " : "Show ") + root.entry.title;
+                label: root.entry.open ? @tr("Hide {}", root.entry.title) : @tr("Show {}", root.entry.title);
                 // Hidden panels always show their eye, so the way back is plain.
                 shown: !root.entry.open || root.hot;
                 clicked => {
@@ -279,7 +280,7 @@ component PanelRow inherits Rectangle {
                 // (`library::row_menu_action`).
                 MenuEntry {
                     icon: Icons.up;
-                    text: "Move up";
+                    text: @tr("Move up");
                     enabled: !root.entry.first;
                     clicked => {
                         root.menu-picked("up");
@@ -288,7 +289,7 @@ component PanelRow inherits Rectangle {
                 }
                 MenuEntry {
                     icon: Icons.down;
-                    text: "Move down";
+                    text: @tr("Move down");
                     enabled: !root.entry.last;
                     clicked => {
                         root.menu-picked("down");
@@ -299,7 +300,7 @@ component PanelRow inherits Rectangle {
                 // Always there, folded away for other panels.
                 MenuEntry {
                     icon: Icons.edit;
-                    text: "Change…";
+                    text: @tr("Change…");
                     visible: root.browser;
                     enabled: root.browser;
                     height: root.browser ? Theme.row-height : 0px;
@@ -310,7 +311,7 @@ component PanelRow inherits Rectangle {
                 }
                 MenuEntry {
                     icon: Icons.remove;
-                    text: "Delete dock";
+                    text: @tr("Delete dock");
                     visible: root.browser;
                     enabled: root.browser;
                     height: root.browser ? Theme.row-height : 0px;
@@ -324,7 +325,7 @@ component PanelRow inherits Rectangle {
                     background: Theme.border;
                 }
                 Text {
-                    text: "Move to";
+                    text: @tr("Move to");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm - 1px;
                     font-weight: 700;
@@ -405,7 +406,7 @@ component CategoryRow inherits Rectangle {
             alignment: center;
             pencil := RowButton {
                 icon: Icons.rename;
-                label: "Rename " + root.name;
+                label: @tr("Rename {}", root.name);
                 enabled: !root.editing;
                 shown: root.hot;
                 clicked => {
@@ -419,7 +420,7 @@ component CategoryRow inherits Rectangle {
             alignment: center;
             bin := RowButton {
                 icon: Icons.remove;
-                label: "Delete the category " + root.name;
+                label: @tr("Delete the category {}", root.name);
                 enabled: !root.editing && root.can-delete;
                 shown: root.hot;
                 clicked => {
@@ -464,6 +465,7 @@ component AddRow inherits Rectangle {
             text: root.text;
             color: Theme.fg-primary;
             vertical-alignment: center;
+            overflow: elide;
             accessible-role: none;
         }
     }
@@ -512,7 +514,8 @@ export component Sidebar inherits Rectangle {
             padding-left: Theme.space-sm;
             Text {
                 horizontal-stretch: 1;
-                text: "PANEL LIBRARY";
+                text: @tr("PANEL LIBRARY");
+                overflow: elide;
                 color: Theme.fg-primary;
                 font-size: Theme.size-sm;
                 font-weight: 700;
@@ -521,7 +524,7 @@ export component Sidebar inherits Rectangle {
             }
             RowButton {
                 icon: Icons.collapse;
-                label: "Fold the panel library away";
+                label: @tr("Fold the panel library away");
                 clicked => {
                     root.open = false;
                 }
@@ -572,34 +575,34 @@ export component Sidebar inherits Rectangle {
         }
         AddRow {
             icon: Icons.globe;
-            text: "New browser dock";
+            text: @tr("New browser dock");
             clicked => {
                 root.edit-browser-dock(-1);
             }
         }
         AddRow {
             icon: Icons.download;
-            text: "Import docks from OBS";
+            text: @tr("Import docks from OBS");
             clicked => {
                 root.import-browser-docks();
             }
         }
         AddRow {
             icon: Icons.upload;
-            text: "Export docks to OBS";
+            text: @tr("Export docks to OBS");
             clicked => {
                 root.export-browser-docks();
             }
         }
         AddRow {
             icon: Icons.add;
-            text: "New category";
+            text: @tr("New category");
             clicked => {
                 root.add-category();
             }
         }
         Text {
-            text: "Drag a panel onto the layout. Double-click a category to rename it.";
+            text: @tr("Drag a panel onto the layout. Double-click a category to rename it.");
             color: Theme.fg-muted;
             font-size: Theme.size-sm - 1px;
             wrap: word-wrap;

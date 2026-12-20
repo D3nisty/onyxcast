@@ -53,7 +53,7 @@ component CropField inherits VerticalLayout {
     SyncedField {
         width: 64px;
         value: root.value;
-        accessible-label: "Crop " + root.label;
+        accessible-label: @tr("Crop {}", root.label);
         edited(text) => {
             if text.is-float() && text.to-float() >= 0 {
                 root.changed(round(text.to-float()));
@@ -119,7 +119,22 @@ export component Choice inherits VerticalLayout {
     in-out property <bool> open;
     // The most rows the open list shows before it scrolls.
     in property <int> max-rows: 10;
+    // How wide the open list may get, from the box's left edge, where the
+    // box is narrower than its entries (a box beside other controls whose
+    // row is free below them). The list is as wide as its longest entry,
+    // at least as wide as the box, at most this and 360 px (QA N19).
+    // Default: the box's width.
+    in property <length> list-room;
     callback chosen(int);
+    // The list is not drawn here: a click asks for it with
+    // `open-floating` instead, at the box's bottom-left corner in logical
+    // pixels of the window, and the app shows it as a menu window. For a
+    // box in a crowded panel row (the scene transition), whose open list
+    // would push the panel's content and be cut off by the panel's edges
+    // (QA F55); a Slint popup that had to move to fit took no clicks
+    // (QA F56).
+    in property <bool> floating;
+    callback open-floating(length, length);
 
     spacing: 2px;
 
@@ -145,7 +160,11 @@ export component Choice inherits VerticalLayout {
         head-touch := TouchArea {
             enabled: root.enabled;
             clicked => {
-                root.open = !root.open;
+                if root.floating {
+                    root.open-floating(header.absolute-position.x, header.absolute-position.y + header.height);
+                } else {
+                    root.open = !root.open;
+                }
             }
         }
 
@@ -154,7 +173,7 @@ export component Choice inherits VerticalLayout {
             padding-right: Theme.space-sm;
             spacing: Theme.space-xs;
             Text {
-                text: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : root.options.length == 0 ? "Nothing to choose" : "Choose…";
+                text: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : root.options.length == 0 ? @tr("Nothing to choose") : @tr("Choose…");
                 color: root.current >= 0 ? Theme.fg-primary : Theme.fg-muted;
                 font-size: Theme.size-md;
                 vertical-alignment: center;
@@ -179,55 +198,81 @@ export component Choice inherits VerticalLayout {
     // scrolling it (the wheel works). Forms in a ScrollView must size their
     // content by its preferred height (not the default, the minimum), or
     // the list gets only those two rows.
-    if root.open: Rectangle {
+    // The list takes the box's width in the layout; its frame may be wider
+    // (`list-room`), drawn over the free room to the right.
+    if root.open && !root.floating: Rectangle {
         property <length> full: min(root.options.length, root.max-rows) * Theme.row-height + 6px;
+        // The longest entry, with the rows' insets, the list's padding and
+        // frame, and the scroll bar when the list scrolls.
+        property <length> natural: measure.preferred-width + 2 * Theme.space-sm + 4px + 2 * Theme.hairline + (root.options.length > root.max-rows ? 14px : 0px);
+        property <length> list-width: max(self.width, min(self.natural, max(self.width, root.list-room), 360px));
         min-height: min(self.full, 2 * Theme.row-height + 6px);
         preferred-height: self.full;
         max-height: self.full;
         // Keeps its height while the panel's other lists can give some up.
         vertical-stretch: 0;
-        border-radius: Theme.radius-sm;
-        border-width: Theme.hairline;
-        border-color: Theme.accent;
-        background: Theme.bg-app;
-        list-scroll := ScrollView {
-            content-width: self.visible-width;
-            content-height: list.preferred-height;
-            // Opens with the chosen entry in view, in the middle where the
-            // list allows. Only a binding: the first wheel turn or drag sets
-            // the position itself and replaces it.
-            content-y: root.current <= 0 ? 0px : -max(0px, min(self.content-height - self.visible-height, 2px + root.current * Theme.row-height - (self.visible-height - Theme.row-height) / 2));
-            list := VerticalLayout {
-                width: list-scroll.visible-width;
-                padding: 2px;
-                alignment: start;
-                for option[i] in root.options: Rectangle {
-                    height: Theme.row-height;
-                    border-radius: Theme.radius-sm;
-                    background: i == root.current ? Theme.accent.with-alpha(0.3) : option-touch.has-hover ? Theme.bg-raised : transparent;
-                    accessible-role: list-item;
-                    accessible-label: option;
-                    accessible-item-selectable: true;
-                    accessible-item-selected: i == root.current;
-                    accessible-action-default => {
-                        root.open = false;
-                        root.chosen(i);
-                    }
-                    option-touch := TouchArea {
-                        clicked => {
+
+        // The entries' natural widths (hidden; an explicit position keeps
+        // it out of the layout).
+        measure := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            visible: false;
+            for option in root.options: Text {
+                text: option;
+                font-size: Theme.size-md;
+                accessible-role: none;
+            }
+        }
+
+        frame := Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.list-width;
+            height: parent.height;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.accent;
+            background: Theme.bg-app;
+            list-scroll := ScrollView {
+                content-width: self.visible-width;
+                content-height: list.preferred-height;
+                // Opens with the chosen entry in view, in the middle where the
+                // list allows. Only a binding: the first wheel turn or drag sets
+                // the position itself and replaces it.
+                content-y: root.current <= 0 ? 0px : -max(0px, min(self.content-height - self.visible-height, 2px + root.current * Theme.row-height - (self.visible-height - Theme.row-height) / 2));
+                list := VerticalLayout {
+                    width: list-scroll.visible-width;
+                    padding: 2px;
+                    alignment: start;
+                    for option[i] in root.options: Rectangle {
+                        height: Theme.row-height;
+                        border-radius: Theme.radius-sm;
+                        background: i == root.current ? Theme.accent.with-alpha(0.3) : option-touch.has-hover ? Theme.bg-raised : transparent;
+                        accessible-role: list-item;
+                        accessible-label: option;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: i == root.current;
+                        accessible-action-default => {
                             root.open = false;
                             root.chosen(i);
                         }
-                    }
-                    Text {
-                        x: Theme.space-sm;
-                        width: parent.width - 2 * Theme.space-sm;
-                        text: option;
-                        color: Theme.fg-primary;
-                        font-size: Theme.size-md;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        accessible-role: none;
+                        option-touch := TouchArea {
+                            clicked => {
+                                root.open = false;
+                                root.chosen(i);
+                            }
+                        }
+                        Text {
+                            x: Theme.space-sm;
+                            width: parent.width - 2 * Theme.space-sm;
+                            text: option;
+                            color: Theme.fg-primary;
+                            font-size: Theme.size-md;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -308,7 +353,7 @@ export component PropEditor inherits VerticalLayout {
         spacing: Theme.space-xs;
         SyncedField {
             value: root.data.text;
-            placeholder: root.data.editable ? "Folder" : "File";
+            placeholder: root.data.editable ? @tr("Folder") : @tr("File");
             enabled: root.data.enabled;
             accessible-label: root.data.label;
             accepted(text) => {
@@ -316,7 +361,7 @@ export component PropEditor inherits VerticalLayout {
             }
         }
         Button {
-            text: "Browse…";
+            text: @tr("Browse…");
             enabled: root.data.enabled;
             clicked => {
                 root.browse();
@@ -335,7 +380,7 @@ export component PropEditor inherits VerticalLayout {
     }
     if root.data.kind == "list" && root.data.editable: SyncedField {
         value: root.data.text;
-        placeholder: "Or type a value";
+        placeholder: @tr("Or type a value");
         enabled: root.data.enabled;
         accepted(text) => {
             root.text(text);
@@ -356,7 +401,7 @@ export component PropEditor inherits VerticalLayout {
         if !root.data.slider: Button {
             text: "−";
             enabled: root.data.enabled;
-            accessible-label: "Less";
+            accessible-label: @tr("Less");
             clicked => {
                 root.number(root.data.number - root.data.step);
             }
@@ -376,7 +421,7 @@ export component PropEditor inherits VerticalLayout {
         if !root.data.slider: Button {
             text: "+";
             enabled: root.data.enabled;
-            accessible-label: "More";
+            accessible-label: @tr("More");
             clicked => {
                 root.number(root.data.number + root.data.step);
             }
@@ -423,17 +468,17 @@ export component PropEditor inherits VerticalLayout {
             spacing: 4px;
             alignment: start;
             for swatch in [
-                { c: #FFFFFF, hex: "#FFFFFF", name: "White" },
-                { c: #000000, hex: "#000000", name: "Black" },
-                { c: #808080, hex: "#808080", name: "Grey" },
-                { c: #FF3B4E, hex: "#FF3B4E", name: "Red" },
-                { c: #FF8A3D, hex: "#FF8A3D", name: "Orange" },
-                { c: #FFD23F, hex: "#FFD23F", name: "Yellow" },
-                { c: #3DDC84, hex: "#3DDC84", name: "Green" },
-                { c: #3DC8FF, hex: "#3DC8FF", name: "Cyan" },
-                { c: #4A6CFF, hex: "#4A6CFF", name: "Blue" },
-                { c: #7C5CFF, hex: "#7C5CFF", name: "Purple" },
-                { c: #FF5CC8, hex: "#FF5CC8", name: "Pink" },
+                { c: #FFFFFF, hex: "#FFFFFF", name: @tr("White") },
+                { c: #000000, hex: "#000000", name: @tr("Black") },
+                { c: #808080, hex: "#808080", name: @tr("Grey") },
+                { c: #FF3B4E, hex: "#FF3B4E", name: @tr("Red") },
+                { c: #FF8A3D, hex: "#FF8A3D", name: @tr("Orange") },
+                { c: #FFD23F, hex: "#FFD23F", name: @tr("Yellow") },
+                { c: #3DDC84, hex: "#3DDC84", name: @tr("Green") },
+                { c: #3DC8FF, hex: "#3DC8FF", name: @tr("Cyan") },
+                { c: #4A6CFF, hex: "#4A6CFF", name: @tr("Blue") },
+                { c: #7C5CFF, hex: "#7C5CFF", name: @tr("Purple") },
+                { c: #FF5CC8, hex: "#FF5CC8", name: @tr("Pink") },
             ]: Rectangle {
                 width: 20px;
                 height: 20px;
@@ -460,7 +505,7 @@ export component PropEditor inherits VerticalLayout {
         spacing: Theme.space-xs;
         SyncedField {
             value: root.data.text;
-            placeholder: "Font, e.g. Segoe UI";
+            placeholder: @tr("Font, e.g. Segoe UI");
             enabled: root.data.enabled;
             accessible-label: root.data.label;
             accepted(text) => {
@@ -472,7 +517,7 @@ export component PropEditor inherits VerticalLayout {
             horizontal-stretch: 0;
             value: root.data.size;
             enabled: root.data.enabled;
-            accessible-label: "Size";
+            accessible-label: @tr("Size");
             edited(text) => {
                 if text.is-float() && text.to-float() >= 1 {
                     root.font(root.data.text, round(text.to-float()));
@@ -480,7 +525,7 @@ export component PropEditor inherits VerticalLayout {
             }
         }
         Text {
-            text: "pt";
+            text: @tr("pt");
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             vertical-alignment: center;
@@ -508,11 +553,11 @@ export component PropertiesPanel inherits Panel {
     callback arrange(string);
     callback rename(string);
 
-    title: "PROPERTIES";
+    title: @tr("PROPERTIES");
 
     if root.selected < 0: Text {
         vertical-stretch: 1;
-        text: "Select a source to change its settings: click it in the preview or in Sources.\n\nIn the preview, drag a source to move it and drag a corner to resize it (hold Shift to resize freely).";
+        text: @tr("Select a source to change its settings: click it in the preview or in Sources.\n\nIn the preview, drag a source to move it and drag a corner to resize it (hold Shift to resize freely).");
         color: Theme.fg-muted;
         font-size: Theme.size-md;
         wrap: word-wrap;
@@ -522,15 +567,15 @@ export component PropertiesPanel inherits Panel {
     if root.selected >= 0: HorizontalLayout {
         spacing: Theme.space-sm;
         Text {
-            text: "Name";
+            text: @tr("Name");
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             vertical-alignment: center;
         }
         SyncedField {
             value: root.name;
-            placeholder: "Name";
-            accessible-label: "Name";
+            placeholder: @tr("Name");
+            accessible-label: @tr("Name");
             accepted(text) => {
                 root.rename(text);
             }
@@ -587,14 +632,15 @@ export component PropertiesPanel inherits Panel {
                 }
             }
             if root.rows.length == 0: Text {
-                text: "This source has no settings.";
+                text: @tr("This source has no settings.");
                 color: Theme.fg-muted;
                 font-size: Theme.size-md;
+                wrap: word-wrap;
             }
             if root.placeable: VerticalLayout {
                 spacing: Theme.space-xs;
                 Text {
-                    text: "Position";
+                    text: @tr("Position");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
                 }
@@ -602,70 +648,71 @@ export component PropertiesPanel inherits Panel {
                     spacing: Theme.space-xs;
                     alignment: start;
                     Button {
-                        text: "Fit";
-                        accessible-description: "As large as fits, keeping the aspect ratio";
+                        text: @tr("Fit");
+                        accessible-description: @tr("As large as fits, keeping the aspect ratio");
                         clicked => {
                             root.arrange("fit");
                         }
                     }
                     Button {
-                        text: "Stretch";
-                        accessible-description: "Fill the whole canvas";
+                        text: @tr("Stretch");
+                        accessible-description: @tr("Fill the whole canvas");
                         clicked => {
                             root.arrange("stretch");
                         }
                     }
                     Button {
-                        text: "Center";
+                        text: @tr("Center");
                         clicked => {
                             root.arrange("center");
                         }
                     }
                     Button {
-                        text: "Reset";
-                        accessible-description: "Natural size, top left";
+                        text: @tr("Reset");
+                        accessible-description: @tr("Natural size, top left");
                         clicked => {
                             root.arrange("reset");
                         }
                     }
                 }
                 Text {
-                    text: "Or drag it in the preview: a corner resizes it (Shift: freely), an edge stretches one side. Arrow keys nudge it, Delete removes it.";
+                    text: @tr("Or drag it in the preview: a corner resizes it (Shift: freely), an edge stretches one side. Arrow keys nudge it, Delete removes it.");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
                     wrap: word-wrap;
                 }
                 Text {
-                    text: "Crop (source pixels cut off each side)";
+                    text: @tr("Crop (source pixels cut off each side)");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
+                    wrap: word-wrap;
                 }
                 HorizontalLayout {
                     spacing: Theme.space-xs;
                     alignment: start;
                     CropField {
-                        label: "Left";
+                        label: @tr("Left");
                         value: root.crop.left;
                         changed(v) => {
                             root.crop-changed({ left: v, top: root.crop.top, right: root.crop.right, bottom: root.crop.bottom });
                         }
                     }
                     CropField {
-                        label: "Top";
+                        label: @tr("Top");
                         value: root.crop.top;
                         changed(v) => {
                             root.crop-changed({ left: root.crop.left, top: v, right: root.crop.right, bottom: root.crop.bottom });
                         }
                     }
                     CropField {
-                        label: "Right";
+                        label: @tr("Right");
                         value: root.crop.right;
                         changed(v) => {
                             root.crop-changed({ left: root.crop.left, top: root.crop.top, right: v, bottom: root.crop.bottom });
                         }
                     }
                     CropField {
-                        label: "Bottom";
+                        label: @tr("Bottom");
                         value: root.crop.bottom;
                         changed(v) => {
                             root.crop-changed({ left: root.crop.left, top: root.crop.top, right: root.crop.right, bottom: v });
@@ -674,7 +721,7 @@ export component PropertiesPanel inherits Panel {
                     VerticalLayout {
                         alignment: end;
                         Button {
-                            text: "No crop";
+                            text: @tr("No crop");
                             enabled: root.crop.left + root.crop.top + root.crop.right + root.crop.bottom > 0;
                             clicked => {
                                 root.crop-changed({ left: 0, top: 0, right: 0, bottom: 0 });
@@ -683,7 +730,7 @@ export component PropertiesPanel inherits Panel {
                     }
                 }
                 Text {
-                    text: "Or switch the preview to Crop (or hold Alt) and drag a corner or edge inwards to cut that side off, e.g. to show only the game chat.";
+                    text: @tr("Or switch the preview to Crop (or hold Alt) and drag a corner or edge inwards to cut that side off, e.g. to show only the game chat.");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
                     wrap: word-wrap;
@@ -697,7 +744,7 @@ export component PropertiesPanel inherits Panel {
 // so it can go anywhere, also on another monitor. It shows the selected
 // source; changes apply at once.
 export component PropertiesWindow inherits Window {
-    title: App.properties-name != "" ? "Properties · " + App.properties-name : "Properties";
+    title: App.properties-name != "" ? @tr("Properties · {}", App.properties-name) : @tr("Properties");
     preferred-width: 460px;
     preferred-height: 640px;
     min-width: 340px;
@@ -762,7 +809,7 @@ export component PropertiesWindow inherits Window {
         HorizontalLayout {
             alignment: space-between;
             Button {
-                text: "Filters";
+                text: @tr("Filters");
                 icon: Icons.filter;
                 show-text: true;
                 enabled: App.selected-source >= 0;
@@ -771,7 +818,7 @@ export component PropertiesWindow inherits Window {
                 }
             }
             if App.selected-source >= 0 && App.source-interactive(App.selected-source): Button {
-                text: "Interact";
+                text: @tr("Interact");
                 icon: Icons.interact;
                 show-text: true;
                 clicked => {
@@ -779,7 +826,7 @@ export component PropertiesWindow inherits Window {
                 }
             }
             Button {
-                text: "Close";
+                text: @tr("Close");
                 primary: true;
                 clicked => {
                     root.close-window();

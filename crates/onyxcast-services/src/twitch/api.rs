@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use onyxcast_i18n::tr;
 use serde_json::{Value, json};
 
 use crate::net::encode;
@@ -56,7 +57,7 @@ pub(crate) enum ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unauthorized => f.write_str("Twitch refused the login; connect again"),
+            Self::Unauthorized => f.write_str(tr!("Twitch refused the login; connect again")),
             Self::Other(message) => f.write_str(message),
         }
     }
@@ -120,9 +121,9 @@ impl Session {
         }
         let field = |key: &str| body[key].as_str().map(str::to_owned);
         Ok(DeviceLogin {
-            device_code: field("device_code").ok_or("no device code")?,
-            user_code: field("user_code").ok_or("no user code")?,
-            uri: field("verification_uri").ok_or("no verification URI")?,
+            device_code: field("device_code").ok_or(tr!("no device code"))?,
+            user_code: field("user_code").ok_or(tr!("no user code"))?,
+            uri: field("verification_uri").ok_or(tr!("no verification URI"))?,
             interval: Duration::from_secs(body["interval"].as_u64().unwrap_or(5).max(1)),
             expires_in: Duration::from_secs(body["expires_in"].as_u64().unwrap_or(1800)),
         })
@@ -141,7 +142,7 @@ impl Session {
         match result {
             Ok((200, body)) => match tokens(&body) {
                 Some(tokens) => Poll::Done(tokens),
-                None => Poll::Failed("Twitch sent no token".into()),
+                None => Poll::Failed(tr!("Twitch sent no token").into()),
             },
             Ok((_, body)) if body["message"] == "authorization_pending" => Poll::Pending,
             // "slow_down" and network trouble: try again at the next tick.
@@ -166,7 +167,7 @@ impl Session {
             display_name: u["display_name"].as_str().unwrap_or_default().to_owned(),
         };
         if user.id.is_empty() {
-            return Err(ApiError::Other("Twitch sent no account".into()));
+            return Err(ApiError::Other(tr!("Twitch sent no account").into()));
         }
         if let Ok(mut slot) = self.user.lock() {
             *slot = Some(user.clone());
@@ -211,7 +212,9 @@ impl Session {
             ],
         );
         match result {
-            Ok((200, body)) => tokens(&body).ok_or(ApiError::Other("Twitch sent no token".into())),
+            Ok((200, body)) => {
+                tokens(&body).ok_or(ApiError::Other(tr!("Twitch sent no token").into()))
+            }
             Ok((400 | 401, _)) => Err(ApiError::Unauthorized),
             Ok((status, body)) => Err(ApiError::Other(error_message(&body, status))),
             Err(e) => Err(ApiError::Other(e)),
@@ -292,7 +295,7 @@ impl Session {
         if sent["is_sent"] == false {
             let why = sent["drop_reason"]["message"]
                 .as_str()
-                .unwrap_or("Twitch did not send the message");
+                .unwrap_or(tr!("Twitch did not send the message"));
             return Err(ApiError::Other(why.to_owned()));
         }
         Ok(())
@@ -378,6 +381,6 @@ fn tokens(body: &Value) -> Option<Tokens> {
 fn error_message(body: &Value, status: u16) -> String {
     match body["message"].as_str() {
         Some(message) if !message.is_empty() => format!("Twitch: {message} ({status})"),
-        _ => format!("Twitch answered {status}"),
+        _ => tr!("Twitch answered {0}", status),
     }
 }

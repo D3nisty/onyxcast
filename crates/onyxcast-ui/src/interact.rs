@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use onyxcast_core::{
     Command, InteractInfo, InteractMouse, ItemId, KeyEvent, Modifiers, MouseButton, PreviewWindow,
 };
+use onyxcast_i18n::tr;
 use slint::{CloseRequestResponse, ComponentHandle, Timer};
 
 use crate::docking::{Host, place_near_main};
@@ -104,7 +105,7 @@ fn attach(shell: &Shell, attempt: u32) {
             Ok(view) => *state.view.borrow_mut() = Some(view),
             Err(err) => {
                 log::error!("cannot create the interact view: {err}");
-                shell.notice(&format!("Interact view unavailable: {err}"));
+                shell.notice(&tr!("Interact view unavailable: {0}", err));
                 return;
             }
         }

@@ -108,9 +108,9 @@ export component PreviewPanel inherits Rectangle {
                 toggle: true;
                 checked: root.studio;
                 icon: Icons.studio;
-                text: "Studio mode";
+                text: @tr("Studio mode");
                 show-text: root.width > 560px;
-                accessible-description: "Edit a scene in the preview while another stays live";
+                accessible-description: @tr("Edit a scene in the preview while another stays live");
                 clicked => {
                     root.set-studio(!root.studio);
                 }
@@ -121,8 +121,8 @@ export component PreviewPanel inherits Rectangle {
                 toggle: true;
                 checked: root.safe-areas;
                 icon: Icons.safe-areas;
-                text: "Safe areas";
-                accessible-description: "Show the action-safe and title-safe guides over the canvas";
+                text: @tr("Safe areas");
+                accessible-description: @tr("Show the action-safe and title-safe guides over the canvas");
                 clicked => {
                     root.set-safe-areas(!root.safe-areas);
                 }
@@ -133,8 +133,8 @@ export component PreviewPanel inherits Rectangle {
                 toggle: true;
                 checked: root.lock-preview;
                 icon: root.lock-preview ? Icons.lock : Icons.unlock;
-                text: "Lock preview";
-                accessible-description: "Sources can be selected but not moved or resized in the preview";
+                text: @tr("Lock preview");
+                accessible-description: @tr("Sources can be selected but not moved or resized in the preview");
                 clicked => {
                     root.set-lock-preview(!root.lock-preview);
                 }
@@ -150,9 +150,9 @@ export component PreviewPanel inherits Rectangle {
                     Button {
                         height: Theme.control-height - 4px;
                         flat: true;
-                        text: "Resize";
+                        text: @tr("Resize");
                         checked: !root.crop-mode;
-                        accessible-description: "Dragging a corner or edge resizes the source";
+                        accessible-description: @tr("Dragging a corner or edge resizes the source");
                         clicked => {
                             root.crop-mode = false;
                         }
@@ -160,9 +160,9 @@ export component PreviewPanel inherits Rectangle {
                     Button {
                         height: Theme.control-height - 4px;
                         flat: true;
-                        text: "Crop";
+                        text: @tr("Crop");
                         checked: root.crop-mode;
-                        accessible-description: "Dragging a corner or edge cuts that side off";
+                        accessible-description: @tr("Dragging a corner or edge cuts that side off");
                         clicked => {
                             root.crop-mode = true;
                         }
@@ -170,12 +170,12 @@ export component PreviewPanel inherits Rectangle {
                 }
             }
             Toggle {
-                text: "Keep aspect ratio";
+                text: @tr("Keep aspect ratio");
                 checked <=> root.keep-aspect;
             }
             Text {
                 horizontal-stretch: 1;
-                text: root.lock-preview ? "Locked: click to select, nothing moves" : root.crop-mode ? "Drag a side in to cut it off · Alt: resize" : "Drag to move, corners and edges to resize · Alt: crop";
+                text: root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 vertical-alignment: center;
@@ -190,7 +190,7 @@ export component PreviewPanel inherits Rectangle {
         y: bar.y + bar.height;
         width: root.view-width - 2 * Theme.space-sm;
         height: root.label-height;
-        text: "Preview";
+        text: @tr("Preview");
         color: Theme.fg-muted;
         font-size: Theme.size-sm;
         vertical-alignment: center;
@@ -201,7 +201,7 @@ export component PreviewPanel inherits Rectangle {
         y: bar.y + bar.height;
         width: root.view-width - 2 * Theme.space-sm;
         height: root.label-height;
-        text: "Program (live)";
+        text: @tr("Program (live)");
         color: Theme.live;
         font-size: Theme.size-sm;
         font-weight: 600;
@@ -221,8 +221,8 @@ export component PreviewPanel inherits Rectangle {
                 primary: true;
                 enabled: root.program-differs;
                 icon: Icons.transition;
-                text: "Transition";
-                accessible-description: "Send the preview live with " + root.transition-name;
+                text: @tr("Transition");
+                accessible-description: @tr("Send the preview live with {}", root.transition-name);
                 clicked => {
                     root.transition();
                 }
@@ -301,7 +301,7 @@ export component PreviewPanel inherits Rectangle {
         if !root.engine-ready: Text {
             width: parent.width;
             height: parent.height;
-            text: root.engine-error != "" ? "libobs could not start:\n" + root.engine-error : "Starting libobs…";
+            text: root.engine-error != "" ? @tr("libobs could not start:\n{}", root.engine-error) : @tr("Starting libobs…");
             color: root.engine-error != "" ? Theme.rec : Theme.fg-muted;
             font-size: Theme.size-lg;
             horizontal-alignment: center;
@@ -321,20 +321,20 @@ component RenameBar inherits HorizontalLayout {
     spacing: Theme.space-xs;
     field := TextField {
         text: root.name;
-        placeholder: "Name";
+        placeholder: @tr("Name");
         accepted(text) => {
             root.done(text);
         }
     }
     Button {
-        text: "OK";
+        text: @tr("OK");
         enabled: field.text != "";
         clicked => {
             root.done(field.text);
         }
     }
     Button {
-        text: "Cancel";
+        text: @tr("Cancel");
         clicked => {
             root.cancelled();
         }
@@ -353,8 +353,15 @@ component TransitionRow inherits HorizontalLayout {
     spacing: Theme.space-xs;
     Choice {
         horizontal-stretch: 1;
-        min-width: 60px;
-        label: "Scene transition";
+        min-width: 48px;
+        label: @tr("Scene transition");
+        // A popup over the panel: inline it would push the Scenes list
+        // and be cut off by the panel (QA F55); wide enough for German
+        // entries (QA N19).
+        floating: true;
+        open-floating(x, y) => {
+            App.transition-menu(x, y);
+        }
         options: App.transition-names;
         current: App.transition-current;
         enabled: root.engine-ready;
@@ -362,14 +369,19 @@ component TransitionRow inherits HorizontalLayout {
             App.set-transition(i);
         }
     }
+    // Narrow panels (a small window, QA N17): the length field gives up
+    // some width before the settings button is pushed out.
     VerticalLayout {
         alignment: start;
         SyncedField {
-            width: 72px;
+            min-width: 48px;
+            preferred-width: 72px;
+            max-width: 72px;
+            horizontal-stretch: 0.5;
             value: App.transition-fixed ? "" : App.transition-ms + " ms";
-            placeholder: App.transition-fixed ? "fixed" : "ms";
+            placeholder: App.transition-fixed ? @tr("fixed") : "ms";
             enabled: root.engine-ready && !App.transition-fixed;
-            accessible-label: "Transition length in milliseconds";
+            accessible-label: @tr("Transition length in milliseconds");
             // The core answers with the new length; until then (and after
             // a refusal) the field shows the length in use.
             accepted(text) => {
@@ -381,7 +393,7 @@ component TransitionRow inherits HorizontalLayout {
     VerticalLayout {
         alignment: start;
         Button {
-            text: "Transition settings";
+            text: @tr("Transition settings");
             icon: Icons.settings;
             enabled: root.engine-ready;
             clicked => {
@@ -413,7 +425,7 @@ export component ScenesPanel inherits Panel {
     property <int> renaming: -1;
     property <string> rename-text;
 
-    title: "SCENES";
+    title: @tr("SCENES");
 
     function start-rename(id: int) {
         if root.engine-ready && id >= 0 {
@@ -441,7 +453,7 @@ export component ScenesPanel inherits Panel {
             if scene.id == App.live-scene && (App.stream-state == "live" || App.studio-mode): VerticalLayout {
                 alignment: center;
                 Chip {
-                    text: App.stream-state == "live" ? "LIVE" : "PROGRAM";
+                    text: App.stream-state == "live" ? @tr("LIVE") : @tr("PROGRAM");
                 }
             }
         }
@@ -460,7 +472,7 @@ export component ScenesPanel inherits Panel {
         spacing: Theme.space-xs;
         alignment: start;
         Button {
-            text: "Add";
+            text: @tr("Add");
             icon: Icons.add;
             enabled: root.engine-ready;
             clicked => {
@@ -468,7 +480,7 @@ export component ScenesPanel inherits Panel {
             }
         }
         Button {
-            text: "Rename";
+            text: @tr("Rename");
             icon: Icons.rename;
             enabled: root.engine-ready && root.current-scene >= 0;
             clicked => {
@@ -476,7 +488,7 @@ export component ScenesPanel inherits Panel {
             }
         }
         Button {
-            text: "Remove";
+            text: @tr("Remove");
             icon: Icons.remove;
             enabled: root.engine-ready && root.scenes.length > 1;
             clicked => {
@@ -491,7 +503,7 @@ export component ScenesPanel inherits Panel {
         vertical-stretch: 0;
         spacing: 2px;
         Text {
-            text: "Transition";
+            text: @tr("Transition");
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
         }
@@ -515,7 +527,7 @@ export component TransitionsPanel inherits Panel {
     // same scene.
     property <bool> can-send: !App.studio-mode || App.program-scene != App.current-scene;
 
-    title: root.mode == "add" || root.mode == "name" ? "ADD TRANSITION" : "TRANSITIONS";
+    title: root.mode == "add" || root.mode == "name" ? @tr("ADD TRANSITION") : @tr("TRANSITIONS");
 
     // Inline, not in a popup: a popup over the preview would be hidden
     // behind its native window.
@@ -533,7 +545,7 @@ export component TransitionsPanel inherits Panel {
     if root.mode == "add": HorizontalLayout {
         alignment: start;
         Button {
-            text: "Cancel";
+            text: @tr("Cancel");
             clicked => {
                 root.mode = "";
             }
@@ -569,7 +581,7 @@ export component TransitionsPanel inherits Panel {
         spacing: Theme.space-xs;
         alignment: start;
         Button {
-            text: "Add transition";
+            text: @tr("Add transition");
             icon: Icons.add;
             enabled: root.engine-ready;
             clicked => {
@@ -577,7 +589,7 @@ export component TransitionsPanel inherits Panel {
             }
         }
         Button {
-            text: "Remove transition";
+            text: @tr("Remove transition");
             icon: Icons.remove;
             enabled: root.engine-ready && App.transition-removable;
             clicked => {
@@ -585,7 +597,7 @@ export component TransitionsPanel inherits Panel {
             }
         }
         Button {
-            text: "Rename transition";
+            text: @tr("Rename transition");
             icon: Icons.rename;
             enabled: root.engine-ready && App.transition-name != "";
             clicked => {
@@ -594,7 +606,7 @@ export component TransitionsPanel inherits Panel {
         }
     }
     if root.mode == "": Text {
-        text: "Quick transitions";
+        text: @tr("Quick transitions");
         color: Theme.fg-muted;
         font-size: Theme.size-sm;
     }
@@ -614,7 +626,7 @@ export component TransitionsPanel inherits Panel {
                 }
             }
             Button {
-                text: "Remove quick transition " + quick.label;
+                text: @tr("Remove quick transition {}", quick.label);
                 icon: Icons.close;
                 flat: true;
                 enabled: root.engine-ready;
@@ -624,7 +636,7 @@ export component TransitionsPanel inherits Panel {
             }
         }
         if App.quick-transitions.length == 0: Text {
-            text: "None yet: add the current transition with +.";
+            text: @tr("None yet: add the current transition with +.");
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             wrap: word-wrap;
@@ -633,7 +645,7 @@ export component TransitionsPanel inherits Panel {
     if root.mode == "": HorizontalLayout {
         alignment: start;
         Button {
-            text: "Add quick transition: " + App.transition-name + (App.transition-fixed ? "" : " " + App.transition-ms + " ms");
+            text: App.transition-fixed ? @tr("Add quick transition: {}", App.transition-name) : @tr("Add quick transition: {0} {1} ms", App.transition-name, App.transition-ms);
             icon: Icons.add;
             enabled: root.engine-ready && App.transition-name != "";
             clicked => {
@@ -700,14 +712,14 @@ export component SourcesPanel inherits Panel {
     }
 
     pure function action-text(a: int) -> string {
-        if a == 0 { return "Add"; }
-        if a == 1 { return "Remove"; }
-        if a == 2 { return "Properties"; }
-        if a == 3 { return "Filters"; }
-        if a == 4 { return "Interact"; }
-        if a == 5 { return "Rename"; }
-        if a == 6 { return "Move up"; }
-        "Move down"
+        if a == 0 { return @tr("Add"); }
+        if a == 1 { return @tr("Remove"); }
+        if a == 2 { return @tr("Properties"); }
+        if a == 3 { return @tr("Filters"); }
+        if a == 4 { return @tr("Interact"); }
+        if a == 5 { return @tr("Rename"); }
+        if a == 6 { return @tr("Move up"); }
+        @tr("Move down")
     }
     pure function action-icon(a: int) -> string {
         if a == 0 { return Icons.add; }
@@ -747,7 +759,7 @@ export component SourcesPanel inherits Panel {
         }
     }
 
-    title: root.adding-source ? "ADD SOURCE" : "SOURCES";
+    title: root.adding-source ? @tr("ADD SOURCE") : @tr("SOURCES");
 
     function start-rename(id: int) {
         if root.engine-ready && id >= 0 {
@@ -802,7 +814,7 @@ export component SourcesPanel inherits Panel {
                 root.source-menu(source.id, mx, my);
             }
             Toggle {
-                hint: "Visible";
+                hint: @tr("Visible");
                 checked: source.visible;
                 toggled => {
                     root.set-source-visible(source.id, self.checked);
@@ -818,7 +830,7 @@ export component SourcesPanel inherits Panel {
                     toggle: true;
                     checked: source.locked;
                     icon: source.locked ? Icons.lock : Icons.unlock;
-                    text: "Lock " + source.name;
+                    text: @tr("Lock {}", source.name);
                     clicked => {
                         root.set-source-locked(source.id, !source.locked);
                     }
@@ -839,7 +851,7 @@ export component SourcesPanel inherits Panel {
     if root.adding-source: HorizontalLayout {
         alignment: start;
         Button {
-            text: "Cancel";
+            text: @tr("Cancel");
             clicked => {
                 root.adding-source = false;
             }
@@ -865,7 +877,7 @@ export component SourcesPanel inherits Panel {
         }
         if !root.roomy: Button {
             property <bool> last: root.shown-page >= root.pages - 1;
-            text: self.last ? "Back to the first actions" : "More actions";
+            text: self.last ? @tr("Back to the first actions") : @tr("More actions");
             icon: Icons.more;
             checked: root.shown-page > 0;
             clicked => {
@@ -881,11 +893,11 @@ export component PauseRecordingButton inherits Button {
     in property <bool> engine-ready;
 
     icon: App.recording-paused ? Icons.play : Icons.pause;
-    text: App.recording-paused ? "Resume recording" : "Pause recording";
+    text: App.recording-paused ? @tr("Resume recording") : @tr("Pause recording");
     toggle: true;
     checked: App.recording-paused;
     enabled: root.engine-ready && App.recording && !App.recording-stopping && App.recording-can-pause;
-    tooltip: !App.recording-can-pause ? "This recording can't pause: its output or encoder doesn't allow it" : App.recording-paused ? "Resume recording" : "Pause recording";
+    tooltip: !App.recording-can-pause ? @tr("This recording can't pause: its output or encoder doesn't allow it") : App.recording-paused ? @tr("Resume recording") : @tr("Pause recording");
     clicked => {
         App.set-recording-paused(!App.recording-paused);
     }
@@ -896,12 +908,45 @@ export component SplitRecordingButton inherits Button {
     in property <bool> engine-ready;
 
     icon: Icons.cut;
-    text: "Split recording";
+    text: @tr("Split recording");
     // No keyframe comes while paused, so a split would never happen.
     enabled: root.engine-ready && App.recording && !App.recording-stopping && !App.recording-paused && App.recording-can-split;
-    tooltip: !App.recording-can-split ? "This recording can't be split" : App.recording-paused ? "Resume the recording to split it" : "Split recording: finish this file and go on in a new one";
+    tooltip: !App.recording-can-split ? @tr("This recording can't be split") : App.recording-paused ? @tr("Resume the recording to split it") : @tr("Split recording: finish this file and go on in a new one");
     clicked => {
         App.split-recording();
+    }
+}
+
+// The replay buffer keeps the last seconds; Save replay writes them. Their
+// labels have short forms (context "Controls") for languages with long
+// words (German "Replay-Puffer starten", QA F52); the tooltip and screen
+// readers keep the whole one.
+component ReplayBufferButton inherits Button {
+    in property <bool> engine-ready;
+
+    icon: Icons.replay;
+    show-text: true;
+    text: App.replay-state == "stopping" ? @tr("Controls" => "Stopping replay buffer…") : App.replay-state == "idle" ? @tr("Controls" => "Start replay buffer") : @tr("Controls" => "Stop replay buffer");
+    full-text: App.replay-state == "stopping" ? @tr("Stopping replay buffer…") : App.replay-state == "idle" ? @tr("Start replay buffer") : @tr("Stop replay buffer");
+    tooltip: self.full-text != self.text ? self.full-text : "";
+    toggle: true;
+    checked: App.replay-state == "active" || App.replay-state == "saving";
+    enabled: root.engine-ready && App.replay-state != "stopping";
+    accessible-description: @tr("Keeps the last seconds of the program so you can save them");
+    clicked => {
+        App.toggle-replay();
+    }
+}
+
+component SaveReplayButton inherits Button {
+    icon: Icons.save;
+    show-text: true;
+    text: App.replay-state == "saving" ? @tr("Saving…") : @tr("Controls" => "Save replay");
+    full-text: App.replay-state == "saving" ? @tr("Saving…") : @tr("Save replay");
+    tooltip: self.full-text != self.text ? self.full-text : "";
+    enabled: App.replay-state == "active";
+    clicked => {
+        App.save-replay();
     }
 }
 
@@ -923,14 +968,23 @@ export component ControlsPanel inherits Panel {
     callback open-settings();
 
     property <bool> streaming: root.stream-state != "idle";
+    // Too narrow for both replay buttons' labels in one row: they stack.
+    // From the panel's own width (less its padding and room for the
+    // scroll bar), not the scroll view's, which stacking would change.
+    property <bool> replay-stacked: root.width - 2 * Theme.space-sm - 12px < replay-measure.preferred-width + save-measure.preferred-width + Theme.space-xs;
 
-    title: "CONTROLS";
+    title: @tr("CONTROLS");
 
     // Scrolls when the group is too short for it: nothing gets cut off.
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
             spacing: Theme.space-sm;
+            // The scroll bar gets its own strip instead of lying over the
+            // buttons' right edge (QA N21). A fixed one: making it depend
+            // on whether the list scrolls would be a layout loop; the
+            // stacking test above counts it already.
+            padding-right: 12px;
 
             // The two big switches. While on they take the live or recording colour,
             // so the state reads from across the room.
@@ -938,7 +992,7 @@ export component ControlsPanel inherits Panel {
                 height: Theme.control-height + 10px;
                 icon: root.streaming ? Icons.stop : Icons.stream;
                 show-text: true;
-                text: root.stream-state == "stopping" ? "Ending stream…" : root.stream-state == "connecting" ? "Connecting… (click to cancel)" : root.streaming ? "End stream" : "Go live";
+                text: root.stream-state == "stopping" ? @tr("Ending stream…") : root.stream-state == "connecting" ? @tr("Connecting… (click to cancel)") : root.streaming ? @tr("End stream") : @tr("Go live");
                 primary: !root.streaming;
                 tone: root.streaming ? "live" : "";
                 enabled: root.engine-ready && root.stream-state != "stopping";
@@ -958,7 +1012,7 @@ export component ControlsPanel inherits Panel {
                     height: Theme.control-height + 4px;
                     icon: root.recording ? Icons.stop : Icons.record;
                     show-text: true;
-                    text: root.recording-stopping ? "Saving recording…" : root.recording ? "Stop recording" : "Start recording";
+                    text: root.recording-stopping ? @tr("Saving recording…") : root.recording ? @tr("Stop recording") : @tr("Start recording");
                     tone: root.recording && !root.recording-stopping ? "rec" : "";
                     enabled: root.engine-ready && !root.recording-stopping;
                     clicked => {
@@ -978,30 +1032,42 @@ export component ControlsPanel inherits Panel {
                     engine-ready: root.engine-ready;
                 }
             }
-            // The replay buffer keeps the last seconds; Save replay writes them.
-            HorizontalLayout {
-                spacing: Theme.space-xs;
-                Button {
-                    horizontal-stretch: 1;
-                    icon: Icons.replay;
-                    show-text: true;
-                    text: App.replay-state == "stopping" ? "Stopping replay buffer…" : App.replay-state == "idle" ? "Start replay buffer" : "Stop replay buffer";
-                    toggle: true;
-                    checked: App.replay-state == "active" || App.replay-state == "saving";
-                    enabled: root.engine-ready && App.replay-state != "stopping";
-                    accessible-description: "Keeps the last seconds of the program so you can save them";
-                    clicked => {
-                        App.toggle-replay();
+            // The replay buffer and Save replay share a row while both labels
+            // fit in it; in a narrow panel each gets a row of its own, so
+            // neither is cut short (German at the smallest window, QA F52).
+            VerticalLayout {
+                spacing: 0px;
+                // The labels' natural widths, measured by hidden copies (an
+                // explicit position keeps them out of the layout).
+                Rectangle {
+                    height: 0px;
+                    replay-measure := ReplayBufferButton {
+                        x: 0px;
+                        y: 0px;
+                        visible: false;
+                    }
+                    save-measure := SaveReplayButton {
+                        x: 0px;
+                        y: 0px;
+                        visible: false;
                     }
                 }
-                Button {
-                    icon: Icons.save;
-                    show-text: true;
-                    text: App.replay-state == "saving" ? "Saving…" : "Save replay";
-                    enabled: App.replay-state == "active";
-                    clicked => {
-                        App.save-replay();
+                if !root.replay-stacked: HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    ReplayBufferButton {
+                        horizontal-stretch: 3;
+                        engine-ready: root.engine-ready;
                     }
+                    SaveReplayButton {
+                        horizontal-stretch: 2;
+                    }
+                }
+                if root.replay-stacked: VerticalLayout {
+                    spacing: Theme.space-sm;
+                    ReplayBufferButton {
+                        engine-ready: root.engine-ready;
+                    }
+                    SaveReplayButton { }
                 }
             }
             // The program as a webcam for other apps. Installing it once needs
@@ -1009,11 +1075,11 @@ export component ControlsPanel inherits Panel {
             Button {
                 icon: Icons.camera;
                 show-text: true;
-                text: App.vcam-installing ? "Installing virtual camera…" : !App.vcam-installed ? "Install virtual camera" : App.vcam-restart-needed ? "Restart to use the virtual camera" : App.vcam-active ? "Stop virtual camera" : "Start virtual camera";
+                text: App.vcam-installing ? @tr("Installing virtual camera…") : !App.vcam-installed ? @tr("Install virtual camera") : App.vcam-restart-needed ? @tr("Restart to use the virtual camera") : App.vcam-active ? @tr("Stop virtual camera") : @tr("Start virtual camera");
                 toggle: true;
                 checked: App.vcam-active;
                 enabled: root.engine-ready && !App.vcam-installing && !App.vcam-restart-needed;
-                accessible-description: App.vcam-installed ? "Shows the program as a webcam (OBS Virtual Camera) in other apps" : "Windows asks for administrator rights once";
+                accessible-description: App.vcam-installed ? @tr("Shows the program as a webcam (OBS Virtual Camera) in other apps") : @tr("Windows asks for administrator rights once");
                 clicked => {
                     App.toggle-virtual-camera();
                 }
@@ -1021,20 +1087,22 @@ export component ControlsPanel inherits Panel {
             HorizontalLayout {
                 spacing: Theme.space-sm;
                 Text {
-                    text: root.stream-state == "live" ? "Live " + root.stream-time : root.stream-state == "connecting" ? "Connecting…" : root.stream-state == "reconnecting" ? "Reconnecting…" : root.stream-state == "stopping" ? "Ending stream…" : "Offline";
+                    text: root.stream-state == "live" ? @tr("Live {}", root.stream-time) : root.stream-state == "connecting" ? @tr("Connecting…") : root.stream-state == "reconnecting" ? @tr("Reconnecting…") : root.stream-state == "stopping" ? @tr("Ending stream…") : @tr("Offline");
                     color: root.stream-state == "live" ? Theme.live : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
                     font-size: Theme.size-md;
                     font-weight: 600;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
                 Text {
                     horizontal-stretch: 1;
-                    text: App.recording-paused ? "Paused " + root.recording-time : root.recording ? "Rec " + root.recording-time : "";
+                    text: App.recording-paused ? @tr("Paused {}", root.recording-time) : root.recording ? @tr("Rec {}", root.recording-time) : "";
                     color: Theme.rec;
                     font-size: Theme.size-md;
                     font-weight: 600;
                     horizontal-alignment: right;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
             }
             if root.streaming && root.stream-health != "": Text {
@@ -1058,7 +1126,7 @@ export component ControlsPanel inherits Panel {
                     overflow: elide;
                 }
                 Button {
-                    text: "Output settings";
+                    text: @tr("Output settings");
                     icon: Icons.settings;
                     flat: true;
                     clicked => {
@@ -1086,7 +1154,7 @@ export component MixerPanel inherits Panel {
     in property <int> hidden-count;
     callback unhide-all();
 
-    title: "MIXER";
+    title: @tr("MIXER");
 
     ListFrame {
         vertical-stretch: 1;
@@ -1116,7 +1184,7 @@ export component MixerPanel inherits Panel {
                             overflow: elide;
                         }
                         Text {
-                            text: channel.muted ? "muted" : channel.fader-label;
+                            text: channel.muted ? @tr("muted") : channel.fader-label;
                             color: channel.muted ? Theme.live : Theme.fg-muted;
                             font-family: Theme.family-mono;
                             font-size: Theme.size-sm;
@@ -1139,14 +1207,14 @@ export component MixerPanel inherits Panel {
                     HorizontalLayout {
                         spacing: Theme.space-sm;
                         Slider {
-                            label: channel.name + " volume";
+                            label: @tr("{} volume", channel.name);
                             value: channel.fader;
                             changed(v) => {
                                 root.set-fader(channel.id, v);
                             }
                         }
                         Button {
-                            text: "Mute " + channel.name;
+                            text: @tr("Mute {}", channel.name);
                             toggle: true;
                             icon: channel.muted ? Icons.muted : Icons.volume;
                             checked: channel.muted;
@@ -1155,14 +1223,14 @@ export component MixerPanel inherits Panel {
                             }
                         }
                         Button {
-                            text: "Filters for " + channel.name;
+                            text: @tr("Filters for {}", channel.name);
                             icon: Icons.filter;
                             clicked => {
                                 root.show-filters(channel.id);
                             }
                         }
                         Button {
-                            text: "Tracks for " + channel.name;
+                            text: @tr("Tracks for {}", channel.name);
                             icon: Icons.tracks;
                             toggle: true;
                             checked: show-tracks;
@@ -1176,13 +1244,13 @@ export component MixerPanel inherits Panel {
                     if show-tracks: HorizontalLayout {
                         spacing: Theme.space-sm;
                         Text {
-                            text: "Tracks";
+                            text: @tr("Tracks");
                             color: Theme.fg-muted;
                             font-size: Theme.size-sm;
                             vertical-alignment: center;
                         }
                         TrackButtons {
-                            label: "Tracks of " + channel.name;
+                            label: @tr("Tracks of {}", channel.name);
                             mask: channel.tracks;
                             changed(mask) => {
                                 root.set-tracks(channel.id, mask);
@@ -1199,8 +1267,8 @@ export component MixerPanel inherits Panel {
             flat: true;
             icon: Icons.view;
             show-text: true;
-            text: root.hidden-count == 1 ? "Show 1 hidden" : "Show \{root.hidden-count} hidden";
-            accessible-description: "Bring the hidden mixer channels back";
+            text: @tr("Show {n} hidden" | "Show {n} hidden" % root.hidden-count);
+            accessible-description: @tr("Bring the hidden mixer channels back");
             clicked => {
                 root.unhide-all();
             }
@@ -1212,7 +1280,7 @@ export component MixerPanel inherits Panel {
 export component StatsPanel inherits Panel {
     in property <[StatLine]> stats;
 
-    title: "STATS";
+    title: @tr("STATS");
 
     ListFrame {
         vertical-stretch: 1;
@@ -1277,10 +1345,10 @@ export component ChatPanel inherits Panel {
     in property <string> status;
     callback send(string);
 
-    title: "CHAT";
+    title: @tr("CHAT");
 
     if !root.connected: StatusLine {
-        text: root.status + " · Settings → Accounts";
+        text: @tr("{} · Settings → Accounts", root.status);
     }
     Rectangle {
         vertical-stretch: 1;
@@ -1326,7 +1394,7 @@ export component ChatPanel inherits Panel {
         }
     }
     message := TextField {
-        placeholder: root.connected ? "Send a message" : "Connect Twitch to chat";
+        placeholder: root.connected ? @tr("Send a message") : @tr("Connect Twitch to chat");
         enabled: root.connected;
         accepted(text) => {
             if text != "" {
@@ -1344,10 +1412,10 @@ export component ActivityPanel inherits Panel {
     in property <string> status;
     callback clear();
 
-    title: "ACTIVITY";
+    title: @tr("ACTIVITY");
 
     if root.activity.length == 0: StatusLine {
-        text: "Nothing yet. " + root.status + ".";
+        text: @tr("Nothing yet. {}.", root.status);
     }
     Rectangle {
         vertical-stretch: 1;
@@ -1411,7 +1479,7 @@ export component ActivityPanel inherits Panel {
     HorizontalLayout {
         alignment: start;
         Button {
-            text: "Clear";
+            text: @tr("Clear");
             enabled: root.activity.length > 0;
             clicked => {
                 root.clear();
@@ -1436,7 +1504,7 @@ export component StreamInfoPanel inherits Panel {
     property <string> category-name;
     property <bool> searching;
 
-    title: "STREAM INFO";
+    title: @tr("STREAM INFO");
 
     init => {
         title-field.text = root.channel-title;
@@ -1458,14 +1526,14 @@ export component StreamInfoPanel inherits Panel {
             spacing: Theme.space-sm;
             alignment: start;
             if !root.connected: StatusLine {
-                text: root.status + " · Settings → Accounts";
+                text: @tr("{} · Settings → Accounts", root.status);
             }
             title-field := TextField {
-                placeholder: "Stream title";
+                placeholder: @tr("Stream title");
                 enabled: root.connected;
             }
             Text {
-                text: "Category: " + (root.category-name == "" ? "none" : root.category-name);
+                text: root.category-name == "" ? @tr("Category: none") : @tr("Category: {}", root.category-name);
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 overflow: elide;
@@ -1473,7 +1541,7 @@ export component StreamInfoPanel inherits Panel {
             HorizontalLayout {
                 spacing: Theme.space-xs;
                 query := TextField {
-                    placeholder: "Search categories";
+                    placeholder: @tr("Search categories");
                     enabled: root.connected;
                     accepted(text) => {
                         root.searching = true;
@@ -1481,7 +1549,7 @@ export component StreamInfoPanel inherits Panel {
                     }
                 }
                 Button {
-                    text: "Search";
+                    text: @tr("Search");
                     enabled: root.connected && query.text != "";
                     clicked => {
                         root.searching = true;
@@ -1505,7 +1573,7 @@ export component StreamInfoPanel inherits Panel {
                 spacing: Theme.space-xs;
                 alignment: start;
                 Button {
-                    text: "Update";
+                    text: @tr("Update");
                     primary: true;
                     enabled: root.connected && title-field.text != "";
                     clicked => {
@@ -1514,7 +1582,7 @@ export component StreamInfoPanel inherits Panel {
                     }
                 }
                 Button {
-                    text: "Reload";
+                    text: @tr("Reload");
                     enabled: root.connected;
                     clicked => {
                         root.searching = false;
@@ -1671,7 +1739,7 @@ export component BrowserDockPanel inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: root.host != "" ? root.host : "No address yet";
+                text: root.host != "" ? root.host : @tr("No address yet");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 horizontal-alignment: center;

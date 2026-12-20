@@ -3472,9 +3472,18 @@ name = "onyxcast-core"
 version = "0.1.0"
 dependencies = [
  "log",
+ "onyxcast-i18n",
  "onyxcast-obs",
  "serde",
  "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "onyxcast-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "toml",
 ]
 
@@ -3510,6 +3519,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "log",
+ "onyxcast-i18n",
  "rustls",
  "serde",
  "serde_json",
@@ -3533,6 +3543,7 @@ dependencies = [
  "fontdue",
  "log",
  "onyxcast-core",
+ "onyxcast-i18n",
  "onyxcast-plugins",
  "onyxcast-services",
  "onyxcast-themes",
@@ -6434,6 +6445,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bindgen",
+ "onyxcast-i18n",
  "serde",
  "sha2",
  "toml",

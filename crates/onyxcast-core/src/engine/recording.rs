@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{Data, formatted_file_name};
 
 use super::Engine;
@@ -97,14 +98,14 @@ impl Engine<'_> {
             return;
         }
         if !recording.output.can_pause() {
-            self.notice("This recording can't be paused");
+            self.notice(tr!("This recording can't be paused"));
             return;
         }
         if !recording.output.set_paused(paused) {
             self.notice(if paused {
-                "The recording could not be paused; try again in a moment"
+                tr!("The recording could not be paused; try again in a moment")
             } else {
-                "The recording could not be resumed; try again in a moment"
+                tr!("The recording could not be resumed; try again in a moment")
             });
             return;
         }
@@ -120,7 +121,7 @@ impl Engine<'_> {
 
     pub(super) fn split_recording(&mut self) {
         let Some(recording) = &self.recording else {
-            self.notice("Start recording first");
+            self.notice(tr!("Start recording first"));
             return;
         };
         if recording.stop_requested.is_some() {
@@ -128,13 +129,13 @@ impl Engine<'_> {
         }
         // libobs cuts at the next keyframe, and none comes while paused.
         if recording.paused_at.is_some() {
-            self.notice("Resume the recording first, then split");
+            self.notice(tr!("Resume the recording first, then split"));
             return;
         }
         if recording.output.split_file() {
             log::info!("splitting the recording at the next keyframe");
         } else {
-            self.notice("This recording can't be split");
+            self.notice(tr!("This recording can't be split"));
         }
     }
 
@@ -152,7 +153,7 @@ impl Engine<'_> {
             return;
         }
         for path in finished {
-            self.notice(format!("Recording part saved to {}", path.display()));
+            self.notice(tr!("Recording part saved to {0}", path.display()));
         }
         self.emit_recording_state();
     }

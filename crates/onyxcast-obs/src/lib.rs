@@ -31,6 +31,7 @@ mod filters;
 mod hotkeys;
 mod instance;
 mod interact;
+mod locale;
 mod logging;
 mod meter;
 mod modules;
@@ -60,6 +61,7 @@ pub use filters::FilterType;
 pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instance_name};
 pub use interact::{KeyEvent, Modifiers, MouseButton};
+pub use locale::user_ui_language;
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use objects::{
@@ -75,10 +77,11 @@ pub use sys::PINNED_VERSION;
 pub use transitions::TransitionType;
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use window::{
-    ForegroundWindow, Monitor, NativeView, PreviewWindow, WindowPlacement, client_origin,
-    cursor_position, foreground_window, is_foreground, is_minimized, is_on_a_monitor, make_popup,
-    monitor_scale, monitors, restored_rect, set_dark_title_bar, window_at, window_placement,
-    work_area, z_depth,
+    ForegroundWindow, Monitor, NativeView, PreviewWindow, WindowPlacement, activate_instead,
+    client_origin, cursor_position, enforce_min_size, foreground_window, is_foreground,
+    is_minimized, is_on_a_monitor, is_visible, make_popup, monitor_scale, monitors,
+    own_foreground_window, restored_rect, set_dark_title_bar, set_owner, set_window_enabled,
+    show_again, window_at, window_placement, work_area, z_depth,
 };
 
 /// Errors from the libobs wrapper.

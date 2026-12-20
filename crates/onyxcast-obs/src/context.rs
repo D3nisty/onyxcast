@@ -234,6 +234,16 @@ impl Context {
         })
     }
 
+    /// Changes the locale plugins show their texts in (property names,
+    /// list items), e.g. `"de-DE"`. Texts already fetched stay as they are.
+    pub fn set_locale(&self, locale: &str) -> Result<(), Error> {
+        let locale = CString::new(locale).map_err(|_| Error::InteriorNul)?;
+        // SAFETY: libobs is running on this thread (we hold the Context);
+        // libobs copies the string and reloads each module's locale.
+        unsafe { sys::obs_set_locale(locale.as_ptr()) };
+        Ok(())
+    }
+
     /// Whether libobs reports itself as initialised.
     pub fn is_initialized(&self) -> bool {
         // SAFETY: no preconditions; reads a global flag.

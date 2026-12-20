@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::{AudioChannel, AudioState};
+pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
 /// forward when loaded.
@@ -18,6 +20,9 @@ pub const DEFAULT_METER_RATE: u32 = 20;
 #[serde(default)]
 pub struct Settings {
     pub schema: u32,
+    /// The UI language: `"system"` (Windows' display language: German for
+    /// German, else English), `"en"` or `"de"` (`docs/concept.md` §5.17).
+    pub language: LanguageSetting,
     /// The id of the active theme; `None` uses the default theme.
     pub theme: Option<String>,
     /// The id of the active layout preset (`layouts\<id>.toml`); `None`
@@ -46,6 +51,10 @@ pub struct Settings {
     pub twitch: TwitchSettings,
     pub alerts: AlertSettings,
     pub goal: GoalSettings,
+    /// The settings window: its last tab and its Service list
+    /// (`docs/concept.md` §5.5).
+    #[serde(skip_serializing_if = "SettingsWindowSettings::is_default")]
+    pub settings_window: SettingsWindowSettings,
     /// The panel library's categories as the user arranged them; empty for
     /// the built-in ones. Panels are named as in layout files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -64,6 +73,24 @@ pub struct Settings {
     /// Where the mini window was at the last exit (`docs/concept.md` §5.4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mini_window: Option<WindowSettings>,
+}
+
+/// What the settings window remembers (`[settings_window]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsWindowSettings {
+    /// The tab it showed last, e.g. `"stream"`; empty for the first one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tab: String,
+    /// "Show all services": the Service list has every preset of
+    /// libobs' `services.json`, not just the common platforms.
+    pub all_services: bool,
+}
+
+impl SettingsWindowSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A window's place between sessions, as `[main_window]` keeps it.
@@ -102,10 +129,10 @@ impl ProjectorTarget {
     /// OBS's name for it in a projector's title: "Program", "Scene", …
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Program => "Program",
-            Self::Preview => "Preview",
-            Self::Scene(_) => "Scene",
-            Self::Source(_) => "Source",
+            Self::Program => tr!("Program"),
+            Self::Preview => tr!("Preview"),
+            Self::Scene(_) => tr!("Scene"),
+            Self::Source(_) => tr!("Source"),
         }
     }
 
@@ -475,6 +502,17 @@ impl HotkeyGroup {
             Self::Audio => "Audio",
         }
     }
+
+    /// The heading shown above the group in the hotkey list; [`Self::label`]
+    /// stays English as the key the settings window compares.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::General => tr!("General"),
+            Self::Scenes => tr!("Scenes"),
+            Self::Transitions => tr!("Transitions"),
+            Self::Audio => tr!("Audio"),
+        }
+    }
 }
 
 impl HotkeyAction {
@@ -499,24 +537,24 @@ impl HotkeyAction {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::ToggleStream => "Start/stop streaming",
-            Self::ToggleRecording => "Start/stop recording",
-            Self::ToggleRecordingPause => "Pause/resume recording",
-            Self::SplitRecording => "Split recording",
-            Self::ToggleReplayBuffer => "Start/stop the replay buffer",
-            Self::SaveReplay => "Save replay",
-            Self::ToggleVirtualCamera => "Start/stop the virtual camera",
+            Self::ToggleStream => tr!("Start/stop streaming"),
+            Self::ToggleRecording => tr!("Start/stop recording"),
+            Self::ToggleRecordingPause => tr!("Pause/resume recording"),
+            Self::SplitRecording => tr!("Split recording"),
+            Self::ToggleReplayBuffer => tr!("Start/stop the replay buffer"),
+            Self::SaveReplay => tr!("Save replay"),
+            Self::ToggleVirtualCamera => tr!("Start/stop the virtual camera"),
             Self::ToggleMute(channel) => match channel {
-                AudioChannel::Desktop => "Mute/unmute Desktop Audio",
-                AudioChannel::Desktop2 => "Mute/unmute Desktop Audio 2",
-                AudioChannel::Mic => "Mute/unmute Mic/Aux",
-                AudioChannel::Mic2 => "Mute/unmute Mic/Aux 2",
-                AudioChannel::Mic3 => "Mute/unmute Mic/Aux 3",
-                AudioChannel::Mic4 => "Mute/unmute Mic/Aux 4",
+                AudioChannel::Desktop => tr!("Mute/unmute Desktop Audio"),
+                AudioChannel::Desktop2 => tr!("Mute/unmute Desktop Audio 2"),
+                AudioChannel::Mic => tr!("Mute/unmute Mic/Aux"),
+                AudioChannel::Mic2 => tr!("Mute/unmute Mic/Aux 2"),
+                AudioChannel::Mic3 => tr!("Mute/unmute Mic/Aux 3"),
+                AudioChannel::Mic4 => tr!("Mute/unmute Mic/Aux 4"),
             },
-            Self::ToggleMiniMode => "Mini mode on/off",
-            Self::Transition => "Transition (studio mode)",
-            Self::Screenshot => "Screenshot of the program",
+            Self::ToggleMiniMode => tr!("Mini mode on/off"),
+            Self::Transition => tr!("Transition (studio mode)"),
+            Self::Screenshot => tr!("Screenshot of the program"),
         }
     }
 
@@ -599,6 +637,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             schema: SETTINGS_SCHEMA,
+            language: LanguageSetting::System,
             theme: None,
             layout: None,
             profile: None,
@@ -612,6 +651,7 @@ impl Default for Settings {
             twitch: TwitchSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
+            settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),
@@ -757,6 +797,9 @@ mod tests {
                 ..AudioState::default()
             },
         );
+        // The settings window's tab and "Show all services".
+        settings.settings_window.tab = "stream".into();
+        settings.settings_window.all_services = true;
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,5 +1,6 @@
 //! The kinds of sources the UI can add, and how each one is set up.
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{Context, Data, Source};
 
 /// The libobs type id of the chat source; the UI registers the type
@@ -56,18 +57,18 @@ impl SourceKind {
     /// The name shown to the user and used for new sources.
     pub fn label(self) -> &'static str {
         match self {
-            SourceKind::Display => "Display Capture",
-            SourceKind::Window => "Window Capture",
-            SourceKind::Game => "Game Capture",
-            SourceKind::Camera => "Video Capture Device",
-            SourceKind::Image => "Image",
-            SourceKind::Media => "Media Source",
-            SourceKind::Color => "Color",
-            SourceKind::Text => "Text",
-            SourceKind::Browser => "Browser",
-            SourceKind::AudioInput => "Audio Input Capture",
-            SourceKind::AudioOutput => "Audio Output Capture",
-            SourceKind::Chat => "Chat",
+            SourceKind::Display => tr!("Display Capture"),
+            SourceKind::Window => tr!("Window Capture"),
+            SourceKind::Game => tr!("Game Capture"),
+            SourceKind::Camera => tr!("Video Capture Device"),
+            SourceKind::Image => tr!("Image"),
+            SourceKind::Media => tr!("Media Source"),
+            SourceKind::Color => tr!("Color"),
+            SourceKind::Text => tr!("Text"),
+            SourceKind::Browser => tr!("Browser"),
+            SourceKind::AudioInput => tr!("Audio Input Capture"),
+            SourceKind::AudioOutput => tr!("Audio Output Capture"),
+            SourceKind::Chat => tr!("Chat"),
         }
     }
 
@@ -97,18 +98,18 @@ impl SourceKind {
     /// A few words on what the kind is for, shown when adding a source.
     pub fn hint(self) -> &'static str {
         match self {
-            SourceKind::Display => "a whole monitor",
-            SourceKind::Window => "apps, browsers, Steam",
-            SourceKind::Game => "fullscreen games",
-            SourceKind::Camera => "webcam, capture card",
-            SourceKind::Image => "picture file",
-            SourceKind::Media => "video or sound file",
-            SourceKind::Color => "solid background",
-            SourceKind::Text => "caption",
-            SourceKind::Browser => "web page, widgets, alerts",
-            SourceKind::AudioInput => "microphone",
-            SourceKind::AudioOutput => "desktop sound",
-            SourceKind::Chat => "Twitch chat on stream",
+            SourceKind::Display => tr!("a whole monitor"),
+            SourceKind::Window => tr!("apps, browsers, Steam"),
+            SourceKind::Game => tr!("fullscreen games"),
+            SourceKind::Camera => tr!("webcam, capture card"),
+            SourceKind::Image => tr!("picture file"),
+            SourceKind::Media => tr!("video or sound file"),
+            SourceKind::Color => tr!("solid background"),
+            SourceKind::Text => tr!("caption"),
+            SourceKind::Browser => tr!("web page, widgets, alerts"),
+            SourceKind::AudioInput => tr!("microphone"),
+            SourceKind::AudioOutput => tr!("desktop sound"),
+            SourceKind::Chat => tr!("Twitch chat on stream"),
         }
     }
 

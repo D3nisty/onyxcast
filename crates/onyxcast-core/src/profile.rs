@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::{TRACK_COUNT, Tracks};
@@ -70,6 +71,22 @@ impl StreamSettings {
     /// The stream delay, clamped to 0–[`MAX_STREAM_DELAY_SECS`].
     pub fn delay(&self) -> u32 {
         self.delay_secs.min(MAX_STREAM_DELAY_SECS)
+    }
+
+    /// The protocol of `server`, or why a stream can't start with it. An
+    /// empty server is named for the chosen service preset, so a user who
+    /// picked Kick, TikTok or LinkedIn Live (which give each streamer their
+    /// own server) knows what is missing.
+    pub fn protocol(&self) -> Result<StreamProtocol, String> {
+        if self.server.trim().is_empty()
+            && let Some(service) = &self.service
+        {
+            return Err(tr!(
+                "Enter the server URL for {0} in Settings → Stream first",
+                crate::stream_services::service_label(service)
+            ));
+        }
+        StreamProtocol::from_url(&self.server)
     }
 
     /// The libobs mixer (0–5) of the stream's track; a track out of range
@@ -268,18 +285,19 @@ impl StreamProtocol {
     pub fn from_url(url: &str) -> Result<Self, String> {
         let url = url.trim();
         if url.is_empty() {
-            return Err("Set a stream server in Settings first".into());
+            return Err(tr!("Set a stream server in Settings first").into());
         }
         let scheme = url
             .split_once("://")
             .map(|(scheme, _)| scheme.to_ascii_lowercase())
-            .ok_or_else(|| format!("`{url}` is not a URL (expected e.g. rtmp://…)"))?;
+            .ok_or_else(|| tr!("`{0}` is not a URL (expected e.g. rtmp://…)", url))?;
         match scheme.as_str() {
             "rtmp" | "rtmps" => Ok(Self::Rtmp),
             "srt" | "rist" | "udp" | "tcp" => Ok(Self::MpegTs),
             "http" | "https" => Ok(Self::Whip),
-            other => Err(format!(
-                "`{other}://` is not supported (use rtmp, rtmps, srt, rist or a WHIP https URL)"
+            other => Err(tr!(
+                "`{0}://` is not supported (use rtmp, rtmps, srt, rist or a WHIP https URL)",
+                other
             )),
         }
     }
@@ -318,65 +336,75 @@ impl Profile {
         if !s.server.trim().is_empty()
             && let Err(why) = StreamProtocol::from_url(&s.server)
         {
-            check(false, format!("Server: {why}"));
+            check(false, tr!("Server: {0}", why));
         }
         check(
             s.delay_secs <= MAX_STREAM_DELAY_SECS,
-            format!("Stream delay must be 0–{MAX_STREAM_DELAY_SECS} s"),
+            tr!("Stream delay must be 0–{0} s", MAX_STREAM_DELAY_SECS),
         );
         let e = &self.encoder;
         check(
             (100..=100_000).contains(&e.video_bitrate_kbps),
-            "Stream bitrate (video) must be 100–100000 kb/s".into(),
+            tr!("Stream bitrate (video) must be 100–100000 kb/s").into(),
         );
         check(
             (32..=512).contains(&e.audio_bitrate_kbps),
-            "Stream bitrate (audio) must be 32–512 kb/s".into(),
+            tr!("Stream bitrate (audio) must be 32–512 kb/s").into(),
         );
         check(
             (1..=TRACK_COUNT).contains(&s.track),
-            format!("Stream audio track must be 1–{TRACK_COUNT}"),
+            tr!("Stream audio track must be 1–{0}", TRACK_COUNT),
         );
         check(
             (1..=10).contains(&e.keyframe_secs),
-            "Keyframe interval must be 1–10 s".into(),
+            tr!("Keyframe interval must be 1–10 s").into(),
         );
         let r = &self.recording;
         check(
             (1..=51).contains(&r.quality),
-            "Recording quality must be 1–51".into(),
+            tr!("Recording quality must be 1–51").into(),
         );
         check(
             (5..=MAX_REPLAY_SECS).contains(&r.replay_secs),
-            format!("Replay buffer must be 5–{MAX_REPLAY_SECS} s"),
+            tr!("Replay buffer must be 5–{0} s", MAX_REPLAY_SECS),
         );
         check(
             r.split != SplitMode::Time || (1..=MAX_SPLIT_MINUTES).contains(&r.split_minutes),
-            format!("File splitting by time: split every 1–{MAX_SPLIT_MINUTES} minutes"),
+            tr!(
+                "File splitting by time: split every 1–{0} minutes",
+                MAX_SPLIT_MINUTES
+            ),
         );
         check(
             r.split != SplitMode::Size || (10..=MAX_SPLIT_MB).contains(&r.split_mb),
-            format!("File splitting by size: split at 10–{MAX_SPLIT_MB} MB"),
+            tr!("File splitting by size: split at 10–{0} MB", MAX_SPLIT_MB),
         );
         check(
             !r.tracks.is_empty(),
-            "Recorded audio tracks: choose at least one track".into(),
+            tr!("Recorded audio tracks: choose at least one track").into(),
         );
         let v = &self.video;
-        for (w, h, what) in [
-            (v.base_width, v.base_height, "Canvas"),
-            (v.output_width, v.output_height, "Output (scaled)"),
+        for (w, h, size_problem, even_problem) in [
+            (
+                v.base_width,
+                v.base_height,
+                tr!("Canvas size must be 32–8192 pixels"),
+                tr!("Canvas width and height must be even"),
+            ),
+            (
+                v.output_width,
+                v.output_height,
+                tr!("Output (scaled) size must be 32–8192 pixels"),
+                tr!("Output (scaled) width and height must be even"),
+            ),
         ] {
             if !(32..=8192).contains(&w) || !(32..=8192).contains(&h) {
-                check(false, format!("{what} size must be 32–8192 pixels"));
+                check(false, size_problem.into());
             } else {
-                check(
-                    w % 2 == 0 && h % 2 == 0,
-                    format!("{what} width and height must be even"),
-                );
+                check(w % 2 == 0 && h % 2 == 0, even_problem.into());
             }
         }
-        check((1..=240).contains(&v.fps), "FPS must be 1–240".into());
+        check((1..=240).contains(&v.fps), tr!("FPS must be 1–240").into());
         problems
     }
 }
@@ -431,13 +459,14 @@ impl Profiles {
                     }
                     match profile.validate() {
                         Ok(()) => (profile, None),
-                        Err(why) => (profile, Some(format!("Profile {name}: {why}"))),
+                        Err(why) => (profile, Some(tr!("Profile {0}: {1}", name, why))),
                     }
                 }
                 Err(err) => (
                     Profile::default(),
-                    Some(format!(
-                        "Profile {name} is invalid ({}); using defaults",
+                    Some(tr!(
+                        "Profile {0} is invalid ({1}); using defaults",
+                        name,
                         err.message()
                     )),
                 ),
@@ -445,7 +474,7 @@ impl Profiles {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => (Profile::default(), None),
             Err(err) => (
                 Profile::default(),
-                Some(format!("Cannot read profile {name}: {err}")),
+                Some(tr!("Cannot read profile {0}: {1}", name, err)),
             ),
         }
     }
@@ -466,9 +495,9 @@ impl Profiles {
     /// can't be deleted.
     pub fn delete(&self, name: &str) -> std::io::Result<()> {
         if name == DEFAULT_PROFILE {
-            return Err(std::io::Error::other(
-                "the default profile can't be deleted",
-            ));
+            return Err(std::io::Error::other(tr!(
+                "the default profile can't be deleted"
+            )));
         }
         check_name(name).map_err(std::io::Error::other)?;
         let dir = self.dir.join(name);
@@ -488,7 +517,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     if is_plain_name(name) {
         Ok(())
     } else {
-        Err("Profile names use letters, digits, spaces, - _ . (up to 40)".into())
+        Err(tr!("Profile names use letters, digits, spaces, - _ . (up to 40)").into())
     }
 }
 
@@ -556,6 +585,53 @@ mod tests {
         assert!(StreamProtocol::from_url("").is_err());
         assert!(StreamProtocol::from_url("live.example").is_err());
         assert!(StreamProtocol::from_url("ftp://x").is_err());
+    }
+
+    #[test]
+    fn a_stream_needs_a_server() {
+        let mut s = StreamSettings::default();
+        assert_eq!(
+            s.protocol(),
+            Err("Set a stream server in Settings first".into())
+        );
+        // A preset without a server is named.
+        s.service = Some("Kick".into());
+        assert_eq!(
+            s.protocol(),
+            Err("Enter the server URL for Kick in Settings → Stream first".into())
+        );
+        s.service = Some("Twitter".into());
+        assert!(s.protocol().unwrap_err().contains("X (Twitter)"));
+        s.server = " rtmps://ingest.kick/app ".into();
+        assert_eq!(s.protocol(), Ok(StreamProtocol::Rtmp));
+        s.server = "ingest.kick".into();
+        assert!(s.protocol().is_err());
+    }
+
+    #[test]
+    fn own_server_presets_round_trip() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-own-server-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = Profiles::new(&dir);
+        for (service, server) in [
+            (
+                "Kick",
+                "rtmps://fa723fc1b171.global-contribute.live-video.net/app",
+            ),
+            ("TikTok", "rtmps://push.example.tiktok/live/"),
+            ("LinkedIn Live", "rtmps://example.linkedin/live"),
+        ] {
+            let mut p = Profile::default();
+            p.stream.service = Some(service.into());
+            p.stream.server = server.into();
+            profiles.save("Own", &p).unwrap();
+            let text = std::fs::read_to_string(dir.join("Own").join("profile.toml")).unwrap();
+            assert!(text.contains(&format!("service = \"{service}\"")), "{text}");
+            // No key in the file: it lives in the Credential Manager.
+            assert!(!text.contains("key ="), "{text}");
+            assert_eq!(profiles.load("Own"), (p, None));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

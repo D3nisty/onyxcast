@@ -17,8 +17,9 @@ import { BrowserDockWindow } from "browser_dock.slint";
 import { TransitionWindow } from "transition.slint";
 import { ContextMenu, MenuRow, RenameWindow } from "context_menu.slint";
 import { ConfirmWindow } from "confirm.slint";
+import { UiLanguage } from "language.slint";
 
-export { Theme, App, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow }
+export { Theme, App, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow, UiLanguage }
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {
@@ -75,7 +76,7 @@ component EditChip inherits Rectangle {
     border-color: root.dragging || touch.has-hover ? Theme.accent : Theme.border;
     background: root.dragging ? Theme.accent.with-alpha(0.3) : touch.has-hover ? Theme.bg-raised : Theme.bg-panel;
     accessible-role: button;
-    accessible-label: "Move " + root.text;
+    accessible-label: @tr("Move {}", root.text);
 
     touch := TouchArea {
         mouse-cursor: root.dragging || self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
@@ -133,7 +134,7 @@ component EditChip inherits Rectangle {
             border-radius: Theme.radius-sm;
             background: hide-touch.has-hover ? Theme.bg-app : transparent;
             accessible-role: button;
-            accessible-label: "Hide " + root.text;
+            accessible-label: @tr("Hide {}", root.text);
             accessible-action-default => {
                 App.close-panel(root.panel);
             }
@@ -296,7 +297,7 @@ component GridEditBox inherits Rectangle {
             overflow: elide;
         }
         if root.show-hint: Text {
-            text: !root.ok ? "No room here" : root.swapping ? "Release to swap places" : root.held ? root.nw + " × " + root.nh + " cells" : root.selected ? "Arrows move · Shift+arrows resize" : "Drag to move · pull an edge to resize";
+            text: !root.ok ? @tr("No room here") : root.swapping ? @tr("Release to swap places") : root.held ? @tr("{0} × {1} cells", root.nw, root.nh) : root.selected ? @tr("Arrows move · Shift+arrows resize") : @tr("Drag to move · pull an edge to resize");
             color: !root.ok ? Theme.live : root.swapping ? Theme.rec : Theme.fg-muted;
             font-size: Theme.size-sm;
             horizontal-alignment: center;
@@ -709,7 +710,7 @@ export component MainWindow inherits Window {
                         spacing: Theme.space-sm;
                         Button {
                             height: Theme.control-height - 4px;
-                            text: root.library-open ? "Hide the panel library" : "Panel library";
+                            text: root.library-open ? @tr("Hide the panel library") : @tr("Panel library");
                             icon: Icons.add;
                             show-text: !root.library-open;
                             checked: root.library-open;
@@ -721,10 +722,16 @@ export component MainWindow inherits Window {
                         Text {
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            text: root.grid-mode ? "Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize." : "Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.";
+                            min-height: 0px;
+                            text: root.grid-mode ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize.") : @tr("Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.");
                             color: Theme.fg-muted;
                             font-size: Theme.size-sm;
-                            vertical-alignment: center;
+                            // Top-aligned when it wraps past the bar: centred, it would show only the
+                            // middle line of a hint taller than the bar (QA F54).
+                            vertical-alignment: self.preferred-height > self.height ? TextVerticalAlignment.top : TextVerticalAlignment.center;
+                            // Hints wrap (concept §5.17): two lines fit the bar;
+                            // only what still doesn't is elided.
+                            wrap: word-wrap;
                             overflow: elide;
                         }
                         Rectangle {
@@ -738,7 +745,7 @@ export component MainWindow inherits Window {
                                 spacing: 2px;
                                 Button {
                                     height: Theme.control-height - 8px;
-                                    text: "Grid";
+                                    text: @tr("Grid");
                                     checked: root.grid-mode;
                                     flat: true;
                                     clicked => {
@@ -747,7 +754,7 @@ export component MainWindow inherits Window {
                                 }
                                 Button {
                                     height: Theme.control-height - 8px;
-                                    text: "Docked";
+                                    text: @tr("Docked");
                                     checked: !root.grid-mode;
                                     flat: true;
                                     clicked => {
@@ -758,7 +765,7 @@ export component MainWindow inherits Window {
                         }
                         Button {
                             height: Theme.control-height - 4px;
-                            text: "Reset layout";
+                            text: @tr("Reset layout");
                             icon: Icons.reset;
                             show-text: true;
                             flat: true;
@@ -791,7 +798,7 @@ export component MainWindow inherits Window {
                         ink: stream-line.ink;
                     }
                     Text {
-                        text: App.encoder != "" ? App.encoder : "Encoder";
+                        text: App.encoder != "" ? App.encoder : @tr("Encoder");
                         color: Theme.fg-muted;
                         font-size: Theme.size-sm;
                         vertical-alignment: center;
@@ -812,7 +819,7 @@ export component MainWindow inherits Window {
                         }
                     }
                     Text {
-                        text: App.twitch-connected ? "Twitch" : "Twitch (not connected)";
+                        text: App.twitch-connected ? "Twitch" : @tr("Twitch (not connected)");
                         color: root.live ? Theme.fg-primary : Theme.fg-muted;
                         font-size: Theme.size-sm;
                         vertical-alignment: center;
@@ -843,7 +850,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 Button {
-                    text: "Theme: " + App.theme-name + " (click for the next one)";
+                    text: @tr("Theme: {} (click for the next one)", App.theme-name);
                     icon: Icons.theme;
                     flat: true;
                     clicked => {
@@ -852,7 +859,7 @@ export component MainWindow inherits Window {
                 }
                 Button {
                     // The only Done: edit mode has no banner of its own.
-                    text: App.editing ? "Done" : "Edit layout";
+                    text: App.editing ? @tr("Done") : @tr("Edit layout");
                     icon: App.editing ? Icons.check : Icons.edit;
                     show-text: true;
                     primary: App.editing;
@@ -861,14 +868,14 @@ export component MainWindow inherits Window {
                     }
                 }
                 Button {
-                    text: "Mini mode";
+                    text: @tr("Mini mode");
                     flat: true;
                     clicked => {
                         root.mini-mode();
                     }
                 }
                 Button {
-                    text: "Settings";
+                    text: @tr("Settings");
                     icon: Icons.settings;
                     show-text: true;
                     clicked => {
@@ -1000,7 +1007,7 @@ export component MainWindow inherits Window {
                     if root.groups.length == 0: Text {
                         width: parent.width;
                         height: parent.height;
-                        text: App.editing ? "Drag a panel from the library onto the layout." : "Every panel is hidden. Edit the layout (Ctrl+E) to add some.";
+                        text: App.editing ? @tr("Drag a panel from the library onto the layout.") : @tr("Every panel is hidden. Edit the layout (Ctrl+E) to add some.");
                         color: Theme.fg-muted;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -1087,7 +1094,7 @@ export component MainWindow inherits Window {
                                 vertical-alignment: center;
                             }
                             Text {
-                                text: "Open in its own window";
+                                text: @tr("Open in its own window");
                                 font-weight: 600;
                                 color: root.float-hot ? Theme.fg-on-accent : Theme.fg-primary;
                                 vertical-alignment: center;
@@ -1111,7 +1118,7 @@ export component MainWindow inherits Window {
                     Button {
                         icon: root.streaming ? Icons.stop : Icons.stream;
                         show-text: true;
-                        text: App.stream-state == "stopping" ? "Ending…" : App.stream-state == "connecting" ? "Cancel" : root.streaming ? "End stream" : "Go live";
+                        text: App.stream-state == "stopping" ? @tr("Ending…") : App.stream-state == "connecting" ? @tr("Cancel") : root.streaming ? @tr("End stream") : @tr("Go live");
                         primary: !root.streaming;
                         tone: root.streaming ? "live" : "";
                         enabled: App.engine-ready && App.stream-state != "stopping";
@@ -1126,7 +1133,7 @@ export component MainWindow inherits Window {
                     Button {
                         icon: App.recording ? Icons.stop : Icons.record;
                         show-text: true;
-                        text: App.recording-stopping ? "Saving…" : App.recording ? "Stop rec" : "Record";
+                        text: App.recording-stopping ? @tr("Saving…") : App.recording ? @tr("Stop rec") : @tr("Record");
                         tone: App.recording && !App.recording-stopping ? "rec" : "";
                         enabled: App.engine-ready && !App.recording-stopping;
                         clicked => {
@@ -1143,7 +1150,7 @@ export component MainWindow inherits Window {
                     }
                     Lamp {
                         icon: Icons.stream;
-                        text: App.stream-state == "live" ? "LIVE" : App.stream-state == "connecting" ? "CONNECTING" : App.stream-state == "reconnecting" ? "RECONNECTING" : App.stream-state == "stopping" ? "ENDING" : "OFFLINE";
+                        text: App.stream-state == "live" ? @tr("LIVE") : App.stream-state == "connecting" ? @tr("CONNECTING") : App.stream-state == "reconnecting" ? @tr("RECONNECTING") : App.stream-state == "stopping" ? @tr("ENDING") : @tr("OFFLINE");
                         detail: root.live ? App.stream-time : "";
                         on: root.live;
                         pending: root.streaming && !root.live;
@@ -1151,7 +1158,7 @@ export component MainWindow inherits Window {
                     Lamp {
                         icon: Icons.record;
                         tone: "rec";
-                        text: App.recording-stopping ? "SAVING" : App.recording-paused ? "PAUSED" : "REC";
+                        text: App.recording-stopping ? @tr("SAVING") : App.recording-paused ? @tr("PAUSED") : @tr("REC");
                         detail: App.recording ? App.recording-time : "";
                         on: App.recording && !App.recording-stopping && !App.recording-paused;
                         pending: App.recording-stopping || App.recording-paused;
@@ -1197,7 +1204,7 @@ export component FloatWindow inherits Window {
     callback dock-resized();
     callback splitter-moved(/* splitter */ int, length);
 
-    title: "Onyxcast · " + root.heading;
+    title: @tr("Onyxcast · {}", root.heading);
     preferred-width: 400px;
     preferred-height: 300px;
     min-width: 200px;
@@ -1298,7 +1305,7 @@ component MiniAudio inherits HorizontalLayout {
 
     spacing: Theme.space-sm;
     Button {
-        text: !root.present ? "No " + root.label : "Mute " + root.label;
+        text: !root.present ? @tr("No {}", root.label) : @tr("Mute {}", root.label);
         icon: root.muted ? root.muted-icon : root.icon;
         toggle: root.present;
         checked: root.muted;
@@ -1309,8 +1316,8 @@ component MiniAudio inherits HorizontalLayout {
     }
     // The name stays, so the rows can be told apart while both are muted.
     Text {
-        width: 7 * Theme.size-sm;
-        text: !root.present ? "No " + root.label : root.muted ? root.label + " muted" : root.label;
+        width: 8 * Theme.size-sm;
+        text: !root.present ? @tr("No {}", root.label) : root.muted ? @tr("{} muted", root.label) : root.label;
         color: root.muted ? Theme.live : Theme.fg-muted;
         font-size: Theme.size-sm;
         vertical-alignment: center;
@@ -1379,7 +1386,7 @@ export component MiniWindow inherits Window {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     Text {
-                        text: App.stream-state == "live" ? "● LIVE  " + App.stream-time : App.stream-state == "connecting" ? "Connecting…" : App.stream-state == "reconnecting" ? "Reconnecting…" : App.stream-state == "stopping" ? "Ending stream…" : "Not streaming";
+                        text: App.stream-state == "live" ? @tr("● LIVE  {}", App.stream-time) : App.stream-state == "connecting" ? @tr("Connecting…") : App.stream-state == "reconnecting" ? @tr("Reconnecting…") : App.stream-state == "stopping" ? @tr("Ending stream…") : @tr("Not streaming");
                         color: App.stream-state == "live" ? Theme.live : App.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
                         font-size: Theme.size-lg;
                         overflow: elide;
@@ -1393,14 +1400,14 @@ export component MiniWindow inherits Window {
                         overflow: elide;
                     }
                     Text {
-                        text: App.recording-stopping ? "Saving recording…" : App.recording-paused ? "Paused " + App.recording-time : App.recording ? "● REC " + App.recording-time : "Not recording";
+                        text: App.recording-stopping ? @tr("Saving recording…") : App.recording-paused ? @tr("Paused {}", App.recording-time) : App.recording ? @tr("● REC {}", App.recording-time) : @tr("Not recording");
                         color: App.recording ? Theme.rec : Theme.fg-muted;
                         font-size: Theme.size-sm;
                         overflow: elide;
                     }
                 }
                 Button {
-                    text: "Expand";
+                    text: @tr("Expand");
                     clicked => {
                         root.expand();
                     }
@@ -1412,7 +1419,7 @@ export component MiniWindow inherits Window {
                 // Never empty: an empty row would cap the window's width.
                 if root.scenes.length == 0: Text {
                     height: Theme.control-height;
-                    text: "No scenes yet";
+                    text: @tr("No scenes yet");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
                     vertical-alignment: center;
@@ -1438,13 +1445,13 @@ export component MiniWindow inherits Window {
                 spacing: 2px;
                 MiniAudio {
                     audio-row: root.desktop-row;
-                    label: "Desktop";
+                    label: @tr("Desktop");
                     icon: Icons.volume;
                     muted-icon: Icons.muted;
                 }
                 MiniAudio {
                     audio-row: root.mic-row;
-                    label: "Mic";
+                    label: @tr("Mic");
                     icon: Icons.mic;
                     muted-icon: Icons.mic-off;
                 }
@@ -1458,7 +1465,7 @@ export component MiniWindow inherits Window {
                 spacing: Theme.space-xs;
                 Button {
                     horizontal-stretch: 1;
-                    text: App.stream-state == "stopping" ? "Stopping…" : App.stream-state != "idle" ? "Stop Stream" : "Go Live";
+                    text: App.stream-state == "stopping" ? @tr("Stopping…") : App.stream-state != "idle" ? @tr("Stop Stream") : @tr("Go Live");
                     primary: App.stream-state == "idle";
                     enabled: App.engine-ready && App.stream-state != "stopping";
                     clicked => {
@@ -1471,7 +1478,7 @@ export component MiniWindow inherits Window {
                 }
                 Button {
                     horizontal-stretch: 1;
-                    text: App.recording-stopping ? "Stopping…" : App.recording ? "Stop Rec" : "Record";
+                    text: App.recording-stopping ? @tr("Stopping…") : App.recording ? @tr("Stop Rec") : @tr("Record");
                     enabled: App.engine-ready && !App.recording-stopping;
                     clicked => {
                         if App.recording {

@@ -2,6 +2,7 @@
 
 mod bindgen_task;
 mod fetch;
+mod i18n;
 
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,10 @@ Tasks:
               into third_party/obs/<version>/
   bindgen     Regenerate crates/onyxcast-obs-sys/src/bindings.rs from the
               pinned libobs headers (needs libclang, e.g. LLVM installed)
+  i18n        Update the translation catalogs from the sources' @tr/tr!
+              texts (crates/onyxcast-ui/translations). Options:
+              --with <file.po>  also take translations from that catalog
+              --list            print the untranslated texts
 ";
 
 fn main() -> Result<()> {
@@ -23,6 +28,7 @@ fn main() -> Result<()> {
     match task.as_deref() {
         Some("fetch-obs") => fetch::run(&Pin::load()?),
         Some("bindgen") => bindgen_task::run(&Pin::load()?),
+        Some("i18n") => i18n::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
             Ok(())

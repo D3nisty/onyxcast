@@ -4,6 +4,7 @@
 //! panel's view, with the mouse and keyboard passed on as in the Interact
 //! window.
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, Data, Display, KeyEvent, Modifiers, NativeWindow, Source};
 
 use super::Engine;
@@ -69,7 +70,7 @@ impl Engine<'_> {
         {
             Ok(view) => view,
             Err(err) => {
-                self.notice(format!("Browser dock unavailable: {err}"));
+                self.notice(tr!("Browser dock unavailable: {0}", err));
                 return;
             }
         };
@@ -95,7 +96,7 @@ impl Engine<'_> {
             Ok(source) => source,
             Err(err) => {
                 log::warn!("browser dock {id}: {err}");
-                self.notice("Browser docks need the browser plugin (obs-browser)");
+                self.notice(tr!("Browser docks need the browser plugin (obs-browser)"));
                 return;
             }
         };

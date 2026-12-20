@@ -14,7 +14,8 @@ use onyxcast_core::{
     AudioChannel, AudioInfo, Command, METER_CHANNELS, OutputStats, Stats, StreamState, db_to_meter,
     fader_to_db,
 };
-use slint::{Model, Timer, TimerMode, VecModel};
+use onyxcast_i18n::{decimal, tr};
+use slint::{Model, SharedString, Timer, TimerMode, VecModel};
 
 use crate::dock::PanelId;
 use crate::docking::panel_visible;
@@ -154,23 +155,15 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
     let live = &shell.live;
     let rows: Vec<AudioRow> = entries
         .iter()
-        .map(|a| {
-            let db = fader_to_db(a.state.fader);
-            AudioRow {
-                id: a.id as i32,
-                name: a.name.as_str().into(),
-                muted: a.state.muted,
-                fader: a.state.fader,
-                fader_label: if db.is_finite() {
-                    // `+ 0.0` turns -0.0 into 0.0.
-                    format!("{:.1} dB", db + 0.0).into()
-                } else {
-                    "-inf dB".into()
-                },
-                has_meter: a.meter.is_some(),
-                tracks: a.state.tracks.mask() as i32,
-                hidden: a.state.hidden,
-            }
+        .map(|a| AudioRow {
+            id: a.id as i32,
+            name: a.name.as_str().into(),
+            muted: a.state.muted,
+            fader: a.state.fader,
+            fader_label: fader_label(a.state.fader),
+            has_meter: a.meter.is_some(),
+            tracks: a.state.tracks.mask() as i32,
+            hidden: a.state.hidden,
         })
         .collect();
     // Keep meter state for entries that stay.
@@ -188,6 +181,32 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
     *live.audio_info.borrow_mut() = entries;
     crate::docking::update_mini_audio(shell);
     panels_changed(shell);
+}
+
+/// A fader's level as the mixer shows it: "-6.0 dB" ("-6,0 dB" in German)
+/// or "-inf dB".
+fn fader_label(fader: f32) -> SharedString {
+    let db = fader_to_db(fader);
+    if db.is_finite() {
+        format!("{} dB", decimal(f64::from(db), 1)).into()
+    } else {
+        "-inf dB".into()
+    }
+}
+
+/// Shows the mixer's levels with the UI language's decimal sign after it
+/// changed.
+pub(crate) fn refresh_texts(shell: &Shell) {
+    let audio = &shell.live.audio;
+    for i in 0..audio.row_count() {
+        if let Some(mut row) = audio.row_data(i) {
+            let label = fader_label(row.fader);
+            if row.fader_label != label {
+                row.fader_label = label;
+                audio.set_row_data(i, row);
+            }
+        }
+    }
 }
 
 /// The row of `channel` among the mixer entries, or -1 if it has none (no
@@ -372,12 +391,12 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
 
     let health = stats.stream.as_ref().map(|s| {
         let rate = stream_kbps.map_or(String::new(), |k| format!("{k:.0} kb/s · "));
-        format!(
-            "{}{rate}{} dropped ({})",
-            delay_label(s.delay_secs),
+        let dropped = tr!(
+            "{0} dropped ({1})",
             s.dropped_frames,
             percent(s.dropped_frames, s.total_frames)
-        )
+        );
+        format!("{}{rate}{dropped}", delay_label(s.delay_secs))
     });
     let health = health.unwrap_or_default();
     shell.each_app(|app| app.set_stream_health(health.as_str().into()));
@@ -387,14 +406,14 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
         u64::from(stats.total_frames),
     );
     let mut lines = vec![
-        line("FPS", format!("{:.1}", stats.fps), false),
+        line("FPS", decimal(stats.fps, 1), false),
         line(
-            "Render time",
-            format!("{:.2} ms", stats.frame_time_ms),
+            tr!("Render time"),
+            format!("{} ms", decimal(stats.frame_time_ms, 2)),
             false,
         ),
         line(
-            "Skipped frames (render)",
+            tr!("Skipped frames (render)"),
             format!(
                 "{} ({})",
                 stats.lagged_frames,
@@ -407,18 +426,18 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
         ),
         line(
             "CPU (Onyxcast)",
-            format!("{:.1} %", stats.cpu_percent),
+            format!("{} %", decimal(stats.cpu_percent, 1)),
             stats.cpu_percent > 50.0,
         ),
     ];
     if let Some(s) = &stats.stream {
-        lines.extend(output_lines("Stream", s, stream_kbps));
+        lines.extend(output_lines(tr!("Stream"), s, stream_kbps));
     }
     if let Some(s) = &stats.recording {
-        lines.extend(output_lines("Recording", s, recording_kbps));
+        lines.extend(output_lines(tr!("Recording"), s, recording_kbps));
     }
     if stats.stream.is_none() && stats.recording.is_none() {
-        lines.push(line("Outputs", "idle".into(), false));
+        lines.push(line(tr!("Outputs"), tr!("idle").into(), false));
     }
     crate::docking::set_rows(&live.stats, lines);
 }
@@ -426,12 +445,12 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
 fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine> {
     let mut lines = vec![
         line(
-            &format!("{name} bitrate"),
+            &tr!("{0} bitrate", name),
             kbps.map_or("…".into(), |k| format!("{k:.0} kb/s")),
             false,
         ),
         line(
-            &format!("{name} dropped frames"),
+            &tr!("{0} dropped frames", name),
             format!(
                 "{} ({})",
                 s.dropped_frames,
@@ -442,9 +461,9 @@ fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine>
     ];
     if s.congestion > 0.0 || s.reconnecting {
         lines.push(line(
-            &format!("{name} congestion"),
+            &tr!("{0} congestion", name),
             if s.reconnecting {
-                "reconnecting".into()
+                tr!("reconnecting").into()
             } else {
                 format!("{:.0} %", s.congestion * 100.0)
             },
@@ -452,13 +471,13 @@ fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine>
         ));
     }
     lines.push(line(
-        &format!("{name} data"),
-        format!("{:.1} MB", s.total_bytes as f64 / 1e6),
+        &tr!("{0} data", name),
+        format!("{} MB", decimal(s.total_bytes as f64 / 1e6, 1)),
         false,
     ));
     if s.delay_secs > 0 {
         lines.push(line(
-            &format!("{name} delay"),
+            &tr!("{0} delay", name),
             format!("{} s", s.delay_secs),
             false,
         ));
@@ -470,7 +489,7 @@ fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine>
 /// chat sees them late; empty otherwise.
 fn delay_label(secs: u32) -> String {
     if secs > 0 {
-        format!("Delay {secs} s · ")
+        tr!("Delay {0} s · ", secs)
     } else {
         String::new()
     }
@@ -501,7 +520,7 @@ fn share(part: u64, total: u64) -> f64 {
 }
 
 fn percent(part: u64, total: u64) -> String {
-    format!("{:.1} %", share(part, total) * 100.0)
+    format!("{} %", decimal(share(part, total) * 100.0, 1))
 }
 
 #[cfg(test)]

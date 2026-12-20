@@ -4,6 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 pub use onyxcast_obs::{Level, METER_CHANNELS, MeterLevels};
@@ -97,6 +98,7 @@ impl AudioChannel {
         Self::Mic4,
     ];
 
+    /// The name of the channel's libobs source; shown as [`Self::display_name`].
     pub fn label(self) -> &'static str {
         match self {
             Self::Desktop => "Desktop Audio",
@@ -105,6 +107,19 @@ impl AudioChannel {
             Self::Mic2 => "Mic/Aux 2",
             Self::Mic3 => "Mic/Aux 3",
             Self::Mic4 => "Mic/Aux 4",
+        }
+    }
+
+    /// The name the mixer and notices show, in the UI language;
+    /// [`Self::label`] stays English: it names the libobs source.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Desktop => tr!("Desktop Audio"),
+            Self::Desktop2 => tr!("Desktop Audio 2"),
+            Self::Mic => tr!("Mic/Aux"),
+            Self::Mic2 => tr!("Mic/Aux 2"),
+            Self::Mic3 => tr!("Mic/Aux 3"),
+            Self::Mic4 => tr!("Mic/Aux 4"),
         }
     }
 

@@ -1,6 +1,8 @@
-// An OBS-style question before something is deleted (src/confirm.rs): its
-// own small window with the question, the action and Cancel. Enter is the
-// action, Esc is Cancel.
+// An OBS-style question before something is deleted (src/confirm.rs): a
+// small modal dialog with the question, the action and Cancel. Enter is the
+// action, Esc is Cancel. Its size is fixed (the width, and the height the
+// question needs), so it can't be resized or maximised and always opens
+// at that size (QA N12).
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -12,13 +14,13 @@ export component ConfirmWindow inherits Window {
     // The question, e.g. "Delete browser dock “Chat”? Its address is removed too."
     in property <string> message;
     // The action's button, e.g. "Delete".
-    in property <string> action: "Delete";
+    in property <string> action: @tr("Delete");
     callback confirmed();
     callback cancelled();
 
     title: root.heading;
-    preferred-width: 380px;
-    min-width: 240px;
+    width: 380px;
+    height: max(120px, body.preferred-height);
     background: Theme.bg-app;
     default-font-family: Theme.family-ui;
     default-font-size: Theme.size-md;
@@ -45,7 +47,7 @@ export component ConfirmWindow inherits Window {
             reject
         }
 
-        VerticalLayout {
+        body := VerticalLayout {
             padding: Theme.space-md;
             spacing: Theme.space-md;
             alignment: start;
@@ -79,7 +81,7 @@ export component ConfirmWindow inherits Window {
                     }
                 }
                 Button {
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     show-text: true;
                     clicked => {
                         root.cancelled();

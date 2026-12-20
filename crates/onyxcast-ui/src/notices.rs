@@ -33,6 +33,19 @@ const ERROR_WORDS: &[&str] = &[
     "lost",
     "broken",
     "missing",
+    // The same in the German texts (src/i18n.rs).
+    "kann nicht",
+    "konnte nicht",
+    "konnten nicht",
+    "nicht möglich",
+    "fehlgeschlagen",
+    "fehler",
+    "nicht verfügbar",
+    "abgelehnt",
+    "nicht gefunden",
+    "verloren",
+    "beschädigt",
+    "fehlt",
 ];
 
 /// Whether `text` says that something went wrong.

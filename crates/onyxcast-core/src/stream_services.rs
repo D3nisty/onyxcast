@@ -1,6 +1,8 @@
 //! Stream service presets (`docs/concept.md` §5.5): the server lists and
 //! recommended settings of Twitch, YouTube and the others, read from the
-//! `services.json` that ships with libobs' rtmp-services plugin.
+//! `services.json` that ships with libobs' rtmp-services plugin, plus
+//! Onyxcast's own presets for platforms the file lacks
+//! ([`BUILTIN_SERVICES`]: Kick, TikTok, LinkedIn Live).
 //!
 //! Only the shipped file is read, never OBS's updated copy in its config
 //! folder. Services and servers that Onyxcast can't stream to (HLS, URL
@@ -8,20 +10,87 @@
 
 use std::path::{Path, PathBuf};
 
+use onyxcast_i18n::{tr, tr_noop};
 use serde::Deserialize;
 
 use crate::profile::{EncoderSettings, StreamProtocol};
 
-/// Services listed first, in this order; the rest follow alphabetically.
-const FIRST: [&str; 4] = ["twitch", "youtube", "kick", "facebook"];
+/// The common platforms: the only services the settings' Service list
+/// shows until "Show all services" is on, and the first ones of the full
+/// list, in this order (the rest follow alphabetically). Names exactly as
+/// in libobs' `services.json` or [`BUILTIN_SERVICES`] (Kick and TikTok,
+/// which the file of libobs 33.0.3 lacks); X is still "Twitter" in the
+/// file ([`StreamService::label`] shows it as "X (Twitter)").
+const COMMON_SERVICES: [&str; 7] = [
+    "Twitch",
+    "YouTube - RTMPS",
+    "Kick",
+    "TikTok",
+    "Twitter",
+    "Facebook Live",
+    "Trovo",
+];
+
+/// Onyxcast's own presets for platforms that give each streamer their own
+/// ingest server, so `services.json` can't list one (libobs 33.0.3's file
+/// has none of them). Added to the file's services unless it has one of
+/// the same name, which then wins ([`with_builtin_services`]). Kick and
+/// TikTok are in [`COMMON_SERVICES`]; LinkedIn Live only shows with "Show
+/// all services".
+const BUILTIN_SERVICES: [(&str, OwnServer); 3] = [
+    (
+        "Kick",
+        OwnServer {
+            where_to_find: tr_noop!("Kick dashboard → Settings → Stream URL & Key"),
+            // Kick's common ingest; only a suggestion to check.
+            suggestion: Some("rtmps://fa723fc1b171.global-contribute.live-video.net/app"),
+        },
+    ),
+    (
+        "TikTok",
+        OwnServer {
+            where_to_find: tr_noop!("TikTok LIVE Studio / LIVE Center → Stream key & server URL"),
+            suggestion: None,
+        },
+    ),
+    (
+        "LinkedIn Live",
+        OwnServer {
+            where_to_find: tr_noop!("LinkedIn → Events/Live → stream setup → RTMP(S) URL"),
+            suggestion: None,
+        },
+    ),
+];
 
 /// One streaming service and where it can be streamed to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamService {
     pub name: String,
-    /// Never empty.
+    /// Never empty, except for a service with
+    /// [`own_server`](Self::own_server).
     pub servers: Vec<ServiceServer>,
     pub recommended: Recommended,
+    /// Set for a platform that gives each streamer their own server (one
+    /// of Onyxcast's presets): the settings show a free Server field.
+    pub own_server: Option<OwnServer>,
+}
+
+/// How to get the server of a platform that gives each streamer their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnServer {
+    /// Where the platform shows the server and key, as an English message
+    /// id; [`OwnServer::where_to_find`] translates it.
+    where_to_find: &'static str,
+    /// A server to start with, for the user to check and change.
+    pub suggestion: Option<&'static str>,
+}
+
+impl OwnServer {
+    /// Where the platform shows the server and key, in the UI language
+    /// (plain text, e.g. "Kick dashboard → Settings → Stream URL & Key").
+    pub fn where_to_find(&self) -> &'static str {
+        onyxcast_i18n::translate("", self.where_to_find)
+    }
 }
 
 /// One ingest server of a service.
@@ -45,15 +114,15 @@ impl Recommended {
     pub fn hint(&self) -> Option<String> {
         let mut parts = Vec::new();
         if let Some(kbps) = self.max_video_kbps {
-            parts.push(format!("max {kbps} kbit/s video"));
+            parts.push(tr!("max {0} kbit/s video", kbps));
         }
         if let Some(kbps) = self.max_audio_kbps {
-            parts.push(format!("{kbps} kbit/s audio"));
+            parts.push(tr!("{0} kbit/s audio", kbps));
         }
         if let Some(secs) = self.keyframe_secs {
-            parts.push(format!("keyframe every {secs} s"));
+            parts.push(tr!("keyframe every {0} s", secs));
         }
-        (!parts.is_empty()).then(|| format!("Recommended: {}", parts.join(", ")))
+        (!parts.is_empty()).then(|| tr!("Recommended: {0}", parts.join(", ")))
     }
 
     /// Whether `encoder` goes above a maximum or uses another keyframe
@@ -79,6 +148,46 @@ impl Recommended {
 }
 
 impl StreamService {
+    /// Where `name` is among the common platforms ([`COMMON_SERVICES`]).
+    fn common_rank(name: &str) -> Option<usize> {
+        COMMON_SERVICES
+            .iter()
+            .position(|common| common.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether this is one of the common platforms the short Service list
+    /// shows.
+    pub fn is_common(&self) -> bool {
+        Self::common_rank(&self.name).is_some()
+    }
+
+    /// The name the Service list shows: the file's, except "X (Twitter)"
+    /// for Twitter. Profiles keep the file's name.
+    pub fn label(&self) -> &str {
+        service_label(&self.name)
+    }
+
+    /// The services the Service list shows, as indices into `services`
+    /// (as [`parse_stream_services`] sorts them): all of them with
+    /// `show_all`, otherwise the common platforms and also `current`, the
+    /// profile's service, if it is another one, so it stays chosen.
+    pub fn listed(services: &[StreamService], show_all: bool, current: Option<&str>) -> Vec<usize> {
+        (0..services.len())
+            .filter(|&i| {
+                let service = &services[i];
+                show_all || service.is_common() || current == Some(service.name.as_str())
+            })
+            .collect()
+    }
+
+    /// What is wrong with `server` for this service, if anything: a
+    /// platform with its own servers has no list to pick from, so the
+    /// server must be typed in.
+    pub fn server_problem(&self, server: &str) -> Option<String> {
+        (self.own_server.is_some() && server.trim().is_empty())
+            .then(|| tr!("Server: enter the server URL for {0}", self.label()))
+    }
+
     /// The index of the server with `url`, ignoring a trailing slash.
     pub fn server_index(&self, url: &str) -> Option<usize> {
         let plain = |u: &str| u.trim().trim_end_matches('/').to_owned();
@@ -104,6 +213,16 @@ impl StreamService {
         find(&DEFAULT_SERVER_WORDS)
             .or_else(|| find(region_phrases(utc_offset_minutes?)))
             .unwrap_or(0)
+    }
+}
+
+/// The name the UI shows for the service called `name` in the file and in
+/// profiles ([`StreamService::label`]).
+pub(crate) fn service_label(name: &str) -> &str {
+    if name == "Twitter" {
+        "X (Twitter)"
+    } else {
+        name
     }
 }
 
@@ -215,21 +334,37 @@ pub fn load_stream_services(path: &Path) -> Result<Vec<StreamService>, String> {
     parse_stream_services(&text)
 }
 
-/// Parses a `services.json`: the services Onyxcast can stream to, popular
-/// ones first.
+/// Parses a `services.json`: the services Onyxcast can stream to plus its
+/// own presets ([`with_builtin_services`]), the common platforms first.
 pub fn parse_stream_services(json: &str) -> Result<Vec<StreamService>, String> {
     let file: RawFile =
         serde_json::from_str(json).map_err(|err| format!("services.json is invalid: {err}"))?;
-    let mut services: Vec<StreamService> = file.services.into_iter().filter_map(convert).collect();
+    Ok(with_builtin_services(
+        file.services.into_iter().filter_map(convert).collect(),
+    ))
+}
+
+/// Adds Onyxcast's own presets ([`BUILTIN_SERVICES`]) to `services`,
+/// except those it already has by name (ignoring case: the file wins), and
+/// sorts them all: the common platforms first in their order, the rest
+/// alphabetically. Without a `services.json`,
+/// `with_builtin_services(Vec::new())` still gives the own presets.
+pub fn with_builtin_services(mut services: Vec<StreamService>) -> Vec<StreamService> {
+    for (name, own) in BUILTIN_SERVICES {
+        if !services.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
+            services.push(StreamService {
+                name: name.to_owned(),
+                servers: Vec::new(),
+                recommended: Recommended::default(),
+                own_server: Some(own),
+            });
+        }
+    }
     services.sort_by_cached_key(|s| {
-        let lower = s.name.to_lowercase();
-        let rank = FIRST
-            .iter()
-            .position(|first| lower.starts_with(first))
-            .unwrap_or(FIRST.len());
-        (rank, lower)
+        let rank = StreamService::common_rank(&s.name).unwrap_or(COMMON_SERVICES.len());
+        (rank, s.name.to_lowercase())
     });
-    Ok(services)
+    services
 }
 
 #[derive(Deserialize)]
@@ -297,6 +432,7 @@ fn convert(raw: RawService) -> Option<StreamService> {
         },
         name: raw.name,
         servers,
+        own_server: None,
     })
 }
 
@@ -332,13 +468,17 @@ mod tests {
     fn parses_filters_and_sorts() {
         let services = parse_stream_services(FIXTURE).unwrap();
         let names: Vec<&str> = services.iter().map(|s| s.name.as_str()).collect();
+        // TikTok and LinkedIn Live are Onyxcast's own presets; the file's
+        // Kick wins over the own one.
         assert_eq!(
             names,
             [
                 "Twitch",
                 "Kick",
+                "TikTok",
                 "Facebook Live",
                 "alpha",
+                "LinkedIn Live",
                 "Whipper",
                 "Zeta"
             ]
@@ -386,6 +526,115 @@ mod tests {
     }
 
     #[test]
+    fn the_short_list_shows_the_common_platforms() {
+        let services = parse_stream_services(FIXTURE).unwrap();
+        let names = |listed: Vec<usize>| -> Vec<&str> {
+            listed.iter().map(|&i| services[i].name.as_str()).collect()
+        };
+        assert_eq!(
+            names(StreamService::listed(&services, false, None)),
+            ["Twitch", "Kick", "TikTok", "Facebook Live"]
+        );
+        // The profile's own service stays listed (and chosen), in its place.
+        assert_eq!(
+            names(StreamService::listed(&services, false, Some("Whipper"))),
+            ["Twitch", "Kick", "TikTok", "Facebook Live", "Whipper"]
+        );
+        assert_eq!(
+            names(StreamService::listed(
+                &services,
+                false,
+                Some("LinkedIn Live")
+            )),
+            ["Twitch", "Kick", "TikTok", "Facebook Live", "LinkedIn Live"]
+        );
+        // A common one or an unknown one adds nothing.
+        assert_eq!(
+            StreamService::listed(&services, false, Some("Kick")).len(),
+            4
+        );
+        assert_eq!(
+            StreamService::listed(&services, false, Some("Gone")).len(),
+            4
+        );
+        // "Show all services": everything, in the full list's order.
+        assert_eq!(
+            StreamService::listed(&services, true, None),
+            (0..services.len()).collect::<Vec<_>>()
+        );
+        assert!(services[0].is_common() && !services[4].is_common());
+    }
+
+    #[test]
+    fn own_presets_fill_in_what_the_file_lacks() {
+        // Without a file: just the own presets, Kick and TikTok first.
+        let own = with_builtin_services(Vec::new());
+        let names: Vec<&str> = own.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Kick", "TikTok", "LinkedIn Live"]);
+        for service in &own {
+            assert!(service.servers.is_empty(), "{service:?}");
+            let help = service.own_server.unwrap();
+            assert!(!help.where_to_find().is_empty());
+            assert_eq!(service.recommended, Recommended::default());
+        }
+        assert_eq!(
+            own[0].own_server.unwrap().suggestion,
+            Some("rtmps://fa723fc1b171.global-contribute.live-video.net/app")
+        );
+        assert_eq!(
+            own[0].own_server.unwrap().where_to_find(),
+            "Kick dashboard → Settings → Stream URL & Key"
+        );
+        assert_eq!(own[1].own_server.unwrap().suggestion, None);
+        assert_eq!(own[2].own_server.unwrap().suggestion, None);
+        // The short list: Kick and TikTok, not LinkedIn Live.
+        assert_eq!(StreamService::listed(&own, false, None), [0, 1]);
+        assert_eq!(StreamService::listed(&own, true, None), [0, 1, 2]);
+
+        // The file's entry of the same name wins, whatever its case, and
+        // isn't doubled.
+        let services = parse_stream_services(FIXTURE).unwrap();
+        let kicks: Vec<&StreamService> = (services.iter())
+            .filter(|s| s.name.eq_ignore_ascii_case("kick"))
+            .collect();
+        assert_eq!(kicks.len(), 1);
+        assert_eq!(kicks[0].own_server, None);
+        assert_eq!(kicks[0].servers[0].url, "rtmps://kick:443/app/");
+        let file = r#"{ "services": [
+            { "name": "tiktok", "servers": [{ "name": "Default", "url": "rtmp://tiktok/live" }] }
+        ] }"#;
+        let services = parse_stream_services(file).unwrap();
+        let names: Vec<&str> = services.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Kick", "tiktok", "LinkedIn Live"]);
+        assert_eq!(services[1].own_server, None);
+        // Merging again changes nothing.
+        assert_eq!(with_builtin_services(services.clone()), services);
+    }
+
+    #[test]
+    fn own_presets_need_a_server() {
+        let own = with_builtin_services(Vec::new());
+        let tiktok = &own[1];
+        assert_eq!(
+            tiktok.server_problem("  ").as_deref(),
+            Some("Server: enter the server URL for TikTok")
+        );
+        assert_eq!(tiktok.server_problem("rtmps://push.tiktok/live/"), None);
+        assert_eq!(tiktok.server_index("rtmps://push.tiktok/live/"), None);
+        // A service with a server list always has one picked.
+        assert_eq!(service(&["Default"]).server_problem(""), None);
+    }
+
+    #[test]
+    fn x_is_shown_by_its_new_name() {
+        let mut twitter = service(&["Default"]);
+        twitter.name = "Twitter".into();
+        assert_eq!(twitter.label(), "X (Twitter)");
+        assert!(twitter.is_common());
+        assert_eq!(service(&["Default"]).label(), "Test");
+    }
+
+    #[test]
     fn finds_servers_by_url() {
         let services = parse_stream_services(FIXTURE).unwrap();
         assert_eq!(services[0].server_index("rtmp://eu.twitch/app"), Some(0));
@@ -402,6 +651,7 @@ mod tests {
                 })
                 .collect(),
             recommended: Recommended::default(),
+            own_server: None,
         }
     }
 
@@ -475,6 +725,41 @@ mod tests {
         assert_eq!(services[0].name, "Twitch");
         assert!(services[1].name.starts_with("YouTube"));
         assert!(services.iter().all(|s| !s.name.contains("HLS")));
+        // The short list: the common platforms, first and in the constant's
+        // order; every name in the constant is exact. Kick and TikTok are
+        // Onyxcast's own presets, as the file lacks them.
+        let short: Vec<&str> = StreamService::listed(&services, false, None)
+            .into_iter()
+            .map(|i| services[i].name.as_str())
+            .collect();
+        assert_eq!(
+            short,
+            [
+                "Twitch",
+                "YouTube - RTMPS",
+                "Kick",
+                "TikTok",
+                "Twitter",
+                "Facebook Live",
+                "Trovo"
+            ]
+        );
+        let own: Vec<&str> = (services.iter())
+            .filter(|s| s.own_server.is_some())
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(own, ["Kick", "TikTok", "LinkedIn Live"]);
+        assert!(!short.contains(&"LinkedIn Live"));
+        assert_eq!(
+            short,
+            services[..short.len()]
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        // LinkedIn Live, Restream and the rest only with "Show all".
+        assert!(!short.contains(&"Restream.io"));
+        assert!(services.iter().any(|s| s.name == "Restream.io"));
         for service in &services {
             for server in &service.servers {
                 assert!(StreamProtocol::from_url(&server.url).is_ok(), "{server:?}");

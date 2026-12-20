@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
     Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, RemoteImage, SecretKey,
@@ -192,6 +193,15 @@ fn restart_twitch(shell: &Shell) {
     *services.twitch.borrow_mut() = Some(twitch);
 }
 
+/// Writes the connections' status lines again, after the language changed.
+pub(crate) fn refresh_texts(shell: &Shell) {
+    let state = shell.services.state.borrow();
+    shell.each_app(|app| {
+        fill_twitch(app, &state.twitch);
+        fill_tips(app, &state);
+    });
+}
+
 /// Gives a window's `App` global the service models and current state.
 pub(crate) fn bind_app(shell: &Shell, app: &App) {
     let services = &shell.services;
@@ -251,18 +261,18 @@ pub(crate) fn twitch_disconnect(shell: &Shell) {
 pub(crate) fn set_client_id(shell: &Shell, client_id: &str) -> String {
     let client_id = client_id.trim();
     if !client_id.chars().all(|c| c.is_ascii_alphanumeric()) || client_id.len() > 64 {
-        return "A Twitch Client ID has only letters and digits".into();
+        return tr!("A Twitch Client ID has only letters and digits").into();
     }
     if shell.settings.borrow().twitch.client_id == client_id {
-        return "The Client ID is already in use".into();
+        return tr!("The Client ID is already in use").into();
     }
     shell.settings.borrow_mut().twitch.client_id = client_id.to_owned();
     shell.save_settings();
     restart_twitch(shell);
     if client_id.is_empty() {
-        "Twitch is off".into()
+        tr!("Twitch is off").into()
     } else {
-        "Client ID saved".into()
+        tr!("Client ID saved").into()
     }
 }
 
@@ -294,7 +304,7 @@ pub(crate) fn open_activation_page(shell: &Shell) {
         .spawn();
     if let Err(err) = opened {
         log::warn!("cannot open the browser: {err}");
-        shell.notice("Could not open the browser; go to twitch.tv/activate");
+        shell.notice(tr!("Could not open the browser; go to twitch.tv/activate"));
     }
 }
 
@@ -437,16 +447,20 @@ fn log_state(connection: &Connection) -> String {
 pub(crate) fn status_text(service: Service, connection: &Connection) -> String {
     let name = service.label();
     match connection {
-        Connection::Off if service == Service::Twitch => "Twitch is not connected".into(),
-        Connection::Off => format!("{name}: no token"),
+        Connection::Off if service == Service::Twitch => tr!("Twitch is not connected").into(),
+        Connection::Off => tr!("{0}: no token", name),
         Connection::Authorizing { code, .. } => {
-            format!("Enter the code {code} at twitch.tv/activate")
+            tr!("Enter the code {0} at twitch.tv/activate", code)
         }
-        Connection::Connecting => format!("Connecting to {name}…"),
-        Connection::Connected { account } if account.is_empty() => format!("{name}: connected"),
-        Connection::Connected { account } => format!("{name}: connected as {account}"),
+        Connection::Connecting => tr!("Connecting to {0}…", name),
+        Connection::Connected { account } if account.is_empty() => tr!("{0}: connected", name),
+        Connection::Connected { account } => tr!("{0}: connected as {1}", name, account),
         Connection::Retrying { reason } => {
-            format!("{name}: reconnecting ({})", without_name(service, reason))
+            tr!(
+                "{0}: reconnecting ({1})",
+                name,
+                without_name(service, reason)
+            )
         }
         Connection::Failed { reason } => said(service, reason),
     }

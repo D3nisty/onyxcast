@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use onyxcast_i18n::tr;
 use serde_json::{Map, Value, json};
 
 use crate::mixer::multiplier_to_fader;
@@ -24,7 +25,7 @@ pub fn check_collection_name(name: &str) -> Result<(), String> {
     if is_plain_name(name) {
         Ok(())
     } else {
-        Err("Collection names use letters, digits, spaces, - _ . (up to 40)".into())
+        Err(tr!("Collection names use letters, digits, spaces, - _ . (up to 40)").into())
     }
 }
 
@@ -89,25 +90,25 @@ impl Collections {
     /// settings; they show nothing until such a plugin is installed.
     pub fn import_obs(&self, file: &Path) -> Result<String, String> {
         let text = std::fs::read_to_string(file)
-            .map_err(|e| format!("Could not read {}: {e}", file.display()))?;
+            .map_err(|e| tr!("Could not read {0}: {1}", file.display(), e))?;
         let mut root: Value = serde_json::from_str(without_bom(&text))
-            .map_err(|e| format!("{} is not a scene collection: {e}", file.display()))?;
+            .map_err(|e| tr!("{0} is not a scene collection: {1}", file.display(), e))?;
         let object = root
             .as_object_mut()
             .filter(|o| o.get("sources").is_some_and(Value::is_array))
-            .ok_or_else(|| format!("{} is not a scene collection", file.display()))?;
+            .ok_or_else(|| tr!("{0} is not a scene collection", file.display()))?;
         let wanted = object
             .get("name")
             .and_then(Value::as_str)
             .map(plain_name)
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Imported".into());
+            .unwrap_or_else(|| tr!("Imported").into());
         let taken = self.list();
         let name = crate::engine::unique_name(&wanted, taken.iter().map(String::as_str));
         check_collection_name(&name)?;
         object.insert("name".into(), Value::String(name.clone()));
         write_atomically(&self.file(&name), &root)
-            .map_err(|e| format!("Could not save the imported collection: {e}"))?;
+            .map_err(|e| tr!("Could not save the imported collection: {0}", e))?;
         Ok(name)
     }
 }
@@ -399,11 +400,11 @@ impl CollectionFile {
 
     pub fn parse(text: &str) -> Result<Self, String> {
         let root: Value = serde_json::from_str(without_bom(text)).map_err(|e| e.to_string())?;
-        let object = root.as_object().ok_or("not a JSON object")?;
+        let object = root.as_object().ok_or(tr!("not a JSON object"))?;
         let mut sources = object
             .get("sources")
             .filter(|s| s.is_array())
-            .ok_or("no sources list")?
+            .ok_or(tr!("no sources list"))?
             .clone();
         prefer_wgc(&mut sources);
         let groups = object
@@ -604,15 +605,17 @@ pub struct ExportReport {
 /// runs, as OBS writes its config files again when it quits.
 pub fn export_obs_browser_docks(docks: &[ObsBrowserDock]) -> Result<ExportReport, String> {
     if crate::is_process_running("obs64.exe") {
-        return Err("Close OBS Studio first.".into());
+        return Err(tr!("Close OBS Studio first.").into());
     }
     let Some(appdata) = std::env::var_os("APPDATA") else {
-        return Err(OBS_MISSING.into());
+        return Err(obs_missing());
     };
     export_obs_browser_docks_in(&PathBuf::from(appdata).join("obs-studio"), docks)
 }
 
-const OBS_MISSING: &str = "OBS Studio isn't set up on this PC.";
+fn obs_missing() -> String {
+    tr!("OBS Studio isn't set up on this PC.").into()
+}
 
 /// Writes the docks into `user.ini` and `global.ini` in `dir`, each that
 /// exists; a file that changes is first copied to `<file>.onyxcast.bak`.
@@ -628,7 +631,7 @@ pub(crate) fn export_obs_browser_docks_in(
         .filter(|p| p.is_file())
         .collect();
     if files.is_empty() {
-        return Err(OBS_MISSING.into());
+        return Err(obs_missing());
     }
     let known = obs_browser_docks_in(dir);
     let fresh: Vec<ObsBrowserDock> = docks
@@ -644,7 +647,7 @@ pub(crate) fn export_obs_browser_docks_in(
     for path in files {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("Cannot read OBS Studio's {name}: {e}"))?;
+            .map_err(|e| tr!("Cannot read OBS Studio's {0}: {1}", name, e))?;
         let old = ini_value(&text, "BasicWindow", "ExtraBrowserDocks");
         let (list, added_here) = merge_obs_browser_docks(old, &fresh);
         if !added_here.contains(&true) {
@@ -656,7 +659,7 @@ pub(crate) fn export_obs_browser_docks_in(
         backup.push(".onyxcast.bak");
         std::fs::copy(&path, &backup)
             .and_then(|_| write_text_atomically(&path, &new_text))
-            .map_err(|e| format!("Cannot write OBS Studio's {name}: {e}"))?;
+            .map_err(|e| tr!("Cannot write OBS Studio's {0}: {1}", name, e))?;
         for (any, here) in added.iter_mut().zip(added_here) {
             *any |= here;
         }
@@ -995,7 +998,7 @@ mod tests {
             dock("bb22", "Feed", "https://feed.example"),
         ];
         let err = export_obs_browser_docks_in(&dir, &ours).unwrap_err();
-        assert_eq!(err, OBS_MISSING);
+        assert_eq!(err, obs_missing());
 
         // user.ini has the feed already; global.ini has no docks at all.
         let feed = r#"{"title":"Feed","url":"https://feed.example","uuid":"x9"}"#;

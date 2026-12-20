@@ -28,6 +28,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_HWNDPREV,
     GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GWLP_WNDPROC, GetAncestor, GetCursorPos, GetWindow,
@@ -36,8 +37,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE,
     WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW,
-    WindowFromPoint,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
+    WS_EX_TOOLWINDOW, WindowFromPoint,
 };
 
 use crate::NativeWindow;
@@ -656,8 +657,9 @@ pub fn window_at(x: i32, y: i32) -> Option<NativeWindow> {
     (!root.is_null()).then_some(NativeWindow(root as isize))
 }
 
-/// Called when a popup loses activation.
-type DeactivatedCallback = Rc<dyn Fn()>;
+/// Called when a popup loses activation, with the window that is activated
+/// instead (`None`: none of this thread's, e.g. another app's).
+type DeactivatedCallback = Rc<dyn Fn(Option<NativeWindow>)>;
 
 /// A popup whose window procedure we wrap to see it lose activation.
 struct PopupHook {
@@ -668,29 +670,60 @@ struct PopupHook {
 
 thread_local! {
     static POPUP_HOOKS: RefCell<Vec<PopupHook>> = const { RefCell::new(Vec::new()) };
+    /// Set while [`make_popup`] hides and shows a popup itself to drop its
+    /// taskbar button: the deactivation that causes is not the user's.
+    static RESHOWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Makes `popup` (a shown top-level window of this thread, e.g. a context
 /// menu) a popup of `owner`: owned by it, so it stays above it and closes
 /// with it, and without a taskbar button. `on_deactivated` is called on
-/// this thread when the popup loses activation: a click outside it, another
-/// window or app coming to the front. Call it again for another owner; the
-/// latest callback is used.
-pub fn make_popup(popup: NativeWindow, owner: NativeWindow, on_deactivated: impl Fn() + 'static) {
+/// this thread when the popup loses activation (a click outside it, another
+/// window or app coming to the front), with the window activated instead,
+/// so that a switch between the windows of one menu (a menu and its
+/// submenu) need not count as leaving it. Call it again for another owner;
+/// the latest callback is used.
+///
+/// With `activates` false the popup does not take activation
+/// (`WS_EX_NOACTIVATE`, re-shown with `SW_SHOWNA`): clicks in it leave the
+/// owner active, and the keyboard with it. If the toolkit's own show
+/// activated it, activation goes back to `owner`. Cascading submenus use
+/// this; their parent menu keeps the keys.
+pub fn make_popup(
+    popup: NativeWindow,
+    owner: NativeWindow,
+    activates: bool,
+    on_deactivated: impl Fn(Option<NativeWindow>) + 'static,
+) {
     let hwnd = popup.0 as HWND;
     // SAFETY: `popup` and `owner` are windows of this thread; invalid
     // handles only make the calls fail. GWLP_HWNDPARENT of a top-level
     // window is its owner.
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let wanted = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        let mut wanted = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+        if !activates {
+            wanted |= WS_EX_NOACTIVATE as isize;
+        }
         SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0);
+        if !activates && GetActiveWindow() == hwnd {
+            // The toolkit shows its windows activated. Activation goes back
+            // to the owner before the hide below, which would otherwise let
+            // Windows pick some other window to activate.
+            SetActiveWindow(owner.0 as HWND);
+        }
         if wanted != ex {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted);
             // The taskbar only drops a button when the window is shown anew.
+            // The toolkit sets the style back whenever it shows the window
+            // again, so this happens at every opening after the first; the
+            // hide deactivates the popup, which must not count as the user
+            // leaving it, or it closed as it opened (QA F58).
             if IsWindowVisible(hwnd) != 0 {
+                RESHOWING.set(true);
                 ShowWindow(hwnd, SW_HIDE);
-                ShowWindow(hwnd, SW_SHOW);
+                ShowWindow(hwnd, if activates { SW_SHOW } else { SW_SHOWNA });
+                RESHOWING.set(false);
             }
         }
     }
@@ -718,6 +751,19 @@ pub fn make_popup(popup: NativeWindow, owner: NativeWindow, on_deactivated: impl
     }
 }
 
+/// If `from` (a window of this thread) is the active window, activates `to`
+/// instead: before hiding a submenu that took activation after all, so that
+/// its parent menu gets it rather than a window Windows picks.
+pub fn activate_instead(from: NativeWindow, to: NativeWindow) {
+    // SAFETY: plain calls on windows of this thread; invalid handles only
+    // make them fail.
+    unsafe {
+        if GetActiveWindow() == from.0 as HWND {
+            SetActiveWindow(to.0 as HWND);
+        }
+    }
+}
+
 /// Wraps a popup's window procedure to report losing activation.
 unsafe extern "system" fn popup_proc(
     hwnd: HWND,
@@ -732,16 +778,18 @@ unsafe extern "system" fn popup_proc(
             return;
         };
         original = hooks[index].original;
-        if msg == WM_ACTIVATE && (wparam & 0xFFFF) as u32 == WA_INACTIVE {
+        if msg == WM_ACTIVATE && (wparam & 0xFFFF) as u32 == WA_INACTIVE && !RESHOWING.get() {
             notify = Some(hooks[index].callback.clone());
         }
         if msg == WM_NCDESTROY {
             hooks.remove(index);
         }
     });
-    // The callback runs outside the borrow, so it may hide windows.
+    // The callback runs outside the borrow, so it may hide windows. With
+    // WA_INACTIVE, lparam is the window being activated (null if it is not
+    // this thread's).
     if let Some(callback) = notify {
-        callback();
+        callback((lparam != 0).then_some(NativeWindow(lparam)));
     }
     match original {
         // SAFETY: `original` is the popup's previous window procedure, which
@@ -756,6 +804,125 @@ unsafe extern "system" fn popup_proc(
 fn popup_proc_addr() -> isize {
     let proc: WindowProc = popup_proc;
     proc as usize as isize
+}
+
+/// A window whose procedure we wrap to keep it at least its minimum size.
+struct MinSizeHook {
+    hwnd: HWND,
+    original: WNDPROC,
+}
+
+thread_local! {
+    static MIN_SIZE_HOOKS: RefCell<Vec<MinSizeHook>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Makes `window` (a top-level window of this thread) keep its minimum
+/// track size — what its own `WM_GETMINMAXINFO` answers, e.g. the minimum
+/// size the UI toolkit sets — also when it is resized by `SetWindowPos`
+/// (another program, a restored placement), not only when the user drags
+/// its frame. winit answers `WM_WINDOWPOSCHANGING` itself, so the default
+/// procedure, which would enforce the minimum, never sees it. Calling it
+/// again for the same window does nothing.
+pub fn enforce_min_size(window: NativeWindow) {
+    let hwnd = window.0 as HWND;
+    if hwnd.is_null() || MIN_SIZE_HOOKS.with_borrow(|hooks| hooks.iter().any(|h| h.hwnd == hwnd)) {
+        return;
+    }
+    // SAFETY: `hwnd` is a window of this thread (an invalid handle makes
+    // the call fail and return 0, and we hook nothing). The hook forwards
+    // every message to the original procedure and is forgotten when the
+    // window is destroyed (WM_NCDESTROY).
+    unsafe {
+        let original = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, min_size_proc_addr());
+        if original == 0 {
+            return;
+        }
+        MIN_SIZE_HOOKS.with_borrow_mut(|hooks| {
+            hooks.push(MinSizeHook {
+                hwnd,
+                original: std::mem::transmute::<isize, WNDPROC>(original),
+            });
+        });
+    }
+}
+
+/// `size` raised to `min` where `min` is set (0: no minimum).
+fn at_least(size: i32, min: i32) -> i32 {
+    if min > 0 { size.max(min) } else { size }
+}
+
+/// Wraps a window's procedure to clamp sizes below its minimum.
+unsafe extern "system" fn min_size_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsZoomed, MINMAXINFO, SendMessageW, WINDOWPOS, WM_GETMINMAXINFO, WM_WINDOWPOSCHANGING,
+    };
+    let mut original: WNDPROC = None;
+    MIN_SIZE_HOOKS.with_borrow_mut(|hooks| {
+        let Some(index) = hooks.iter().position(|h| h.hwnd == hwnd) else {
+            return;
+        };
+        original = hooks[index].original;
+        if msg == WM_NCDESTROY {
+            hooks.remove(index);
+        }
+    });
+    // SAFETY: plain queries on our own window.
+    let normal = unsafe { IsIconic(hwnd) == 0 && IsZoomed(hwnd) == 0 };
+    if msg == WM_WINDOWPOSCHANGING && lparam != 0 && normal {
+        // SAFETY: for this message, lparam points to a WINDOWPOS that the
+        // sender lets us change.
+        let pos = unsafe { &mut *(lparam as *mut WINDOWPOS) };
+        if pos.flags & SWP_NOSIZE == 0 {
+            // SAFETY: an all-zero MINMAXINFO is valid; the window fills in
+            // its minimum (winit leaves it zero when there is none).
+            let mut info: MINMAXINFO = unsafe { std::mem::zeroed() };
+            // SAFETY: WM_GETMINMAXINFO takes a pointer to a MINMAXINFO that
+            // lives for the call.
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_GETMINMAXINFO,
+                    0,
+                    &mut info as *mut MINMAXINFO as LPARAM,
+                );
+            }
+            pos.cx = at_least(pos.cx, info.ptMinTrackSize.x);
+            pos.cy = at_least(pos.cy, info.ptMinTrackSize.y);
+        }
+    }
+    match original {
+        // SAFETY: `original` is the window's previous procedure, which
+        // expects every message we received.
+        Some(_) => unsafe { CallWindowProcW(original, hwnd, msg, wparam, lparam) },
+        // SAFETY: as above, with the default procedure.
+        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// [`min_size_proc`] as the value `SetWindowLongPtrW(GWLP_WNDPROC)` takes.
+fn min_size_proc_addr() -> isize {
+    let proc: WindowProc = min_size_proc;
+    proc as usize as isize
+}
+
+/// Whether `window` is visible (shown, though maybe covered or off screen).
+/// Windows hides an owned popup by itself when its owner is minimised, so a
+/// window shown earlier may not be any more.
+pub fn is_visible(window: NativeWindow) -> bool {
+    // SAFETY: a plain query; an invalid handle gives false.
+    unsafe { IsWindowVisible(window.0 as HWND) != 0 }
+}
+
+/// Shows `window` again without activating it: one Windows hid by itself
+/// (an owned popup whose owner was minimised) while the app still has it
+/// shown, so the toolkit sees nothing to do.
+pub fn show_again(window: NativeWindow) {
+    show(window.0 as HWND, true);
 }
 
 /// Whether `window` is minimised.
@@ -1028,6 +1195,56 @@ pub fn z_depth(window: NativeWindow) -> Option<usize> {
         depth += 1;
     }
     Some(depth)
+}
+
+/// Makes `dialog` (a top-level window of this thread) a modal dialog of
+/// `owner`, as OBS's dialogs are: owned by it, so it stays above it and
+/// is minimised with it. Disable the owner with
+/// [`set_window_enabled`] while it is open, and enable it again before the
+/// dialog is hidden, or Windows activates another app's window.
+///
+/// An owned window gets no taskbar button of its own, unless it has
+/// `WS_EX_APPWINDOW`: that is removed here (QA N15). Create the window
+/// without it where possible (winit: an owner window at creation), since
+/// the taskbar only drops a button it already shows when the window is
+/// shown anew.
+pub fn set_owner(dialog: NativeWindow, owner: NativeWindow) {
+    let hwnd = dialog.0 as HWND;
+    // SAFETY: both are windows of this thread; invalid handles only make
+    // the calls fail. GWLP_HWNDPARENT of a top-level window is its owner.
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0);
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if ex & WS_EX_APPWINDOW as isize != 0 {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_APPWINDOW as isize));
+        }
+    }
+}
+
+/// Lets `window` take mouse and keyboard input again, or stops it (a
+/// modal dialog's owner while the dialog is open).
+pub fn set_window_enabled(window: NativeWindow, enabled: bool) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    // SAFETY: a plain call on a window handle; an invalid one makes it fail.
+    unsafe {
+        EnableWindow(window.0 as HWND, i32::from(enabled));
+    }
+}
+
+/// The foreground window if this thread owns it (one of the app's windows
+/// is active), e.g. the window a dialog was asked from.
+pub fn own_foreground_window() -> Option<NativeWindow> {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    // SAFETY: plain queries; the handle may be null or go away meanwhile,
+    // which only makes the second call return 0.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        (!hwnd.is_null() && thread == GetCurrentThreadId()).then_some(NativeWindow(hwnd as isize))
+    }
 }
 
 #[cfg(test)]

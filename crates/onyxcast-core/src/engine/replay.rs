@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{Data, Encoder, Output};
 
 use super::{Engine, STOP_TIMEOUT, stop_reason};
@@ -45,14 +46,14 @@ impl Engine<'_> {
                 self.replay = Some(replay);
                 self.emit(Event::Replay(ReplayState::Active));
             }
-            Err(err) => self.notice(format!("The replay buffer failed to start: {err}")),
+            Err(err) => self.notice(tr!("The replay buffer failed to start: {0}", err)),
         }
     }
 
     fn create_replay(&self) -> Result<Replay, String> {
         let dir = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
         std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            .map_err(|e| tr!("cannot create {0}: {1}", dir.display(), e))?;
         let (video, audio) = self.file_encoders("Replay")?;
         let secs = self.profile.recording.replay_secs;
         let settings = Data::new()
@@ -94,7 +95,7 @@ impl Engine<'_> {
 
     pub(super) fn save_replay(&mut self) {
         let Some(replay) = &mut self.replay else {
-            self.notice("Start the replay buffer first");
+            self.notice(tr!("Start the replay buffer first"));
             return;
         };
         if replay.saving.is_some() || replay.stop_requested.is_some() {
@@ -105,7 +106,7 @@ impl Engine<'_> {
             replay.saving = Some((Instant::now(), before));
             self.emit(Event::Replay(ReplayState::Saving));
         } else {
-            self.notice("The replay could not be saved");
+            self.notice(tr!("The replay could not be saved"));
         }
     }
 
@@ -121,13 +122,13 @@ impl Engine<'_> {
                 replay.saving = None;
                 let path = latest.unwrap_or_default();
                 log::info!("replay saved");
-                self.notice(format!("Replay saved to {}", path.replace('/', "\\")));
+                self.notice(tr!("Replay saved to {0}", path.replace('/', "\\")));
                 self.emit(Event::Replay(ReplayState::Active));
                 return;
             }
             if started.elapsed() > SAVE_TIMEOUT {
                 replay.saving = None;
-                self.notice("The replay was not saved in time");
+                self.notice(tr!("The replay was not saved in time"));
                 self.emit(Event::Replay(ReplayState::Active));
                 return;
             }
@@ -143,8 +144,8 @@ impl Engine<'_> {
         self.replay = None;
         match stop {
             Some(stop) if stop.is_success() || requested => {}
-            Some(stop) => self.notice(format!(
-                "The replay buffer stopped: {}",
+            Some(stop) => self.notice(tr!(
+                "The replay buffer stopped: {0}",
                 stop_reason(stop.code, stop.last_error.as_deref())
             )),
             None => log::warn!("the replay buffer did not stop within {STOP_TIMEOUT:?}"),

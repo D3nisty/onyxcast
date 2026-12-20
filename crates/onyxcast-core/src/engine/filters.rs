@@ -4,6 +4,7 @@
 //! scene sources; the mixer's own channels keep theirs in
 //! `mixer-filters.json`.
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, Source};
 use serde_json::Value;
 
@@ -95,7 +96,7 @@ impl Engine<'_> {
                 self.filter_shown = Some(name);
                 self.filters_changed();
             }
-            Err(err) => self.notice(format!("Couldn't add {}: {err}", kind.name)),
+            Err(err) => self.notice(tr!("Couldn't add {0}: {1}", kind.name, err)),
         }
     }
 
@@ -124,15 +125,15 @@ impl Engine<'_> {
         }
         if new.is_empty() || source.filter(new).is_some() {
             self.notice(if new.is_empty() {
-                "A filter needs a name".to_owned()
+                tr!("A filter needs a name").to_owned()
             } else {
-                format!("This source already has a filter named “{new}”")
+                tr!("This source already has a filter named “{0}”", new)
             });
             self.publish_filters();
             return;
         }
         if let Err(err) = filter.set_name(new) {
-            self.notice(format!("Couldn't rename the filter: {err}"));
+            self.notice(tr!("Couldn't rename the filter: {0}", err));
         }
         self.filter_shown = Some(new.to_owned());
         self.filters_changed();
@@ -194,7 +195,7 @@ impl Engine<'_> {
             }
         }
         if let Err(err) = crate::collections::write_atomically(path, &Value::Object(map)) {
-            self.notice(format!("Couldn't save the mixer's filters: {err}"));
+            self.notice(tr!("Couldn't save the mixer's filters: {0}", err));
         }
     }
 }

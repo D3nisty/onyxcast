@@ -61,7 +61,7 @@ export component FiltersWindow inherits Window {
     property <FilterRow> current: root.selected >= 0 && root.selected < root.filters.length ? root.filters[root.selected] : { name: "", type-name: "", enabled: false };
 
 
-    title: root.source-name != "" ? "Filters · " + root.source-name : "Filters";
+    title: root.source-name != "" ? @tr("Filters · {}", root.source-name) : @tr("Filters");
     preferred-width: 760px;
     preferred-height: 520px;
     min-width: 520px;
@@ -80,7 +80,7 @@ export component FiltersWindow inherits Window {
 
         if root.gone: Text {
             vertical-stretch: 1;
-            text: "This source is no longer in the current scene. Open its filters again from Sources or the mixer.";
+            text: @tr("This source is no longer in the current scene. Open its filters again from Sources or the mixer.");
             color: Theme.fg-muted;
             wrap: word-wrap;
             vertical-alignment: center;
@@ -96,9 +96,10 @@ export component FiltersWindow inherits Window {
                 width: 240px;
                 spacing: Theme.space-xs;
                 Text {
-                    text: root.filters.length == 0 ? "No filters yet" : "Runs top to bottom";
+                    text: root.filters.length == 0 ? @tr("No filters yet") : @tr("Runs top to bottom");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
+                    overflow: elide;
                 }
                 ListFrame {
                     vertical-stretch: 1;
@@ -111,7 +112,7 @@ export component FiltersWindow inherits Window {
                             root.select(filter.name);
                         }
                         Button {
-                            text: filter.enabled ? "Turn off " + filter.name : "Turn on " + filter.name;
+                            text: filter.enabled ? @tr("Turn off {}", filter.name) : @tr("Turn on {}", filter.name);
                             icon: filter.enabled ? Icons.view : Icons.hide;
                             flat: true;
                             clicked => {
@@ -123,7 +124,7 @@ export component FiltersWindow inherits Window {
                 HorizontalLayout {
                     spacing: Theme.space-xs;
                     Button {
-                        text: "Add filter";
+                        text: @tr("Add filter");
                         icon: Icons.add;
                         show-text: true;
                         primary: !root.adding;
@@ -135,7 +136,7 @@ export component FiltersWindow inherits Window {
                         }
                     }
                     Button {
-                        text: root.selected >= 0 && root.current.name != "" ? "Remove " + root.current.name : "Remove filter";
+                        text: root.selected >= 0 && root.current.name != "" ? @tr("Remove {}", root.current.name) : @tr("Remove filter");
                         icon: Icons.remove;
                         enabled: root.selected >= 0;
                         clicked => {
@@ -143,7 +144,7 @@ export component FiltersWindow inherits Window {
                         }
                     }
                     Button {
-                        text: "Move up";
+                        text: @tr("Move up");
                         icon: Icons.up;
                         enabled: root.selected > 0;
                         clicked => {
@@ -151,7 +152,7 @@ export component FiltersWindow inherits Window {
                         }
                     }
                     Button {
-                        text: "Move down";
+                        text: @tr("Move down");
                         icon: Icons.down;
                         enabled: root.selected >= 0 && root.selected < root.filters.length - 1;
                         clicked => {
@@ -171,13 +172,14 @@ export component FiltersWindow inherits Window {
                 horizontal-stretch: 1;
                 spacing: Theme.space-xs;
                 Text {
-                    text: "Add a filter to " + root.source-name;
+                    text: @tr("Add a filter to {}", root.source-name);
                     color: Theme.fg-primary;
                     font-size: Theme.size-lg;
                     font-weight: 600;
+                    overflow: elide;
                 }
                 Text {
-                    text: "Tip: Chroma Key removes a green screen, Noise Suppression cleans up a microphone.";
+                    text: @tr("Tip: Chroma Key removes a green screen, Noise Suppression cleans up a microphone.");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
                     wrap: word-wrap;
@@ -193,7 +195,7 @@ export component FiltersWindow inherits Window {
                         ChoiceHeading {
                             visible: root.has-video-choices;
                             height: root.has-video-choices ? self.preferred-height : 0px;
-                            text: "PICTURE";
+                            text: @tr("PICTURE");
                         }
                         for choice in root.choices: ListRow {
                             visible: !choice.audio;
@@ -209,7 +211,7 @@ export component FiltersWindow inherits Window {
                             visible: root.has-audio-choices;
                             height: root.has-audio-choices ? self.preferred-height + Theme.space-sm : 0px;
                             vertical-alignment: bottom;
-                            text: "SOUND";
+                            text: @tr("SOUND");
                         }
                         for choice in root.choices: ListRow {
                             visible: choice.audio;
@@ -222,8 +224,9 @@ export component FiltersWindow inherits Window {
                             }
                         }
                         if root.choices.length == 0: Text {
-                            text: "No filters fit this source.";
+                            text: @tr("No filters fit this source.");
                             color: Theme.fg-muted;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -236,25 +239,26 @@ export component FiltersWindow inherits Window {
                 HorizontalLayout {
                     spacing: Theme.space-sm;
                     Text {
-                        text: "Name";
+                        text: @tr("Name");
                         color: Theme.fg-muted;
                         font-size: Theme.size-sm;
                         vertical-alignment: center;
                     }
                     SyncedField {
                         value: root.current.name;
-                        placeholder: "Name";
-                        accessible-label: "Filter name";
+                        placeholder: @tr("Name");
+                        accessible-label: @tr("Filter name");
                         accepted(text) => {
                             root.rename(root.current.name, text);
                         }
                     }
                     Text {
-                        text: root.current.type-name + (root.current.enabled ? "" : " · off");
+                        text: root.current.enabled ? root.current.type-name : @tr("{} · off", root.current.type-name);
                         color: Theme.fg-muted;
                         font-size: Theme.size-sm;
                         vertical-alignment: center;
                         horizontal-stretch: 0;
+                        overflow: elide;
                     }
                 }
                 scroll := ScrollView {
@@ -298,8 +302,9 @@ export component FiltersWindow inherits Window {
                             }
                         }
                         if root.rows.length == 0: Text {
-                            text: "This filter has no settings.";
+                            text: @tr("This filter has no settings.");
                             color: Theme.fg-muted;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -307,7 +312,7 @@ export component FiltersWindow inherits Window {
 
             if !root.adding && root.selected < 0: Text {
                 horizontal-stretch: 1;
-                text: "Filters change a source's picture or sound: remove a green screen, correct colours, sharpen, crop, or clean up and level a microphone.\n\nAdd one with “Add filter”.";
+                text: @tr("Filters change a source's picture or sound: remove a green screen, correct colours, sharpen, crop, or clean up and level a microphone.\n\nAdd one with “Add filter”.");
                 color: Theme.fg-muted;
                 wrap: word-wrap;
                 vertical-alignment: top;
@@ -317,7 +322,7 @@ export component FiltersWindow inherits Window {
         HorizontalLayout {
             alignment: end;
             Button {
-                text: "Close";
+                text: @tr("Close");
                 primary: true;
                 clicked => {
                     root.close-window();

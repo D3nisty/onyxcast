@@ -1,5 +1,7 @@
 //! The settings window (profiles, stream key, encoder, recording, video) and
-//! the global hotkeys it configures (`docs/concept.md` §3.4, §5.5).
+//! the global hotkeys it configures (`docs/concept.md` §3.4, §5.5). Its
+//! options are grouped into tabs, and a search finds them on any tab
+//! ([`search`]).
 //!
 //! Profiles are files under `profiles\<name>`; the stream key goes to the
 //! Windows Credential Manager. Saving sends the profile to the core, which
@@ -13,16 +15,20 @@ use std::sync::OnceLock;
 use onyxcast_core::{
     AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
-    ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, Profile, RecordingFormat,
-    RecordingSettings, SplitMode, StreamService, StreamSettings, StreamState, Tracks, VideoEncoder,
-    check_collection_name, check_name, load_stream_key, load_stream_services, obs_audio_devices,
-    obs_collections, services_file, store_stream_key,
+    ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, OwnServer, Profile,
+    RecordingFormat, RecordingSettings, SplitMode, StreamService, StreamSettings, StreamState,
+    Tracks, VideoEncoder, check_collection_name, check_name, load_stream_key, load_stream_services,
+    obs_audio_devices, obs_collections, services_file, store_stream_key, with_builtin_services,
 };
+use onyxcast_i18n::{tr, trn};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::docking::{place_near_main, show, toggle_mini};
 use crate::services;
 use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_window};
+
+mod search;
+use search::{Hit, Tab};
 
 // --- Profiles ---------------------------------------------------------------------
 
@@ -66,7 +72,7 @@ pub(crate) fn collection_changed(shell: &Shell, name: String) {
     let deleting = DELETING_COLLECTION.take();
     match deleting {
         Some(gone) if !shell.collections.exists(&gone) => with_window(shell, |w| {
-            say(w, &format!("Scene collection “{gone}” deleted"), false);
+            say(w, &tr!("Scene collection “{0}” deleted", gone), false);
         }),
         other => DELETING_COLLECTION.set(other),
     }
@@ -79,7 +85,11 @@ pub(crate) fn collection_changed(shell: &Shell, name: String) {
 pub(crate) fn core_notice(shell: &Shell, text: &str) {
     let deleting = DELETING_COLLECTION.take();
     match deleting {
-        Some(name) if text.contains(&format!("“{name}”")) || text.contains("can't be deleted") =>
+        // The core's notices are in the UI language: „…“ quotes in German.
+        Some(name)
+            if text.contains(&format!("“{name}”"))
+                || text.contains(&format!("„{name}“"))
+                || text == tr!("The only scene collection can't be deleted") =>
         {
             let failed = shell.collections.exists(&name);
             with_window(shell, |w| say(w, text, failed));
@@ -113,7 +123,7 @@ fn add_collection(shell: &Shell, name: &str) {
     let problem = if let Err(why) = check_collection_name(name) {
         Some(why)
     } else if shell.collections.exists(name) || *shell.collection.borrow() == name {
-        Some(format!("A collection called “{name}” already exists"))
+        Some(tr!("A collection called “{0}” already exists", name))
     } else {
         None
     };
@@ -123,7 +133,7 @@ fn add_collection(shell: &Shell, name: &str) {
             w.set_new_collection_name("".into());
             say(
                 w,
-                &format!("Collection “{name}” created with one scene"),
+                &tr!("Collection “{0}” created with one scene", name),
                 false,
             );
         }
@@ -146,18 +156,20 @@ fn import_obs(shell: &Shell, index: i32) {
         Ok(name) => {
             log::info!("imported OBS collection {} as {name}", found.path.display());
             let devices = import_obs_audio(shell, &obs_audio_devices(&found.path));
-            let also = match devices {
-                0 => String::new(),
-                1 => " with 1 audio device".into(),
-                n => format!(" with {n} audio devices"),
+            let message = if devices == 0 {
+                tr!("Imported “{0}” as “{1}”", found.name, name)
+            } else {
+                trn!(
+                    "Imported “{0}” as “{1}” with {n} audio device",
+                    "Imported “{0}” as “{1}” with {n} audio devices",
+                    devices,
+                    found.name,
+                    name
+                )
             };
             with_window(shell, |w| {
                 fill_audio(shell, w);
-                say(
-                    w,
-                    &format!("Imported “{}” as “{name}”{also}", found.name),
-                    false,
-                );
+                say(w, &message, false);
             });
             shell.commands.send(Command::SwitchCollection(name));
         }
@@ -198,8 +210,9 @@ fn import_obs_audio(shell: &Shell, devices: &[ObsAudioDevice]) -> usize {
 
 // --- Stream service presets -------------------------------------------------------
 
-/// The services from libobs' `services.json`, read the first time they are
-/// needed. Empty if the file is missing or broken.
+/// The services from libobs' `services.json` and Onyxcast's own presets,
+/// read the first time they are needed. Only the own presets if the file
+/// is missing or broken.
 fn stream_services() -> &'static [StreamService] {
     static SERVICES: OnceLock<Vec<StreamService>> = OnceLock::new();
     SERVICES.get_or_init(|| match load_stream_services(&services_file()) {
@@ -208,42 +221,80 @@ fn stream_services() -> &'static [StreamService] {
             services
         }
         Err(why) => {
-            log::warn!("no stream service presets: {why}");
-            Vec::new()
+            log::warn!("only Onyxcast's own stream service presets: {why}");
+            with_builtin_services(Vec::new())
         }
     })
 }
 
-/// The service chosen in the form, if it isn't "Custom".
-fn chosen_service(w: &SettingsWindow) -> Option<&'static StreamService> {
-    let index = usize::try_from(w.get_service_index())
-        .ok()?
-        .checked_sub(1)?;
-    stream_services().get(index)
+thread_local! {
+    /// The services the Service list shows after "Custom…", as indices
+    /// into [`stream_services`]: the common platforms, or all of them
+    /// with "Show all services" ([`StreamService::listed`]).
+    static LISTED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Fills the service list and selects `service` (custom if unknown).
-fn fill_services(w: &SettingsWindow, service: Option<&str>) {
+/// The service at row `row` of the Service list (0 is "Custom…").
+fn listed_service(row: i32) -> Option<usize> {
+    let row = usize::try_from(row).ok()?.checked_sub(1)?;
+    LISTED.with_borrow(|listed| listed.get(row).copied())
+}
+
+/// The service chosen in the form, if it isn't "Custom".
+fn chosen_service(w: &SettingsWindow) -> Option<&'static StreamService> {
+    stream_services().get(listed_service(w.get_service_index())?)
+}
+
+/// Fills the service list (the common platforms, or all with `all`, and
+/// `service` in any case) and selects `service` (custom if unknown).
+fn fill_services(w: &SettingsWindow, service: Option<&str>, all: bool) {
     let services = stream_services();
-    let names: Vec<slint::SharedString> = std::iter::once("Custom".into())
-        .chain(services.iter().map(|s| s.name.as_str().into()))
+    let listed = StreamService::listed(services, all, service);
+    let names: Vec<slint::SharedString> = std::iter::once(tr!("Custom…").into())
+        .chain(listed.iter().map(|&i| services[i].label().into()))
         .collect();
     w.set_services(ModelRc::from(Rc::new(VecModel::from(names))));
+    w.set_all_services(all);
     let index = service.and_then(|name| services.iter().position(|s| s.name == name));
+    LISTED.set(listed);
     select_service(w, index);
 }
 
-/// Shows the servers and the advice of service `index` (`None`: custom).
+/// "Show all services" was switched: the list changes, the chosen
+/// service stays.
+fn show_all_services(shell: &Shell, all: bool) {
+    if shell.settings.borrow().settings_window.all_services != all {
+        shell.settings.borrow_mut().settings_window.all_services = all;
+        shell.save_settings();
+    }
+    with_window(shell, |w| {
+        let chosen = chosen_service(w).map(|s| s.name.clone());
+        fill_services(w, chosen.as_deref(), all);
+    });
+}
+
+/// Shows the servers and the advice of service `index` of
+/// [`stream_services`] (`None`: custom).
 fn select_service(w: &SettingsWindow, index: Option<usize>) {
     let service = index.and_then(|i| stream_services().get(i));
-    let index = index.filter(|_| service.is_some());
-    w.set_service_index(index.map_or(0, |i| i as i32 + 1));
+    let row = index
+        .filter(|_| service.is_some())
+        .and_then(|i| LISTED.with_borrow(|listed| listed.iter().position(|&l| l == i)));
+    w.set_service_index(row.map_or(0, |row| row as i32 + 1));
     let servers: Vec<slint::SharedString> = service
         .map(|s| s.servers.iter().map(|v| v.name.as_str().into()).collect())
         .unwrap_or_default();
     w.set_service_servers(ModelRc::from(Rc::new(VecModel::from(servers))));
     let server = service.and_then(|s| s.server_index(&w.get_server()));
     w.set_server_index(server.map_or(-1, |i| i as i32));
+    let own = service.and_then(|s| s.own_server);
+    w.set_own_server(own.is_some());
+    w.set_server_help(
+        own.map_or_else(String::new, |own| {
+            tr!("Server and stream key: {0}", own.where_to_find())
+        })
+        .into(),
+    );
     let advice = service.map(|s| s.recommended).unwrap_or_default();
     w.set_service_hint(advice.hint().unwrap_or_default().into());
     let int = |n: Option<u32>| n.map_or(0, |n| n as i32);
@@ -255,22 +306,63 @@ fn select_service(w: &SettingsWindow, index: Option<usize>) {
 /// The user picked an entry of the service list (0 is "Custom"). A
 /// service's default server (its own, or one near the user's time zone,
 /// [`StreamService::default_server`]) replaces a server that isn't one of
-/// its own.
+/// its own. A platform that gives each streamer their own server
+/// ([`StreamService::own_server`]) gets a free Server field instead
+/// ([`choose_own_server`]).
 fn choose_service(w: &SettingsWindow, choice: i32) {
-    let index = usize::try_from(choice).ok().and_then(|i| i.checked_sub(1));
-    select_service(w, index);
-    if let Some(service) = chosen_service(w)
-        && w.get_server_index() < 0
-    {
+    select_service(w, listed_service(choice));
+    let Some(service) = chosen_service(w) else {
+        return;
+    };
+    if let Some(own) = service.own_server {
+        return choose_own_server(w, service, own);
+    }
+    if w.get_server_index() < 0 {
         let server = service.default_server(onyxcast_core::utc_offset_minutes());
         choose_server(w, i32::try_from(server).unwrap_or(0));
         let name = &service.servers[server].name;
         say(
             w,
-            &format!("Server set to {name} for {}; change it above", service.name),
+            &tr!(
+                "Server set to {0} for {1}; change it above",
+                name,
+                service.label()
+            ),
             false,
         );
     }
+}
+
+/// A platform with its own server per streamer was picked. A server typed
+/// in for it (or under Custom) stays; an empty one, or one of another
+/// preset's servers or suggestions, makes way for the platform's suggestion (Kick's
+/// common ingest), or for an empty field to fill in.
+fn choose_own_server(w: &SettingsWindow, service: &StreamService, own: OwnServer) {
+    let current = w.get_server();
+    // Another preset's server, or another own preset's suggestion (Kick's
+    // when switching from Kick to TikTok).
+    let preset_server = (stream_services().iter()).any(|s| {
+        s.server_index(&current).is_some()
+            || s.own_server.and_then(|o| o.suggestion) == Some(current.trim())
+    });
+    if current.trim().is_empty() || preset_server {
+        w.set_server(own.suggestion.unwrap_or_default().into());
+    }
+    let message = match own.suggestion {
+        Some(suggestion) if w.get_server() == suggestion => tr!(
+            "Server set to the usual address for {0}; check it against your dashboard",
+            service.label()
+        ),
+        _ if w.get_server().trim().is_empty() => tr!(
+            "{0} gives each streamer their own server: enter it above",
+            service.label()
+        ),
+        _ => tr!(
+            "Check that the server above is the one {0} shows you",
+            service.label()
+        ),
+    };
+    say(w, &message, false);
 }
 
 fn choose_server(w: &SettingsWindow, index: i32) {
@@ -290,9 +382,9 @@ fn apply_recommended(w: &SettingsWindow) {
     };
     let read = || -> Result<EncoderSettings, String> {
         Ok(EncoderSettings {
-            video_bitrate_kbps: number(&w.get_video_bitrate(), "Video bitrate")?,
-            audio_bitrate_kbps: number(&w.get_audio_bitrate(), "Audio bitrate")?,
-            keyframe_secs: number(&w.get_keyframe(), "Keyframe interval")?,
+            video_bitrate_kbps: number(&w.get_video_bitrate(), tr!("Video bitrate"))?,
+            audio_bitrate_kbps: number(&w.get_audio_bitrate(), tr!("Audio bitrate"))?,
+            keyframe_secs: number(&w.get_keyframe(), tr!("Keyframe interval"))?,
             ..EncoderSettings::default()
         })
     };
@@ -306,9 +398,9 @@ fn apply_recommended(w: &SettingsWindow) {
     w.set_keyframe(encoder.keyframe_secs.to_string().into());
     say(
         w,
-        &format!(
-            "Applied {}'s recommended settings; Save keeps them",
-            service.name
+        &tr!(
+            "Applied the recommended settings for {0}; Save keeps them",
+            service.label()
         ),
         false,
     );
@@ -330,14 +422,14 @@ fn channel_slot(channel: AudioChannel) -> usize {
 /// saved device if it is gone (unplugged, say). Labels, values and the row
 /// of `current`.
 fn device_choices(devices: &[ListItem], current: &str) -> (Vec<String>, Vec<String>, usize) {
-    let mut labels = vec!["Default".to_owned(), "Disabled".to_owned()];
+    let mut labels = vec![tr!("Default").to_owned(), tr!("Disabled").to_owned()];
     let mut values = vec![AUDIO_DEFAULT.to_owned(), AUDIO_DISABLED.to_owned()];
     for device in devices {
         labels.push(device.label.clone());
         values.push(device.value.clone());
     }
     let index = values.iter().position(|v| v == current).unwrap_or_else(|| {
-        labels.push("Unavailable device".into());
+        labels.push(tr!("Unavailable device").into());
         values.push(current.to_owned());
         values.len() - 1
     });
@@ -355,7 +447,7 @@ fn fill_audio(shell: &Shell, w: &SettingsWindow) {
                 let labels: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
                 AudioDeviceRow {
                     key: channel.key().into(),
-                    label: channel.label().into(),
+                    label: channel.display_name().into(),
                     devices: ModelRc::from(Rc::new(VecModel::from(labels))),
                     index: i32::try_from(index).unwrap_or(0),
                 }
@@ -397,8 +489,10 @@ fn choose_audio_device(shell: &Shell, channel: AudioChannel, row: usize) {
 /// Where the settings open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scroll {
+    /// The tab shown last, at its top.
     Top,
-    /// The AUDIO section, with this channel's device row in view.
+    /// The Audio tab's AUDIO section, with this channel's device row in
+    /// view.
     Audio(AudioChannel),
 }
 
@@ -411,14 +505,14 @@ pub(crate) fn audio_row(channel: AudioChannel) -> usize {
 
 fn scroll(window: &SettingsWindow, to: Scroll) {
     match to {
-        Scroll::Top => window.invoke_scroll_to_top(),
+        Scroll::Top => {}
         Scroll::Audio(channel) => {
             window.invoke_scroll_to_audio(i32::try_from(audio_row(channel)).unwrap_or(0));
         }
     }
 }
 
-/// Opens the settings at the top.
+/// Opens the settings at the tab shown last.
 pub(crate) fn open(shell: &Shell) {
     open_at(shell, Scroll::Top);
 }
@@ -431,7 +525,7 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
         };
         // Over the main window, the first time.
         place_near_main(shell, window.window(), |(x, y, width, _), scale| {
-            let own = (660.0 * scale) as i32;
+            let own = (780.0 * scale) as i32;
             (x + ((width - own) / 2).max(0), y + (40.0 * scale) as i32)
         });
         *shell.settings_window.borrow_mut() = Some(window);
@@ -442,8 +536,17 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
     shell.commands.send(Command::ListAudioDevices);
     let slot = shell.settings_window.borrow();
     if let Some(window) = &*slot {
+        // The Language row: a choice switches the language at once.
+        crate::i18n::init_picker(window, true);
         fill(shell, window);
         window.set_message("".into());
+        // A fresh start: no search, every page at its top, the last tab.
+        window.set_search("".into());
+        window.set_result_labels(ModelRc::default());
+        window.set_result_places(ModelRc::default());
+        window.invoke_scroll_to_top();
+        let tab = Tab::from_key(&shell.settings.borrow().settings_window.tab);
+        window.set_tab(tab.index());
         scroll(window, to);
         show(shell, window);
         // Once shown, the layout has the window's real size.
@@ -471,7 +574,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             switch_profile(shell, &name);
             with_window(shell, |w| {
                 fill(shell, w);
-                say(w, &format!("Profile “{name}” is active"), false);
+                say(w, &tr!("Profile “{0}” is active", name), false);
             });
         });
     });
@@ -489,7 +592,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         defer(|shell| {
             let name = shell.collection.borrow().clone();
             with_window(shell, |w| {
-                say(w, &format!("Deleting scene collection “{name}”…"), false);
+                say(w, &tr!("Deleting scene collection “{0}”…", name), false);
             });
             DELETING_COLLECTION.set(Some(name.clone()));
             shell.commands.send(Command::DeleteCollection(name));
@@ -535,12 +638,12 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             services::set_tip_token(shell, &service, &token);
             with_window(shell, |w| {
                 fill_accounts(shell, w);
-                let what = if token.is_empty() {
-                    "removed"
+                let message = if token.is_empty() {
+                    tr!("Token removed")
                 } else {
-                    "stored; connecting"
+                    tr!("Token stored; connecting")
                 };
-                say(w, &format!("Token {what}"), false);
+                say(w, message, false);
             });
         });
     });
@@ -553,7 +656,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
                 match bad.check() {
                     Ok(()) => {
                         crate::alerts::test(shell, &alerts);
-                        say(w, "Test alert sent", false);
+                        say(w, tr!("Test alert sent"), false);
                     }
                     Err(why) => say(w, &why, true),
                 }
@@ -576,9 +679,9 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             with_window(shell, |w| match result {
                 Ok(()) => {
                     w.set_key_stored(false);
-                    say(w, "Stream key removed", false);
+                    say(w, tr!("Stream key removed"), false);
                 }
-                Err(err) => say(w, &format!("Could not remove the key: {err}"), true),
+                Err(err) => say(w, &tr!("Could not remove the key: {0}", err), true),
             });
         });
     });
@@ -603,9 +706,28 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     });
     window.on_hotkey_filter_edited(|text| {
         if let Some(shell) = current_shell() {
-            crate::hotkeys::filter(&shell, &text);
+            with_window(&shell, |w| crate::hotkeys::filter(&shell, w, &text));
         }
     });
+    window.on_tab_chosen(|index| {
+        let Some(tab) = Tab::from_index(index) else {
+            return;
+        };
+        defer(move |shell| remember_tab(shell, tab));
+    });
+    window.on_search_edited(|text| {
+        if let Some(shell) = current_shell() {
+            // A new search drops the filter an earlier result set (QA F51).
+            with_window(&shell, |w| crate::hotkeys::search_started(&shell, w));
+            search_settings(&shell, &text);
+        }
+    });
+    window.on_open_result(|index| {
+        if let (Some(shell), Ok(index)) = (current_shell(), usize::try_from(index)) {
+            open_result(&shell, index);
+        }
+    });
+    window.on_all_services_toggled(|all| defer(move |shell| show_all_services(shell, all)));
     window.on_save(|| defer(save));
     window.on_close_window(|| defer(close));
     window.window().on_close_requested(|| {
@@ -644,14 +766,14 @@ fn browse(shell: &Shell, what: &str) {
             }
             let chosen = match what.as_str() {
                 "alert-image" => dialog
-                    .set_title("Alert image")
-                    .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp"])
+                    .set_title(tr!("Alert image"))
+                    .add_filter(tr!("Images"), &["png", "jpg", "jpeg", "gif", "bmp"])
                     .pick_file(),
                 "alert-sound" => dialog
-                    .set_title("Alert sound")
-                    .add_filter("Sounds", &["mp3", "wav", "ogg", "flac", "m4a"])
+                    .set_title(tr!("Alert sound"))
+                    .add_filter(tr!("Sounds"), &["mp3", "wav", "ogg", "flac", "m4a"])
                     .pick_file(),
-                _ => dialog.set_title("Recording folder").pick_folder(),
+                _ => dialog.set_title(tr!("Recording folder")).pick_folder(),
             };
             let Some(path) = chosen else {
                 return;
@@ -672,6 +794,72 @@ fn browse(shell: &Shell, what: &str) {
     }
 }
 
+/// Remembers the tab the user picked, for the next time.
+fn remember_tab(shell: &Shell, tab: Tab) {
+    if shell.settings.borrow().settings_window.tab != tab.key() {
+        shell.settings.borrow_mut().settings_window.tab = tab.key().to_owned();
+        shell.save_settings();
+    }
+}
+
+thread_local! {
+    /// What the result list shows, in its order.
+    static HITS: RefCell<Vec<Hit>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The search text changed: lists the matching options.
+fn search_settings(shell: &Shell, text: &str) {
+    let hotkeys: Vec<(String, String, String)> = (shell.hotkey_rows.iter())
+        .map(|row| {
+            let (label, title, group) = (row.label, row.title, row.group);
+            (label.into(), title.into(), group.into())
+        })
+        .collect();
+    let hits = search::search(text, &hotkeys);
+    with_window(shell, |w| {
+        let labels: Vec<slint::SharedString> =
+            hits.iter().map(|h| h.label.as_str().into()).collect();
+        let places: Vec<slint::SharedString> =
+            hits.iter().map(|h| h.place.as_str().into()).collect();
+        w.set_result_labels(ModelRc::from(Rc::new(VecModel::from(labels))));
+        w.set_result_places(ModelRc::from(Rc::new(VecModel::from(places))));
+    });
+    HITS.set(hits);
+}
+
+/// A result was chosen: its tab opens at the option, highlighted. A hotkey
+/// is shown alone in the hotkey list and highlighted there (QA N14).
+fn open_result(shell: &Shell, index: usize) {
+    let Some(hit) = HITS.with_borrow(|hits| hits.get(index).cloned()) else {
+        return;
+    };
+    with_window(shell, |w| {
+        w.set_search("".into());
+        if let Some(row) = hit.hotkey {
+            crate::hotkeys::pick(shell, w, row);
+        }
+        w.invoke_show_option(hit.tab.index(), hit.anchor.into());
+    });
+    HITS.set(Vec::new());
+}
+
+/// Shows the texts the window got from Rust in the current language,
+/// after it changed (`Shell::set_language`): the service and device
+/// lists, the hotkey list and the search results. Its own `@tr` texts
+/// (tabs, labels) follow by themselves.
+pub(crate) fn refresh_texts(shell: &Shell) {
+    let search = shell.settings_window.borrow().as_ref().map(|w| {
+        let chosen = chosen_service(w).map(|s| s.name.clone());
+        fill_services(w, chosen.as_deref(), w.get_all_services());
+        fill_audio(shell, w);
+        crate::hotkeys::refresh_texts(shell, w);
+        w.get_search()
+    });
+    if let Some(text) = search.filter(|t| !t.is_empty()) {
+        search_settings(shell, &text);
+    }
+}
+
 fn with_window(shell: &Shell, f: impl FnOnce(&SettingsWindow)) {
     if let Some(window) = &*shell.settings_window.borrow() {
         f(window);
@@ -686,6 +874,8 @@ fn say(window: &SettingsWindow, text: &str, error: bool) {
 fn close(shell: &Shell) {
     with_window(shell, |w| {
         let _ = w.hide();
+        // The next opening shows every hotkey (QA F51).
+        crate::hotkeys::clear_filter(shell, w);
     });
     let errors = crate::hotkeys::register(shell);
     if !errors.is_empty() {
@@ -775,21 +965,21 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
             if path.is_file() {
                 Ok(Some(path))
             } else {
-                Err(format!("{what}: “{text}” is not a file"))
+                Err(tr!("{0}: “{1}” is not a file", what, text))
             }
         };
     let d = AlertSettings::default();
     let alerts = AlertSettings {
         enabled: w.get_alerts_enabled() == "on",
         duration_secs: bad.take(
-            number(&w.get_alert_duration(), "Alert duration"),
+            number(&w.get_alert_duration(), tr!("Alert duration")),
             d.duration_secs,
         ),
         position: position_from(&w.get_alert_position()),
-        image: bad.take(file(w.get_alert_image(), "Alert image"), None),
-        sound: bad.take(file(w.get_alert_sound(), "Alert sound"), None),
+        image: bad.take(file(w.get_alert_image(), tr!("Alert image")), None),
+        sound: bad.take(file(w.get_alert_sound(), tr!("Alert sound")), None),
         volume: bad
-            .take(number(&w.get_alert_volume(), "Sound volume"), 75)
+            .take(number(&w.get_alert_volume(), tr!("Sound volume")), 75)
             .min(100) as f32
             / 100.0,
         follows: w.get_alert_follows(),
@@ -803,8 +993,8 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
         let text = text.trim().replace(',', ".");
         match text.parse::<f64>() {
             Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
-            Ok(n) if n < 0.0 => Err(format!("{what}: “{text}” can't be negative")),
-            _ => Err(format!("{what}: “{text}” is not a number")),
+            Ok(n) if n < 0.0 => Err(tr!("{0}: “{1}” can't be negative", what, text)),
+            _ => Err(tr!("{0}: “{1}” is not a number", what, text)),
         }
     };
     let kind = match w.get_goal_kind().as_str() {
@@ -814,10 +1004,11 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
         "tips" => GoalKind::Tips,
         _ => GoalKind::Off,
     };
-    let current = bad.take(amount(w.get_goal_current(), "Goal progress"), 0.0);
-    let target = match amount(w.get_goal_target(), "Goal target") {
+    let current = bad.take(amount(w.get_goal_current(), tr!("Goal progress")), 0.0);
+    let what = tr!("Goal target");
+    let target = match amount(w.get_goal_target(), what) {
         Ok(target) if kind != GoalKind::Off && target <= 0.0 => {
-            bad.note("Goal target must be more than 0".into());
+            bad.note(tr!("Goal target must be more than 0").into());
             target
         }
         result => bad.take(result, 0.0),
@@ -849,7 +1040,8 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_new_profile_name("".into());
 
     w.set_server(p.stream.server.as_str().into());
-    fill_services(w, p.stream.service.as_deref());
+    let all = shell.settings.borrow().settings_window.all_services;
+    fill_services(w, p.stream.service.as_deref(), all);
     w.set_key("".into());
     w.set_key_stored(matches!(load_stream_key(&name), Ok(Some(_))));
     w.set_reconnect_retries(p.stream.reconnect_retries.to_string().into());
@@ -944,45 +1136,48 @@ fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
     let mut p = Profile::default();
     p.stream.server = w.get_server().trim().to_owned();
     p.stream.service = chosen_service(w).map(|s| s.name.clone());
+    if let Some(problem) = chosen_service(w).and_then(|s| s.server_problem(&p.stream.server)) {
+        bad.note(problem);
+    }
     // In the form's order.
     let s = &mut p.stream;
     s.reconnect_retries = bad.number(
         &w.get_reconnect_retries(),
-        "Reconnect tries",
+        tr!("Reconnect tries"),
         s.reconnect_retries,
     );
     s.reconnect_delay_secs = bad.number(
         &w.get_reconnect_delay(),
-        "Reconnect delay",
+        tr!("Reconnect delay"),
         s.reconnect_delay_secs,
     );
     read_delay(w, s, bad);
     let e = &mut p.encoder;
     e.video_bitrate_kbps = bad.number(
         &w.get_video_bitrate(),
-        "Stream bitrate (video)",
+        tr!("Stream bitrate (video)"),
         e.video_bitrate_kbps,
     );
     e.audio_bitrate_kbps = bad.number(
         &w.get_audio_bitrate(),
-        "Stream bitrate (audio)",
+        tr!("Stream bitrate (audio)"),
         e.audio_bitrate_kbps,
     );
-    e.keyframe_secs = bad.number(&w.get_keyframe(), "Keyframe interval", e.keyframe_secs);
+    e.keyframe_secs = bad.number(&w.get_keyframe(), tr!("Keyframe interval"), e.keyframe_secs);
     let r = &mut p.recording;
-    r.quality = bad.number(&w.get_rec_quality(), "Recording quality", r.quality);
-    r.replay_secs = bad.number(&w.get_rec_replay(), "Replay buffer", r.replay_secs);
+    r.quality = bad.number(&w.get_rec_quality(), tr!("Recording quality"), r.quality);
+    r.replay_secs = bad.number(&w.get_rec_replay(), tr!("Replay buffer"), r.replay_secs);
     read_split(w, r, bad);
     let v = &mut p.video;
     (v.base_width, v.base_height) = bad.take(
-        size(&w.get_canvas(), "Canvas"),
+        size(&w.get_canvas(), tr!("Canvas")),
         (v.base_width, v.base_height),
     );
     (v.output_width, v.output_height) = bad.take(
-        size(&w.get_output(), "Output (scaled)"),
+        size(&w.get_output(), tr!("Output (scaled)")),
         (v.output_width, v.output_height),
     );
-    v.fps = bad.number(&w.get_fps(), "FPS", v.fps);
+    v.fps = bad.number(&w.get_fps(), tr!("FPS"), v.fps);
     p.encoder.video = match w.get_encoder().as_str() {
         "nvenc" => VideoEncoder::Nvenc,
         "x264" => VideoEncoder::X264,
@@ -1041,22 +1236,22 @@ fn read_split(w: &SettingsWindow, r: &mut RecordingSettings, bad: &mut Problems)
     let minutes = w.get_rec_split_minutes();
     let mb = w.get_rec_split_mb();
     r.split_minutes = match r.split {
-        SplitMode::Time => bad.number(&minutes, "File splitting by time", r.split_minutes),
+        SplitMode::Time => bad.number(&minutes, tr!("File splitting by time"), r.split_minutes),
         _ => minutes.trim().parse().unwrap_or(r.split_minutes),
     };
     r.split_mb = match r.split {
-        SplitMode::Size => bad.number(&mb, "File splitting by size", r.split_mb),
+        SplitMode::Size => bad.number(&mb, tr!("File splitting by size"), r.split_mb),
         _ => mb.trim().parse().unwrap_or(r.split_mb),
     };
 }
 
 /// A switched-on delay: 1 s up to [`MAX_STREAM_DELAY_SECS`].
 fn delay_secs(text: &str) -> Result<u32, String> {
-    let secs = number(text, "Stream delay")?;
+    let secs = number(text, tr!("Stream delay"))?;
     if (1..=MAX_STREAM_DELAY_SECS).contains(&secs) {
         Ok(secs)
     } else {
-        Err(format!("Stream delay must be 1–{MAX_STREAM_DELAY_SECS} s"))
+        Err(tr!("Stream delay must be 1–{0} s", MAX_STREAM_DELAY_SECS))
     }
 }
 
@@ -1068,19 +1263,19 @@ fn number(text: &str, what: &str) -> Result<u32, String> {
         return Ok(n);
     }
     Err(if text.is_empty() {
-        format!("{what}: enter a number")
+        tr!("{0}: enter a number", what)
     } else if text.parse::<i64>().is_ok_and(|n| n < 0) {
-        format!("{what}: “{text}” can't be negative")
+        tr!("{0}: “{1}” can't be negative", what, text)
     } else if text.parse::<i64>().is_ok() {
-        format!("{what}: “{text}” is too large")
+        tr!("{0}: “{1}” is too large", what, text)
     } else if text
         .replace(',', ".")
         .parse::<f64>()
         .is_ok_and(f64::is_finite)
     {
-        format!("{what}: “{text}” must be a whole number")
+        tr!("{0}: “{1}” must be a whole number", what, text)
     } else {
-        format!("{what}: “{text}” is not a number")
+        tr!("{0}: “{1}” is not a number", what, text)
     })
 }
 
@@ -1090,7 +1285,7 @@ fn size(text: &str, what: &str) -> Result<(u32, u32), String> {
     cleaned
         .split_once('x')
         .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
-        .ok_or_else(|| format!("{what}: write the size like 1920x1080"))
+        .ok_or_else(|| tr!("{0}: write the size like 1920x1080", what))
 }
 
 fn save(shell: &Shell) {
@@ -1106,12 +1301,12 @@ fn save(shell: &Shell) {
     }
     let name = shell.profile_name.borrow().clone();
     if let Err(err) = shell.profiles.save(&name, &profile) {
-        return say(w, &format!("Could not save the profile: {err}"), true);
+        return say(w, &tr!("Could not save the profile: {0}", err), true);
     }
     let key = w.get_key();
     if !key.is_empty() {
         if let Err(err) = store_stream_key(&name, &key) {
-            return say(w, &format!("Could not store the stream key: {err}"), true);
+            return say(w, &tr!("Could not store the stream key: {0}", err), true);
         }
         w.set_key("".into());
         w.set_key_stored(true);
@@ -1128,19 +1323,22 @@ fn save(shell: &Shell) {
     shell.save_settings();
     crate::alerts::update_goal(shell);
     let streaming = *shell.live.stream.borrow() != StreamState::Idle;
-    let note = if streaming {
-        " Stream changes apply to the next stream."
+    let message = if streaming {
+        tr!(
+            "Saved profile “{0}”. Stream changes apply to the next stream.",
+            name
+        )
     } else {
-        ""
+        tr!("Saved profile “{0}”.", name)
     };
-    say(w, &format!("Saved profile “{name}”.{note}"), false);
+    say(w, &message, false);
 }
 
 fn add_profile(shell: &Shell, name: &str) {
     let result = (|| {
         check_name(name)?;
         if shell.profiles.exists(name) {
-            return Err(format!("A profile “{name}” already exists"));
+            return Err(tr!("A profile “{0}” already exists", name));
         }
         let mut profile = shell.profile.borrow().clone();
         if let Some(w) = &*shell.settings_window.borrow() {
@@ -1151,7 +1349,7 @@ fn add_profile(shell: &Shell, name: &str) {
         shell
             .profiles
             .save(name, &profile)
-            .map_err(|e| format!("Could not save the profile: {e}"))
+            .map_err(|e| tr!("Could not save the profile: {0}", e))
     })();
     match result {
         Ok(()) => {
@@ -1160,7 +1358,7 @@ fn add_profile(shell: &Shell, name: &str) {
                 fill(shell, w);
                 say(
                     w,
-                    &format!("Added profile “{name}” (set its stream key)"),
+                    &tr!("Added profile “{0}” (set its stream key)", name),
                     false,
                 );
             });
@@ -1176,10 +1374,12 @@ fn delete_profile(shell: &Shell) {
             switch_profile(shell, DEFAULT_PROFILE);
             with_window(shell, |w| {
                 fill(shell, w);
-                say(w, &format!("Deleted profile “{name}”"), false);
+                say(w, &tr!("Deleted profile “{0}”", name), false);
             });
         }
-        Err(err) => with_window(shell, |w| say(w, &format!("Could not delete: {err}"), true)),
+        Err(err) => with_window(shell, |w| {
+            say(w, &tr!("Could not delete: {0}", err), true);
+        }),
     }
 }
 
@@ -1205,7 +1405,7 @@ fn hotkey_from_key(
 ) -> Option<Result<String, String>> {
     let mut chars = key.chars();
     let (Some(c), None) = (chars.next(), chars.next()) else {
-        return Some(Err("That key can't be a hotkey".into()));
+        return Some(Err(tr!("That key can't be a hotkey").into()));
     };
     let name = match c {
         // Shift, Control, Alt, AltGr, CapsLock, right-hand variants, Meta.
@@ -1226,17 +1426,19 @@ fn hotkey_from_key(
         ' ' => "Space".into(),
         c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase().to_string(),
         _ => {
-            return Some(Err(
-                "Use letters, digits, F-keys or navigation keys for hotkeys".into(),
-            ));
+            return Some(Err(tr!(
+                "Use letters, digits, F-keys or navigation keys for hotkeys"
+            )
+            .into()));
         }
     };
     let solo_ok =
         name.starts_with('F') && name.len() > 1 || matches!(name.as_str(), "Pause" | "ScrollLock");
     if !(ctrl || alt || meta) && !solo_ok {
-        return Some(Err(
-            "Add Ctrl, Alt or Win: a plain key would be taken from your game".into(),
-        ));
+        return Some(Err(tr!(
+            "Add Ctrl, Alt or Win: a plain key would be taken from your game"
+        )
+        .into()));
     }
     let mut text = String::new();
     for (on, part) in [
@@ -1253,7 +1455,7 @@ fn hotkey_from_key(
     Some(
         Accelerator::from_str(&text)
             .map(|a| a.to_string())
-            .map_err(|e| format!("Not a valid hotkey: {e}")),
+            .map_err(|e| tr!("Not a valid hotkey: {0}", e)),
     )
 }
 
@@ -1306,7 +1508,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
             if shell.settings.borrow().studio_mode {
                 shell.commands.send(Command::StudioTransition);
             } else {
-                shell.notice("Transition works in studio mode");
+                shell.notice(tr!("Transition works in studio mode"));
             }
         }
         HotkeyAction::Screenshot => shell.commands.send(Command::Screenshot),
@@ -1322,7 +1524,7 @@ fn pause_hotkey(
     paused: bool,
 ) -> Result<Option<bool>, &'static str> {
     if !recording {
-        Err("Not recording")
+        Err(tr!("Not recording"))
     } else if stopping {
         Ok(None)
     } else {
@@ -1335,7 +1537,7 @@ fn pause_hotkey(
 /// keyframe comes, so the split would never happen.
 fn split_hotkey(recording: bool, paused: bool) -> Result<(), &'static str> {
     if recording && paused {
-        Err("Resume the recording first, then split")
+        Err(tr!("Resume the recording first, then split"))
     } else {
         Ok(())
     }

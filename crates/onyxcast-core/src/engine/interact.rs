@@ -1,6 +1,7 @@
 //! The Interact window: a browser source shown at its own size in a view of
 //! its own, with the mouse and keyboard passed on to it, as in OBS.
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, KeyEvent, Modifiers, NativeWindow, Source};
 
 use super::Engine;
@@ -64,7 +65,7 @@ impl Engine<'_> {
         }
         self.interact_item = item;
         if self.interact_source().is_some_and(|s| !s.is_interactive()) {
-            self.notice("Only browser sources can be interacted with");
+            self.notice(tr!("Only browser sources can be interacted with"));
             self.interact_item = None;
         }
         self.publish_interact();
@@ -109,7 +110,7 @@ impl Engine<'_> {
                 view.set_source(self.interact_source().map(|s| s as &dyn AsSource));
                 self.interact_view = Some(view);
             }
-            Err(err) => self.notice(format!("Interact view unavailable: {err}")),
+            Err(err) => self.notice(tr!("Interact view unavailable: {0}", err)),
         }
     }
 

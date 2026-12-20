@@ -129,7 +129,7 @@ component DockTab inherits Rectangle {
             // Only on the shown tab or under the mouse, so the bar stays calm.
             opacity: root.active || touch.has-hover || close-touch.has-hover ? 1 : 0;
             accessible-role: button;
-            accessible-label: "Close " + root.text;
+            accessible-label: @tr("Close {}", root.text);
             accessible-action-default => {
                 root.close();
             }
@@ -221,7 +221,7 @@ export component DockGroup inherits Rectangle {
                 alignment: center;
                 HeaderButton {
                     icon: Icons.reload;
-                    label: "Reload " + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
+                    label: @tr("Reload {}", root.active < root.tabs.length ? root.tabs[root.active].title : "");
                     clicked => {
                         App.reload-browser-dock(root.active-panel.plugin);
                     }
@@ -229,9 +229,11 @@ export component DockGroup inherits Rectangle {
             }
             if App.editing && !root.boxed: VerticalLayout {
                 alignment: center;
+                // It floats (or docks) the whole group: named after the
+                // group when it has more than one tab (QA N20).
                 HeaderButton {
                     icon: root.floating ? Icons.dock : Icons.float;
-                    label: (root.floating ? "Dock " : "Float ") + (root.active < root.tabs.length ? root.tabs[root.active].title : "");
+                    label: root.tabs.length > 1 ? (root.floating ? @tr("Dock this group") : @tr("Float this group")) : root.floating ? @tr("Dock {}", root.active < root.tabs.length ? root.tabs[root.active].title : "") : @tr("Float {}", root.active < root.tabs.length ? root.tabs[root.active].title : "");
                     clicked => {
                         root.float-or-dock();
                     }

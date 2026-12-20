@@ -15,6 +15,8 @@ mod twitch;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use onyxcast_i18n::{tr, trn};
+
 pub use images::{Frames, ImageStore, RemoteImage, decode as decode_image, loaded as loaded_image};
 pub use twitch::Twitch;
 
@@ -183,27 +185,34 @@ impl ActivityKind {
 impl Activity {
     /// One line for the activity list, e.g. "Ada subscribed (Tier 1)".
     pub fn summary(&self) -> String {
-        let who = self.user.as_deref().unwrap_or("Anonymous");
+        let who = self.user.as_deref().unwrap_or(tr!("Anonymous"));
         match &self.kind {
-            ActivityKind::Follow => format!("{who} followed"),
-            ActivityKind::Subscription { tier } => format!("{who} subscribed (Tier {tier})"),
-            ActivityKind::Resubscription { tier, months } => {
-                let unit = if *months == 1 { "month" } else { "months" };
-                format!("{who} resubscribed for {months} {unit} (Tier {tier})")
-            }
-            ActivityKind::GiftSubs { tier, count } => {
-                let subs = if *count == 1 { "sub" } else { "subs" };
-                format!("{who} gifted {count} Tier {tier} {subs}")
-            }
+            ActivityKind::Follow => tr!("{0} followed", who),
+            ActivityKind::Subscription { tier } => tr!("{0} subscribed (Tier {1})", who, tier),
+            ActivityKind::Resubscription { tier, months } => trn!(
+                "{0} resubscribed for {n} month (Tier {1})",
+                "{0} resubscribed for {n} months (Tier {1})",
+                *months,
+                who,
+                tier
+            ),
+            ActivityKind::GiftSubs { tier, count } => trn!(
+                "{0} gifted {n} Tier {1} sub",
+                "{0} gifted {n} Tier {1} subs",
+                *count,
+                who,
+                tier
+            ),
             ActivityKind::Cheer { bits } => {
-                let unit = if *bits == 1 { "bit" } else { "bits" };
-                format!("{who} cheered {bits} {unit}")
+                trn!("{0} cheered {n} bit", "{0} cheered {n} bits", *bits, who)
             }
-            ActivityKind::Raid { viewers } => {
-                let people = if *viewers == 1 { "viewer" } else { "viewers" };
-                format!("{who} raided with {viewers} {people}")
-            }
-            ActivityKind::Tip { amount, .. } => format!("{who} tipped {amount}"),
+            ActivityKind::Raid { viewers } => trn!(
+                "{0} raided with {n} viewer",
+                "{0} raided with {n} viewers",
+                *viewers,
+                who
+            ),
+            ActivityKind::Tip { amount, .. } => tr!("{0} tipped {1}", who, amount),
         }
     }
 }

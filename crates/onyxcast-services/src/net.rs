@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use onyxcast_i18n::tr;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
@@ -82,7 +83,7 @@ pub(crate) fn connect(url: &str) -> Result<Socket, String> {
     let tcp = match socket.get_ref() {
         MaybeTlsStream::Plain(s) => s,
         MaybeTlsStream::Rustls(s) => s.get_ref(),
-        _ => return Err("unsupported stream".into()),
+        _ => return Err(tr!("unsupported stream").into()),
     };
     tcp.set_read_timeout(Some(READ_SLICE))
         .map_err(|e| e.to_string())?;
@@ -101,9 +102,9 @@ pub(crate) enum Read {
 pub(crate) fn read(socket: &mut Socket) -> Read {
     match socket.read() {
         Ok(Message::Text(text)) => Read::Text(text.to_string()),
-        Ok(Message::Close(frame)) => {
-            Read::Closed(frame.map_or_else(|| "closed".into(), |f| format!("closed: {}", f.reason)))
-        }
+        Ok(Message::Close(frame)) => Read::Closed(
+            frame.map_or_else(|| tr!("closed").into(), |f| tr!("closed: {0}", f.reason)),
+        ),
         Ok(_) => Read::Idle,
         Err(tungstenite::Error::Io(e))
             if matches!(
@@ -127,11 +128,11 @@ fn describe(error: &tungstenite::Error) -> String {
         tungstenite::Error::Io(e) => e.to_string(),
         tungstenite::Error::Tls(e) => format!("TLS: {e}"),
         tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => {
-            "connection closed".into()
+            tr!("connection closed").into()
         }
         // "Unable to connect to <the whole URL>": with Streamlabs' token.
         tungstenite::Error::Url(tungstenite::error::UrlError::UnableToConnect(_)) => {
-            "unable to connect".into()
+            tr!("unable to connect").into()
         }
         other => other.to_string(),
     }

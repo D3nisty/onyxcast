@@ -9,6 +9,7 @@
 //! turns a pointer position back into a place to dock a panel. Both are
 //! unit-tested here.
 
+use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 /// The layout file format this build writes.
@@ -382,16 +383,16 @@ impl PanelId {
 
     pub fn title(self) -> String {
         match self {
-            Self::Preview => "Preview".into(),
-            Self::Scenes => "Scenes".into(),
-            Self::Sources => "Sources".into(),
-            Self::Controls => "Controls".into(),
-            Self::Mixer => "Mixer".into(),
-            Self::Stats => "Stats".into(),
-            Self::Chat => "Chat".into(),
-            Self::Activity => "Activity".into(),
-            Self::StreamInfo => "Stream Info".into(),
-            Self::Transitions => "Transitions".into(),
+            Self::Preview => tr!("Preview").into(),
+            Self::Scenes => tr!("Scenes").into(),
+            Self::Sources => tr!("Sources").into(),
+            Self::Controls => tr!("Controls").into(),
+            Self::Mixer => tr!("Mixer").into(),
+            Self::Stats => tr!("Stats").into(),
+            Self::Chat => tr!("Chat").into(),
+            Self::Activity => tr!("Activity").into(),
+            Self::StreamInfo => tr!("Stream Info").into(),
+            Self::Transitions => tr!("Transitions").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -547,6 +548,25 @@ pub struct Floating {
     pub y: i32,
     pub width: f32,
     pub height: f32,
+    /// Where its group was in the main window before it floated, so
+    /// "Dock" puts it back there (QA N16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<DockHome>,
+}
+
+/// Where a floated group was in the main window's docked tree, by its
+/// neighbours (paths change as the tree changes): as tabs of the group
+/// holding one of `anchors` (`zone` centre, at tab `index`), or on the
+/// `zone` side of the part of the tree that holds `anchors` (its old
+/// neighbour), with `share` of the room there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DockHome {
+    pub anchors: Vec<PanelId>,
+    pub zone: Zone,
+    #[serde(default)]
+    pub index: usize,
+    #[serde(default)]
+    pub share: f32,
 }
 
 /// Equal trees at the same place, whatever their window.
@@ -611,7 +631,8 @@ pub enum GroupRef {
 }
 
 /// Where in (or next to) a group a dropped panel goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Zone {
     /// Into the group, as another tab.
     Center,
@@ -1029,10 +1050,20 @@ impl Layout {
             }
             Target::Edge(_) | Target::Float(_) => {}
         }
+        // Floating out of the main window remembers where it was (QA N16).
+        let home = matches!(target, Target::Float(_))
+            .then(|| self.home_of(panel, &[panel]))
+            .flatten();
         if self.find(panel).is_some() {
             self.close(panel);
         }
         self.insert(Tabs::new([panel]), target);
+        if home.is_some()
+            && let Some(floating) = self.floating.last_mut()
+            && floating.only(panel)
+        {
+            floating.home = home;
+        }
     }
 
     /// Puts `panel` into `anchor`'s group as tab number `index` (counted
@@ -1085,31 +1116,181 @@ impl Layout {
         let Some(tabs) = self.group(group).cloned() else {
             return;
         };
+        // Where it was, to dock it back there (QA N16).
+        let home = (tabs.tabs.first()).and_then(|&first| self.home_of(first, &tabs.tabs));
         for &panel in &tabs.tabs {
             self.close(panel);
         }
+        let first = tabs.tabs.first().copied();
         self.insert(tabs, Target::Float(rect));
+        if let (Some(home), Some(first)) = (home, first)
+            && let Some(floating) = self.floating.last_mut()
+            && find_in(&floating.root, first).is_some()
+        {
+            floating.home = Some(home);
+        }
     }
 
-    /// Docks a group of a floating window back into the main window, along
-    /// the right edge (or the top edge for the preview). The window closes
-    /// with its last group.
+    /// Docks a group of a floating window back into the main window: where
+    /// it was before it floated, if that place is still there (QA N16), or
+    /// else along the right edge (the top edge for the preview). The window
+    /// closes with its last group.
     pub fn dock_group(&mut self, group: &GroupRef) {
-        if !matches!(group, GroupRef::Floating(..)) {
+        let GroupRef::Floating(window, path) = group else {
             return;
-        }
+        };
         let Some(tabs) = self.group(group).cloned() else {
             return;
         };
+        // The way back applies to the window's own group, not to groups
+        // dropped beside it later.
+        let home = (path.is_empty())
+            .then(|| self.floating.get(*window).and_then(|f| f.home.clone()))
+            .flatten();
         for &panel in &tabs.tabs {
             self.close(panel);
         }
+        let tabs = match home {
+            Some(home) => match self.dock_home(tabs, &home) {
+                Ok(()) => return self.normalize(),
+                Err(tabs) => tabs,
+            },
+            None => tabs,
+        };
         let zone = if tabs.tabs.contains(&PanelId::Preview) {
             Zone::Top
         } else {
             Zone::Right
         };
         self.insert(tabs, Target::Edge(zone));
+    }
+
+    /// Where the docked group holding `panel` is, by its neighbours, for
+    /// `leaving` (the panels about to float: the group, or `panel` alone).
+    /// `None` outside the docked tree, or for the tree's only group.
+    fn home_of(&self, panel: PanelId, leaving: &[PanelId]) -> Option<DockHome> {
+        if self.arrange != Arrange::Docked {
+            return None;
+        }
+        let Some(GroupRef::Docked(path)) = self.find(panel) else {
+            return None;
+        };
+        let root = self.root.as_ref()?;
+        let Node::Tabs(group) = node_at(root, &path)? else {
+            return None;
+        };
+        let staying: Vec<PanelId> = (group.tabs.iter())
+            .copied()
+            .filter(|p| !leaving.contains(p))
+            .collect();
+        if !staying.is_empty() {
+            // Out of a group that stays: back as its tab, where it was.
+            let index = group.tabs.iter().position(|&p| p == panel).unwrap_or(0);
+            return Some(DockHome {
+                anchors: staying,
+                zone: Zone::Center,
+                index,
+                share: 0.0,
+            });
+        }
+        // The whole group leaves: beside its neighbour in the split it is
+        // in, the one before it, else the one after it.
+        let (&index, parent) = path.split_last()?;
+        let Node::Split {
+            split,
+            sizes,
+            children,
+        } = node_at(root, parent)?
+        else {
+            return None;
+        };
+        let (neighbour, after) = match index.checked_sub(1) {
+            Some(before) => (children.get(before)?, true),
+            None => (children.get(index + 1)?, false),
+        };
+        let mut anchors = Vec::new();
+        let mut groups = Vec::new();
+        tab_groups(neighbour, &mut groups);
+        groups.iter().for_each(|g| anchors.extend(&g.tabs));
+        let zone = match (split, after) {
+            (Axis::Row, true) => Zone::Right,
+            (Axis::Row, false) => Zone::Left,
+            (Axis::Column, true) => Zone::Bottom,
+            (Axis::Column, false) => Zone::Top,
+        };
+        let share = sizes.get(index).copied().unwrap_or(0.25);
+        Some(DockHome {
+            anchors,
+            zone,
+            index: 0,
+            share,
+        })
+    }
+
+    /// Puts `tabs` back at `home` in the docked tree. Gives them back if
+    /// the place is gone (none of its neighbours is docked any more) or
+    /// the main window shows the grid.
+    fn dock_home(&mut self, tabs: Tabs, home: &DockHome) -> Result<(), Tabs> {
+        if self.arrange != Arrange::Docked {
+            return Err(tabs);
+        }
+        let Some(root) = self.root.as_mut() else {
+            return Err(tabs);
+        };
+        let paths: Vec<Vec<usize>> = (home.anchors.iter())
+            .filter_map(|&a| find_in(root, a))
+            .collect();
+        let Some(first) = paths.first() else {
+            return Err(tabs);
+        };
+        if home.zone == Zone::Center {
+            let Some(Node::Tabs(group)) = node_at_mut(root, first) else {
+                return Err(tabs);
+            };
+            let index = home.index.min(group.tabs.len());
+            let count = tabs.tabs.len();
+            for (i, panel) in tabs.tabs.into_iter().enumerate() {
+                group.tabs.insert(index + i, panel);
+            }
+            group.active = index + tabs.active.min(count.saturating_sub(1));
+            return Ok(());
+        }
+        // The part of the tree that holds the neighbour: where its panels'
+        // paths part.
+        let mut at: Vec<usize> = first.clone();
+        for path in &paths[1..] {
+            let common = at.iter().zip(path).take_while(|(a, b)| a == b).count();
+            at.truncate(common);
+        }
+        let axis = home.zone.axis().expect("not the centre");
+        let share = if home.share > 0.0 && home.share < 1.0 {
+            home.share
+        } else {
+            0.25
+        };
+        // In a split of the same direction: a new child next to it.
+        if let Some((&index, parent)) = at.split_last()
+            && let Some(Node::Split {
+                split,
+                sizes,
+                children,
+            }) = node_at_mut(root, parent)
+            && *split == axis
+        {
+            fix_sizes(sizes, children.len());
+            sizes.iter_mut().for_each(|s| *s *= 1.0 - share);
+            let to = if home.zone.before() { index } else { index + 1 };
+            children.insert(to, Node::Tabs(tabs));
+            sizes.insert(to, share);
+            return Ok(());
+        }
+        // Its split was undone when the group left: split the neighbour.
+        let Some(node) = node_at_mut(root, &at) else {
+            return Err(tabs);
+        };
+        let old = std::mem::replace(node, Node::Tabs(Tabs::new([])));
+        *node = beside(old, Node::Tabs(tabs), home.zone, share);
+        Ok(())
     }
 
     /// Whether `target` puts a panel into a floating window.
@@ -1143,6 +1324,7 @@ impl Layout {
                 y: rect.y.round() as i32,
                 width: rect.width,
                 height: rect.height,
+                home: None,
             }),
             Target::Edge(zone) => self.root = Some(along_edge(self.root.take(), tabs, zone)),
             Target::FloatEdge { window, zone } => {
@@ -2069,29 +2251,36 @@ pub struct Drop {
 impl Drop {
     /// What dropping does, in words, for the pill under the cursor.
     pub fn label(&self) -> String {
-        let side = |zone: Zone| match zone {
-            Zone::Left => "left",
-            Zone::Right => "right",
-            Zone::Top => "top",
-            Zone::Bottom => "bottom",
-            Zone::Center => "centre",
-        };
+        // Whole sentences per side: word order differs between languages.
         match self.target {
-            Target::Tab { anchor, .. } => format!("Add as a tab to {}", anchor.title()),
-            Target::Group {
+            Target::Tab { anchor, .. }
+            | Target::Group {
                 anchor,
                 zone: Zone::Center,
-            } => format!("Add as a tab to {}", anchor.title()),
-            Target::Group { anchor, zone } => {
-                format!("Dock {} of {}", side(zone), anchor.title())
-            }
-            Target::Edge(Zone::Center) => "Dock here".to_string(),
-            Target::Edge(zone) => format!("Dock along the {} edge", side(zone)),
-            Target::FloatEdge { zone, .. } => {
-                format!("Dock along the window's {} edge", side(zone))
-            }
-            Target::Float(_) => "Open in its own window".to_string(),
-            Target::Cells(_) => "Place here".to_string(),
+            } => tr!("Add as a tab to {0}", anchor.title()),
+            Target::Group { anchor, zone } => match zone {
+                Zone::Left => tr!("Dock left of {0}", anchor.title()),
+                Zone::Right => tr!("Dock right of {0}", anchor.title()),
+                Zone::Top => tr!("Dock above {0}", anchor.title()),
+                Zone::Bottom | Zone::Center => tr!("Dock below {0}", anchor.title()),
+            },
+            Target::Edge(zone) => match zone {
+                Zone::Center => tr!("Dock here").to_owned(),
+                Zone::Left => tr!("Dock along the left edge").to_owned(),
+                Zone::Right => tr!("Dock along the right edge").to_owned(),
+                Zone::Top => tr!("Dock along the top edge").to_owned(),
+                Zone::Bottom => tr!("Dock along the bottom edge").to_owned(),
+            },
+            Target::FloatEdge { zone, .. } => match zone {
+                Zone::Left => tr!("Dock along the window's left edge").to_owned(),
+                Zone::Right => tr!("Dock along the window's right edge").to_owned(),
+                Zone::Top => tr!("Dock along the window's top edge").to_owned(),
+                Zone::Bottom | Zone::Center => {
+                    tr!("Dock along the window's bottom edge").to_owned()
+                }
+            },
+            Target::Float(_) => tr!("Open in its own window").to_owned(),
+            Target::Cells(_) => tr!("Place here").to_owned(),
         }
     }
 }
@@ -2628,6 +2817,112 @@ mod tests {
         layout.dock_group(&GroupRef::Floating(0, vec![]));
         assert!(layout.floating.is_empty());
         all_open(&layout);
+    }
+
+    /// The shape of a docked tree: its splits and groups, sizes rounded to
+    /// two places.
+    fn shape(node: &Node) -> String {
+        match node {
+            Node::Tabs(tabs) => format!("{:?}", tabs.tabs),
+            Node::Split {
+                split,
+                sizes,
+                children,
+            } => {
+                let parts: Vec<String> = (sizes.iter().zip(children))
+                    .map(|(s, c)| format!("{:.2} {}", s, shape(c)))
+                    .collect();
+                format!("{split:?}[{}]", parts.join(", "))
+            }
+        }
+    }
+
+    #[test]
+    fn docking_back_restores_the_place_it_floated_from() {
+        let rect = Rect::new(100.0, 100.0, 400.0, 300.0);
+        let before = shape(streaming().root.as_ref().unwrap());
+        let floated = |layout: &Layout, panel| match layout.find(panel) {
+            Some(group @ GroupRef::Floating(..)) => group,
+            other => panic!("{panel:?} not floating: {other:?}"),
+        };
+
+        // A group from the middle of the bottom row goes back between its
+        // neighbours, with its share of the row.
+        let mut layout = streaming();
+        layout.move_panel(Sources, Target::Float(rect));
+        assert_eq!(
+            layout.floating[0].home,
+            Some(DockHome {
+                anchors: vec![Scenes],
+                zone: Zone::Right,
+                index: 0,
+                share: 0.5,
+            })
+        );
+        layout.dock_group(&floated(&layout, Sources));
+        assert!(layout.floating.is_empty());
+        assert_eq!(shape(layout.root.as_ref().unwrap()), before);
+
+        // The preview's split disappears while it floats; back on top.
+        let mut layout = streaming();
+        let group = layout.find(Preview).unwrap();
+        layout.float_group(&group, rect);
+        layout.dock_group(&floated(&layout, Preview));
+        assert_eq!(shape(layout.root.as_ref().unwrap()), before);
+
+        // The first of a row goes back first; through the saved layout too.
+        let mut layout = streaming();
+        layout.move_panel(Scenes, Target::Float(rect));
+        let mut layout = Layout::from_toml(&layout.to_toml()).unwrap();
+        assert_eq!(
+            layout.floating[0].home.as_ref().map(|h| h.zone),
+            Some(Zone::Left)
+        );
+        layout.dock_group(&floated(&layout, Scenes));
+        assert_eq!(shape(layout.root.as_ref().unwrap()), before);
+    }
+
+    #[test]
+    fn a_tab_docks_back_into_its_group() {
+        let mut layout = streaming();
+        layout.move_panel(
+            Stats,
+            Target::Tab {
+                anchor: Controls,
+                index: 0,
+            },
+        );
+        layout.move_panel(Stats, Target::Float(Rect::new(0.0, 0.0, 300.0, 200.0)));
+        let home = layout.floating[0].home.clone().unwrap();
+        assert_eq!(
+            (home.anchors, home.zone, home.index),
+            (vec![Controls], Zone::Center, 0)
+        );
+        let group = layout.find(Stats).unwrap();
+        layout.dock_group(&group);
+        let back = layout.group(&layout.find(Controls).unwrap()).unwrap();
+        assert_eq!(back.tabs, [Stats, Controls]);
+        assert_eq!(back.active_panel(), Some(Stats));
+    }
+
+    #[test]
+    fn docking_back_falls_back_to_the_edge_when_the_place_is_gone() {
+        let mut layout = streaming();
+        layout.move_panel(Controls, Target::Float(Rect::new(0.0, 0.0, 300.0, 200.0)));
+        // Its neighbour went too.
+        layout.close(Sources);
+        let group = layout.find(Controls).unwrap();
+        layout.dock_group(&group);
+        // Along the right edge, as before there was a way back.
+        let Some(Node::Split {
+            split: Axis::Row,
+            children,
+            ..
+        }) = &layout.root
+        else {
+            panic!("{:#?}", layout.root);
+        };
+        assert_eq!(children.last(), Some(&tabs(&[Controls])));
     }
 
     /// Streaming with Controls in a floating window.

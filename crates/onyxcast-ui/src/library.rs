@@ -1,22 +1,62 @@
 //! The panel library's categories (`docs/concept.md` §5.2): built-in ones
 //! until the user moves a panel, renames, adds or deletes a category; then
 //! their arrangement, kept in `settings.toml` (`[[library]]`).
+//!
+//! A built-in category keeps its English name as its key, also in
+//! `settings.toml`, and is shown in the UI language ([`display`], QA N13);
+//! a category the user named is shown as named.
 
 use onyxcast_core::LibraryCategory;
+use onyxcast_i18n::{Language, tr, tr_noop};
 
 use crate::dock::PanelId;
 
-/// The built-in headings, in order.
+/// The built-in headings, in order: their keys, as [`PanelId::category`]
+/// gives them, and English names.
 pub(crate) const DEFAULT_CATEGORIES: [&str; 6] = [
-    "Production",
-    "Audio",
-    "Live",
-    "Community",
-    "Plugins",
-    "Browser docks",
+    tr_noop!("Production"),
+    tr_noop!("Audio"),
+    tr_noop!("Live"),
+    tr_noop!("Community"),
+    tr_noop!("Plugins"),
+    tr_noop!("Browser docks"),
 ];
 
-/// A heading and its panels, as the library shows them.
+/// How category `key` is shown in `language`: a built-in one translated,
+/// any other as the user named it.
+pub(crate) fn display_in(language: Language, key: &str) -> String {
+    match DEFAULT_CATEGORIES.iter().find(|&&c| c == key) {
+        Some(english) => onyxcast_i18n::translate_in(language, "", english).to_owned(),
+        None => key.to_owned(),
+    }
+}
+
+/// [`display_in`] the UI language.
+pub(crate) fn display(key: &str) -> String {
+    display_in(onyxcast_i18n::language(), key)
+}
+
+/// The key of a saved category name: a built-in heading saved in any
+/// language (before keys were kept in English) becomes its key again.
+fn key_of(name: &str) -> &str {
+    DEFAULT_CATEGORIES
+        .iter()
+        .find(|&&c| Language::ALL.iter().any(|&l| display_in(l, c) == name))
+        .copied()
+        .unwrap_or(name)
+}
+
+/// The key of the category shown as `shown` (what the UI sends back), or
+/// `shown` itself if none is.
+pub(crate) fn key_for(categories: &[Category], shown: &str) -> String {
+    (categories.iter())
+        .find(|c| c.name == shown)
+        .or_else(|| categories.iter().find(|c| display(&c.name) == shown))
+        .map_or_else(|| shown.to_owned(), |c| c.name.clone())
+}
+
+/// A heading and its panels, as the library shows them. `name` is the key
+/// (see the module docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Category {
     pub name: String,
@@ -31,7 +71,7 @@ pub(crate) fn arrange(saved: &[LibraryCategory], panels: &[PanelId]) -> Vec<Cate
     let mut placed: Vec<PanelId> = Vec::new();
     let mut categories: Vec<Category> = Vec::new();
     for saved in saved {
-        let name = saved.name.trim();
+        let name = key_of(saved.name.trim());
         if name.is_empty() || categories.iter().any(|c| c.name == name) {
             continue;
         }
@@ -140,12 +180,15 @@ pub(crate) fn row_menu_action(key: &str, browser_slot: Option<usize>) -> Option<
 /// whether it was renamed.
 pub(crate) fn rename(categories: &mut [Category], from: &str, to: &str) -> bool {
     let to = to.trim();
-    if to.is_empty() || categories.iter().any(|c| c.name == to) {
+    // A built-in heading typed in any language is that category again.
+    let key = key_of(to);
+    let taken = |c: &Category| c.name == to || c.name == key || display(&c.name) == to;
+    if to.is_empty() || categories.iter().any(taken) {
         return false;
     }
     match categories.iter_mut().find(|c| c.name == from) {
         Some(category) => {
-            category.name = to.to_owned();
+            category.name = key.to_owned();
             true
         }
         None => false,
@@ -158,9 +201,9 @@ pub(crate) fn add(categories: &mut Vec<Category>) -> String {
     let name = (1..)
         .map(|n| {
             if n == 1 {
-                "New category".to_owned()
+                tr!("New category").to_owned()
             } else {
-                format!("New category {n}")
+                tr!("New category {0}", n)
             }
         })
         .find(|name| !categories.iter().any(|c| &c.name == name))
@@ -264,6 +307,33 @@ mod tests {
         let back = arrange(&to_saved(&categories), &all);
         assert_eq!(back[0].panels, [Sources, Preview, Scenes]);
     }
+    #[test]
+    fn built_in_categories_keep_english_keys_and_show_translated() {
+        let all = PanelId::ALL.to_vec();
+        let categories = arrange(&[], &all);
+        assert_eq!(display_in(Language::German, "Production"), "Produktion");
+        assert_eq!(display_in(Language::German, "Mine"), "Mine");
+        // Saved with the keys, whatever the UI language.
+        let saved = to_saved(&categories);
+        assert_eq!(saved[0].name, "Production");
+        // A heading saved in German (before the keys) is the built-in one.
+        let old = vec![LibraryCategory {
+            name: "Produktion".into(),
+            panels: vec!["chat".into()],
+        }];
+        let back = arrange(&old, &all);
+        assert_eq!(back[0].name, "Production");
+        // Its panels first, then the unplaced ones of that category.
+        assert_eq!(
+            back[0].panels,
+            [Chat, Preview, Scenes, Sources, Transitions]
+        );
+        assert_eq!(back.iter().filter(|c| c.name == "Production").count(), 1);
+        // What the UI sends back (the shown name) finds the key.
+        assert_eq!(key_for(&back, "Production"), "Production");
+        assert_eq!(key_for(&back, "Elsewhere"), "Elsewhere");
+    }
+
     #[test]
     fn unplaced_panels_go_to_their_category() {
         let saved = vec![LibraryCategory {

@@ -2,6 +2,7 @@
 //! second view shows what is live (`program`); a transition sends the
 //! preview live. Outside studio mode both are the same scene.
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, NativeWindow};
 
 use super::{Engine, SceneEntry};
@@ -40,7 +41,7 @@ impl Engine<'_> {
                 display.set_enabled(self.program_enabled);
                 self.program_view = Some(display);
             }
-            Err(err) => self.notice(format!("Program view unavailable: {err}")),
+            Err(err) => self.notice(tr!("Program view unavailable: {0}", err)),
         }
     }
 

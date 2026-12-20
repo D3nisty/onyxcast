@@ -308,7 +308,7 @@ export global App {
     // Twitch is connected: chat can be sent, the channel changed.
     in property <bool> twitch-connected;
     // One line about the Twitch connection, e.g. "Connected as Ada".
-    in property <string> twitch-status: "Twitch is not connected";
+    in property <string> twitch-status: @tr("Twitch is not connected");
     // While logging in: the code to enter on twitch.tv/activate.
     in property <string> twitch-code;
     in property <string> streamlabs-status;
@@ -367,6 +367,10 @@ export global App {
     in property <bool> transition-fixed;
     in property <[PropRow]> transition-props;
     callback set-transition(int);
+    // The transition box was clicked: its list opens as a menu (the
+    // context menu's window) at x, y, the box's bottom-left corner in
+    // logical pixels of the window (QA F56).
+    callback transition-menu(length, length);
     // The length field's text ("300", "300 ms"); refused with a notice
     // unless it is a whole number of ms in range.
     callback set-transition-ms(string);

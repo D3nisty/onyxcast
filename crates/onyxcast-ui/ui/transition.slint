@@ -20,7 +20,7 @@ export component TransitionWindow inherits Window {
     callback press(int);
     callback close-window();
 
-    title: App.transition-name != "" ? "Transition · " + App.transition-name : "Transition";
+    title: App.transition-name != "" ? @tr("Transition · {}", App.transition-name) : @tr("Transition");
     preferred-width: 440px;
     preferred-height: 360px;
     min-width: 320px;
@@ -37,9 +37,10 @@ export component TransitionWindow inherits Window {
         padding: Theme.space-sm;
         spacing: Theme.space-sm;
         Text {
-            text: App.transition-fixed ? "It sets its own length." : "Length: " + App.transition-ms + " ms (set it in Scenes).";
+            text: App.transition-fixed ? @tr("It sets its own length.") : @tr("Length: {} ms (set it in Scenes).", App.transition-ms);
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
+            wrap: word-wrap;
         }
         scroll := ScrollView {
             vertical-stretch: 1;
@@ -81,7 +82,7 @@ export component TransitionWindow inherits Window {
                     }
                 }
                 if App.transition-props.length == 0: Text {
-                    text: "This transition has no settings.";
+                    text: @tr("This transition has no settings.");
                     color: Theme.fg-muted;
                 }
             }
@@ -89,7 +90,7 @@ export component TransitionWindow inherits Window {
         HorizontalLayout {
             alignment: end;
             Button {
-                text: "Close";
+                text: @tr("Close");
                 primary: true;
                 clicked => {
                     root.close-window();

@@ -6,7 +6,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use onyxcast_core::{AlertSettings, AlertView, Command, GoalKind, GoalSettings, GoalView, plural};
+use onyxcast_core::{AlertSettings, AlertView, Command, GoalKind, GoalSettings, GoalView};
+use onyxcast_i18n::{tr, trn};
 use onyxcast_services::{Activity, ActivityKind};
 use slint::Timer;
 
@@ -47,7 +48,7 @@ pub(crate) fn test(shell: &Shell, settings: &AlertSettings) {
         service: onyxcast_services::Service::Twitch,
         kind: ActivityKind::Follow,
         user: Some("Onyxcast".into()),
-        message: "This is a test alert".into(),
+        message: tr!("This is a test alert").into(),
         at: std::time::SystemTime::now(),
     };
     enqueue(shell, view(settings, &sample));
@@ -108,20 +109,29 @@ fn wanted(settings: &AlertSettings, kind: &ActivityKind) -> bool {
 
 /// The alert's text for an event.
 fn view(settings: &AlertSettings, activity: &Activity) -> AlertView {
-    let who = activity.user.as_deref().unwrap_or("Anonymous");
+    let who = activity.user.as_deref().unwrap_or(tr!("Anonymous"));
     let title = match &activity.kind {
-        ActivityKind::Follow => format!("{who} followed!"),
-        ActivityKind::Subscription { .. } => format!("{who} subscribed!"),
-        ActivityKind::Resubscription { months, .. } => {
-            format!("{who} resubscribed for {}!", plural(months, "month"))
+        ActivityKind::Follow => tr!("{0} followed!", who),
+        ActivityKind::Subscription { .. } => tr!("{0} subscribed!", who),
+        ActivityKind::Resubscription { months, .. } => trn!(
+            "{0} resubscribed for {n} month!",
+            "{0} resubscribed for {n} months!",
+            *months,
+            who
+        ),
+        ActivityKind::GiftSubs { count, .. } => {
+            trn!("{0} gifted a sub!", "{0} gifted {n} subs!", *count, who)
         }
-        ActivityKind::GiftSubs { count: 1, .. } => format!("{who} gifted a sub!"),
-        ActivityKind::GiftSubs { count, .. } => format!("{who} gifted {count} subs!"),
-        ActivityKind::Cheer { bits } => format!("{who} cheered {}!", plural(bits, "bit")),
-        ActivityKind::Raid { viewers } => {
-            format!("{who} is raiding with {}!", plural(viewers, "viewer"))
+        ActivityKind::Cheer { bits } => {
+            trn!("{0} cheered {n} bit!", "{0} cheered {n} bits!", *bits, who)
         }
-        ActivityKind::Tip { amount, .. } => format!("{who} tipped {amount}!"),
+        ActivityKind::Raid { viewers } => trn!(
+            "{0} is raiding with {n} viewer!",
+            "{0} is raiding with {n} viewers!",
+            *viewers,
+            who
+        ),
+        ActivityKind::Tip { amount, .. } => tr!("{0} tipped {1}!", who, amount),
     };
     AlertView {
         title: clean(&title, MAX_TITLE),

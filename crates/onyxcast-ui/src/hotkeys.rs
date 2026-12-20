@@ -13,6 +13,7 @@ use onyxcast_core::{
     Accelerator, AudioChannel, Command, GlobalHotkeys, HotkeyAction, HotkeyGroup, HotkeySettings,
     QuickTransition, SceneId, SceneInfo, TransitionState,
 };
+use onyxcast_i18n::tr;
 use slint::Model;
 
 use crate::{HotkeyRow, SettingsWindow, Shell, defer};
@@ -39,6 +40,9 @@ pub(crate) struct State {
     /// Off while the settings window is open, so recording a combination
     /// doesn't trigger the old one.
     paused: Cell<bool>,
+    /// The hotkey a search result picked: the list shows only it until the
+    /// filter is edited, a new search starts or the window closes.
+    pick: RefCell<Option<Binding>>,
 }
 
 /// Every bound hotkey: the app's actions, then the scenes and the quick
@@ -76,7 +80,7 @@ pub(crate) fn register(shell: &Shell) -> Vec<String> {
     if slot.is_none() {
         match GlobalHotkeys::new(|id| defer(move |shell| run_id(shell, id))) {
             Ok(hotkeys) => *slot = Some(hotkeys),
-            Err(err) => return vec![format!("Global hotkeys are unavailable: {err}")],
+            Err(err) => return vec![tr!("Global hotkeys are unavailable: {0}", err)],
         }
     }
     let Some(hotkeys) = slot.as_mut() else {
@@ -91,7 +95,7 @@ pub(crate) fn register(shell: &Shell) -> Vec<String> {
             Ok(()) => log::info!("hotkey {text}: {binding:?}"),
             Err(why) => {
                 log::warn!("hotkey {text} not registered: {why}");
-                problems.push(format!("Hotkey {text} is unavailable ({why})"));
+                problems.push(tr!("Hotkey {0} is unavailable ({1})", text, why));
             }
         }
     }
@@ -153,10 +157,14 @@ pub(crate) fn toggle_mute(shell: &Shell, channel: AudioChannel) {
     if let Some(audio) = shell.live.audio(channel) {
         let muted = !audio.state.muted;
         shell.commands.send(Command::SetAudioMuted(audio.id, muted));
-        let state = if muted { "muted" } else { "unmuted" };
-        shell.notice(&format!("{} {state}", channel.label()));
+        let text = if muted {
+            tr!("{0} muted", channel.display_name())
+        } else {
+            tr!("{0} unmuted", channel.display_name())
+        };
+        shell.notice(&text);
     } else {
-        shell.notice(&format!("{} is off", channel.label()));
+        shell.notice(&tr!("{0} is off", channel.display_name()));
     }
 }
 
@@ -194,7 +202,7 @@ fn entries(
     list.extend(scenes.iter().map(|s| Entry {
         binding: Binding::Scene(s.id),
         group: HotkeyGroup::Scenes,
-        label: format!("Switch to {}", s.name),
+        label: tr!("Switch to {0}", s.name),
         value: s.hotkey.clone().unwrap_or_default(),
     }));
     list.extend(of(HotkeyGroup::Transitions).map(|&a| action(a)));
@@ -210,25 +218,51 @@ fn quick_entry(state: &TransitionState, quick: &QuickTransition) -> Entry {
     Entry {
         binding: Binding::Quick(quick.id),
         group: HotkeyGroup::Transitions,
-        label: format!("Quick: {name}"),
+        label: tr!("Quick: {0}", name),
         value: quick.hotkey.clone().unwrap_or_default(),
     }
 }
 
-/// Shows the rows whose label or group has `filter` (any case), and a
-/// group's title above its first shown row.
-fn filter_rows(rows: &mut [HotkeyRow], filter: &str) {
+/// Shows the rows whose label or group has `filter` (any case), or with
+/// `pick` (a search result chosen, QA N14) only that row; and a group's
+/// title above its first shown row.
+fn filter_rows(rows: &mut [HotkeyRow], filter: &str, pick: Option<usize>) {
     let filter = filter.trim().to_lowercase();
     let mut last_group: Option<String> = None;
-    for row in rows {
-        row.shown = filter.is_empty()
-            || row.label.to_lowercase().contains(&filter)
-            || row.group.to_lowercase().contains(&filter);
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.shown = match pick {
+            Some(pick) => index == pick,
+            None => {
+                filter.is_empty()
+                    || row.label.to_lowercase().contains(&filter)
+                    || row.group.to_lowercase().contains(&filter)
+                    || row.title.to_lowercase().contains(&filter)
+            }
+        };
         row.header = row.shown && last_group.as_deref() != Some(row.group.as_str());
         if row.shown {
             last_group = Some(row.group.to_string());
         }
     }
+}
+
+/// The row of the hotkey a search result picked, if it is still listed.
+fn pick_index(shell: &Shell) -> Option<usize> {
+    let pick = shell.hotkey_state.pick.borrow();
+    let pick = pick.as_ref()?;
+    shell
+        .hotkey_state
+        .rows
+        .borrow()
+        .iter()
+        .position(|b| b == pick)
+}
+
+/// Puts the filtered rows into the list, and says whether none is shown
+/// (the "no hotkey matches" line, QA F51).
+fn show_rows(shell: &Shell, w: &SettingsWindow, rows: Vec<HotkeyRow>) {
+    w.set_hotkeys_none_shown(!rows.iter().any(|r| r.shown));
+    crate::docking::set_rows(&shell.hotkey_rows, rows);
 }
 
 /// Fills the list from the settings and the collection.
@@ -246,20 +280,86 @@ pub(crate) fn fill(shell: &Shell, w: &SettingsWindow) {
             value: e.value.as_str().into(),
             invalid: false,
             group: e.group.label().into(),
+            title: e.group.title().into(),
             header: false,
             shown: true,
         })
         .collect();
-    filter_rows(&mut rows, &w.get_hotkey_filter());
     *shell.hotkey_state.rows.borrow_mut() = list.into_iter().map(|e| e.binding).collect();
-    crate::docking::set_rows(&shell.hotkey_rows, rows);
+    let pick = pick_index(shell);
+    if pick.is_none() {
+        shell.hotkey_state.pick.borrow_mut().take();
+    }
+    w.set_hotkey_mark(pick.map_or(-1, |i| i as i32));
+    filter_rows(&mut rows, &w.get_hotkey_filter(), pick);
+    show_rows(shell, w, rows);
 }
 
-/// The filter field changed.
-pub(crate) fn filter(shell: &Shell, text: &str) {
+/// Shows the list's labels and group titles in the current language,
+/// after it changed; the keys typed so far stay. A hotkey a search result
+/// picked gets its label in the filter field anew, so the field never
+/// keeps the old language's text (QA F51).
+pub(crate) fn refresh_texts(shell: &Shell, w: &SettingsWindow) {
+    let list = {
+        let settings = shell.settings.borrow();
+        let scenes = shell.hotkey_state.scenes.borrow();
+        let transition = shell.transition.borrow();
+        entries(&settings.hotkeys, &scenes, transition.as_ref())
+    };
+    let bindings = shell.hotkey_state.rows.borrow().clone();
     let mut rows: Vec<HotkeyRow> = shell.hotkey_rows.iter().collect();
-    filter_rows(&mut rows, text);
-    crate::docking::set_rows(&shell.hotkey_rows, rows);
+    for ((row, binding), entry) in rows.iter_mut().zip(&bindings).zip(&list) {
+        if *binding == entry.binding {
+            row.label = entry.label.as_str().into();
+            row.title = entry.group.title().into();
+        }
+    }
+    let pick = pick_index(shell);
+    if let Some(row) = pick.and_then(|i| rows.get(i)) {
+        w.set_hotkey_filter(row.label.clone());
+    }
+    filter_rows(&mut rows, &w.get_hotkey_filter(), pick);
+    show_rows(shell, w, rows);
+}
+
+/// The user edited the filter field: it filters by its text again.
+pub(crate) fn filter(shell: &Shell, w: &SettingsWindow, text: &str) {
+    shell.hotkey_state.pick.borrow_mut().take();
+    w.set_hotkey_mark(-1);
+    let mut rows: Vec<HotkeyRow> = shell.hotkey_rows.iter().collect();
+    filter_rows(&mut rows, text, None);
+    show_rows(shell, w, rows);
+}
+
+/// A search result picked hotkey row `index`: the list shows just that
+/// row, its label in the filter field, and marks it (QA N14).
+pub(crate) fn pick(shell: &Shell, w: &SettingsWindow, index: usize) {
+    let binding = shell.hotkey_state.rows.borrow().get(index).cloned();
+    let Some(binding) = binding else {
+        return;
+    };
+    *shell.hotkey_state.pick.borrow_mut() = Some(binding);
+    let mut rows: Vec<HotkeyRow> = shell.hotkey_rows.iter().collect();
+    if let Some(row) = rows.get(index) {
+        w.set_hotkey_filter(row.label.clone());
+    }
+    w.set_hotkey_mark(index as i32);
+    filter_rows(&mut rows, "", Some(index));
+    show_rows(shell, w, rows);
+}
+
+/// Empties the filter and shows every hotkey: when the window closes, so
+/// it opens with the whole list (QA F51).
+pub(crate) fn clear_filter(shell: &Shell, w: &SettingsWindow) {
+    w.set_hotkey_filter("".into());
+    filter(shell, w, "");
+}
+
+/// A new search drops the filter an earlier search result set.
+pub(crate) fn search_started(shell: &Shell, w: &SettingsWindow) {
+    if shell.hotkey_state.pick.borrow().is_some() {
+        clear_filter(shell, w);
+    }
 }
 
 /// Takes the list into the settings (the app's actions) and sends the
@@ -384,6 +484,7 @@ mod tests {
             value: "".into(),
             invalid: false,
             group: group.into(),
+            title: group.into(),
             header: false,
             shown: true,
         };
@@ -394,7 +495,7 @@ mod tests {
             row("Mute/unmute Mic/Aux", "Audio"),
             row("Mute/unmute Mic/Aux 2", "Audio"),
         ];
-        filter_rows(&mut rows, "");
+        filter_rows(&mut rows, "", None);
         let state = |rows: &[HotkeyRow]| -> Vec<(bool, bool)> {
             rows.iter().map(|r| (r.shown, r.header)).collect()
         };
@@ -408,7 +509,7 @@ mod tests {
                 (true, false)
             ]
         );
-        filter_rows(&mut rows, " MIC ");
+        filter_rows(&mut rows, " MIC ", None);
         assert_eq!(
             state(&rows),
             [
@@ -420,8 +521,41 @@ mod tests {
             ]
         );
         // A group's name finds all of it.
-        filter_rows(&mut rows, "general");
+        filter_rows(&mut rows, "general", None);
         assert_eq!(rows.iter().filter(|r| r.shown).count(), 2);
         assert!(rows[0].header && !rows[1].header);
+        // A filter matching nothing shows nothing (the "no hotkey matches"
+        // line then shows).
+        filter_rows(&mut rows, "Mute/unmute Desktop Audio", None);
+        assert!(rows.iter().all(|r| !r.shown && !r.header));
+        // An empty filter (the window closed) shows everything again.
+        filter_rows(&mut rows, "", None);
+        assert!(rows.iter().all(|r| r.shown));
+    }
+
+    #[test]
+    fn a_picked_hotkey_is_shown_alone_whatever_the_filter_says() {
+        let row = |label: &str, group: &str| HotkeyRow {
+            label: label.into(),
+            value: "".into(),
+            invalid: false,
+            group: group.into(),
+            title: group.into(),
+            header: false,
+            shown: true,
+        };
+        let mut rows = vec![
+            row("Start/stop streaming", "General"),
+            row("Mute/unmute Mic/Aux", "Audio"),
+            row("Mute/unmute Mic/Aux 2", "Audio"),
+        ];
+        // The filter text is the label, a part of the next one's too: the
+        // pick still shows just its own row, with its group's title.
+        filter_rows(&mut rows, "Mute/unmute Mic/Aux", Some(1));
+        let state: Vec<(bool, bool)> = rows.iter().map(|r| (r.shown, r.header)).collect();
+        assert_eq!(state, [(false, false), (true, true), (false, false)]);
+        // Without the pick the text filters again.
+        filter_rows(&mut rows, "Mute/unmute Mic/Aux", None);
+        assert_eq!(rows.iter().filter(|r| r.shown).count(), 2);
     }
 }

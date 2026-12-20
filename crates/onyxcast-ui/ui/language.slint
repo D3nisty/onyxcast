@@ -1,0 +1,55 @@
+// The Language setting (docs/concept.md §5.17): a row of chips for
+// "System (…)", "English" and "Deutsch". The languages keep their own
+// names in every language. Rust fills `UiLanguage` (src/i18n.rs,
+// `init_picker`); a choice sets `value` and calls `changed`.
+
+import { Theme } from "theme.slint";
+import { Button } from "widgets.slint";
+
+export global UiLanguage {
+    // "system", "en" or "de", as settings.toml has it.
+    in-out property <string> value: "system";
+    // Windows' display language by its own name, e.g. "Deutsch".
+    in property <string> system-name: "English";
+    callback changed(string);
+}
+
+// One language's chip, never shortened: a language name has to stay
+// readable in any language (QA F53).
+component LanguageChip inherits Button {
+    in property <string> option;
+    in property <int> index;
+    text: root.index == 0 ? @tr("System ({0})", UiLanguage.system-name) : root.index == 1 ? "English" : "Deutsch";
+    min-width: self.preferred-width;
+    checked: root.option == UiLanguage.value;
+    clicked => {
+        UiLanguage.value = root.option;
+        UiLanguage.changed(root.option);
+    }
+}
+
+// The chips side by side, or one under the other in a narrow window
+// (`column`), so none is ever cut.
+export component LanguagePicker inherits VerticalLayout {
+    in property <bool> column;
+    alignment: start;
+    if !root.column: HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+        for option[i] in ["system", "en", "de"]: LanguageChip {
+            option: option;
+            index: i;
+        }
+    }
+    if root.column: VerticalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+        for option[i] in ["system", "en", "de"]: HorizontalLayout {
+            alignment: start;
+            LanguageChip {
+                option: option;
+                index: i;
+            }
+        }
+    }
+}

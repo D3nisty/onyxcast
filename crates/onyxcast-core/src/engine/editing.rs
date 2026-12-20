@@ -2,6 +2,7 @@
 //! locking a source or the whole preview, hiding a mixer channel, and
 //! pasting a copied transform or filter chain onto a source.
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{SceneItem, Source, Transform};
 
 use super::{Engine, ItemEntry, SceneEntry, unique_name};
@@ -17,7 +18,7 @@ impl Engine<'_> {
         let name = self.free_name(&original.name);
         let scene = match original.scene.duplicate(&name) {
             Ok(scene) => scene,
-            Err(err) => return self.notice(format!("Could not duplicate the scene: {err}")),
+            Err(err) => return self.notice(tr!("Could not duplicate the scene: {0}", err)),
         };
         // libobs copies placement, visibility and order; the lock is made
         // sure of here, item by item in the same order.
@@ -99,8 +100,9 @@ impl Engine<'_> {
             .find(|i| i.name == from)
             .and_then(|i| i.source.new_ref());
         let Some(source) = source else {
-            return self.notice(format!(
-                "“{from}” is gone; copy the filters of another source"
+            return self.notice(tr!(
+                "“{0}” is gone; copy the filters of another source",
+                from
             ));
         };
         let Some(target) = self.find_item(to).and_then(|e| e.source.new_ref()) else {
@@ -108,7 +110,7 @@ impl Engine<'_> {
         };
         let filters = source.filters();
         if filters.is_empty() {
-            return self.notice(format!("“{from}” has no filters to paste"));
+            return self.notice(tr!("“{0}” has no filters to paste", from));
         }
         let names: Vec<String> = filters.iter().map(Source::name).collect();
         let taken: Vec<String> = target.filters().iter().map(Source::name).collect();
@@ -124,8 +126,9 @@ impl Engine<'_> {
             }
         }
         if skipped > 0 {
-            self.notice(format!(
-                "{skipped} of the filters don't fit “{}” and were left out",
+            self.notice(tr!(
+                "{0} of the filters don't fit “{1}” and were left out",
+                skipped,
                 target.name()
             ));
         }

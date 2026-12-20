@@ -25,7 +25,7 @@ export component BrowserDockWindow inherits Window {
     callback delete();
     callback close-window();
 
-    title: root.existing ? "Browser Dock · " + root.dock-title : "New Browser Dock";
+    title: root.existing ? @tr("Browser Dock · {}", root.dock-title) : @tr("New Browser Dock");
     preferred-width: 480px;
     min-width: 300px;
     min-height: 200px;
@@ -47,25 +47,25 @@ export component BrowserDockWindow inherits Window {
         alignment: start;
 
         Text {
-            text: "A web page as a panel, e.g. a chat popout or an activity feed. It docks, tabs and floats like the others.";
+            text: @tr("A web page as a panel, e.g. a chat popout or an activity feed. It docks, tabs and floats like the others.");
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             wrap: word-wrap;
         }
         Text {
-            text: "Name";
+            text: @tr("Name");
             color: Theme.fg-primary;
         }
         name := TextField {
             text <=> root.dock-title;
-            placeholder: "Chat";
+            placeholder: @tr("Chat");
             invalid: root.problem != "" && root.dock-title == "";
             accepted => {
                 url.focus-input();
             }
         }
         Text {
-            text: "Address";
+            text: @tr("Address");
             color: Theme.fg-primary;
         }
         url := TextField {
@@ -76,7 +76,7 @@ export component BrowserDockWindow inherits Window {
             }
         }
         Text {
-            text: "Zoom";
+            text: @tr("Zoom");
             color: Theme.fg-primary;
         }
         HorizontalLayout {
@@ -84,7 +84,7 @@ export component BrowserDockWindow inherits Window {
             alignment: start;
             Button {
                 icon: Icons.zoom-out;
-                text: "Smaller";
+                text: @tr("Smaller");
                 enabled: !root.zoom-min;
                 clicked => {
                     root.zoom-step(-1);
@@ -99,7 +99,7 @@ export component BrowserDockWindow inherits Window {
             }
             Button {
                 icon: Icons.zoom-in;
-                text: "Bigger";
+                text: @tr("Bigger");
                 enabled: !root.zoom-max;
                 clicked => {
                     root.zoom-step(1);
@@ -107,7 +107,7 @@ export component BrowserDockWindow inherits Window {
             }
             Button {
                 icon: Icons.reset;
-                text: "Reset zoom to 100 %";
+                text: @tr("Reset zoom to 100 %");
                 enabled: root.zoom-percent != 100;
                 clicked => {
                     root.zoom-step(0);
@@ -115,7 +115,7 @@ export component BrowserDockWindow inherits Window {
             }
         }
         Text {
-            text: "Custom CSS";
+            text: @tr("Custom CSS");
             color: Theme.fg-primary;
         }
         TextEdit {
@@ -138,7 +138,7 @@ export component BrowserDockWindow inherits Window {
             spacing: Theme.space-sm;
             if root.existing: Button {
                 icon: Icons.remove;
-                text: "Delete";
+                text: @tr("Delete");
                 show-text: true;
                 clicked => {
                     root.delete();
@@ -148,13 +148,13 @@ export component BrowserDockWindow inherits Window {
                 horizontal-stretch: 1;
             }
             Button {
-                text: "Cancel";
+                text: @tr("Cancel");
                 clicked => {
                     root.close-window();
                 }
             }
             Button {
-                text: "OK";
+                text: @tr("OK");
                 primary: true;
                 clicked => {
                     root.ok();

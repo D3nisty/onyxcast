@@ -3,21 +3,33 @@
 // global hotkeys (docs/concept.md §3.4, §5.5). It is a normal window, so it
 // moves and resizes freely. Everything is inline: no popups, which would
 // hide behind the preview's native window.
+//
+// As in OBS, the options are grouped into tabs, listed on the left with
+// their icons (only the icons when the window is narrow). The search field
+// at the top finds an option on any tab: src/settings_window/search.rs
+// matches the typed text and fills the result list; choosing a result
+// opens its tab, scrolls to the option and highlights it for a moment.
+//
+// Every page is built all the time and only the current one is visible,
+// so a page can be scrolled to an option before it is shown.
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, FormRow, HotkeyField, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, FormRow, HotkeyField, ListRow, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
+import { LanguagePicker } from "language.slint";
 
 // A hotkey in the list. Rows stay in place while filtering (`shown`), so
 // their index keeps naming the action; `header` puts the group's title
-// above the first shown row of a group.
+// above the first shown row of a group. `group` is the group's English
+// key (compared with "Scenes"), `title` its heading in the UI language.
 export struct HotkeyRow {
     label: string,
     value: string,
     invalid: bool,
     group: string,
+    title: string,
     header: bool,
     shown: bool,
 }
@@ -31,6 +43,13 @@ export struct AudioDeviceRow {
     index: int,
 }
 
+// Where an option is on its page (relative to the page's form) and how
+// tall it is.
+struct Span {
+    top: length,
+    height: length,
+}
+
 component Section inherits Text {
     color: Theme.fg-muted;
     font-size: Theme.size-sm;
@@ -41,6 +60,11 @@ component Hint inherits Text {
     color: Theme.fg-muted;
     font-size: Theme.size-sm;
     wrap: word-wrap;
+}
+
+// Some room between two sections of a page.
+component Gap inherits Rectangle {
+    height: Theme.space-sm;
 }
 
 // Chips for one choice among a few.
@@ -79,15 +103,184 @@ component PickerRow inherits HorizontalLayout {
     @children
 }
 
+// A tab in the list on the left: its icon, and its name unless `compact`.
+component TabItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> compact;
+    // Lower in a low window, so every tab stays in view (QA N18).
+    in property <length> row-height: Theme.row-height + 4px;
+    callback clicked();
+
+    height: root.row-height;
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 0px : Theme.space-sm;
+        padding-right: root.compact ? 0px : Theme.space-sm;
+        spacing: Theme.space-sm;
+        alignment: root.compact ? center : start;
+        Text {
+            text: root.icon;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md + 2px;
+            color: root.selected || touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if !root.compact: Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.fg-primary;
+            font-size: Theme.size-md;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+// One tab's options in a scrolling form. While `holding`, the page keeps
+// the option from `target-top` to `target-bottom` in view, also while its
+// layout settles (text wraps anew at the final width, lists fill in: QA
+// N06), until the user scrolls. `marked` highlights that option.
+component Page inherits Rectangle {
+    in property <bool> holding;
+    in property <length> target-top;
+    in property <length> target-bottom;
+    in property <bool> marked;
+    // The user scrolled.
+    callback scrolled();
+
+    clip: true;
+
+    public function to-top() {
+        scroll.content-y = 0;
+    }
+
+    function keep-in-view() {
+        if !root.holding {
+            return;
+        }
+        let wanted = max(root.target-top - Theme.space-sm, root.target-bottom - scroll.visible-height);
+        let most = max(0px, scroll.content-height - scroll.visible-height);
+        scroll.content-y = -clamp(wanted, 0px, most);
+    }
+
+    changed holding => {
+        root.keep-in-view();
+    }
+    changed target-top => {
+        root.keep-in-view();
+    }
+    changed target-bottom => {
+        root.keep-in-view();
+    }
+
+    scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+        scrolled => {
+            root.scrolled();
+        }
+        changed visible-height => {
+            root.keep-in-view();
+        }
+        changed content-height => {
+            root.keep-in-view();
+        }
+        // The preferred height, not the default (the minimum one): at its
+        // minimum an open drop-down list got only two rows (QA F45).
+        content-height: max(self.visible-height, form.preferred-height);
+        form := VerticalLayout {
+            padding: Theme.space-lg;
+            spacing: Theme.space-sm;
+            alignment: start;
+            @children
+        }
+    }
+
+    // The highlight over the option a search result led to.
+    Rectangle {
+        x: Theme.space-xs;
+        width: parent.width - 2 * Theme.space-xs - 14px;
+        y: root.target-top + scroll.content-y - Theme.space-xs;
+        height: root.target-bottom - root.target-top + 2 * Theme.space-xs;
+        border-radius: Theme.radius-md;
+        border-width: 2px;
+        border-color: Theme.accent;
+        background: Theme.accent.with-alpha(0.12);
+        opacity: root.marked && root.holding ? 1 : 0;
+        animate opacity { duration: 450ms; }
+    }
+}
+
 export component SettingsWindow inherits Window {
-    title: "Onyxcast · Settings";
-    preferred-width: 660px;
-    preferred-height: 760px;
-    min-width: 480px;
-    min-height: 360px;
+    title: @tr("Onyxcast · Settings");
+    preferred-width: 780px;
+    preferred-height: 640px;
+    min-width: 400px;
+    min-height: 300px;
     background: Theme.bg-app;
     default-font-family: Theme.family-ui;
     default-font-size: Theme.size-md;
+
+    // --- Tabs ----------------------------------------------------------------------
+    // 0 General, 1 Stream, 2 Output, 3 Video, 4 Audio, 5 Accounts & Alerts,
+    // 6 Hotkeys (src/settings_window/search.rs, `Tab`, in the same order).
+    in-out property <int> tab;
+    // The user picked a tab (Rust remembers it).
+    callback tab-chosen(int);
+    property <[string]> tab-names: [
+        @tr("General"),
+        @tr("Stream"),
+        @tr("Output"),
+        @tr("Video"),
+        @tr("Audio"),
+        @tr("Accounts & Alerts"),
+        @tr("Hotkeys"),
+    ];
+    // Segoe Fluent Icons: Settings, Streaming, Record, Video, Volume,
+    // People, Keyboard.
+    property <[string]> tab-icons: ["\u{E713}", "\u{E93E}", "\u{E7C8}", "\u{E714}", "\u{E767}", "\u{E716}", "\u{E765}"];
+    // A narrow window lists the tabs by their icons only.
+    property <bool> compact: root.width < 620px;
+    // Too narrow for the language chips beside their label (QA F53).
+    property <bool> language-stacked: root.compact ? root.width < 580px : root.width < 730px;
+
+    // --- Search ----------------------------------------------------------------------
+    in-out property <string> search;
+    callback search-edited(string);
+    // The matching options: their labels and where they are ("Output ›
+    // Recording"), best first.
+    in property <[string]> result-labels;
+    in property <[string]> result-places;
+    // A result was chosen (Enter picks the first).
+    callback open-result(int);
+
+    // The option shown (an anchor of `span`) and kept in view until the
+    // user scrolls; empty for none. `marking` highlights it for a moment.
+    property <string> anchor;
+    property <bool> marking;
+    // With the anchor "audio": the device row to keep in view.
+    property <int> audio-row: -1;
 
     // --- Profiles ----------------------------------------------------------------
     in property <[string]> profiles;
@@ -103,12 +296,21 @@ export component SettingsWindow inherits Window {
 
     // --- Stream ------------------------------------------------------------------
     in-out property <string> server;
-    // "Custom" and then the service presets; 0 is Custom (a typed server).
+    // "Custom…" and then the listed service presets; 0 is Custom (a typed
+    // server).
     in property <[string]> services;
     in property <int> service-index;
+    // "Show all services": every preset, not just the common platforms.
+    in-out property <bool> all-services;
+    callback all-services-toggled(bool);
     // The chosen service's servers; -1 when `server` is none of them.
     in property <[string]> service-servers;
     in property <int> server-index: -1;
+    // The chosen service gives each streamer their own server (Kick,
+    // TikTok, LinkedIn Live): a free Server field instead of the list.
+    in property <bool> own-server;
+    // Where such a platform shows the server and key (plain text), or empty.
+    in property <string> server-help;
     // "Recommended: …" for the chosen service, or empty.
     in property <string> service-hint;
     // The service's limits; 0 means no advice.
@@ -163,6 +365,11 @@ export component SettingsWindow inherits Window {
     // Shows only rows whose label or group has this text.
     in-out property <string> hotkey-filter;
     callback hotkey-filter-edited(string);
+    // The filter shows no row: says so under the field.
+    in property <bool> hotkeys-none-shown;
+    // The row a search result picked (highlighted with the anchor
+    // "hotkey"); -1 for none.
+    in property <int> hotkey-mark: -1;
     // Studio mode: a scene hotkey sends the scene live at once.
     in-out property <bool> scenes-go-live;
 
@@ -239,824 +446,1279 @@ export component SettingsWindow inherits Window {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
     }
 
+    // Every page at its top, nothing held in view.
     public function scroll-to-top() {
-        root.audio-target = -1;
-        scroll.content-y = 0;
+        root.anchor = "";
+        root.marking = false;
+        general.to-top();
+        stream.to-top();
+        output.to-top();
+        video.to-top();
+        audio.to-top();
+        accounts.to-top();
+        hotkeys-page.to-top();
     }
 
-    // The AUDIO device row kept in view until the user scrolls, or -1. The
-    // form's layout settles after the window opens (text above wraps anew
-    // at the final width, lists fill in), which moved the AUDIO heading
-    // out of view after a one-time scroll (QA N06).
-    property <int> audio-target: -1;
-
-    // Scrolls to the AUDIO section, its heading at the top, or further
-    // down if device row `row` would be out of view; and keeps it so while
-    // the layout settles.
+    // Opens the Audio tab at the AUDIO section, its heading at the top, or
+    // further down if device row `row` would be out of view; and keeps it
+    // so while the layout settles.
     public function scroll-to-audio(row: int) {
-        root.audio-target = row;
-        root.keep-audio-in-view();
+        root.tab = 4;
+        root.audio-row = row;
+        root.marking = false;
+        root.anchor = "audio";
     }
 
-    function keep-audio-in-view() {
-        if root.audio-target < 0 {
-            return;
+    // Opens tab `tab` at option `anchor` (see `span`), highlighted for a
+    // moment.
+    public function show-option(tab: int, anchor: string) {
+        root.tab = tab;
+        root.tab-chosen(tab);
+        root.anchor = anchor;
+        root.marking = true;
+    }
+
+    // Puts the cursor in the search field.
+    public function focus-search() {
+        search-field.focus-input();
+    }
+
+    function choose-tab(index: int) {
+        root.anchor = "";
+        root.marking = false;
+        root.tab = index;
+        root.tab-chosen(index);
+    }
+
+    function clear-search() {
+        root.search = "";
+        root.search-edited("");
+    }
+
+    // Where option `anchor` is on its page. Rows inside `if`s can't be
+    // named, so such options point at a block around them.
+    pure function span(anchor: string) -> Span {
+        // General
+        if anchor == "profile" {
+            return { top: profile-heading.y, height: profile-row.y + profile-row.height - profile-heading.y };
         }
-        let row = root.audio-target;
-        let top = audio-heading.y - Theme.space-sm;
-        let row-bottom = audio-hint.y + audio-hint.height + (row + 1) * (Theme.control-height + Theme.space-sm);
-        let wanted = max(top, row-bottom - scroll.visible-height);
-        let most = max(0px, scroll.content-height - scroll.visible-height);
-        scroll.content-y = -clamp(wanted, 0px, most);
+        if anchor == "collection" {
+            return { top: collection-heading.y, height: collection-row.y + collection-row.height - collection-heading.y };
+        }
+        if anchor == "import-obs" {
+            return { top: obs-import.y, height: obs-import.height };
+        }
+        if anchor == "language" {
+            return { top: language-heading.y, height: language-row.y + language-row.height - language-heading.y };
+        }
+        // Stream
+        if anchor == "service" {
+            return { top: service-block.y, height: service-block.height };
+        }
+        if anchor == "server" {
+            return { top: server-block.y, height: server-block.height };
+        }
+        if anchor == "key" {
+            return { top: key-row.y, height: key-hint.y + key-hint.height - key-row.y };
+        }
+        if anchor == "reconnect" {
+            return { top: reconnect-row.y, height: reconnect-row.height };
+        }
+        if anchor == "delay" {
+            return { top: delay-block.y, height: delay-block.height };
+        }
+        // Output
+        if anchor == "encoder" {
+            return { top: encoder-row.y, height: encoder-row.height };
+        }
+        if anchor == "bitrate" {
+            return { top: bitrate-row.y, height: bitrate-row.height };
+        }
+        if anchor == "stream-track" {
+            return { top: stream-track-row.y, height: stream-track-row.height };
+        }
+        if anchor == "keyframe" {
+            return { top: keyframe-row.y, height: keyframe-row.height };
+        }
+        if anchor == "rec-folder" {
+            return { top: rec-folder-row.y, height: rec-folder-row.height };
+        }
+        if anchor == "rec-format" {
+            return { top: rec-format-row.y, height: rec-format-row.height };
+        }
+        if anchor == "rec-quality" {
+            return { top: rec-quality-row.y, height: rec-quality-row.height };
+        }
+        if anchor == "replay" {
+            return { top: replay-row.y, height: replay-row.height };
+        }
+        if anchor == "split" {
+            return { top: split-block.y, height: split-block.height };
+        }
+        if anchor == "rec-tracks" {
+            return { top: rec-tracks-row.y, height: rec-tracks-hint.y + rec-tracks-hint.height - rec-tracks-row.y };
+        }
+        // Video
+        if anchor == "canvas" {
+            return { top: canvas-row.y, height: canvas-row.height };
+        }
+        if anchor == "output" {
+            return { top: output-row.y, height: output-row.height };
+        }
+        if anchor == "fps" {
+            return { top: fps-row.y, height: fps-row.height };
+        }
+        // Audio
+        if anchor == "audio" {
+            // The heading, and device row `audio-row` below the hint.
+            let row-bottom = audio-hint.y + audio-hint.height + (root.audio-row + 1) * (Theme.control-height + Theme.space-sm);
+            return { top: audio-heading.y, height: row-bottom - audio-heading.y };
+        }
+        if anchor == "audio-devices" {
+            return { top: audio-heading.y, height: audio-rows.y + audio-rows.height - audio-heading.y };
+        }
+        if anchor == "meters" {
+            return { top: meters-heading.y, height: meters-choice.y + meters-choice.height - meters-heading.y };
+        }
+        // Accounts & Alerts
+        if anchor == "twitch" {
+            return { top: client-id-row.y, height: twitch-row.y + twitch-row.height - client-id-row.y };
+        }
+        if anchor == "streamlabs" {
+            return { top: streamlabs-row.y, height: streamlabs-hint.y + streamlabs-hint.height - streamlabs-row.y };
+        }
+        if anchor == "streamelements" {
+            return { top: streamelements-row.y, height: streamelements-hint.y + streamelements-hint.height - streamelements-row.y };
+        }
+        if anchor == "alerts" {
+            return { top: alerts-row.y, height: alerts-row.height };
+        }
+        if anchor == "alert-events" {
+            return { top: alert-events-row.y, height: alert-events-row.height };
+        }
+        if anchor == "alert-duration" {
+            return { top: alert-duration-row.y, height: alert-duration-row.height };
+        }
+        if anchor == "alert-position" {
+            return { top: alert-position-row.y, height: alert-position-row.height };
+        }
+        if anchor == "alert-image" {
+            return { top: alert-image-row.y, height: alert-image-row.height };
+        }
+        if anchor == "alert-sound" {
+            return { top: alert-sound-row.y, height: alert-sound-row.height };
+        }
+        if anchor == "alert-volume" {
+            return { top: alert-volume-row.y, height: alert-volume-row.height };
+        }
+        if anchor == "goal" {
+            return { top: goal-heading.y, height: goal-position-row.y + goal-position-row.height - goal-heading.y };
+        }
+        // Hotkeys
+        if anchor == "hotkeys" {
+            return { top: hotkeys-heading.y, height: hotkeys-filter.y + hotkeys-filter.height - hotkeys-heading.y };
+        }
+        if anchor == "hotkey" {
+            // The list then shows just the picked row (and its group's
+            // title); the row marks itself.
+            return { top: hotkey-list.y, height: hotkey-list.height };
+        }
+        return { top: 0px, height: 0px };
     }
 
+    // Where the held option is on its page.
+    property <Span> held: root.span(root.anchor);
+
+    // Ends the highlight a moment after it starts.
+    Timer {
+        interval: 1600ms;
+        running: root.marking;
+        triggered => {
+            root.marking = false;
+        }
+    }
+
+    // Placed, not sized by the window: the window's width picks the
+    // compact tab list, so it must not depend on what the layout needs.
     VerticalLayout {
-        scroll := ScrollView {
-            vertical-stretch: 1;
-            // The user scrolled: the AUDIO section no longer holds on.
-            scrolled => {
-                root.audio-target = -1;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        // --- Search --------------------------------------------------------------
+        HorizontalLayout {
+            padding: Theme.space-sm;
+            spacing: Theme.space-sm;
+            Text {
+                text: "\u{E721}";
+                font-family: Theme.family-icon;
+                font-size: Theme.size-md + 1px;
+                color: Theme.fg-muted;
+                vertical-alignment: center;
+                accessible-role: none;
             }
-            changed visible-height => {
-                root.keep-audio-in-view();
-            }
-            changed content-height => {
-                root.keep-audio-in-view();
-            }
-            // The preferred height, not the default (the minimum one): at
-            // its minimum an open drop-down list got only two rows (QA F45).
-            content-height: max(self.visible-height, form.preferred-height);
-            form := VerticalLayout {
-                padding: Theme.space-lg;
-                spacing: Theme.space-sm;
-                alignment: start;
-
-                Section {
-                    text: "PROFILE";
-                }
-                HorizontalLayout {
-                    spacing: Theme.space-xs;
-                    alignment: start;
-                    for name in root.profiles: Button {
-                        text: name;
-                        checked: name == root.profile;
-                        clicked => {
-                            root.choose-profile(name);
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: Theme.space-sm;
-                    TextField {
-                        placeholder: "New profile name";
-                        text <=> root.new-profile-name;
-                        accepted(name) => {
-                            root.add-profile(name);
-                        }
-                    }
-                    Button {
-                        text: "Add (copy of this)";
-                        enabled: root.new-profile-name != "";
-                        clicked => {
-                            root.add-profile(root.new-profile-name);
-                        }
-                    }
-                    Button {
-                        text: "Delete " + root.profile;
-                        enabled: root.profile != "Default";
-                        clicked => {
-                            root.delete-profile();
-                        }
-                    }
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "SCENE COLLECTION";
-                }
-                Hint {
-                    text: "Scenes and sources are saved as you change them. Switching takes effect at once.";
-                }
-                HorizontalLayout {
-                    spacing: Theme.space-xs;
-                    alignment: start;
-                    for name in root.collections: Button {
-                        text: name;
-                        checked: name == root.collection;
-                        clicked => {
-                            root.choose-collection(name);
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: Theme.space-sm;
-                    TextField {
-                        placeholder: "New collection name";
-                        text <=> root.new-collection-name;
-                        accepted(name) => {
-                            root.add-collection(name);
-                        }
-                    }
-                    Button {
-                        text: "Add";
-                        enabled: root.new-collection-name != "";
-                        clicked => {
-                            root.add-collection(root.new-collection-name);
-                        }
-                    }
-                    Button {
-                        text: "Delete " + root.collection;
-                        enabled: root.collections.length > 1;
-                        clicked => {
-                            root.delete-collection();
-                        }
-                    }
-                }
-                if root.obs-collections.length > 0: Hint {
-                    text: "Import a copy of an OBS Studio collection (OBS itself is not changed):";
-                }
-                if root.obs-collections.length > 0: HorizontalLayout {
-                    spacing: Theme.space-xs;
-                    alignment: start;
-                    for name[i] in root.obs-collections: Button {
-                        text: "Import " + name;
-                        clicked => {
-                            root.import-obs(i);
-                        }
-                    }
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "STREAM";
-                }
-                if root.services.length > 1: PickerRow {
-                    label: "Service";
-                    DropDown {
-                        horizontal-stretch: 1;
-                        label: "Service";
-                        options: root.services;
-                        current: root.service-index;
-                        chosen(i) => {
-                            root.choose-service(i);
-                        }
-                    }
-                }
-                if root.service-index > 0: PickerRow {
-                    label: "Server";
-                    DropDown {
-                        horizontal-stretch: 1;
-                        label: "Server";
-                        options: root.service-servers;
-                        current: root.server-index;
-                        chosen(i) => {
-                            root.choose-server(i);
-                        }
-                    }
-                }
-                if root.service-index > 0: FormRow {
-                    label: "";
-                    Hint {
-                        horizontal-stretch: 1;
-                        text: root.server;
-                        wrap: no-wrap;
-                        overflow: elide;
-                    }
-                }
-                if root.service-index == 0: FormRow {
-                    label: "Server";
-                    TextField {
-                        placeholder: "rtmp://…, srt://…, rist://… or a WHIP https://… URL";
-                        text <=> root.server;
-                    }
-                }
-                if root.service-hint != "": FormRow {
-                    label: "";
-                    Hint {
-                        horizontal-stretch: 1;
-                        text: root.service-hint;
-                    }
-                    if root.beyond-recommended: Button {
-                        text: "Apply recommended";
-                        clicked => {
-                            root.apply-recommended();
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Stream key / token";
-                    TextField {
-                        password: true;
-                        placeholder: root.key-stored ? "•••••••• (stored; type to replace)" : "Not set";
-                        text <=> root.key;
-                    }
-                    if root.key-stored: Button {
-                        text: "Remove";
-                        clicked => {
-                            root.clear-key();
-                        }
-                    }
-                }
-                Hint {
-                    text: "The key is kept in the Windows Credential Manager, never in a file or log. For WHIP it is the bearer token.";
-                }
-                FormRow {
-                    label: "Reconnect";
-                    TextField {
-                        text <=> root.reconnect-retries;
-                    }
-                    Text {
-                        text: "tries, every";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                    TextField {
-                        text <=> root.reconnect-delay;
-                    }
-                    Text {
-                        text: "s";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-
-                // Stream delay (OBS: Advanced → Stream Delay).
-                FormRow {
-                    label: "Stream delay";
-                    Toggle {
-                        text: "Enable stream delay";
-                        checked <=> root.delay-enabled;
-                    }
-                    TextField {
-                        enabled: root.delay-enabled;
-                        text <=> root.delay-secs;
-                    }
-                    Text {
-                        text: "s";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-                if root.delay-enabled: FormRow {
-                    label: "";
-                    Toggle {
-                        text: "Preserve cut point when reconnecting";
-                        checked <=> root.delay-preserve;
-                    }
-                }
-                if root.delay-enabled: Hint {
-                    text: "Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent.";
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "ENCODER";
-                }
-                FormRow {
-                    label: "Video encoder";
-                    Choice {
-                        options: ["auto", "nvenc", "x264"];
-                        labels: ["Auto", root.nvenc-available ? "NVENC" : "NVENC (n/a)", "x264 (CPU)"];
-                        value <=> root.encoder;
-                    }
-                }
-                FormRow {
-                    label: "Stream bitrate";
-                    TextField {
-                        text <=> root.video-bitrate;
-                    }
-                    Text {
-                        text: "kb/s video,";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                    TextField {
-                        text <=> root.audio-bitrate;
-                    }
-                    Text {
-                        text: "kb/s audio";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-                FormRow {
-                    label: "Stream audio track";
-                    TrackButtons {
-                        label: "Stream audio track";
-                        single: true;
-                        mask: root.stream-track;
-                        changed(mask) => {
-                            root.stream-track = mask;
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Keyframe interval";
-                    TextField {
-                        text <=> root.keyframe;
-                    }
-                    Text {
-                        text: "s";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "RECORDING";
-                }
-                FormRow {
-                    label: "Folder";
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        TextField {
-                            placeholder: root.rec-folder-default;
-                            text <=> root.rec-folder;
-                        }
-                        Button {
-                            text: "Browse…";
-                            clicked => {
-                                root.browse("rec-folder");
-                            }
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Format";
-                    Choice {
-                        options: ["mkv", "mp4"];
-                        labels: ["MKV (safe)", "MP4"];
-                        value <=> root.rec-format;
-                    }
-                }
-                FormRow {
-                    label: "Quality";
-                    TextField {
-                        text <=> root.rec-quality;
-                    }
-                    Text {
-                        text: "1 best … 51 smallest (18–23 is good)";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-                FormRow {
-                    label: "Replay buffer";
-                    TextField {
-                        text <=> root.rec-replay;
-                    }
-                    Text {
-                        text: "seconds kept for Save replay";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-                FormRow {
-                    label: "File splitting";
-                    Choice {
-                        options: ["off", "time", "size"];
-                        labels: ["Off", "By time", "By size"];
-                        value <=> root.rec-split;
-                    }
-                }
-                if root.rec-split == "time": FormRow {
-                    label: "Split every";
-                    TextField {
-                        text <=> root.rec-split-minutes;
-                    }
-                    Text {
-                        text: "minutes (1–1440)";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-                if root.rec-split == "size": FormRow {
-                    label: "Split at";
-                    TextField {
-                        text <=> root.rec-split-mb;
-                    }
-                    Text {
-                        text: "MB per file";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                }
-                Hint {
-                    text: "Each part is a file of its own, named by the time it starts. Split recording in the Controls panel starts a new file at any time.";
-                }
-                FormRow {
-                    label: "Audio tracks";
-                    TrackButtons {
-                        label: "Recorded audio tracks";
-                        mask: root.rec-tracks;
-                        changed(mask) => {
-                            root.rec-tracks = mask;
-                        }
-                    }
-                }
-                Hint {
-                    text: "Each track becomes an audio stream of the recording and the replay; the mixer's Tracks button picks a source's tracks.";
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "VIDEO";
-                }
-                FormRow {
-                    label: "Canvas";
-                    TextField {
-                        placeholder: "1920x1080";
-                        text <=> root.canvas;
-                    }
-                }
-                FormRow {
-                    label: "Output (scaled)";
-                    TextField {
-                        placeholder: "1920x1080";
-                        text <=> root.output;
-                    }
-                }
-                FormRow {
-                    label: "FPS";
-                    TextField {
-                        text <=> root.fps;
-                    }
-                }
-                Hint {
-                    text: "Video changes apply when nothing is streaming or recording.";
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "ACCOUNTS";
-                }
-                Hint {
-                    text: "Chat, activity and the stream title come from Twitch. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.";
-                }
-                FormRow {
-                    label: "Twitch Client ID";
-                    TextField {
-                        placeholder: "Not set: Twitch is off";
-                        text <=> root.twitch-client-id;
-                    }
-                    Button {
-                        text: "Apply";
-                        clicked => {
-                            root.apply-client-id(root.twitch-client-id);
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Twitch";
-                    Text {
-                        horizontal-stretch: 1;
-                        text: App.twitch-status;
-                        color: App.twitch-connected ? Theme.fg-primary : Theme.fg-muted;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    if App.twitch-code != "": Button {
-                        text: "Open twitch.tv/activate";
-                        primary: true;
-                        clicked => {
-                            root.open-activation();
-                        }
-                    }
-                    if !App.twitch-connected && App.twitch-code == "": Button {
-                        text: "Connect";
-                        clicked => {
-                            root.twitch-connect();
-                        }
-                    }
-                    if App.twitch-connected || App.twitch-code != "": Button {
-                        text: App.twitch-connected ? "Disconnect" : "Cancel";
-                        clicked => {
-                            root.twitch-disconnect();
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Streamlabs token";
-                    TextField {
-                        password: true;
-                        placeholder: root.streamlabs-stored ? "•••••••• (stored; type to replace)" : "Socket API token";
-                        text <=> root.streamlabs-token;
-                    }
-                    Button {
-                        text: root.streamlabs-token == "" && root.streamlabs-stored ? "Remove" : "Use";
-                        enabled: root.streamlabs-token != "" || root.streamlabs-stored;
-                        clicked => {
-                            root.set-tip-token("streamlabs", root.streamlabs-token);
-                        }
-                    }
-                }
-                Hint {
-                    text: App.streamlabs-status + ". The token is under Settings → API Settings → API Tokens → Your Socket API Token on streamlabs.com.";
-                }
-                FormRow {
-                    label: "StreamElements JWT";
-                    TextField {
-                        password: true;
-                        placeholder: root.streamelements-stored ? "•••••••• (stored; type to replace)" : "JWT token";
-                        text <=> root.streamelements-token;
-                    }
-                    Button {
-                        text: root.streamelements-token == "" && root.streamelements-stored ? "Remove" : "Use";
-                        enabled: root.streamelements-token != "" || root.streamelements-stored;
-                        clicked => {
-                            root.set-tip-token("streamelements", root.streamelements-token);
-                        }
-                    }
-                }
-                Hint {
-                    text: App.streamelements-status + ". The JWT is on your StreamElements account page under Channels → Show secrets.";
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "ALERTS";
-                }
-                Hint {
-                    text: "Shown over every scene, on stream and in recordings, for the events of the Activity panel. Saved with Save; Test alert tries the form as it is.";
-                }
-                FormRow {
-                    label: "Alerts";
-                    Choice {
-                        options: ["on", "off"];
-                        labels: ["On", "Off"];
-                        value <=> root.alerts-enabled;
-                    }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
-                    Button {
-                        text: "Test alert";
-                        clicked => {
-                            root.test-alert();
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Show for";
-                    VerticalLayout {
-                        spacing: Theme.space-xs;
-                        HorizontalLayout {
-                            spacing: Theme.space-md;
-                            alignment: start;
-                            Toggle {
-                                text: "Follows";
-                                checked <=> root.alert-follows;
-                            }
-                            Toggle {
-                                text: "Subs";
-                                checked <=> root.alert-subs;
-                            }
-                            Toggle {
-                                text: "Gifted subs";
-                                checked <=> root.alert-gifts;
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: Theme.space-md;
-                            alignment: start;
-                            Toggle {
-                                text: "Cheers";
-                                checked <=> root.alert-cheers;
-                            }
-                            Toggle {
-                                text: "Raids";
-                                checked <=> root.alert-raids;
-                            }
-                            Toggle {
-                                text: "Tips";
-                                checked <=> root.alert-tips;
-                            }
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Duration";
-                    Choice {
-                        options: ["3", "5", "8", "12"];
-                        labels: ["3 s", "5 s", "8 s", "12 s"];
-                        value <=> root.alert-duration;
-                    }
-                }
-                FormRow {
-                    label: "Position";
-                    Choice {
-                        options: ["top", "center", "bottom"];
-                        labels: ["Top", "Centre", "Bottom"];
-                        value <=> root.alert-position;
-                    }
-                }
-                FormRow {
-                    label: "Image";
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        TextField {
-                            placeholder: "Optional: a PNG, JPG or GIF";
-                            text <=> root.alert-image;
-                        }
-                        Button {
-                            text: "Browse…";
-                            clicked => {
-                                root.browse("alert-image");
-                            }
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Sound";
-                    HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        TextField {
-                            placeholder: "Optional: an MP3, WAV or OGG";
-                            text <=> root.alert-sound;
-                        }
-                        Button {
-                            text: "Browse…";
-                            clicked => {
-                                root.browse("alert-sound");
-                            }
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Sound volume";
-                    Choice {
-                        options: ["25", "50", "75", "100"];
-                        labels: ["25 %", "50 %", "75 %", "100 %"];
-                        value <=> root.alert-volume;
-                    }
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "GOAL BAR";
-                }
-                Hint {
-                    text: "A bar on stream that fills up with follows, subs (gifted ones count), bits or tips. Tips of different currencies are added as they come.";
-                }
-                FormRow {
-                    label: "Counts";
-                    Choice {
-                        options: ["off", "follows", "subs", "bits", "tips"];
-                        labels: ["Off", "Follows", "Subs", "Bits", "Tips"];
-                        value <=> root.goal-kind;
-                    }
-                }
-                FormRow {
-                    label: "Title";
-                    TextField {
-                        placeholder: "e.g. Follower goal";
-                        text <=> root.goal-title;
-                    }
-                }
-                FormRow {
-                    label: "Progress";
-                    TextField {
-                        text <=> root.goal-current;
-                    }
-                    Text {
-                        text: "of";
-                        color: Theme.fg-muted;
-                        vertical-alignment: center;
-                    }
-                    TextField {
-                        text <=> root.goal-target;
-                    }
-                    Button {
-                        text: "Reset";
-                        clicked => {
-                            root.goal-current = "0";
-                        }
-                    }
-                }
-                FormRow {
-                    label: "Position";
-                    Choice {
-                        options: ["top", "bottom"];
-                        labels: ["Top left", "Bottom left"];
-                        value <=> root.goal-position;
-                    }
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                audio-heading := Section {
-                    text: "AUDIO";
-                    changed y => {
-                        root.keep-audio-in-view();
-                    }
-                }
-                audio-hint := Hint {
-                    text: "The mixer's global devices, for this PC (not per profile). Changes apply at once; Disabled takes the channel out of the mixer.";
-                }
-                for channel in root.audio-devices: PickerRow {
-                    label: channel.label;
-                    DropDown {
-                        horizontal-stretch: 1;
-                        label: channel.label;
-                        options: channel.devices;
-                        current: channel.index;
-                        chosen(i) => {
-                            root.choose-audio-device(channel.key, i);
-                        }
-                    }
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "MIXER METERS";
-                }
-                Hint {
-                    text: "Updates a second while the mixer can be seen. Each update redraws part of the window, so fewer updates use less CPU.";
-                }
-                Choice {
-                    options: ["0", "10", "20", "30"];
-                    labels: ["Off", "10", "20", "30"];
-                    value <=> root.meter-rate;
-                }
-
-                Rectangle {
-                    height: Theme.space-sm;
-                }
-                Section {
-                    text: "GLOBAL HOTKEYS";
-                }
-                Hint {
-                    text: "These work while a game has focus. Click a field, then press the keys. Scene and quick transition hotkeys belong to the scene collection.";
-                }
-                TextField {
-                    placeholder: "Filter hotkeys";
-                    text <=> root.hotkey-filter;
+            // Esc clears the search; Enter opens the first result.
+            FocusScope {
+                horizontal-stretch: 1;
+                height: Theme.control-height;
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if event.text == Key.Escape && root.search != "" {
+                        root.clear-search();
+                        return accept;
+                    }
+                    reject
+                }
+                search-field := TextField {
+                    width: 100%;
+                    placeholder: @tr("Search settings");
+                    accessible-label: @tr("Search settings");
+                    text <=> root.search;
                     edited(text) => {
-                        root.hotkey-filter-edited(text);
+                        root.search-edited(text);
+                    }
+                    accepted => {
+                        if root.result-labels.length > 0 {
+                            root.open-result(0);
+                        }
                     }
                 }
-                // No spacing here: hidden rows must take no room at all.
-                VerticalLayout {
-                    spacing: 0;
-                    for hotkey[i] in root.hotkeys: VerticalLayout {
+            }
+            if root.search != "": Button {
+                icon: "\u{E711}";
+                text: @tr("Clear search");
+                flat: true;
+                clicked => {
+                    root.clear-search();
+                    search-field.focus-input();
+                }
+            }
+        }
+        Rectangle {
+            height: Theme.hairline;
+            background: Theme.border;
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // --- Tab list ----------------------------------------------------------
+            // In a flickable, so its height never pushes the footer out of a
+            // low window (QA F50): the tabs scroll instead.
+            // In a low window the tabs get lower (down to 24 px) so all of
+            // them stay in view (QA N18); below that they scroll, and a fade
+            // at the cut edge shows there is more.
+            rail := Rectangle {
+                property <length> tab-height: max(24px, min(Theme.row-height + 4px, floor((self.height - 2 * Theme.space-xs - (root.tab-names.length - 1) * 2px) / root.tab-names.length / 1px) * 1px));
+                width: root.compact ? Theme.control-height + 2 * Theme.space-sm : 190px;
+                min-height: 0px;
+                background: Theme.bg-panel;
+                tab-flick := Flickable {
+                    width: 100%;
+                    height: 100%;
+                    content-height: max(self.height, tab-column.preferred-height);
+                    interactive: tab-column.preferred-height > self.height;
+                    tab-column := VerticalLayout {
+                        width: parent.width;
+                        padding: Theme.space-xs;
+                        spacing: 2px;
+                        alignment: start;
+                        for name[i] in root.tab-names: TabItem {
+                            row-height: rail.tab-height;
+                            icon: root.tab-icons[i];
+                            text: name;
+                            compact: root.compact;
+                            selected: root.search == "" && i == root.tab;
+                            clicked => {
+                                if root.search != "" {
+                                    root.clear-search();
+                                }
+                                root.choose-tab(i);
+                            }
+                        }
+                    }
+                }
+                // Still too low for every tab: fades where tabs are cut off,
+                // and a thin bar shows where the visible part is.
+                if tab-flick.content-y < 0px: Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: 18px;
+                    background: @linear-gradient(180deg, Theme.bg-panel 0%, Theme.bg-panel.with-alpha(0) 100%);
+                }
+                if tab-flick.content-y > tab-flick.height - tab-flick.content-height + 0.5px: Rectangle {
+                    x: 0px;
+                    y: parent.height - self.height;
+                    width: parent.width;
+                    height: 18px;
+                    background: @linear-gradient(180deg, Theme.bg-panel.with-alpha(0) 0%, Theme.bg-panel 100%);
+                }
+                if tab-flick.interactive: Rectangle {
+                    x: parent.width - self.width - 1px;
+                    y: -tab-flick.content-y * tab-flick.height / tab-flick.content-height;
+                    width: 3px;
+                    height: tab-flick.height * tab-flick.height / tab-flick.content-height;
+                    border-radius: 1.5px;
+                    background: Theme.fg-muted.with-alpha(0.6);
+                }
+            }
+            Rectangle {
+                width: Theme.hairline;
+                background: Theme.border;
+            }
+
+            // --- Pages (stacked; the current one shows) ------------------------------
+            Rectangle {
+                horizontal-stretch: 1;
+                // The pages scroll; they never push the footer out (QA F50).
+                min-height: 0px;
+
+                // General ---------------------------------------------------------------
+                general := Page {
+                    visible: root.search == "" && root.tab == 0;
+                    holding: root.tab == 0 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    profile-heading := Section {
+                        text: @tr("PROFILE");
+                    }
+                    HorizontalLayout {
                         spacing: Theme.space-xs;
-                        padding-top: !hotkey.shown ? 0px : hotkey.header ? Theme.space-sm : Theme.space-xs;
-                        if hotkey.shown && hotkey.header: Text {
-                            text: hotkey.group;
-                            color: Theme.fg-primary;
-                            font-size: Theme.size-sm;
-                            font-weight: 600;
+                        alignment: start;
+                        for name in root.profiles: Button {
+                            text: name;
+                            checked: name == root.profile;
+                            clicked => {
+                                root.choose-profile(name);
+                            }
                         }
-                        if hotkey.shown && hotkey.header && hotkey.group == "Scenes": Toggle {
-                            text: "In studio mode, go live at once";
-                            checked <=> root.scenes-go-live;
+                    }
+                    profile-row := HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        TextField {
+                            placeholder: @tr("New profile name");
+                            text <=> root.new-profile-name;
+                            accepted(name) => {
+                                root.add-profile(name);
+                            }
                         }
-                        // The label takes the room the key field doesn't
-                        // need, so long ones ("Mute/unmute Desktop Audio 2")
-                        // stay whole; the fields still line up on the right.
-                        if hotkey.shown: HorizontalLayout {
-                            spacing: Theme.space-sm;
+                        Button {
+                            text: @tr("Add (copy of this)");
+                            enabled: root.new-profile-name != "";
+                            clicked => {
+                                root.add-profile(root.new-profile-name);
+                            }
+                        }
+                        Button {
+                            text: @tr("Delete {}", root.profile);
+                            enabled: root.profile != "Default";
+                            clicked => {
+                                root.delete-profile();
+                            }
+                        }
+                    }
+
+                    Gap { }
+                    collection-heading := Section {
+                        text: @tr("SCENE COLLECTION");
+                    }
+                    Hint {
+                        text: @tr("Scenes and sources are saved as you change them. Switching takes effect at once.");
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        alignment: start;
+                        for name in root.collections: Button {
+                            text: name;
+                            checked: name == root.collection;
+                            clicked => {
+                                root.choose-collection(name);
+                            }
+                        }
+                    }
+                    collection-row := HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        TextField {
+                            placeholder: @tr("New collection name");
+                            text <=> root.new-collection-name;
+                            accepted(name) => {
+                                root.add-collection(name);
+                            }
+                        }
+                        Button {
+                            text: @tr("Add");
+                            enabled: root.new-collection-name != "";
+                            clicked => {
+                                root.add-collection(root.new-collection-name);
+                            }
+                        }
+                        Button {
+                            text: @tr("Delete {}", root.collection);
+                            enabled: root.collections.length > 1;
+                            clicked => {
+                                root.delete-collection();
+                            }
+                        }
+                    }
+                    obs-import := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if root.obs-collections.length > 0: Hint {
+                            text: @tr("Import a copy of an OBS Studio collection (OBS itself is not changed):");
+                        }
+                        if root.obs-collections.length > 0: HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            alignment: start;
+                            for name[i] in root.obs-collections: Button {
+                                text: @tr("Import {}", name);
+                                clicked => {
+                                    root.import-obs(i);
+                                }
+                            }
+                        }
+                    }
+
+                    // The UI language (src/i18n.rs): a choice applies at once.
+                    Gap { }
+                    language-heading := Section {
+                        text: @tr("LANGUAGE");
+                    }
+                    // Narrow: the chips go below the label, and in a very
+                    // narrow window one under the other (QA F53).
+                    language-row := VerticalLayout {
+                        if !root.language-stacked: FormRow {
+                            label: @tr("Language");
+                            LanguagePicker { }
+                        }
+                        if root.language-stacked: VerticalLayout {
+                            spacing: Theme.space-xs;
                             Text {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                text: hotkey.label;
+                                text: @tr("Language");
                                 color: Theme.fg-muted;
                                 font-size: Theme.size-md;
-                                vertical-alignment: center;
                                 overflow: elide;
                             }
-                            HotkeyField {
-                                width: 180px;
-                                horizontal-stretch: 0;
-                                action: hotkey.label;
-                                value: hotkey.value;
-                                invalid: hotkey.invalid;
-                                captured(key, ctrl, alt, shift, meta) => {
-                                    root.hotkey-captured(i, key, ctrl, alt, shift, meta);
+                            LanguagePicker {
+                                column: root.width < 430px;
+                            }
+                        }
+                    }
+                }
+
+                // Stream ----------------------------------------------------------------
+                stream := Page {
+                    visible: root.search == "" && root.tab == 1;
+                    holding: root.tab == 1 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    Section {
+                        text: @tr("STREAM");
+                    }
+                    service-block := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if root.services.length > 1: PickerRow {
+                            label: @tr("Service");
+                            DropDown {
+                                horizontal-stretch: 1;
+                                label: @tr("Service");
+                                options: root.services;
+                                current: root.service-index;
+                                chosen(i) => {
+                                    root.choose-service(i);
                                 }
-                                cleared => {
-                                    root.hotkey-cleared(i);
+                            }
+                        }
+                        if root.services.length > 1: FormRow {
+                            label: "";
+                            Toggle {
+                                text: @tr("Show all services");
+                                checked <=> root.all-services;
+                                toggled => {
+                                    root.all-services-toggled(self.checked);
                                 }
+                            }
+                        }
+                    }
+                    server-block := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if root.service-index > 0 && !root.own-server: PickerRow {
+                            label: @tr("Server");
+                            DropDown {
+                                horizontal-stretch: 1;
+                                label: @tr("Server");
+                                options: root.service-servers;
+                                current: root.server-index;
+                                chosen(i) => {
+                                    root.choose-server(i);
+                                }
+                            }
+                        }
+                        if root.service-index > 0 && !root.own-server: FormRow {
+                            label: "";
+                            Hint {
+                                horizontal-stretch: 1;
+                                text: root.server;
+                                wrap: no-wrap;
+                                overflow: elide;
+                            }
+                        }
+                        if root.service-index == 0: FormRow {
+                            label: @tr("Server");
+                            TextField {
+                                placeholder: @tr("rtmp://…, srt://…, rist://… or a WHIP https://… URL");
+                                text <=> root.server;
+                            }
+                        }
+                        if root.service-index > 0 && root.own-server: FormRow {
+                            label: @tr("Server");
+                            TextField {
+                                placeholder: @tr("rtmps://… from your dashboard");
+                                text <=> root.server;
+                            }
+                        }
+                        if root.service-index > 0 && root.server-help != "": FormRow {
+                            label: "";
+                            Hint {
+                                horizontal-stretch: 1;
+                                text: root.server-help;
+                            }
+                        }
+                        if root.service-hint != "": FormRow {
+                            label: "";
+                            Hint {
+                                horizontal-stretch: 1;
+                                text: root.service-hint;
+                            }
+                            if root.beyond-recommended: Button {
+                                text: @tr("Apply recommended");
+                                clicked => {
+                                    root.apply-recommended();
+                                }
+                            }
+                        }
+                    }
+                    key-row := FormRow {
+                        label: @tr("Stream key / token");
+                        TextField {
+                            password: true;
+                            placeholder: root.key-stored ? @tr("•••••••• (stored; type to replace)") : @tr("Not set");
+                            text <=> root.key;
+                        }
+                        if root.key-stored: Button {
+                            text: @tr("Remove");
+                            clicked => {
+                                root.clear-key();
+                            }
+                        }
+                    }
+                    key-hint := Hint {
+                        text: @tr("The key is kept in the Windows Credential Manager, never in a file or log. For WHIP it is the bearer token.");
+                    }
+                    reconnect-row := FormRow {
+                        label: @tr("Reconnect");
+                        TextField {
+                            text <=> root.reconnect-retries;
+                        }
+                        Text {
+                            text: @tr("tries, every");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                        TextField {
+                            text <=> root.reconnect-delay;
+                        }
+                        Text {
+                            text: @tr("s");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Stream delay (OBS: Advanced → Stream Delay).
+                    delay-block := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        FormRow {
+                            label: @tr("Stream delay");
+                            Toggle {
+                                text: @tr("Enable stream delay");
+                                checked <=> root.delay-enabled;
+                            }
+                            TextField {
+                                enabled: root.delay-enabled;
+                                text <=> root.delay-secs;
+                            }
+                            Text {
+                                text: @tr("s");
+                                color: Theme.fg-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.delay-enabled: FormRow {
+                            label: "";
+                            Toggle {
+                                text: @tr("Preserve cut point when reconnecting");
+                                checked <=> root.delay-preserve;
+                            }
+                        }
+                        if root.delay-enabled: Hint {
+                            text: @tr("Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent.");
+                        }
+                    }
+                }
+
+                // Output ----------------------------------------------------------------
+                output := Page {
+                    visible: root.search == "" && root.tab == 2;
+                    holding: root.tab == 2 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    Section {
+                        text: @tr("ENCODER");
+                    }
+                    encoder-row := FormRow {
+                        label: @tr("Video encoder");
+                        Choice {
+                            options: ["auto", "nvenc", "x264"];
+                            labels: [@tr("Auto"), root.nvenc-available ? @tr("NVENC") : @tr("NVENC (n/a)"), @tr("x264 (CPU)")];
+                            value <=> root.encoder;
+                        }
+                    }
+                    bitrate-row := FormRow {
+                        label: @tr("Stream bitrate");
+                        TextField {
+                            text <=> root.video-bitrate;
+                        }
+                        Text {
+                            text: @tr("kb/s video,");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                        TextField {
+                            text <=> root.audio-bitrate;
+                        }
+                        Text {
+                            text: @tr("kb/s audio");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    stream-track-row := FormRow {
+                        label: @tr("Stream audio track");
+                        TrackButtons {
+                            label: @tr("Stream audio track");
+                            single: true;
+                            mask: root.stream-track;
+                            changed(mask) => {
+                                root.stream-track = mask;
+                            }
+                        }
+                    }
+                    keyframe-row := FormRow {
+                        label: @tr("Keyframe interval");
+                        TextField {
+                            text <=> root.keyframe;
+                        }
+                        Text {
+                            text: @tr("s");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Gap { }
+                    Section {
+                        text: @tr("RECORDING");
+                    }
+                    rec-folder-row := FormRow {
+                        label: @tr("Folder");
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            TextField {
+                                placeholder: root.rec-folder-default;
+                                text <=> root.rec-folder;
+                            }
+                            Button {
+                                text: @tr("Browse…");
+                                clicked => {
+                                    root.browse("rec-folder");
+                                }
+                            }
+                        }
+                    }
+                    rec-format-row := FormRow {
+                        label: @tr("Format");
+                        Choice {
+                            options: ["mkv", "mp4"];
+                            labels: [@tr("MKV (safe)"), @tr("MP4")];
+                            value <=> root.rec-format;
+                        }
+                    }
+                    rec-quality-row := FormRow {
+                        label: @tr("Quality");
+                        TextField {
+                            text <=> root.rec-quality;
+                        }
+                        Text {
+                            text: @tr("1 best … 51 smallest (18–23 is good)");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    replay-row := FormRow {
+                        label: @tr("Replay buffer");
+                        TextField {
+                            text <=> root.rec-replay;
+                        }
+                        Text {
+                            text: @tr("seconds kept for Save replay");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    split-block := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        FormRow {
+                            label: @tr("File splitting");
+                            Choice {
+                                options: ["off", "time", "size"];
+                                labels: [@tr("Off"), @tr("By time"), @tr("By size")];
+                                value <=> root.rec-split;
+                            }
+                        }
+                        if root.rec-split == "time": FormRow {
+                            label: @tr("Split every");
+                            TextField {
+                                text <=> root.rec-split-minutes;
+                            }
+                            Text {
+                                text: @tr("minutes (1–1440)");
+                                color: Theme.fg-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.rec-split == "size": FormRow {
+                            label: @tr("Split at");
+                            TextField {
+                                text <=> root.rec-split-mb;
+                            }
+                            Text {
+                                text: @tr("MB per file");
+                                color: Theme.fg-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Hint {
+                            text: @tr("Each part is a file of its own, named by the time it starts. Split recording in the Controls panel starts a new file at any time.");
+                        }
+                    }
+                    rec-tracks-row := FormRow {
+                        label: @tr("Audio tracks");
+                        TrackButtons {
+                            label: @tr("Recorded audio tracks");
+                            mask: root.rec-tracks;
+                            changed(mask) => {
+                                root.rec-tracks = mask;
+                            }
+                        }
+                    }
+                    rec-tracks-hint := Hint {
+                        text: @tr("Each track becomes an audio stream of the recording and the replay; the mixer's Tracks button picks a source's tracks.");
+                    }
+                }
+
+                // Video -----------------------------------------------------------------
+                video := Page {
+                    visible: root.search == "" && root.tab == 3;
+                    holding: root.tab == 3 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    Section {
+                        text: @tr("VIDEO");
+                    }
+                    canvas-row := FormRow {
+                        label: @tr("Canvas");
+                        TextField {
+                            placeholder: "1920x1080";
+                            text <=> root.canvas;
+                        }
+                    }
+                    output-row := FormRow {
+                        label: @tr("Output (scaled)");
+                        TextField {
+                            placeholder: "1920x1080";
+                            text <=> root.output;
+                        }
+                    }
+                    fps-row := FormRow {
+                        label: @tr("FPS");
+                        TextField {
+                            text <=> root.fps;
+                        }
+                    }
+                    Hint {
+                        text: @tr("Video changes apply when nothing is streaming or recording.");
+                    }
+                }
+
+                // Audio -----------------------------------------------------------------
+                audio := Page {
+                    visible: root.search == "" && root.tab == 4;
+                    holding: root.tab == 4 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    audio-heading := Section {
+                        text: @tr("AUDIO");
+                    }
+                    audio-hint := Hint {
+                        text: @tr("The mixer's global devices, for this PC (not per profile). Changes apply at once; Disabled takes the channel out of the mixer.");
+                    }
+                    audio-rows := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        for channel in root.audio-devices: PickerRow {
+                            label: channel.label;
+                            DropDown {
+                                horizontal-stretch: 1;
+                                label: channel.label;
+                                options: channel.devices;
+                                current: channel.index;
+                                chosen(i) => {
+                                    root.choose-audio-device(channel.key, i);
+                                }
+                            }
+                        }
+                    }
+
+                    Gap { }
+                    meters-heading := Section {
+                        text: @tr("MIXER METERS");
+                    }
+                    Hint {
+                        text: @tr("Updates a second while the mixer can be seen. Each update redraws part of the window, so fewer updates use less CPU.");
+                    }
+                    meters-choice := Choice {
+                        options: ["0", "10", "20", "30"];
+                        labels: [@tr("Off"), "10", "20", "30"];
+                        value <=> root.meter-rate;
+                    }
+                }
+
+                // Accounts & Alerts -----------------------------------------------------
+                accounts := Page {
+                    visible: root.search == "" && root.tab == 5;
+                    holding: root.tab == 5 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    Section {
+                        text: @tr("ACCOUNTS");
+                    }
+                    Hint {
+                        text: @tr("Chat, activity and the stream title come from Twitch. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.");
+                    }
+                    client-id-row := FormRow {
+                        label: @tr("Twitch Client ID");
+                        TextField {
+                            placeholder: @tr("Not set: Twitch is off");
+                            text <=> root.twitch-client-id;
+                        }
+                        Button {
+                            text: @tr("Apply");
+                            clicked => {
+                                root.apply-client-id(root.twitch-client-id);
+                            }
+                        }
+                    }
+                    twitch-row := FormRow {
+                        label: @tr("Twitch");
+                        Text {
+                            horizontal-stretch: 1;
+                            text: App.twitch-status;
+                            color: App.twitch-connected ? Theme.fg-primary : Theme.fg-muted;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if App.twitch-code != "": Button {
+                            text: @tr("Open twitch.tv/activate");
+                            primary: true;
+                            clicked => {
+                                root.open-activation();
+                            }
+                        }
+                        if !App.twitch-connected && App.twitch-code == "": Button {
+                            text: @tr("Connect");
+                            clicked => {
+                                root.twitch-connect();
+                            }
+                        }
+                        if App.twitch-connected || App.twitch-code != "": Button {
+                            text: App.twitch-connected ? @tr("Disconnect") : @tr("Cancel");
+                            clicked => {
+                                root.twitch-disconnect();
+                            }
+                        }
+                    }
+                    streamlabs-row := FormRow {
+                        label: @tr("Streamlabs token");
+                        TextField {
+                            password: true;
+                            placeholder: root.streamlabs-stored ? @tr("•••••••• (stored; type to replace)") : @tr("Socket API token");
+                            text <=> root.streamlabs-token;
+                        }
+                        Button {
+                            text: root.streamlabs-token == "" && root.streamlabs-stored ? @tr("Remove") : @tr("Use");
+                            enabled: root.streamlabs-token != "" || root.streamlabs-stored;
+                            clicked => {
+                                root.set-tip-token("streamlabs", root.streamlabs-token);
+                            }
+                        }
+                    }
+                    streamlabs-hint := Hint {
+                        text: @tr("{}. The token is under Settings → API Settings → API Tokens → Your Socket API Token on streamlabs.com.", App.streamlabs-status);
+                    }
+                    streamelements-row := FormRow {
+                        label: @tr("StreamElements JWT");
+                        TextField {
+                            password: true;
+                            placeholder: root.streamelements-stored ? @tr("•••••••• (stored; type to replace)") : @tr("JWT token");
+                            text <=> root.streamelements-token;
+                        }
+                        Button {
+                            text: root.streamelements-token == "" && root.streamelements-stored ? @tr("Remove") : @tr("Use");
+                            enabled: root.streamelements-token != "" || root.streamelements-stored;
+                            clicked => {
+                                root.set-tip-token("streamelements", root.streamelements-token);
+                            }
+                        }
+                    }
+                    streamelements-hint := Hint {
+                        text: @tr("{}. The JWT is on your StreamElements account page under Channels → Show secrets.", App.streamelements-status);
+                    }
+
+                    Gap { }
+                    Section {
+                        text: @tr("ALERTS");
+                    }
+                    Hint {
+                        text: @tr("Shown over every scene, on stream and in recordings, for the events of the Activity panel. Saved with Save; Test alert tries the form as it is.");
+                    }
+                    alerts-row := FormRow {
+                        label: @tr("Alerts");
+                        Choice {
+                            options: ["on", "off"];
+                            labels: [@tr("On"), @tr("Off")];
+                            value <=> root.alerts-enabled;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: @tr("Test alert");
+                            clicked => {
+                                root.test-alert();
+                            }
+                        }
+                    }
+                    alert-events-row := FormRow {
+                        label: @tr("Show for");
+                        VerticalLayout {
+                            spacing: Theme.space-xs;
+                            HorizontalLayout {
+                                spacing: Theme.space-md;
+                                alignment: start;
+                                Toggle {
+                                    text: @tr("Follows");
+                                    checked <=> root.alert-follows;
+                                }
+                                Toggle {
+                                    text: @tr("Subs");
+                                    checked <=> root.alert-subs;
+                                }
+                                Toggle {
+                                    text: @tr("Gifted subs");
+                                    checked <=> root.alert-gifts;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.space-md;
+                                alignment: start;
+                                Toggle {
+                                    text: @tr("Cheers");
+                                    checked <=> root.alert-cheers;
+                                }
+                                Toggle {
+                                    text: @tr("Raids");
+                                    checked <=> root.alert-raids;
+                                }
+                                Toggle {
+                                    text: @tr("Tips");
+                                    checked <=> root.alert-tips;
+                                }
+                            }
+                        }
+                    }
+                    alert-duration-row := FormRow {
+                        label: @tr("Duration");
+                        Choice {
+                            options: ["3", "5", "8", "12"];
+                            labels: [@tr("{} s", 3), @tr("{} s", 5), @tr("{} s", 8), @tr("{} s", 12)];
+                            value <=> root.alert-duration;
+                        }
+                    }
+                    alert-position-row := FormRow {
+                        label: @tr("Position");
+                        Choice {
+                            options: ["top", "center", "bottom"];
+                            labels: [@tr("Top"), @tr("Centre"), @tr("Bottom")];
+                            value <=> root.alert-position;
+                        }
+                    }
+                    alert-image-row := FormRow {
+                        label: @tr("Image");
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            TextField {
+                                placeholder: @tr("Optional: a PNG, JPG or GIF");
+                                text <=> root.alert-image;
+                            }
+                            Button {
+                                text: @tr("Browse…");
+                                clicked => {
+                                    root.browse("alert-image");
+                                }
+                            }
+                        }
+                    }
+                    alert-sound-row := FormRow {
+                        label: @tr("Sound");
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            TextField {
+                                placeholder: @tr("Optional: an MP3, WAV or OGG");
+                                text <=> root.alert-sound;
+                            }
+                            Button {
+                                text: @tr("Browse…");
+                                clicked => {
+                                    root.browse("alert-sound");
+                                }
+                            }
+                        }
+                    }
+                    alert-volume-row := FormRow {
+                        label: @tr("Sound volume");
+                        Choice {
+                            options: ["25", "50", "75", "100"];
+                            labels: [@tr("{} %", 25), @tr("{} %", 50), @tr("{} %", 75), @tr("{} %", 100)];
+                            value <=> root.alert-volume;
+                        }
+                    }
+
+                    Gap { }
+                    goal-heading := Section {
+                        text: @tr("GOAL BAR");
+                    }
+                    Hint {
+                        text: @tr("A bar on stream that fills up with follows, subs (gifted ones count), bits or tips. Tips of different currencies are added as they come.");
+                    }
+                    FormRow {
+                        label: @tr("Counts");
+                        Choice {
+                            options: ["off", "follows", "subs", "bits", "tips"];
+                            labels: [@tr("Off"), @tr("Follows"), @tr("Subs"), @tr("Bits"), @tr("Tips")];
+                            value <=> root.goal-kind;
+                        }
+                    }
+                    FormRow {
+                        label: @tr("Title");
+                        TextField {
+                            placeholder: @tr("e.g. Follower goal");
+                            text <=> root.goal-title;
+                        }
+                    }
+                    FormRow {
+                        label: @tr("Progress");
+                        TextField {
+                            text <=> root.goal-current;
+                        }
+                        Text {
+                            text: @tr("of");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                        TextField {
+                            text <=> root.goal-target;
+                        }
+                        Button {
+                            text: @tr("Reset");
+                            clicked => {
+                                root.goal-current = "0";
+                            }
+                        }
+                    }
+                    goal-position-row := FormRow {
+                        label: @tr("Position");
+                        Choice {
+                            options: ["top", "bottom"];
+                            labels: [@tr("Top left"), @tr("Bottom left")];
+                            value <=> root.goal-position;
+                        }
+                    }
+                }
+
+                // Hotkeys ---------------------------------------------------------------
+                hotkeys-page := Page {
+                    visible: root.search == "" && root.tab == 6;
+                    holding: root.tab == 6 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    // A picked hotkey row marks itself, not the page.
+                    marked: root.marking && root.anchor != "hotkey";
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    hotkeys-heading := Section {
+                        text: @tr("GLOBAL HOTKEYS");
+                    }
+                    Hint {
+                        text: @tr("These work while a game has focus. Click a field, then press the keys. Scene and quick transition hotkeys belong to the scene collection.");
+                    }
+                    hotkeys-filter := TextField {
+                        placeholder: @tr("Filter hotkeys");
+                        text <=> root.hotkey-filter;
+                        edited(text) => {
+                            root.hotkey-filter-edited(text);
+                        }
+                    }
+                    if root.hotkeys-none-shown && root.hotkey-filter != "": Text {
+                        text: @tr("No hotkeys match “{}”", root.hotkey-filter);
+                        color: Theme.fg-muted;
+                        wrap: word-wrap;
+                    }
+                    // No spacing here: hidden rows must take no room at all.
+                    hotkey-list := VerticalLayout {
+                        spacing: 0;
+                        for hotkey[i] in root.hotkeys: VerticalLayout {
+                            spacing: Theme.space-xs;
+                            padding-top: !hotkey.shown ? 0px : hotkey.header ? Theme.space-sm : Theme.space-xs;
+                            if hotkey.shown && hotkey.header: Text {
+                                text: hotkey.title;
+                                overflow: elide;
+                                color: Theme.fg-primary;
+                                font-size: Theme.size-sm;
+                                font-weight: 600;
+                            }
+                            if hotkey.shown && hotkey.header && hotkey.group == "Scenes": Toggle {
+                                text: @tr("In studio mode, go live at once");
+                                checked <=> root.scenes-go-live;
+                            }
+                            // The label takes the room the key field doesn't
+                            // need, so long ones ("Mute/unmute Desktop Audio 2")
+                            // stay whole; the fields still line up on the right.
+                            if hotkey.shown: Rectangle {
+                                min-height: hotkey-row.min-height;
+                                preferred-height: hotkey-row.preferred-height;
+                                hotkey-row := HorizontalLayout {
+                                    spacing: Theme.space-sm;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: hotkey.label;
+                                        color: Theme.fg-muted;
+                                        font-size: Theme.size-md;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    HotkeyField {
+                                        width: 180px;
+                                        horizontal-stretch: 0;
+                                        action: hotkey.label;
+                                        value: hotkey.value;
+                                        invalid: hotkey.invalid;
+                                        captured(key, ctrl, alt, shift, meta) => {
+                                            root.hotkey-captured(i, key, ctrl, alt, shift, meta);
+                                        }
+                                        cleared => {
+                                            root.hotkey-cleared(i);
+                                        }
+                                    }
+                                }
+                                // Marks the row a search result led to (QA N14).
+                                Rectangle {
+                                    x: -Theme.space-xs;
+                                    y: -Theme.space-xs;
+                                    width: parent.width + 2 * Theme.space-xs;
+                                    height: parent.height + 2 * Theme.space-xs;
+                                    border-radius: Theme.radius-md;
+                                    border-width: 2px;
+                                    border-color: Theme.accent;
+                                    background: Theme.accent.with-alpha(0.12);
+                                    opacity: root.marking && root.anchor == "hotkey" && i == root.hotkey-mark ? 1 : 0;
+                                    animate opacity { duration: 450ms; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Search results --------------------------------------------------------
+                if root.search != "": ScrollView {
+                    width: 100%;
+                    height: 100%;
+                    content-height: max(self.visible-height, results.preferred-height);
+                    results := VerticalLayout {
+                        padding: Theme.space-sm;
+                        spacing: 2px;
+                        alignment: start;
+                        if root.result-labels.length == 0: Text {
+                            text: @tr("No settings match “{}”", root.search);
+                            color: Theme.fg-muted;
+                            wrap: word-wrap;
+                        }
+                        for label[i] in root.result-labels: ListRow {
+                            text: label;
+                            selectable: false;
+                            text-first: true;
+                            clicked => {
+                                root.open-result(i);
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.result-places[i];
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-sm;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -1081,14 +1743,16 @@ export component SettingsWindow inherits Window {
                 wrap: word-wrap;
             }
             Button {
-                text: "Save";
+                icon: "\u{E74E}";
+                show-text: true;
+                text: @tr("Save");
                 primary: true;
                 clicked => {
                     root.save();
                 }
             }
             Button {
-                text: "Close";
+                text: @tr("Close");
                 clicked => {
                     root.close-window();
                 }

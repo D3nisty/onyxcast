@@ -4,6 +4,7 @@
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use onyxcast_i18n::tr;
 use serde_json::{Value, json};
 use tungstenite::Message;
 
@@ -94,7 +95,7 @@ fn streamlabs(token: &str, events: &EventSink, stop: &StopFlag) -> End {
     let mut socket = match net::connect(&url) {
         Ok(socket) => socket,
         // The server answers a bad token at the HTTP upgrade.
-        Err(e) if e.starts_with("HTTP 4") => return End::Refused(format!("token refused ({e})")),
+        Err(e) if e.starts_with("HTTP 4") => return End::Refused(tr!("token refused ({0})", e)),
         Err(e) => return End::Lost(e),
     };
     // Engine.IO 3: the client pings, the server answers "3".
@@ -108,12 +109,12 @@ fn streamlabs(token: &str, events: &EventSink, stop: &StopFlag) -> End {
         }
         if last_ping.elapsed() >= ping_every {
             if socket.send(Message::text("2")).is_err() {
-                return End::Lost("could not send".into());
+                return End::Lost(tr!("could not send").into());
             }
             last_ping = Instant::now();
         }
         if last_seen.elapsed() > ping_every * 2 + Duration::from_secs(10) {
-            return End::Lost("no answer".into());
+            return End::Lost(tr!("no answer").into());
         }
         let text = match net::read(&mut socket) {
             Read::Text(text) => text,
@@ -176,7 +177,7 @@ fn socketio_packet(text: &str) -> SocketIo {
                     .map(str::to_owned)
                     .or_else(|| v["message"].as_str().map(str::to_owned))
             })
-            .unwrap_or_else(|| "refused".into());
+            .unwrap_or_else(|| tr!("refused").into());
         return SocketIo::Error(message);
     }
     if let Some(json) = text.strip_prefix("42")
@@ -244,7 +245,7 @@ fn streamelements(token: &str, events: &EventSink, stop: &StopFlag) -> End {
                 "data": { "topic": "channel.tips", "token": token, "token_type": "jwt" },
             });
             if socket.send(Message::text(subscribe.to_string())).is_err() {
-                return End::Lost("could not subscribe".into());
+                return End::Lost(tr!("could not subscribe").into());
             }
         }
         loop {
@@ -298,7 +299,7 @@ fn astro_message(text: &str) -> Astro {
             Some(code) => {
                 let detail = v["data"]["message"].as_str().unwrap_or(code);
                 if matches!(code, "err_unauthorized" | "err_bad_request") {
-                    Astro::Refused(format!("token refused: {detail}"))
+                    Astro::Refused(tr!("token refused: {0}", detail))
                 } else {
                     Astro::Other
                 }

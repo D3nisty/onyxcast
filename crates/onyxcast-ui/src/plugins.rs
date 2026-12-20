@@ -13,6 +13,7 @@ use onyxcast_core::{
     AudioChannel, BoundsKind, Command, ItemTransform, Order, RecordingState, SourceInfo,
     SourceKind, StreamState, TransformChange,
 };
+use onyxcast_i18n::tr;
 use onyxcast_plugins::{
     Action, HostEvent, Plugin, SourceOrder, SourceState, SourceTransform, Widget,
 };
@@ -149,7 +150,7 @@ impl Plugins {
             }
             Err(err) => {
                 log::warn!("UI plugin {title}: {err}");
-                shell.notice(&format!("Plugin “{title}”: {err}"));
+                shell.notice(&tr!("Plugin “{0}”: {1}", title, err));
             }
         }
         for (slot, entry) in self.slots.iter().enumerate() {
@@ -310,8 +311,10 @@ fn source_id(shell: &Shell, title: &str, name: &str) -> Option<u64> {
         .find(|s| s.name == name)
         .and_then(|s| u64::try_from(s.id).ok());
     if id.is_none() {
-        shell.notice(&format!(
-            "Plugin “{title}”: no source “{name}” in this scene"
+        shell.notice(&tr!(
+            "Plugin “{0}”: no source “{1}” in this scene",
+            title,
+            name
         ));
     }
     id
@@ -335,7 +338,7 @@ fn add_source(
                 .find(|s| s.name == scene.as_str())
                 .and_then(|s| u64::try_from(s.id).ok());
             if found.is_none() {
-                shell.notice(&format!("Plugin “{title}”: no scene “{scene}”"));
+                shell.notice(&tr!("Plugin “{0}”: no scene “{1}”", title, scene));
             }
             Some(found?)
         }
@@ -383,7 +386,7 @@ fn select_profile(shell: &Shell, title: &str, name: &str) {
     if shell.profiles.list().iter().any(|p| p == name) {
         crate::settings_window::switch_profile(shell, name);
     } else {
-        shell.notice(&format!("Plugin “{title}”: no profile “{name}”"));
+        shell.notice(&tr!("Plugin “{0}”: no profile “{1}”", title, name));
     }
 }
 

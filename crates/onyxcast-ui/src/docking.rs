@@ -15,6 +15,7 @@ use std::time::Duration;
 use onyxcast_core::{
     Command, NativeWindow, PreviewWindow, client_origin, is_minimized, is_on_a_monitor, z_depth,
 };
+use onyxcast_i18n::tr;
 use slint::{
     CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition,
     SharedString, Timer, TimerMode, VecModel,
@@ -200,7 +201,10 @@ pub(crate) fn connect_main(shell: &Shell) {
     });
     main.on_library_move(|kind, to| {
         defer(move |shell| {
-            change_library(shell, |c| library::move_panel(c, panel_id(kind), &to));
+            change_library(shell, |c| {
+                let to = library::key_for(c, &to);
+                library::move_panel(c, panel_id(kind), &to);
+            });
         });
     });
     main.on_library_panel_menu(|panel, key| {
@@ -225,6 +229,7 @@ pub(crate) fn connect_main(shell: &Shell) {
     main.on_library_rename(|from, to| {
         defer(move |shell| {
             change_library(shell, |c| {
+                let from = library::key_for(c, &from);
                 library::rename(c, &from, &to);
             });
         });
@@ -237,7 +242,12 @@ pub(crate) fn connect_main(shell: &Shell) {
         });
     });
     main.on_library_delete(|name| {
-        defer(move |shell| change_library(shell, |c| library::delete(c, &name)));
+        defer(move |shell| {
+            change_library(shell, |c| {
+                let name = library::key_for(c, &name);
+                library::delete(c, &name);
+            });
+        });
     });
     main.on_set_editing(|on| defer(move |shell| set_editing(shell, on)));
     main.on_set_grid(|grid| {
@@ -266,7 +276,7 @@ pub(crate) fn connect_main(shell: &Shell) {
             };
             let check = shell.dock.layout.borrow().grid_check(index, &cells);
             if check == GridMove::Blocked {
-                shell.notice("No room there: another panel is in the way.");
+                shell.notice(tr!("No room there: another panel is in the way."));
             } else {
                 change(shell, |l| {
                     l.grid_place(index, cells);
@@ -307,9 +317,9 @@ fn grid_key(shell: &Shell, index: i32, dx: i32, dy: i32, resize: bool) {
     let mut result = None;
     change(shell, |l| result = l.grid_nudge(index, step, resize));
     match result {
-        Some(GridMove::Blocked) => shell.notice("No room there: another panel is in the way."),
-        None if resize => shell.notice("It can't get any bigger or smaller that way."),
-        None => shell.notice("That is the edge of the layout."),
+        Some(GridMove::Blocked) => shell.notice(tr!("No room there: another panel is in the way.")),
+        None if resize => shell.notice(tr!("It can't get any bigger or smaller that way.")),
+        None => shell.notice(tr!("That is the edge of the layout.")),
         Some(_) => {}
     }
 }
@@ -329,13 +339,13 @@ fn dock_key(shell: &Shell, index: usize, step: Step, resize: bool) {
         let mut changed = false;
         change(shell, |l| changed = l.dock_resize(path, step, area));
         if !changed {
-            shell.notice("It can't get any bigger or smaller that way.");
+            shell.notice(tr!("It can't get any bigger or smaller that way."));
         }
     } else {
         let mut moved = None;
         change(shell, |l| moved = l.dock_nudge(path, step, area));
         if moved.is_none() {
-            shell.notice("That is the edge of the layout.");
+            shell.notice(tr!("That is the edge of the layout."));
         }
     }
     let picked =
@@ -479,6 +489,12 @@ pub(crate) fn arranged_window_size(shell: &Shell) -> Option<(f32, f32)> {
     ))
 }
 
+/// Shows the panels' titles, the library's headings and the presets'
+/// names again, after the language changed.
+pub(crate) fn refresh_texts(shell: &Shell) {
+    apply_layout(shell);
+}
+
 fn apply_layout(shell: &Shell) {
     refresh_frame(shell);
     refresh_lists(shell);
@@ -568,10 +584,12 @@ fn refresh_lists(shell: &Shell) {
         let layout = dock.layout.borrow();
         let mut rows = Vec::new();
         for category in &categories {
+            // Shown in the UI language (a built-in one); Rust maps it back.
+            let shown: SharedString = library::display(&category.name).into();
             rows.push(PanelEntry {
                 panel: panel_kind(PanelId::Preview),
-                title: category.name.as_str().into(),
-                category: category.name.as_str().into(),
+                title: shown.clone(),
+                category: shown.clone(),
                 header: true,
                 open: false,
                 shown: false,
@@ -581,7 +599,7 @@ fn refresh_lists(shell: &Shell) {
             rows.extend(category.panels.iter().map(|&p| PanelEntry {
                 panel: panel_kind(p),
                 title: p.title().into(),
-                category: category.name.as_str().into(),
+                category: shown.clone(),
                 header: false,
                 open: layout.is_open(p),
                 shown: layout.is_shown(p),
@@ -592,7 +610,9 @@ fn refresh_lists(shell: &Shell) {
         rows
     };
     set_rows(&dock.panel_list, entries);
-    let names: Vec<SharedString> = categories.iter().map(|c| c.name.as_str().into()).collect();
+    let names: Vec<SharedString> = (categories.iter())
+        .map(|c| library::display(&c.name).into())
+        .collect();
     shell
         .main
         .set_library_categories(ModelRc::new(VecModel::from(names)));
@@ -699,11 +719,23 @@ pub(crate) fn show<T: ComponentHandle + 'static>(shell: &Shell, window: &T) {
         log::error!("cannot show a window: {err}");
         return;
     }
+    prepare_native(shell, window);
+}
+
+/// Gives a shown window its themed title bar and makes it keep its minimum
+/// size also when resized from outside (QA F50), once winit has created
+/// the native window.
+pub(crate) fn prepare_native<T: ComponentHandle + 'static>(shell: &Shell, window: &T) {
     match native_handle(window.window()) {
-        Some(handle) => onyxcast_core::set_dark_title_bar(handle, dark_theme(shell)),
+        Some(handle) => native_ready(shell, handle),
         // winit creates the native window a moment later.
         None => title_bar_later(window.as_weak(), 0),
     }
+}
+
+fn native_ready(shell: &Shell, handle: NativeWindow) {
+    onyxcast_core::set_dark_title_bar(handle, dark_theme(shell));
+    onyxcast_core::enforce_min_size(handle);
 }
 
 fn title_bar_later<T: ComponentHandle + 'static>(window: slint::Weak<T>, attempt: u32) {
@@ -712,7 +744,7 @@ fn title_bar_later<T: ComponentHandle + 'static>(window: slint::Weak<T>, attempt
             return;
         };
         match native_handle(strong.window()) {
-            Some(handle) => onyxcast_core::set_dark_title_bar(handle, dark_theme(&shell)),
+            Some(handle) => native_ready(&shell, handle),
             None if attempt < 50 => title_bar_later(window, attempt + 1),
             None => {}
         }
@@ -886,7 +918,8 @@ fn choose_preset(shell: &Shell, id: &str) {
     }
     save_now(shell);
     let (id, layout, problem) = dock.presets.load(id);
-    let (name, theme) = (layout.name.clone(), layout.theme.clone());
+    let name = crate::layouts::display_name(&id, &layout.name);
+    let theme = layout.theme.clone();
     *dock.saved.borrow_mut() = layout.clone();
     *dock.layout.borrow_mut() = layout;
     *dock.preset.borrow_mut() = id.clone();
@@ -896,7 +929,7 @@ fn choose_preset(shell: &Shell, id: &str) {
         crate::select_theme(shell, &theme);
     }
     apply_layout(shell);
-    shell.notice(&problem.unwrap_or_else(|| format!("Layout “{name}”")));
+    shell.notice(&problem.unwrap_or_else(|| tr!("Layout “{0}”", name)));
 }
 
 fn reset_layout(shell: &Shell) {
@@ -904,16 +937,17 @@ fn reset_layout(shell: &Shell) {
     let id = dock.preset.borrow().clone();
     match dock.presets.reset(&id) {
         Some(layout) => {
-            let name = layout.name.clone();
+            let name = crate::layouts::display_name(&id, &layout.name);
             *dock.saved.borrow_mut() = layout.clone();
             *dock.layout.borrow_mut() = layout;
             apply_layout(shell);
-            shell.notice(&format!("Layout “{name}” reset"));
+            shell.notice(&tr!("Layout “{0}” reset", name));
         }
         None => {
             let name = dock.layout.borrow().name.clone();
-            shell.notice(&format!(
-                "“{name}” is your own layout; it has no default to go back to"
+            shell.notice(&tr!(
+                "“{0}” is your own layout; it has no default to go back to",
+                name
             ));
         }
     }
@@ -1081,9 +1115,9 @@ fn drag(shell: &Shell, panel: PanelId, point: Option<((i32, i32), f32)>) {
     let (over, float, drop) = pointer.map_or((None, false, None), |p| (p.over, p.float, p.drop));
     shell.main.set_float_hot(float);
     let label: SharedString = match (float, &drop) {
-        (true, _) => "Open in its own window".to_string(),
+        (true, _) => tr!("Open in its own window").to_owned(),
         (false, Some(drop)) => drop.label(),
-        (false, None) => "Not a drop spot · release to cancel".to_string(),
+        (false, None) => tr!("Not a drop spot · release to cancel").to_owned(),
     }
     .into();
     // The card follows the pointer in the window it is over; that window
@@ -1399,7 +1433,7 @@ fn attach_preview(shell: &Shell, attempt: u32) {
         Ok(preview) => preview,
         Err(err) => {
             log::error!("cannot create the preview window: {err}");
-            shell.notice(&format!("Preview unavailable: {err}"));
+            shell.notice(&tr!("Preview unavailable: {0}", err));
             return;
         }
     };

@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use onyxcast_i18n::{tr, trn};
 use onyxcast_themes::{
     Color, DEFAULT_THEME, Library, MeterStyle, Resolved, Scheme, Severity, ThemeWatcher, Tokens,
 };
@@ -75,7 +76,7 @@ impl Themes {
                 .iter()
                 .map(ToString::to_string)
                 .next()
-                .unwrap_or_else(|| format!("theme `{}` was removed", self.active));
+                .unwrap_or_else(|| tr!("theme “{0}” was removed", self.active));
             // Keep the old library, so the active theme stays selectable.
             return Err(reason);
         }
@@ -163,9 +164,14 @@ pub(crate) fn report(resolved: &Resolved) -> Option<String> {
     let first = (resolved.diagnostics.iter())
         .find(|d| d.severity == Severity::Error)
         .or(resolved.diagnostics.first())?;
-    Some(format!(
-        "Theme “{}”: {errors} error(s), {warnings} warning(s). {first}",
-        resolved.info.name
+    let errors = trn!("{n} error", "{n} errors", errors);
+    let warnings = trn!("{n} warning", "{n} warnings", warnings);
+    Some(tr!(
+        "Theme “{0}”: {1}, {2}. {3}",
+        resolved.info.name,
+        errors,
+        warnings,
+        first
     ))
 }
 

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::LocalTime;
 
 use super::Engine;
@@ -16,9 +17,9 @@ impl Engine<'_> {
         match self.save_screenshot() {
             Ok(path) => {
                 log::info!("screenshot saved to {}", path.display());
-                self.notice(format!("Screenshot saved to {}", path.display()));
+                self.notice(tr!("Screenshot saved to {0}", path.display()));
             }
-            Err(err) => self.notice(format!("The screenshot failed: {err}")),
+            Err(err) => self.notice(tr!("The screenshot failed: {0}", err)),
         }
     }
 

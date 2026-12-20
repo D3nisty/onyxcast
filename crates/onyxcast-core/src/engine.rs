@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{
     AsSource, AudioActivityWatch, AudioSettings, Context, CpuUsage, Crop, Data, Display, Encoder,
     NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene, SceneItem, Service,
@@ -312,8 +313,8 @@ impl<'a> Engine<'a> {
     fn start(config: &CoreConfig, events: &'a dyn Fn(Event)) -> Result<Self, String> {
         let runtime = RuntimePaths::detect();
         if !runtime.is_complete() {
-            return Err(format!(
-                "libobs runtime not found at {} (run `cargo xtask fetch-obs`)",
+            return Err(tr!(
+                "libobs runtime not found at {0} (run `cargo xtask fetch-obs`)",
                 runtime.bin_dir.display()
             ));
         }
@@ -327,6 +328,7 @@ impl<'a> Engine<'a> {
 
         let ctx = Context::startup(StartupOptions {
             module_config_dir: config.plugin_config_dir.clone(),
+            locale: config.locale.clone(),
             ..StartupOptions::new(runtime.clone())
         })
         .map_err(|e| e.to_string())?;
@@ -335,8 +337,9 @@ impl<'a> Engine<'a> {
         let mut video = video_settings(&profile.video);
         let mut video_problem = None;
         if let Err(err) = ctx.reset_video(&video) {
-            video_problem = Some(format!(
-                "The profile's video settings failed ({err}); using 1920×1080 at 60 fps"
+            video_problem = Some(tr!(
+                "The profile's video settings failed ({0}); using 1920×1080 at 60 fps",
+                err
             ));
             video = VideoSettings::default();
             ctx.reset_video(&video).map_err(|e| e.to_string())?;
@@ -496,6 +499,17 @@ impl<'a> Engine<'a> {
             }
             C::DetachProgram => self.program_view = None,
             C::SetStudioMode(on) => self.set_studio_mode(on),
+            C::SetLocale(locale) => {
+                if let Err(err) = self.ctx.set_locale(&locale) {
+                    log::warn!("locale {locale}: {err}");
+                }
+                // What the UI shows of these is in the new language now
+                // (channel names, "plugin missing", property labels).
+                self.publish_mixer();
+                self.publish_sources();
+                self.publish_properties();
+                self.publish_transition();
+            }
             C::StudioTransition => self.studio_transition(),
             C::ShowInteract(item) => self.show_interact(item),
             C::AttachInteract {
@@ -774,10 +788,11 @@ impl<'a> Engine<'a> {
             {
                 continue;
             }
-            self.notice(format!(
-                "{exe} runs as administrator, so Game Capture can't reach it. \
+            self.notice(tr!(
+                "{0} runs as administrator, so Game Capture can't reach it. \
                  Start Onyxcast as administrator too (right-click, Run as administrator), \
-                 or use Window Capture instead."
+                 or use Window Capture instead.",
+                exe
             ));
             self.unreachable_games.insert(exe);
         }
@@ -823,7 +838,7 @@ impl<'a> Engine<'a> {
                 self.preview = Some(display);
                 self.update_preview_source();
             }
-            Err(err) => self.notice(format!("Preview unavailable: {err}")),
+            Err(err) => self.notice(tr!("Preview unavailable: {0}", err)),
         }
     }
 
@@ -837,10 +852,12 @@ impl<'a> Engine<'a> {
             && profile.encoder.video == VideoEncoder::Nvenc
             && !self.nvenc
         {
-            self.notice("NVENC is not available on this PC; using x264");
+            self.notice(tr!("NVENC is not available on this PC; using x264"));
         }
         if self.stream.is_some() && delay_changed(&self.profile.stream, &profile.stream) {
-            self.notice("The new stream delay applies the next time the stream starts");
+            self.notice(tr!(
+                "The new stream delay applies the next time the stream starts"
+            ));
         }
         self.profile_name = name;
         self.profile = profile;
@@ -862,9 +879,9 @@ impl<'a> Engine<'a> {
             || self.replay_active()
             || self.virtual_camera.is_some()
         {
-            self.notice(
-                "New video settings apply when streaming, recording, the replay buffer and the virtual camera have stopped",
-            );
+            self.notice(tr!(
+                "New video settings apply when streaming, recording, the replay buffer and the virtual camera have stopped"
+            ));
             return;
         }
         match self.ctx.reset_video(&wanted) {
@@ -900,7 +917,7 @@ impl<'a> Engine<'a> {
                     self.save_collection();
                 }
             }
-            Err(err) => self.notice(format!("Video settings could not be applied: {err}")),
+            Err(err) => self.notice(tr!("Video settings could not be applied: {0}", err)),
         }
     }
 
@@ -928,7 +945,7 @@ impl<'a> Engine<'a> {
     }
 
     fn add_scene(&mut self) {
-        let name = self.free_name("Scene");
+        let name = self.free_name(tr!("Scene"));
         match self.ctx.create_scene(&name) {
             Ok(scene) => {
                 let id = self.next_id();
@@ -941,13 +958,13 @@ impl<'a> Engine<'a> {
                 });
                 self.select_scene(id);
             }
-            Err(err) => self.notice(format!("Could not add a scene: {err}")),
+            Err(err) => self.notice(tr!("Could not add a scene: {0}", err)),
         }
     }
 
     fn remove_scene(&mut self, id: SceneId) {
         if self.scenes.len() <= 1 {
-            self.notice("The last scene can't be removed");
+            self.notice(tr!("The last scene can't be removed"));
             return;
         }
         let Some(index) = self.scenes.iter().position(|s| s.id == id) else {
@@ -1022,22 +1039,24 @@ impl<'a> Engine<'a> {
     fn new_name(&self, old: &str, name: &str) -> Result<Option<String>, String> {
         let name = name.trim();
         if name.is_empty() {
-            return Err("A name can't be empty".into());
+            return Err(tr!("A name can't be empty").into());
         }
         if name.chars().count() > MAX_NAME_CHARS {
-            return Err(format!(
-                "A name can have at most {MAX_NAME_CHARS} characters"
+            return Err(tr!(
+                "A name can have at most {0} characters",
+                MAX_NAME_CHARS
             ));
         }
         if name.chars().any(char::is_control) {
-            return Err("A name can't contain control characters".into());
+            return Err(tr!("A name can't contain control characters").into());
         }
         if name == old {
             return Ok(None);
         }
         if self.ctx.source_exists(name) {
-            return Err(format!(
-                "\"{name}\" is already the name of a scene or source"
+            return Err(tr!(
+                "\"{0}\" is already the name of a scene or source",
+                name
             ));
         }
         Ok(Some(name.to_owned()))
@@ -1071,7 +1090,7 @@ impl<'a> Engine<'a> {
             return;
         };
         if let Err(err) = entry.scene.set_name(&name) {
-            return self.notice(format!("Could not rename the scene: {err}"));
+            return self.notice(tr!("Could not rename the scene: {0}", err));
         }
         entry.name.clone_from(&name);
         self.item_renamed(&old, &name);
@@ -1108,7 +1127,7 @@ impl<'a> Engine<'a> {
             return;
         };
         if let Err(err) = entry.source.set_name(&name) {
-            return self.notice(format!("Could not rename {old}: {err}"));
+            return self.notice(tr!("Could not rename {0}: {1}", old, err));
         }
         // A nested scene is a scene too.
         if let Some(scene) = self.scenes.iter_mut().find(|s| s.name == old) {
@@ -1162,11 +1181,12 @@ impl<'a> Engine<'a> {
         };
         let name = name.trim();
         if name.is_empty() || name.chars().any(char::is_control) {
-            return self.notice(format!("Could not add {}: invalid name", kind.label()));
+            return self.notice(tr!("Could not add {0}: invalid name", kind.label()));
         }
         if self.ctx.source_exists(name) {
-            return self.notice(format!(
-                "\"{name}\" is already the name of a scene or source"
+            return self.notice(tr!(
+                "\"{0}\" is already the name of a scene or source",
+                name
             ));
         }
         let settings = if settings.trim().is_empty() {
@@ -1174,7 +1194,7 @@ impl<'a> Engine<'a> {
         } else {
             match Data::from_json(settings) {
                 Some(data) => Some(data),
-                None => return self.notice(format!("Could not add {name}: invalid settings")),
+                None => return self.notice(tr!("Could not add {0}: invalid settings", name)),
             }
         };
         self.insert_source(scene, kind, name, settings.as_ref());
@@ -1192,7 +1212,7 @@ impl<'a> Engine<'a> {
         let source = match kind.create(&self.ctx, name, canvas) {
             Ok(source) => source,
             Err(err) => {
-                self.notice(format!("Could not add {}: {err}", kind.label()));
+                self.notice(tr!("Could not add {0}: {1}", kind.label(), err));
                 return None;
             }
         };
@@ -1206,7 +1226,7 @@ impl<'a> Engine<'a> {
         let item = match entry.scene.add(&source) {
             Ok(item) => item,
             Err(err) => {
-                self.notice(format!("Could not add {name}: {err}"));
+                self.notice(tr!("Could not add {0}: {1}", name, err));
                 return None;
             }
         };
@@ -1542,10 +1562,11 @@ impl<'a> Engine<'a> {
                 Err(err) => {
                     let kept = path.with_extension("json.broken");
                     let _ = std::fs::rename(path, &kept);
-                    self.notice(format!(
-                        "Scene collection “{}” could not be loaded ({err}); \
-                         starting it anew. The old file is kept as {}",
+                    self.notice(tr!(
+                        "Scene collection “{0}” could not be loaded ({1}); \
+                         starting it anew. The old file is kept as {2}",
                         self.collection,
+                        err,
                         kept.display()
                     ));
                     self.scenes.clear();
@@ -1573,7 +1594,7 @@ impl<'a> Engine<'a> {
         let mut scenes: Vec<Scene> = sources.iter().filter_map(Source::as_scene).collect();
         drop(sources);
         if scenes.is_empty() {
-            return Err("it has no scenes".into());
+            return Err(tr!("it has no scenes").into());
         }
         self.load_transitions(&file.transitions);
         // The saved order first, then any scene it doesn't list.
@@ -1629,8 +1650,8 @@ impl<'a> Engine<'a> {
         }
         if !missing.is_empty() {
             missing.sort();
-            self.notice(format!(
-                "Some sources need plugins that aren't installed and show nothing: {}",
+            self.notice(tr!(
+                "Some sources need plugins that aren't installed and show nothing: {0}",
                 missing.join(", ")
             ));
         }
@@ -1653,15 +1674,15 @@ impl<'a> Engine<'a> {
                 .find(|n| n != name)
                 .unwrap_or_else(|| crate::DEFAULT_COLLECTION.into());
             if next == name {
-                self.notice("The only scene collection can't be deleted");
+                self.notice(tr!("The only scene collection can't be deleted"));
                 return;
             }
             // Not saved first: its file is about to go.
             self.open_collection(next);
         }
         match collections.delete(name) {
-            Ok(()) => self.notice(format!("Scene collection “{name}” deleted")),
-            Err(err) => self.notice(format!("Could not delete “{name}”: {err}")),
+            Ok(()) => self.notice(tr!("Scene collection “{0}” deleted", name)),
+            Err(err) => self.notice(tr!("Could not delete “{0}”: {1}", name, err)),
         }
         self.emit(Event::Collection(self.collection.clone()));
     }
@@ -1846,7 +1867,9 @@ impl<'a> Engine<'a> {
                 .map(|a| AudioInfo {
                     id: a.id,
                     channel: a.channel,
-                    name: a.name.clone(),
+                    name: a
+                        .channel
+                        .map_or_else(|| a.name.clone(), |c| c.display_name().into()),
                     state: a.state,
                     meter: a.meter.as_ref().map(|m| Meter(m.levels())),
                 })
@@ -1866,14 +1889,14 @@ impl<'a> Engine<'a> {
                 self.recording = Some(recording);
                 self.emit_recording_state();
             }
-            Err(err) => self.notice(format!("Recording failed to start: {err}")),
+            Err(err) => self.notice(tr!("Recording failed to start: {0}", err)),
         }
     }
 
     fn create_recording(&self) -> Result<Recording, String> {
         let dir = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
         std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            .map_err(|e| tr!("cannot create {0}: {1}", dir.display(), e))?;
         let extension = self.profile.recording.format.extension();
         let path = recording::first_path(&dir, extension);
         let (video, audio) = self.file_encoders("Recording")?;
@@ -1970,13 +1993,15 @@ impl<'a> Engine<'a> {
         };
         match stop {
             Some(stop) if stop.is_success() => {
-                self.notice(format!("Recording saved to {}", recording.path.display()));
+                self.notice(tr!("Recording saved to {0}", recording.path.display()));
             }
-            Some(stop) => self.notice(format!(
-                "Recording stopped with an error: {}",
+            Some(stop) => self.notice(tr!(
+                "Recording stopped with an error: {0}",
                 stop_reason(stop.code, stop.last_error.as_deref())
             )),
-            None => self.notice("The recording did not finish in time; the file may be cut short"),
+            None => self.notice(tr!(
+                "The recording did not finish in time; the file may be cut short"
+            )),
         }
         drop(recording);
         self.emit(Event::Recording(RecordingState::Idle));
@@ -1994,16 +2019,17 @@ impl<'a> Engine<'a> {
                 self.stream = Some(stream);
                 self.emit(Event::Stream(StreamState::Connecting));
             }
-            Err(err) => self.notice(format!("Streaming failed to start: {err}")),
+            Err(err) => self.notice(tr!("Streaming failed to start: {0}", err)),
         }
     }
 
     fn create_stream(&self) -> Result<Stream, String> {
         let settings = &self.profile.stream;
         let server = settings.server.trim();
-        let protocol = StreamProtocol::from_url(server)?;
+        // Checked before anything is created: no server, no stream.
+        let protocol = settings.protocol()?;
         let key = profile::load_stream_key(&self.profile_name)
-            .map_err(|e| format!("cannot read the stream key: {e}"))?
+            .map_err(|e| tr!("cannot read the stream key: {0}", e))?
             .unwrap_or_default();
         let enc = &self.profile.encoder;
         let encoder_id = self.video_encoder_id();
@@ -2128,8 +2154,9 @@ impl<'a> Engine<'a> {
             let delay = stream.delay.as_secs();
             self.emit(Event::Stream(StreamState::Stopping));
             if delay > 0 {
-                self.notice(format!(
-                    "The stream ends in {delay} s, once the delayed part is sent"
+                self.notice(tr!(
+                    "The stream ends in {0} s, once the delayed part is sent",
+                    delay
                 ));
             }
         }
@@ -2149,13 +2176,13 @@ impl<'a> Engine<'a> {
             self.stream = None;
             match stop {
                 Some(stop) if stop.is_success() || requested => {
-                    self.notice("Stream ended");
+                    self.notice(tr!("Stream ended"));
                 }
-                Some(stop) => self.notice(format!(
-                    "Stream stopped: {}",
+                Some(stop) => self.notice(tr!(
+                    "Stream stopped: {0}",
                     stop_reason(stop.code, stop.last_error.as_deref())
                 )),
-                None => self.notice("Stream ended (the output did not stop in time)"),
+                None => self.notice(tr!("Stream ended (the output did not stop in time)")),
             }
             self.emit(Event::Stream(StreamState::Idle));
             self.apply_video();
@@ -2423,7 +2450,7 @@ fn encoder_label(id: &str) -> &'static str {
     match id {
         NVENC => "NVENC H.264",
         X264 => "x264",
-        _ => "unknown encoder",
+        _ => tr!("unknown encoder"),
     }
 }
 
@@ -2438,15 +2465,15 @@ fn stops_at_once(went_live: bool, sent_bytes: u64) -> bool {
 /// A user-facing reason for an output's `OBS_OUTPUT_*` stop code.
 fn stop_reason(code: i64, last_error: Option<&str>) -> String {
     let reason = match code {
-        0 => "it ended normally",
-        -1 => "the server address is invalid",
-        -2 => "could not connect to the server (check the address and your connection)",
-        -3 => "the server rejected the stream (check the stream key)",
-        -5 => "the connection to the server was lost",
-        -6 => "the server doesn't support these settings",
-        -7 => "the disk is full",
-        -8 => "the encoder failed",
-        _ => "an error occurred",
+        0 => tr!("it ended normally"),
+        -1 => tr!("the server address is invalid"),
+        -2 => tr!("could not connect to the server (check the address and your connection)"),
+        -3 => tr!("the server rejected the stream (check the stream key)"),
+        -5 => tr!("the connection to the server was lost"),
+        -6 => tr!("the server doesn't support these settings"),
+        -7 => tr!("the disk is full"),
+        -8 => tr!("the encoder failed"),
+        _ => tr!("an error occurred"),
     };
     match last_error.map(str::trim).filter(|e| !e.is_empty()) {
         Some(detail) => format!("{reason} ({detail})"),

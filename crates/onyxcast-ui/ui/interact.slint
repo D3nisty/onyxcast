@@ -31,7 +31,7 @@ export component InteractWindow inherits Window {
     callback focus-changed(bool);
     callback close-window();
 
-    title: root.source-name != "" ? "Interact · " + root.source-name : "Interact";
+    title: root.source-name != "" ? @tr("Interact · {}", root.source-name) : @tr("Interact");
     preferred-width: 900px;
     preferred-height: 600px;
     min-width: 320px;
@@ -114,7 +114,7 @@ export component InteractWindow inherits Window {
                 if root.gone: Text {
                     width: parent.width;
                     height: parent.height;
-                    text: "The source is no longer in the scene";
+                    text: @tr("The source is no longer in the scene");
                     color: Theme.fg-muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -126,14 +126,14 @@ export component InteractWindow inherits Window {
             spacing: Theme.space-sm;
             Text {
                 horizontal-stretch: 1;
-                text: "Clicks, scrolling and typing go to the page.";
+                text: @tr("Clicks, scrolling and typing go to the page.");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 vertical-alignment: center;
                 overflow: elide;
             }
             Button {
-                text: "Close";
+                text: @tr("Close");
                 primary: true;
                 clicked => {
                     root.close-window();

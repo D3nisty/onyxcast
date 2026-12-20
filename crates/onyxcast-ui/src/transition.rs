@@ -6,6 +6,7 @@
 //! ([`onyxcast_core::Event::Transition`]) at start and after every change.
 
 use onyxcast_core::{Command, Property, TransitionState};
+use onyxcast_i18n::{Language, tr, tr_noop};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::docking::{Host, place_near_main};
@@ -26,7 +27,8 @@ enum Pick {
 /// The transition list: the collection's transitions, then the types that
 /// have none yet (by their name, unless a transition is called that).
 fn picks(state: &TransitionState) -> Vec<(String, Pick)> {
-    let named = (state.list.iter()).map(|t| (t.name.clone(), Pick::Named(t.name.clone())));
+    let named =
+        (state.list.iter()).map(|t| (display_name(state, &t.name), Pick::Named(t.name.clone())));
     let unused = (state.choices.iter())
         .filter(|c| {
             !state
@@ -38,14 +40,43 @@ fn picks(state: &TransitionState) -> Vec<(String, Pick)> {
     named.chain(unused).collect()
 }
 
+/// The default transitions' English names (OBS names a new collection's
+/// transitions so) and their types: shown in the UI language, while the
+/// collection keeps the English name (QA N13).
+const DEFAULT_NAMES: [(&str, &str); 2] = [
+    ("cut_transition", tr_noop!("Cut")),
+    ("fade_transition", tr_noop!("Fade")),
+];
+
+/// How transition `name` is shown: a default one in the UI language, any
+/// other as named.
+fn display_name(state: &TransitionState, name: &str) -> String {
+    display_name_in(onyxcast_i18n::language(), state, name)
+}
+
+fn display_name_in(language: Language, state: &TransitionState, name: &str) -> String {
+    let kind = state
+        .list
+        .iter()
+        .find(|t| t.name == name)
+        .map(|t| t.kind.as_str());
+    match DEFAULT_NAMES
+        .iter()
+        .find(|(k, n)| Some(*k) == kind && *n == name)
+    {
+        Some((_, english)) => onyxcast_i18n::translate_in(language, "", english).to_owned(),
+        None => name.to_owned(),
+    }
+}
+
 /// A quick transition's button: "Cut", or "Fade 300 ms" for one that
 /// takes a length.
 pub(crate) fn quick_label(state: &TransitionState, transition: &str, ms: u32) -> String {
     let fixed = (state.list.iter()).any(|t| t.name == transition && t.fixed);
     if fixed {
-        transition.to_owned()
+        display_name(state, transition)
     } else {
-        format!("{transition} {ms} ms")
+        format!("{} {ms} ms", display_name(state, transition))
     }
 }
 
@@ -67,10 +98,12 @@ fn parse_length(text: &str) -> Result<u32, String> {
         Ok(ms) if (u64::from(MIN_LENGTH_MS)..=u64::from(MAX_LENGTH_MS)).contains(&ms) => {
             Ok(u32::try_from(ms).unwrap_or(MAX_LENGTH_MS))
         }
-        Ok(_) => Err(format!("Transition length must be {range}")),
-        Err(_) if digits.is_empty() => Err(format!("Transition length: write a length of {range}")),
-        Err(_) => Err(format!(
-            "Transition length: “{text}” is not a whole number of ms ({range})"
+        Ok(_) => Err(tr!("Transition length must be {0}", range)),
+        Err(_) if digits.is_empty() => Err(tr!("Transition length: write a length of {0}", range)),
+        Err(_) => Err(tr!(
+            "Transition length: “{0}” is not a whole number of ms ({1})",
+            text,
+            range
         )),
     }
 }
@@ -100,6 +133,12 @@ pub(crate) fn show(shell: &Shell, state: TransitionState) {
     shell.each_app(|app| apply(shell, app));
 }
 
+/// Shows the default transitions' names in the UI language after it
+/// changed.
+pub(crate) fn refresh_texts(shell: &Shell) {
+    shell.each_app(|app| apply(shell, app));
+}
+
 /// Puts the transitions into one window's `App`.
 fn apply(shell: &Shell, app: &App) {
     let state = shell.transition.borrow();
@@ -111,7 +150,7 @@ fn apply(shell: &Shell, app: &App) {
     let current = (picks.iter()).position(|(_, p)| *p == Pick::Named(state.current_name.clone()));
     app.set_transition_names(ModelRc::new(VecModel::from(names)));
     app.set_transition_current(current.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
-    app.set_transition_name(state.current_name.as_str().into());
+    app.set_transition_name(display_name(state, &state.current_name).into());
     app.set_transition_ms(i32::try_from(state.duration_ms).unwrap_or(i32::MAX));
     app.set_transition_fixed(state.fixed);
     let kinds: Vec<SharedString> = state
@@ -311,6 +350,20 @@ mod tests {
         assert_eq!(quick_label(&state, "Cut", 300), "Cut");
         assert_eq!(quick_label(&state, "Slow fade", 1500), "Slow fade 1500 ms");
         assert_eq!(quick_label(&state, "Gone", 300), "Gone 300 ms");
+    }
+
+    #[test]
+    fn default_transitions_are_shown_in_the_ui_language() {
+        let mut state = state();
+        let german = |state: &TransitionState, name| display_name_in(Language::German, state, name);
+        assert_eq!(german(&state, "Cut"), "Schnitt");
+        assert_eq!(german(&state, "Fade"), "Überblendung");
+        assert_eq!(german(&state, "Slow fade"), "Slow fade");
+        assert_eq!(display_name_in(Language::English, &state, "Cut"), "Cut");
+        // Only the default name of its own type: a slide called "Fade"
+        // is the user's name.
+        state.list[0].kind = "slide_transition".into();
+        assert_eq!(german(&state, "Fade"), "Fade");
     }
 
     #[test]

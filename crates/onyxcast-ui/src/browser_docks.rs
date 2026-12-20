@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use onyxcast_core::{BrowserDockSettings, BrowserPage, Command, NativeView, plural};
+use onyxcast_i18n::{tr, trn};
 use slint::{CloseRequestResponse, ComponentHandle, Model, Timer, VecModel};
 
 use crate::dock::PanelId;
@@ -114,10 +115,10 @@ fn page_host(url: &str) -> String {
     match rest.strip_prefix("//") {
         Some(rest) => match host_of(rest) {
             host if !host.is_empty() => host,
-            _ if scheme == "file" => "Local file".to_owned(),
-            _ => format!("{scheme}: page"),
+            _ if scheme == "file" => tr!("Local file").to_owned(),
+            _ => tr!("{0}: page", scheme),
         },
-        None => format!("{scheme}: page"),
+        None => tr!("{0}: page", scheme),
     }
 }
 
@@ -583,7 +584,7 @@ fn save(shell: &Shell) {
         };
         let title = window.get_dock_title().trim().to_owned();
         if title.is_empty() {
-            window.set_problem("Give the dock a name.".into());
+            window.set_problem(tr!("Give the dock a name.").into());
             return;
         }
         let percent = u32::try_from(window.get_zoom_percent()).unwrap_or(100);
@@ -600,7 +601,7 @@ fn save(shell: &Shell) {
     if !store_url(&id, &url) {
         if let Some(window) = &*docks.window.borrow() {
             window.set_problem(
-                "Could not store the address in the Windows Credential Manager.".into(),
+                tr!("Could not store the address in the Windows Credential Manager.").into(),
             );
         }
         return;
@@ -656,7 +657,9 @@ fn save(shell: &Shell) {
 fn import_obs(shell: &Shell) {
     let found = onyxcast_core::obs_browser_docks();
     if found.is_empty() {
-        shell.notice("No custom browser docks found in OBS Studio on this PC.");
+        shell.notice(tr!(
+            "No custom browser docks found in OBS Studio on this PC."
+        ));
         return;
     }
     let (mut added, mut failed) = (0, 0);
@@ -704,13 +707,19 @@ fn import_obs(shell: &Shell) {
         plural(added, "browser dock")
     );
     let mut text = match added {
-        0 => "OBS Studio's browser docks are all here already.".to_owned(),
-        1 => "Imported 1 browser dock from OBS; it's in the panel library.".to_owned(),
-        n => format!("Imported {n} browser docks from OBS; they're in the panel library."),
+        0 => tr!("OBS Studio's browser docks are all here already.").to_owned(),
+        n => trn!(
+            "Imported {n} browser dock from OBS; it's in the panel library.",
+            "Imported {n} browser docks from OBS; they're in the panel library.",
+            n
+        ),
     };
     if failed > 0 {
-        text.push_str(&format!(
-            " {failed} couldn't be stored in the Windows Credential Manager."
+        text.push(' ');
+        text.push_str(&trn!(
+            "{n} couldn't be stored in the Windows Credential Manager.",
+            "{n} couldn't be stored in the Windows Credential Manager.",
+            failed
         ));
     }
     shell.notice(&text);
@@ -732,7 +741,7 @@ fn export_obs(shell: &Shell) {
         })
         .collect();
     if docks.is_empty() {
-        shell.notice("There are no browser docks with an address to export.");
+        shell.notice(tr!("There are no browser docks with an address to export."));
         return;
     }
     let report = match onyxcast_core::export_obs_browser_docks(&docks) {
@@ -753,16 +762,20 @@ fn export_obs(shell: &Shell) {
 
 /// The notice after an export to OBS.
 fn export_text(report: onyxcast_core::ExportReport) -> String {
-    let mut text = match report.added {
-        0 => "OBS Studio has these browser docks already".to_owned(),
-        1 => "Exported 1 dock to OBS".to_owned(),
-        n => format!("Exported {n} docks to OBS"),
-    };
-    if report.added > 0 && report.skipped > 0 {
-        text.push_str(&format!(" ({} already there)", report.skipped));
+    match (report.added, report.skipped) {
+        (0, _) => tr!("OBS Studio has these browser docks already.").to_owned(),
+        (added, 0) => trn!(
+            "Exported {n} dock to OBS.",
+            "Exported {n} docks to OBS.",
+            added
+        ),
+        (added, skipped) => trn!(
+            "Exported {n} dock to OBS ({0} already there).",
+            "Exported {n} docks to OBS ({0} already there).",
+            added,
+            skipped
+        ),
     }
-    text.push('.');
-    text
 }
 
 /// Delete in the dialog: asks first, as the library row's menu does.
@@ -774,7 +787,10 @@ fn delete(shell: &Shell) {
 
 /// The question before a dock is deleted.
 fn delete_question(title: &str) -> String {
-    format!("Delete browser dock “{title}”? Its address is removed too.")
+    tr!(
+        "Delete browser dock “{0}”? Its address is removed too.",
+        title
+    )
 }
 
 /// Asks before deleting the dock in `slot` (OBS-style, Delete or Cancel),
@@ -786,9 +802,9 @@ pub(crate) fn ask_delete(shell: &Shell, slot: usize) {
     let id = dock.id.clone();
     crate::confirm::ask(
         shell,
-        "Delete Browser Dock",
+        tr!("Delete Browser Dock"),
         &delete_question(&dock.title),
-        "Delete",
+        tr!("Delete"),
         move |shell| {
             if settings_of(shell, slot).is_some_and(|d| d.id == id) {
                 delete_slot(shell, slot);

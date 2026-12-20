@@ -3,6 +3,7 @@
 //! of its own, letterboxed on black like OBS's. Scenes and sources go by
 //! name; a projector whose scene or source is gone is closed.
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, Display, NativeWindow};
 
 use super::Engine;
@@ -54,8 +55,8 @@ impl Engine<'_> {
     ) {
         self.projectors.retain(|p| p.id != id);
         let Some(source) = self.projector_source(&target) else {
-            self.notice(format!(
-                "Projector not opened: \"{}\" doesn't exist",
+            self.notice(tr!(
+                "Projector not opened: \"{0}\" doesn't exist",
                 target.name().unwrap_or_default()
             ));
             self.emit(Event::ProjectorClosed(id));
@@ -64,7 +65,7 @@ impl Engine<'_> {
         let view = match (self.ctx).create_display(window, width, height, BACKGROUND) {
             Ok(view) => view,
             Err(err) => {
-                self.notice(format!("Projector unavailable: {err}"));
+                self.notice(tr!("Projector unavailable: {0}", err));
                 self.emit(Event::ProjectorClosed(id));
                 return;
             }
@@ -148,11 +149,13 @@ impl Engine<'_> {
 
 /// What the user is told when a projector's scene or source is gone.
 fn gone_notice(target: &ProjectorTarget) -> String {
-    format!(
-        "Projector closed: the {} \"{}\" is gone",
-        target.label().to_lowercase(),
-        target.name().unwrap_or_default()
-    )
+    let name = target.name().unwrap_or_default();
+    match target {
+        ProjectorTarget::Source(_) => {
+            tr!("Projector closed: the source \"{0}\" is gone", name)
+        }
+        _ => tr!("Projector closed: the scene \"{0}\" is gone", name),
+    }
 }
 
 #[cfg(test)]

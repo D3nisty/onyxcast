@@ -5,6 +5,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{Data, install_virtual_camera, is_virtual_camera_installed};
 
 use super::Engine;
@@ -30,12 +31,12 @@ impl Engine<'_> {
             return;
         }
         if !is_virtual_camera_installed() {
-            self.notice("Install the virtual camera first (Controls panel)");
+            self.notice(tr!("Install the virtual camera first (Controls panel)"));
             self.publish_virtual_camera();
             return;
         }
         if !self.ctx.has_output_type(OUTPUT) {
-            self.notice("Restart Onyxcast to use the virtual camera");
+            self.notice(tr!("Restart Onyxcast to use the virtual camera"));
             self.publish_virtual_camera();
             return;
         }
@@ -51,7 +52,7 @@ impl Engine<'_> {
                 log::info!("virtual camera on");
                 self.virtual_camera = Some(output);
             }
-            Err(err) => self.notice(format!("The virtual camera failed to start: {err}")),
+            Err(err) => self.notice(tr!("The virtual camera failed to start: {0}", err)),
         }
         self.publish_virtual_camera();
     }
@@ -91,7 +92,7 @@ impl Engine<'_> {
                 log::info!("registering the virtual camera");
                 self.camera_install = Some(rx);
             }
-            Err(err) => self.notice(format!("Could not install the virtual camera: {err}")),
+            Err(err) => self.notice(tr!("Could not install the virtual camera: {0}", err)),
         }
         self.publish_virtual_camera();
     }
@@ -103,15 +104,15 @@ impl Engine<'_> {
         let result = match rx.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("the installer stopped".into()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(tr!("the installer stopped").into()),
         };
         self.camera_install = None;
         match result {
-            Ok(()) => self.notice(
+            Ok(()) => self.notice(tr!(
                 "Virtual camera installed. Restart Onyxcast to start it; apps list it as \
-                 “OBS Virtual Camera” (apps that were open may need a restart too).",
-            ),
-            Err(err) => self.notice(format!("The virtual camera was not installed: {err}")),
+                 “OBS Virtual Camera” (apps that were open may need a restart too)."
+            )),
+            Err(err) => self.notice(tr!("The virtual camera was not installed: {0}", err)),
         }
         self.publish_virtual_camera();
     }

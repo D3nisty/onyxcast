@@ -8,9 +8,17 @@
 //! that window), opens at the click inside the monitor's work area, and
 //! closes on a pick, Esc, or when it loses activation (a click outside it).
 //!
+//! A submenu cascades as in Windows: a second window of the same kind
+//! (owned by the menu) opens beside its row, after hovering it for
+//! [`HOVER_DELAY`], at a click, or with Right or Enter. The submenu never
+//! takes activation (`make_popup` with `activates: false`), so the menu
+//! keeps the keyboard and the keys are routed here; a switch of activation
+//! between the two windows, should one happen anyway, is not leaving the
+//! menu (see [`deactivated`]).
+//!
 //! What a menu offers is decided by pure functions ([`preview_menu`],
 //! [`source_entries`], [`scene_menu`], [`audio_menu`]) from what is
-//! selected; a submenu unfolds in place under its entry.
+//! selected.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -20,6 +28,7 @@ use onyxcast_core::{
     Arrange, AudioId, Command, FilterOwner, ItemId, ItemTransform, NativeWindow, Order,
     ProjectorTarget, SceneId, Transform, make_popup, monitors, work_area,
 };
+use onyxcast_i18n::tr;
 use slint::platform::WindowEvent;
 use slint::{
     CloseRequestResponse, ComponentHandle, Model, ModelRc, PhysicalPosition, PhysicalSize, Timer,
@@ -108,6 +117,9 @@ pub(crate) enum Action {
     ProjectorWindowed(u64),
     ProjectorOnTop(u64, bool),
     CloseProjector(u64),
+    /// Picks the scene transition at this place in the transition list
+    /// (`App.transition-names`).
+    SetTransition(usize),
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -209,57 +221,83 @@ pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry
     let top = source.index == 0;
     let bottom = source.index + 1 >= source.count;
     let mut entries = vec![
-        Entry::new("Properties", icon::SETTINGS, Action::SourceProperties(id)),
-        Entry::new("Filters", icon::FILTER, Action::SourceFilters(id)),
+        Entry::new(
+            tr!("Properties"),
+            icon::SETTINGS,
+            Action::SourceProperties(id),
+        ),
+        Entry::new(tr!("Filters"), icon::FILTER, Action::SourceFilters(id)),
     ];
     if source.interactive {
-        entries.push(Entry::new("Interact", icon::INTERACT, Action::Interact(id)));
+        entries.push(Entry::new(
+            tr!("Interact"),
+            icon::INTERACT,
+            Action::Interact(id),
+        ));
     }
     entries.extend([
         Entry::separator(),
-        Entry::new("Rename", icon::RENAME, Action::RenameSource(id)),
-        Entry::new("Remove", icon::REMOVE, Action::RemoveSource(id)).shortcut(if on_preview {
-            "Del"
+        Entry::new(tr!("Rename"), icon::RENAME, Action::RenameSource(id)),
+        Entry::new(tr!("Remove"), icon::REMOVE, Action::RemoveSource(id)).shortcut(if on_preview {
+            tr!("Del")
         } else {
             ""
         }),
         Entry::separator(),
         Entry::submenu(
-            "Order",
+            tr!("Order"),
             icon::ORDER,
             vec![
-                Entry::new("Move to top", "", Action::MoveSource(id, Order::Top)).enabled(!top),
-                Entry::new("Move up", icon::UP, Action::MoveSource(id, Order::Up)).enabled(!top),
-                Entry::new("Move down", icon::DOWN, Action::MoveSource(id, Order::Down))
-                    .enabled(!bottom),
-                Entry::new("Move to bottom", "", Action::MoveSource(id, Order::Bottom))
-                    .enabled(!bottom),
+                Entry::new(tr!("Move to top"), "", Action::MoveSource(id, Order::Top))
+                    .enabled(!top),
+                Entry::new(tr!("Move up"), icon::UP, Action::MoveSource(id, Order::Up))
+                    .enabled(!top),
+                Entry::new(
+                    tr!("Move down"),
+                    icon::DOWN,
+                    Action::MoveSource(id, Order::Down),
+                )
+                .enabled(!bottom),
+                Entry::new(
+                    tr!("Move to bottom"),
+                    "",
+                    Action::MoveSource(id, Order::Bottom),
+                )
+                .enabled(!bottom),
             ],
         ),
         Entry::submenu(
-            "Transform",
+            tr!("Transform"),
             icon::TRANSFORM,
             vec![
                 Entry::new(
-                    "Reset transform",
+                    tr!("Reset transform"),
                     "",
                     Action::ArrangeSource(id, Arrange::Reset),
                 ),
-                Entry::new("Fit to screen", "", Action::ArrangeSource(id, Arrange::Fit)),
                 Entry::new(
-                    "Stretch to screen",
+                    tr!("Fit to screen"),
+                    "",
+                    Action::ArrangeSource(id, Arrange::Fit),
+                ),
+                Entry::new(
+                    tr!("Stretch to screen"),
                     "",
                     Action::ArrangeSource(id, Arrange::Stretch),
                 ),
                 Entry::new(
-                    "Centre on screen",
+                    tr!("Centre on screen"),
                     "",
                     Action::ArrangeSource(id, Arrange::Center),
                 ),
                 Entry::separator(),
-                Entry::new("Copy transform", icon::COPY, Action::CopyTransform(id)),
-                Entry::new("Paste transform", icon::PASTE, Action::PasteTransform(id))
-                    .enabled(source.transform_copied),
+                Entry::new(tr!("Copy transform"), icon::COPY, Action::CopyTransform(id)),
+                Entry::new(
+                    tr!("Paste transform"),
+                    icon::PASTE,
+                    Action::PasteTransform(id),
+                )
+                .enabled(source.transform_copied),
             ],
         ),
     ]);
@@ -272,10 +310,14 @@ fn editing_entries(source: SourceFacts) -> [Entry; 4] {
     let id = source.id;
     [
         Entry::separator(),
-        Entry::new("Lock", icon::LOCK, Action::LockSource(id, !source.locked))
-            .checked(source.locked),
-        Entry::new("Copy filters", icon::COPY, Action::CopyFilters(id)),
-        Entry::new("Paste filters", icon::PASTE, Action::PasteFilters(id))
+        Entry::new(
+            tr!("Lock"),
+            icon::LOCK,
+            Action::LockSource(id, !source.locked),
+        )
+        .checked(source.locked),
+        Entry::new(tr!("Copy filters"), icon::COPY, Action::CopyFilters(id)),
+        Entry::new(tr!("Paste filters"), icon::PASTE, Action::PasteFilters(id))
             .enabled(source.filters_copied),
     ]
 }
@@ -292,15 +334,33 @@ pub(crate) fn preview_menu(
     if !entries.is_empty() {
         entries.push(Entry::separator());
     }
-    entries
-        .push(Entry::new("Studio mode", icon::STUDIO, Action::StudioMode(!studio)).checked(studio));
-    entries
-        .push(Entry::new("Safe areas", icon::SAFE_AREAS, Action::SafeAreas(!safe)).checked(safe));
-    entries
-        .push(Entry::new("Lock preview", icon::LOCK, Action::LockPreview(!locked)).checked(locked));
+    entries.push(
+        Entry::new(
+            tr!("Studio mode"),
+            icon::STUDIO,
+            Action::StudioMode(!studio),
+        )
+        .checked(studio),
+    );
+    entries.push(
+        Entry::new(
+            tr!("Safe areas"),
+            icon::SAFE_AREAS,
+            Action::SafeAreas(!safe),
+        )
+        .checked(safe),
+    );
+    entries.push(
+        Entry::new(
+            tr!("Lock preview"),
+            icon::LOCK,
+            Action::LockPreview(!locked),
+        )
+        .checked(locked),
+    );
     entries.push(Entry::separator());
     entries.push(Entry::new(
-        "Screenshot",
+        tr!("Screenshot"),
         icon::SCREENSHOT,
         Action::Screenshot,
     ));
@@ -310,26 +370,34 @@ pub(crate) fn preview_menu(
 /// A scene's menu; `index` is its place among `count` scenes.
 pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> {
     vec![
-        Entry::new("Rename", icon::RENAME, Action::RenameScene(id)),
-        Entry::new("Duplicate", icon::COPY, Action::DuplicateScene(id)),
+        Entry::new(tr!("Rename"), icon::RENAME, Action::RenameScene(id)),
+        Entry::new(tr!("Duplicate"), icon::COPY, Action::DuplicateScene(id)),
         // The last scene can't go.
-        Entry::new("Remove", icon::REMOVE, Action::RemoveScene(id)).enabled(count > 1),
+        Entry::new(tr!("Remove"), icon::REMOVE, Action::RemoveScene(id)).enabled(count > 1),
         Entry::separator(),
-        Entry::new("Move up", icon::UP, Action::MoveScene(id, Order::Up)).enabled(index > 0),
-        Entry::new("Move down", icon::DOWN, Action::MoveScene(id, Order::Down))
-            .enabled(index + 1 < count),
+        Entry::new(tr!("Move up"), icon::UP, Action::MoveScene(id, Order::Up)).enabled(index > 0),
+        Entry::new(
+            tr!("Move down"),
+            icon::DOWN,
+            Action::MoveScene(id, Order::Down),
+        )
+        .enabled(index + 1 < count),
     ]
 }
 
 /// A mixer channel's menu; `hidden` channels are left out of the mixer.
 pub(crate) fn audio_menu(id: AudioId, muted: bool, hidden: usize) -> Vec<Entry> {
     vec![
-        Entry::new("Mute", icon::VOLUME, Action::Mute(id, !muted)).checked(muted),
+        Entry::new(tr!("Mute"), icon::VOLUME, Action::Mute(id, !muted)).checked(muted),
         Entry::separator(),
-        Entry::new("Filters", icon::FILTER, Action::AudioFilters(id)),
-        Entry::new("Properties", icon::SETTINGS, Action::AudioProperties(id)),
+        Entry::new(tr!("Filters"), icon::FILTER, Action::AudioFilters(id)),
+        Entry::new(
+            tr!("Properties"),
+            icon::SETTINGS,
+            Action::AudioProperties(id),
+        ),
         Entry::separator(),
-        Entry::new("Hide", icon::HIDE, Action::HideAudio(id)),
+        Entry::new(tr!("Hide"), icon::HIDE, Action::HideAudio(id)),
         Entry::new(&unhide_label(hidden), icon::VIEW, Action::UnhideAllAudio).enabled(hidden > 0),
     ]
 }
@@ -337,9 +405,9 @@ pub(crate) fn audio_menu(id: AudioId, muted: bool, hidden: usize) -> Vec<Entry> 
 /// "Unhide all", with how many there are.
 fn unhide_label(hidden: usize) -> String {
     if hidden == 0 {
-        "Unhide all".into()
+        tr!("Unhide all").into()
     } else {
-        format!("Unhide all ({hidden})")
+        tr!("Unhide all ({0})", hidden)
     }
 }
 
@@ -353,15 +421,15 @@ pub(crate) fn projector_submenu(
     let mut entries: Vec<Entry> = (monitors.iter().enumerate())
         .map(|(i, monitor)| {
             Entry::new(
-                &format!("Fullscreen: {}", monitor.short),
+                &tr!("Fullscreen: {0}", monitor.short),
                 "",
                 Action::OpenProjector(what, Some(i)),
             )
-            .spoken(format!("Fullscreen: {}", monitor.full))
+            .spoken(tr!("Fullscreen: {0}", monitor.full))
         })
         .collect();
     entries.push(Entry::new(
-        "Windowed",
+        tr!("Windowed"),
         "",
         Action::OpenProjector(what, None),
     ));
@@ -373,12 +441,12 @@ pub(crate) fn projector_submenu(
 pub(crate) fn preview_projectors(studio: bool, monitors: &[ScreenLabel]) -> Vec<Entry> {
     if studio {
         vec![
-            projector_submenu("Preview projector", ProjectorFor::Preview, monitors),
-            projector_submenu("Program projector", ProjectorFor::Program, monitors),
+            projector_submenu(tr!("Preview projector"), ProjectorFor::Preview, monitors),
+            projector_submenu(tr!("Program projector"), ProjectorFor::Program, monitors),
         ]
     } else {
         vec![projector_submenu(
-            "Projector",
+            tr!("Projector"),
             ProjectorFor::Program,
             monitors,
         )]
@@ -401,13 +469,29 @@ pub(crate) fn projector_menu(
         })
         .collect();
     vec![
-        Entry::submenu("Fullscreen", icon::TRANSFORM, screens),
-        Entry::new("Windowed", "", Action::ProjectorWindowed(id)).checked(fullscreen.is_none()),
-        Entry::new("Always on top", "", Action::ProjectorOnTop(id, !on_top)).checked(on_top),
+        Entry::submenu(tr!("Fullscreen"), icon::TRANSFORM, screens),
+        Entry::new(tr!("Windowed"), "", Action::ProjectorWindowed(id))
+            .checked(fullscreen.is_none()),
+        Entry::new(
+            tr!("Always on top"),
+            "",
+            Action::ProjectorOnTop(id, !on_top),
+        )
+        .checked(on_top),
         Entry::separator(),
-        Entry::new("Close", icon::CLOSE, Action::CloseProjector(id))
+        Entry::new(tr!("Close"), icon::CLOSE, Action::CloseProjector(id))
             .shortcut(if fullscreen.is_some() { "Esc" } else { "" }),
     ]
+}
+
+/// The transition box's list as a menu: every transition, the current one
+/// checked.
+pub(crate) fn transition_menu(names: &[String], current: i32) -> Vec<Entry> {
+    (names.iter().enumerate())
+        .map(|(i, name)| {
+            Entry::new(name, "", Action::SetTransition(i)).checked(i32::try_from(i) == Ok(current))
+        })
+        .collect()
 }
 
 /// The same entries, all turned off (the engine isn't running).
@@ -423,66 +507,41 @@ pub(crate) fn disabled(entries: Vec<Entry>) -> Vec<Entry> {
 
 // --- Rows and keys ----------------------------------------------------------------
 
-/// A shown row: an entry's index, and the index in its submenu for the
-/// rows of an unfolded submenu.
-pub(crate) type RowPath = (usize, Option<usize>);
-
-/// The rows shown for `entries`, with submenu `expanded` unfolded.
-pub(crate) fn row_paths(entries: &[Entry], expanded: Option<usize>) -> Vec<RowPath> {
-    let mut rows = Vec::new();
-    for (i, entry) in entries.iter().enumerate() {
-        rows.push((i, None));
-        if expanded == Some(i) {
-            rows.extend((0..entry.submenu.len()).map(|j| (i, Some(j))));
-        }
-    }
-    rows
-}
-
-pub(crate) fn entry_at(entries: &[Entry], (i, j): RowPath) -> Option<&Entry> {
-    let entry = entries.get(i)?;
-    match j {
-        Some(j) => entry.submenu.get(j),
-        None => Some(entry),
-    }
-}
-
-/// The next row `delta` (±1) away from `current` that can be picked,
-/// wrapping around; from no row, the first or the last one.
-pub(crate) fn step(
-    entries: &[Entry],
-    rows: &[RowPath],
-    current: Option<usize>,
-    delta: isize,
-) -> Option<usize> {
-    let n = rows.len() as isize;
+/// The next entry `delta` (±1) away from `current` that can be picked,
+/// wrapping around; from no entry, the first or the last one.
+pub(crate) fn step(entries: &[Entry], current: Option<usize>, delta: isize) -> Option<usize> {
+    let n = entries.len() as isize;
     let mut i = current.map_or(if delta > 0 { -1 } else { n }, |c| c as isize);
     for _ in 0..n {
         i = (i + delta).rem_euclid(n);
-        let row = rows[i as usize];
-        if entry_at(entries, row).is_some_and(Entry::selectable) {
+        if entries[i as usize].selectable() {
             return Some(i as usize);
         }
     }
     None
 }
 
-/// What picking a row does.
+/// What picking an entry does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pick {
     Run(Action),
-    /// Folds submenu `n` out, or in again.
-    Fold(usize),
+    /// Opens submenu `n` beside its row.
+    Open(usize),
     Nothing,
 }
 
-pub(crate) fn pick(entries: &[Entry], row: RowPath) -> Pick {
-    match entry_at(entries, row) {
+pub(crate) fn pick(entries: &[Entry], index: usize) -> Pick {
+    match entries.get(index) {
         Some(entry) if !entry.selectable() => Pick::Nothing,
-        Some(entry) if !entry.submenu.is_empty() => Pick::Fold(row.0),
+        Some(entry) if !entry.submenu.is_empty() => Pick::Open(index),
         Some(entry) => entry.action.map_or(Pick::Nothing, Pick::Run),
         None => Pick::Nothing,
     }
+}
+
+/// Whether entry `index` opens a submenu that has something to pick.
+fn opens_submenu(entries: &[Entry], index: usize) -> bool {
+    matches!(pick(entries, index), Pick::Open(_))
 }
 
 // --- Size -------------------------------------------------------------------------
@@ -513,16 +572,19 @@ impl MenuMetrics {
     }
 }
 
-/// The logical height of a menu of `entries` with submenu `expanded`
-/// unfolded. Computed here rather than read from the window, whose layout
-/// lags a change of the rows (it gave only the padding right after a
-/// submenu unfolded).
-pub(crate) fn menu_height(entries: &[Entry], expanded: Option<usize>, m: MenuMetrics) -> f32 {
-    let rows: f32 = (row_paths(entries, expanded).into_iter())
-        .filter_map(|path| entry_at(entries, path))
+/// The logical height of a menu of `entries`. Computed here rather than
+/// read from the window, whose layout lags a change of the rows (it gave
+/// only the padding right after the rows changed).
+pub(crate) fn menu_height(entries: &[Entry], m: MenuMetrics) -> f32 {
+    row_top(entries, entries.len(), m) + 2.0 * (m.padding + m.border)
+}
+
+/// How far below the first row's top entry `index` starts, in logical
+/// pixels (for `entries.len()`, the height of all rows).
+pub(crate) fn row_top(entries: &[Entry], index: usize, m: MenuMetrics) -> f32 {
+    (entries.iter().take(index))
         .map(|e| if e.separator { m.separator } else { m.row })
-        .sum();
-    rows + 2.0 * (m.padding + m.border)
+        .sum()
 }
 
 /// A logical size at `scale`, in whole physical pixels (rounded up, so no
@@ -559,6 +621,33 @@ fn place_along(at: i32, length: i32, low: i32, high: i32) -> i32 {
     }
 }
 
+/// Where a submenu of `size` opens beside the menu at `parent` (left, top,
+/// width, height) for the row whose top is `row_y` below the menu's top,
+/// inside the work area (left, top, right, bottom), all in physical pixels:
+/// its top level with the row, right of the menu, or left of it where it
+/// would run off the right; on the side with more room, pushed inside, when
+/// it fits neither; shifted up as far as needed to end inside the work
+/// area, but never above its top.
+pub(crate) fn place_submenu(
+    (x, y, width, _): (i32, i32, i32, i32),
+    row_y: i32,
+    size: (i32, i32),
+    (left, top, right, bottom): (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let after = x + width;
+    let sub_x = if after + size.0 <= right {
+        after
+    } else if x - size.0 >= left {
+        x - size.0
+    } else if right - after >= x - left {
+        (right - size.0).max(left)
+    } else {
+        left
+    };
+    let sub_y = (y + row_y).min(bottom - size.1).max(top);
+    (sub_x, sub_y)
+}
+
 // --- The menu window --------------------------------------------------------------
 
 /// What a menu is about, to build it again when that changes.
@@ -570,6 +659,8 @@ enum Subject {
     Audio(AudioId),
     /// A projector window, by its id.
     Projector(u64),
+    /// The transition box's list (QA F56).
+    Transitions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -584,9 +675,10 @@ pub(crate) struct Menus {
     window: RefCell<Option<ContextMenu>>,
     rows: Rc<VecModel<MenuRow>>,
     entries: RefCell<Vec<Entry>>,
-    paths: RefCell<Vec<RowPath>>,
-    /// The unfolded submenu.
-    expanded: Cell<Option<usize>>,
+    /// Where the menu window is (left, top, width, height in physical
+    /// pixels), to open submenus beside it.
+    placed: Cell<Option<(i32, i32, i32, i32)>>,
+    sub: Submenu,
     subject: Cell<Option<Subject>>,
     /// The click it opened at and the window it opened from.
     anchor: Cell<Option<Anchor>>,
@@ -607,15 +699,40 @@ pub(crate) struct Menus {
     transforms: RefCell<Vec<ItemTransform>>,
 }
 
+/// The submenu window, beside the menu: a second [`ContextMenu`], owned by
+/// the menu window and shown without taking activation.
+#[derive(Default)]
+struct Submenu {
+    window: RefCell<Option<ContextMenu>>,
+    rows: Rc<VecModel<MenuRow>>,
+    /// The menu entry whose submenu is open.
+    open: Cell<Option<usize>>,
+    shown: Cell<bool>,
+    /// The keys go to the submenu (Right or Enter opened it, or the mouse
+    /// is in it) rather than to the menu.
+    keys: Cell<bool>,
+    /// The menu row the mouse rests on, acted on when `timer` fires: its
+    /// submenu opens, or the open one closes.
+    hovered: Cell<Option<usize>>,
+    timer: Timer,
+}
+
+/// How long the mouse rests on a menu row before its submenu opens or the
+/// open one closes, as in Windows (`SPI_GETMENUSHOWDELAY`'s default).
+const HOVER_DELAY: Duration = Duration::from_millis(300);
+
 /// The core sent the current scene's transforms.
 pub(crate) fn transforms_changed(shell: &Shell, items: Vec<ItemTransform>) {
     *shell.menus.transforms.borrow_mut() = items;
 }
 
 impl Menus {
-    /// Runs `f` for the menu and rename windows, once they exist.
+    /// Runs `f` for the menu, submenu and rename windows, once they exist.
     pub(crate) fn each_window(&self, f: &dyn Fn(&dyn AppWindow)) {
         if let Some(window) = &*self.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.sub.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.rename_window.borrow() {
@@ -652,7 +769,10 @@ pub(crate) fn window_to_screen(origin: (i32, i32), scale: f32, (x, y): (f32, f32
 /// window: the click itself, not where the mouse is by now (it may have
 /// moved on to another monitor, over another app).
 fn click_anchor(shell: &Shell, host: Host, point: (f32, f32)) -> Option<Anchor> {
-    let (owner, origin, scale) = crate::docking::host_geometry(shell, host)?;
+    let Some((owner, origin, scale)) = crate::docking::host_geometry(shell, host) else {
+        log::debug!("menu click at {point:?}: its window is unknown");
+        return None;
+    };
     Some(Anchor {
         at: window_to_screen(origin, scale, point),
         owner,
@@ -684,6 +804,13 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     app.on_scene_menu(subject_menu(Subject::Scene));
     app.on_source_menu(subject_menu(Subject::Source));
     app.on_audio_menu(subject_menu(Subject::Audio));
+    app.on_transition_menu(move |x, y| {
+        defer(move |shell| {
+            if let Some(anchor) = click_anchor(shell, host, (x, y)) {
+                open(shell, Subject::Transitions, anchor);
+            }
+        });
+    });
 }
 
 /// A right-click on the preview: selects what is under it, as OBS does,
@@ -783,7 +910,7 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
         Subject::Source(id) => with_projectors(
             source_entries(source_facts(shell, id)?, false),
             vec![projector_submenu(
-                "Projector",
+                tr!("Projector"),
                 ProjectorFor::Source(id),
                 &monitor_labels(),
             )],
@@ -794,7 +921,7 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
             with_projectors(
                 scene_menu(id, index, shell.scenes.row_count()),
                 vec![projector_submenu(
-                    "Projector",
+                    tr!("Projector"),
                     ProjectorFor::Scene(id),
                     &monitor_labels(),
                 )],
@@ -813,6 +940,13 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
             };
             projector_menu(id, &monitor_labels(), fullscreen, on_top)
         }
+        Subject::Transitions => {
+            let app = shell.main.global::<App>();
+            let names: Vec<String> = (app.get_transition_names().iter())
+                .map(|name| name.to_string())
+                .collect();
+            transition_menu(&names, app.get_transition_current())
+        }
     };
     Some(if shell.engine_ready.get() {
         entries
@@ -829,12 +963,12 @@ pub(crate) fn last_click(shell: &Shell) -> Option<(i32, i32)> {
 
 /// Before a projector window goes: the menu, which may be owned by it
 /// (Windows destroys owned windows with their owner), closes and goes back
-/// to the main window.
+/// to the main window. The submenu is owned by the menu, so it goes along.
 pub(crate) fn release_projector(shell: &Shell) {
     close(shell);
     let menu = (shell.menus.window.borrow().as_ref()).and_then(|w| native_handle(w.window()));
     if let (Some(menu), Some(main)) = (menu, native_handle(shell.main.window())) {
-        make_popup(menu, main, deactivated);
+        make_popup(menu, main, true, deactivated);
     }
 }
 
@@ -852,8 +986,14 @@ pub(crate) fn open_projector_menu(shell: &Shell, id: u64, window: NativeWindow, 
 }
 
 /// Opens the menu for `subject` at `anchor`, or builds it again in place if
-/// it is open.
+/// it is open (an open submenu closes).
 fn open(shell: &Shell, subject: Subject, anchor: Anchor) {
+    log::debug!(
+        "menu open {subject:?} at {:?}; shown {}, serial {}",
+        anchor.at,
+        shell.menus.shown.get(),
+        shell.menus.serial.get()
+    );
     let Some(entries) = entries_for(shell, subject) else {
         close(shell);
         return;
@@ -862,11 +1002,11 @@ fn open(shell: &Shell, subject: Subject, anchor: Anchor) {
     if !ensure_window(shell) {
         return;
     }
+    close_submenu(shell);
     let menus = &shell.menus;
     menus.serial.set(menus.serial.get() + 1);
     menus.subject.set(Some(subject));
     menus.anchor.set(Some(anchor));
-    menus.expanded.set(None);
     *menus.entries.borrow_mut() = entries;
     fill_rows(shell);
     let slot = menus.window.borrow();
@@ -875,6 +1015,18 @@ fn open(shell: &Shell, subject: Subject, anchor: Anchor) {
     };
     window.set_current(-1);
     fit(shell, window);
+    // Windows hides an owned popup when its owner is minimised (or the
+    // menu may have gone some other way than `close`), while Slint still
+    // has it shown: a show through Slint would do nothing, so every later
+    // menu stayed invisible (QA F57). It is shown again natively, as
+    // Slint's hide and show in one go cancel out.
+    if menus.shown.get()
+        && let Some(handle) = native_handle(window.window())
+        && !onyxcast_core::is_visible(handle)
+    {
+        log::debug!("menu window was hidden behind our back: shown again");
+        onyxcast_core::show_again(handle);
+    }
     if !menus.shown.get() {
         if let Err(err) = window.show() {
             log::error!("cannot show a context menu: {err}");
@@ -885,9 +1037,46 @@ fn open(shell: &Shell, subject: Subject, anchor: Anchor) {
         fit(shell, window);
     }
     if let Some(handle) = native_handle(window.window()) {
-        make_popup(handle, owner, deactivated);
+        make_popup(handle, owner, true, deactivated);
     }
     window.invoke_focus_keys();
+    log::debug!(
+        "menu shown: {}, visible {:?}, size {:?}, position {:?}",
+        menus.shown.get(),
+        native_handle(window.window()).map(onyxcast_core::is_visible),
+        window.window().size(),
+        window.window().position()
+    );
+}
+
+/// A new menu or submenu window, styled, its callbacks connected; `sub`
+/// for the submenu's.
+fn new_window(shell: &Shell, rows: &Rc<VecModel<MenuRow>>, sub: bool) -> Option<ContextMenu> {
+    let window = match ContextMenu::new() {
+        Ok(window) => window,
+        Err(err) => {
+            log::error!("cannot open a context menu: {err}");
+            return None;
+        }
+    };
+    style_window(&window, &shell.theme.borrow().tokens);
+    window.set_rows(ModelRc::from(rows.clone()));
+    if sub {
+        window.on_picked(|row| defer(move |shell| pick_submenu_row(shell, row)));
+        window.on_hovered(|row| defer(move |shell| submenu_hovered(shell, row)));
+    } else {
+        window.on_picked(|row| defer(move |shell| pick_row(shell, row)));
+        window.on_hovered(|row| defer(move |shell| menu_hovered(shell, row)));
+    }
+    // Keys reach whichever window has them (the menu, normally); both go
+    // to the same place, which knows whether the submenu has them.
+    window.on_key(|key| defer(move |shell| on_key(shell, &key)));
+    window.on_relayout(|| defer(relayout));
+    window.window().on_close_requested(|| {
+        defer(close);
+        CloseRequestResponse::HideWindow
+    });
+    Some(window)
 }
 
 /// Creates the menu window the first time.
@@ -896,32 +1085,48 @@ fn ensure_window(shell: &Shell) -> bool {
     if menus.window.borrow().is_some() {
         return true;
     }
-    let window = match ContextMenu::new() {
-        Ok(window) => window,
-        Err(err) => {
-            log::error!("cannot open a context menu: {err}");
-            return false;
-        }
+    let Some(window) = new_window(shell, &menus.rows, false) else {
+        return false;
     };
-    style_window(&window, &shell.theme.borrow().tokens);
-    window.set_rows(ModelRc::from(menus.rows.clone()));
-    window.on_picked(|row| defer(move |shell| pick_row(shell, row)));
-    window.on_key(|key| defer(move |shell| on_key(shell, &key)));
-    window.on_relayout(|| defer(relayout));
-    window.window().on_close_requested(|| {
-        defer(close);
-        CloseRequestResponse::HideWindow
-    });
     *menus.window.borrow_mut() = Some(window);
     true
 }
 
-/// The menu lost activation (a click elsewhere): it closes, unless it has
-/// been opened anew since.
-fn deactivated() {
+/// Creates the submenu window the first time.
+fn ensure_submenu_window(shell: &Shell) -> bool {
+    let sub = &shell.menus.sub;
+    if sub.window.borrow().is_some() {
+        return true;
+    }
+    let Some(window) = new_window(shell, &sub.rows, true) else {
+        return false;
+    };
+    *sub.window.borrow_mut() = Some(window);
+    true
+}
+
+/// The native windows of the menu and the submenu, once they exist.
+fn menu_handles(shell: &Shell) -> (Option<NativeWindow>, Option<NativeWindow>) {
+    let handle = |slot: &RefCell<Option<ContextMenu>>| {
+        (slot.borrow().as_ref()).and_then(|w| native_handle(w.window()))
+    };
+    (handle(&shell.menus.window), handle(&shell.menus.sub.window))
+}
+
+/// The menu or the submenu lost activation: everything closes, unless it
+/// went to the other of the two (a click in the submenu, should it take
+/// activation after all, or back in the menu; the submenu's first show
+/// activates it for a moment), or a menu has been opened anew since.
+fn deactivated(to: Option<NativeWindow>) {
     if let Some(shell) = current_shell() {
         let serial = shell.menus.serial.get();
+        log::debug!("menu deactivated (serial {serial}, to {to:?})");
         defer(move |shell| {
+            let (menu, sub) = menu_handles(shell);
+            if to.is_some() && (to == menu || to == sub) {
+                log::debug!("menu activation moved between its windows: stays open");
+                return;
+            }
             if shell.menus.serial.get() == serial {
                 close(shell);
             }
@@ -929,78 +1134,136 @@ fn deactivated() {
     }
 }
 
-/// Shows the entries as rows, with the unfolded submenu's under it.
-fn fill_rows(shell: &Shell) {
-    let menus = &shell.menus;
-    let entries = menus.entries.borrow();
-    let expanded = menus.expanded.get();
-    let paths = row_paths(&entries, expanded);
-    let rows: Vec<MenuRow> = (paths.iter())
-        .filter_map(|&path| {
-            let e = entry_at(&entries, path)?;
-            Some(MenuRow {
-                label: e.label.as_str().into(),
-                spoken: e.spoken.as_str().into(),
-                icon: e.icon.into(),
-                shortcut: e.shortcut.as_str().into(),
-                separator: e.separator,
-                enabled: e.enabled,
-                checked: e.checked.map_or(-1, i32::from),
-                submenu: !e.submenu.is_empty(),
-                expanded: path.1.is_none() && expanded == Some(path.0),
-                depth: i32::from(path.1.is_some()),
-            })
+/// The rows showing `entries`; `open`: the entry whose submenu is open.
+fn menu_rows(entries: &[Entry], open: Option<usize>) -> Vec<MenuRow> {
+    (entries.iter().enumerate())
+        .map(|(i, e)| MenuRow {
+            label: e.label.as_str().into(),
+            spoken: e.spoken.as_str().into(),
+            icon: e.icon.into(),
+            shortcut: e.shortcut.as_str().into(),
+            separator: e.separator,
+            enabled: e.enabled,
+            checked: e.checked.map_or(-1, i32::from),
+            submenu: !e.submenu.is_empty(),
+            expanded: open == Some(i),
         })
-        .collect();
-    menus.rows.set_vec(rows);
-    *menus.paths.borrow_mut() = paths;
+        .collect()
 }
 
-/// Sizes the window to its rows at the owner's zoom and places it at the
-/// click, inside the work area: a menu that grows (a submenu unfolds) flips
-/// up where it would run off the bottom, and comes back down when it
-/// shrinks again.
-fn fit(shell: &Shell, window: &ContextMenu) {
+/// Shows the entries as the menu's rows. Rows that stay as they are are
+/// left alone (a submenu opening only changes `expanded`), so the row under
+/// the mouse keeps its hover.
+fn fill_rows(shell: &Shell) {
     let menus = &shell.menus;
-    let Some(Anchor { at, scale, .. }) = menus.anchor.get() else {
+    let rows = menu_rows(&menus.entries.borrow(), menus.sub.open.get());
+    if rows.len() != menus.rows.row_count() {
+        menus.rows.set_vec(rows);
         return;
-    };
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if menus.rows.row_data(i).as_ref() != Some(&row) {
+            menus.rows.set_row_data(i, row);
+        }
+    }
+}
+
+/// The open submenu's entries.
+fn submenu_entries(shell: &Shell) -> Vec<Entry> {
+    let menus = &shell.menus;
+    (menus.sub.open.get())
+        .and_then(|i| menus.entries.borrow().get(i).map(|e| e.submenu.clone()))
+        .unwrap_or_default()
+}
+
+/// The heights of the menus' rows at the current theme.
+fn metrics(shell: &Shell) -> MenuMetrics {
+    let theme = shell.theme.borrow();
+    MenuMetrics::new(theme.tokens.size_md, theme.tokens.space_xs)
+}
+
+/// Gives `window` the owner's zoom.
+fn zoom(window: &ContextMenu, scale: f32) {
     let slint_window = window.window();
     if (slint_window.scale_factor() - scale).abs() > 1e-3 {
         slint_window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
         });
     }
-    let metrics = {
-        let theme = shell.theme.borrow();
-        MenuMetrics::new(theme.tokens.size_md, theme.tokens.space_xs)
+}
+
+/// Sizes the window to its rows at the owner's zoom and places it at the
+/// click, inside the work area: flipped left or up where it would run off.
+fn fit(shell: &Shell, window: &ContextMenu) {
+    let menus = &shell.menus;
+    let Some(Anchor { at, scale, .. }) = menus.anchor.get() else {
+        return;
     };
-    let height = menu_height(&menus.entries.borrow(), menus.expanded.get(), metrics);
+    zoom(window, scale);
+    let height = menu_height(&menus.entries.borrow(), metrics(shell));
     let (width, height) = physical_size((window.get_content_width(), height), scale);
     let area = work_area(at.0, at.1).unwrap_or((at.0, at.1, at.0 + width, at.1 + height));
     // A menu widened for a long entry (QA F48) still fits the work area of
     // the clicked monitor; the labels elide.
     let width = width.min((area.2 - area.0).max(1));
     let (x, y) = place(at, (width, height), area);
+    let slint_window = window.window();
+    slint_window.set_size(PhysicalSize::new(width as u32, height as u32));
+    slint_window.set_position(PhysicalPosition::new(x, y));
+    menus.placed.set(Some((x, y, width, height)));
+}
+
+/// Sizes the submenu window to its rows (as wide as the menu's rules
+/// allow, 180–360 px) and places it beside its row, inside the work area of
+/// the clicked monitor.
+fn fit_submenu(shell: &Shell, window: &ContextMenu) {
+    let menus = &shell.menus;
+    let (Some(Anchor { at, scale, .. }), Some(parent), Some(open)) =
+        (menus.anchor.get(), menus.placed.get(), menus.sub.open.get())
+    else {
+        return;
+    };
+    zoom(window, scale);
+    let m = metrics(shell);
+    let height = menu_height(&submenu_entries(shell), m);
+    let (width, height) = physical_size((window.get_content_width(), height), scale);
+    let row_y = (row_top(&menus.entries.borrow(), open, m) * scale).round() as i32;
+    let area = work_area(at.0, at.1).unwrap_or((
+        parent.0,
+        parent.1,
+        parent.0 + parent.2 + width,
+        parent.1 + parent.3,
+    ));
+    let width = width.min((area.2 - area.0).max(1));
+    let (x, y) = place_submenu(parent, row_y, (width, height), area);
+    let slint_window = window.window();
     slint_window.set_size(PhysicalSize::new(width as u32, height as u32));
     slint_window.set_position(PhysicalPosition::new(x, y));
 }
 
-/// The menu laid its rows out anew or its scale changed (Slint gives a new
+/// A window laid its rows out anew or its scale changed (Slint gives a new
 /// native window its monitor's scale, after the first show): size and place
-/// it again, at the owner's zoom.
+/// both again, at the owner's zoom (the submenu follows the menu).
 fn relayout(shell: &Shell) {
-    if !shell.menus.shown.get() {
+    let menus = &shell.menus;
+    if !menus.shown.get() {
         return;
     }
-    if let Some(window) = &*shell.menus.window.borrow() {
+    if let Some(window) = &*menus.window.borrow() {
         fit(shell, window);
+    }
+    if menus.sub.shown.get()
+        && let Some(window) = &*menus.sub.window.borrow()
+    {
+        fit_submenu(shell, window);
     }
 }
 
-/// Hides the menu.
+/// Hides the menu (and its submenu).
 pub(crate) fn close(shell: &Shell) {
     let menus = &shell.menus;
+    log::debug!("menu close; shown {}", menus.shown.get());
+    close_submenu(shell);
     menus.pending_timer.stop();
     menus.pending.set(None);
     menus.subject.set(None);
@@ -1017,85 +1280,265 @@ pub(crate) fn hide_all(shell: &Shell) {
     close_rename(shell);
 }
 
-fn pick_row(shell: &Shell, row: i32) {
+/// Sets the highlighted row of the menu (`sub`: of the submenu).
+fn set_current(shell: &Shell, sub: bool, row: Option<usize>) {
     let menus = &shell.menus;
-    let path = usize::try_from(row)
-        .ok()
-        .and_then(|row| menus.paths.borrow().get(row).copied());
-    let Some(path) = path else {
+    let slot = if sub {
+        &menus.sub.window
+    } else {
+        &menus.window
+    };
+    if let Some(window) = &*slot.borrow() {
+        window.set_current(row.and_then(|r| i32::try_from(r).ok()).unwrap_or(-1));
+    }
+}
+
+/// The highlighted row of the menu (`sub`: of the submenu).
+fn current(shell: &Shell, sub: bool) -> Option<usize> {
+    let menus = &shell.menus;
+    let slot = if sub {
+        &menus.sub.window
+    } else {
+        &menus.window
+    };
+    let current = slot.borrow().as_ref().map(|w| w.get_current())?;
+    usize::try_from(current).ok()
+}
+
+/// Opens the submenu of entry `index` beside its row, or keeps it open if
+/// it is; `keys`: the keyboard goes into it, its first entry highlighted
+/// (Right or Enter), else it stays with the menu (the mouse).
+fn open_submenu(shell: &Shell, index: usize, keys: bool) {
+    let menus = &shell.menus;
+    menus.sub.timer.stop();
+    menus.sub.hovered.set(None);
+    if !menus.shown.get() || !opens_submenu(&menus.entries.borrow(), index) {
+        return;
+    }
+    if !ensure_submenu_window(shell) {
+        return;
+    }
+    let label = (menus.entries.borrow().get(index)).map_or_else(String::new, |e| e.label.clone());
+    let again = menus.sub.open.replace(Some(index)) == Some(index);
+    log::debug!(
+        "menu submenu open {index} \"{label}\"; keys {keys}, already open {again}, shown {}",
+        menus.sub.shown.get()
+    );
+    let entries = submenu_entries(shell);
+    if !again {
+        menus.sub.rows.set_vec(menu_rows(&entries, None));
+        fill_rows(shell);
+    }
+    menus.sub.keys.set(keys);
+    set_current(shell, false, Some(index));
+    if keys {
+        set_current(shell, true, step(&entries, None, 1));
+    } else if !again {
+        set_current(shell, true, None);
+    }
+    let menu = (menus.window.borrow().as_ref()).and_then(|w| native_handle(w.window()));
+    let slot = menus.sub.window.borrow();
+    let Some(window) = &*slot else {
         return;
     };
-    let picked = pick(&menus.entries.borrow(), path);
+    fit_submenu(shell, window);
+    // Hidden by Windows behind our back (its owner went): shown again
+    // natively, as for the menu (QA F57).
+    if menus.sub.shown.get()
+        && let Some(handle) = native_handle(window.window())
+        && !onyxcast_core::is_visible(handle)
+    {
+        log::debug!("submenu window was hidden behind our back: shown again");
+        onyxcast_core::show_again(handle);
+    }
+    if !menus.sub.shown.get() {
+        // Slint shows it activated; `make_popup` gives activation back to
+        // the menu, and the menu's deactivation toward it is ignored.
+        if let Err(err) = window.show() {
+            log::error!("cannot show a submenu: {err}");
+            return;
+        }
+        menus.sub.shown.set(true);
+        fit_submenu(shell, window);
+    }
+    if let (Some(handle), Some(menu)) = (native_handle(window.window()), menu) {
+        make_popup(handle, menu, false, deactivated);
+    }
+    // The keys stay with the menu window, which routes them.
+    if let Some(menu) = &*menus.window.borrow() {
+        menu.invoke_focus_keys();
+    }
+    log::debug!(
+        "submenu shown: visible {:?}, size {:?}, position {:?}",
+        native_handle(window.window()).map(onyxcast_core::is_visible),
+        window.window().size(),
+        window.window().position()
+    );
+}
+
+/// Closes the open submenu, if any; the keys are the menu's again.
+fn close_submenu(shell: &Shell) {
+    let menus = &shell.menus;
+    let sub = &menus.sub;
+    sub.timer.stop();
+    sub.hovered.set(None);
+    sub.keys.set(false);
+    let was = sub.open.take();
+    if was.is_some() {
+        log::debug!("menu submenu close {was:?}");
+        fill_rows(shell);
+    }
+    if sub.shown.replace(false)
+        && let Some(window) = &*sub.window.borrow()
+    {
+        // Should it have taken activation after all, the menu gets it back
+        // rather than a window Windows picks (which would close the menu).
+        let (menu, handle) = menu_handles(shell);
+        if let (Some(menu), Some(handle)) = (menu, handle) {
+            onyxcast_core::activate_instead(handle, menu);
+        }
+        let _ = window.hide();
+    }
+}
+
+/// The mouse came onto row `row` of the menu: after [`HOVER_DELAY`] its
+/// submenu opens, or the open one closes. Back on the open one's row,
+/// nothing changes.
+fn menu_hovered(shell: &Shell, row: i32) {
+    let Ok(row) = usize::try_from(row) else {
+        return;
+    };
+    let sub = &shell.menus.sub;
+    sub.keys.set(false);
+    if sub.open.get() == Some(row) {
+        sub.timer.stop();
+        sub.hovered.set(None);
+        return;
+    }
+    if sub.open.get().is_none() && !opens_submenu(&shell.menus.entries.borrow(), row) {
+        sub.timer.stop();
+        sub.hovered.set(None);
+        return;
+    }
+    sub.hovered.set(Some(row));
+    sub.timer.start(TimerMode::SingleShot, HOVER_DELAY, || {
+        if let Some(shell) = current_shell() {
+            hover_settled(&shell);
+        }
+    });
+}
+
+/// The mouse rested on a menu row: its submenu opens (in place of an open
+/// one, without hiding the window), or the open one closes.
+fn hover_settled(shell: &Shell) {
+    let menus = &shell.menus;
+    let Some(row) = menus.sub.hovered.take() else {
+        return;
+    };
+    if !menus.shown.get() || menus.sub.open.get() == Some(row) {
+        return;
+    }
+    if opens_submenu(&menus.entries.borrow(), row) {
+        open_submenu(shell, row, false);
+    } else {
+        close_submenu(shell);
+    }
+}
+
+/// The mouse came into the submenu: it stays open, its row stays
+/// highlighted in the menu, and the keys go to the submenu.
+fn submenu_hovered(shell: &Shell, _row: i32) {
+    let sub = &shell.menus.sub;
+    sub.timer.stop();
+    sub.hovered.set(None);
+    if let Some(open) = sub.open.get() {
+        sub.keys.set(true);
+        set_current(shell, false, Some(open));
+    }
+}
+
+/// A click on row `row` of the menu (or a screen reader's default action):
+/// runs it, or opens its submenu at once.
+fn pick_row(shell: &Shell, row: i32) {
+    log::debug!("menu pick row {row}");
+    let Ok(row) = usize::try_from(row) else {
+        return;
+    };
+    let picked = pick(&shell.menus.entries.borrow(), row);
     match picked {
         Pick::Run(action) => {
             close(shell);
             run(shell, action);
         }
-        Pick::Fold(index) => fold(shell, index, false),
+        Pick::Open(index) => open_submenu(shell, index, false),
         Pick::Nothing => {}
     }
 }
 
-/// Folds submenu `index` out (or in, if it is out), keeping the menu at
-/// the cursor; with `into`, the highlight goes to its first entry.
-fn fold(shell: &Shell, index: usize, into: bool) {
-    let menus = &shell.menus;
-    let open = menus.expanded.get() != Some(index);
-    menus.expanded.set(open.then_some(index));
-    fill_rows(shell);
-    let paths = menus.paths.borrow().clone();
-    let entries = menus.entries.borrow().clone();
-    let parent = paths.iter().position(|p| *p == (index, None));
-    let current = if into && open {
-        parent.and_then(|p| step(&entries, &paths, Some(p), 1))
-    } else {
-        parent
+/// A click on row `row` of the submenu: runs it and closes both windows.
+fn pick_submenu_row(shell: &Shell, row: i32) {
+    let open = shell.menus.sub.open.get();
+    log::debug!("menu pick submenu {open:?} row {row}");
+    let Ok(row) = usize::try_from(row) else {
+        return;
     };
-    if let Some(window) = &*menus.window.borrow() {
-        window.set_current(current.map_or(-1, |c| c as i32));
-        fit(shell, window);
+    if let Pick::Run(action) = pick(&submenu_entries(shell), row) {
+        close(shell);
+        run(shell, action);
     }
 }
 
 fn on_key(shell: &Shell, key: &str) {
     let menus = &shell.menus;
-    let Some(current) = menus.window.borrow().as_ref().map(|w| w.get_current()) else {
+    if !menus.shown.get() {
         return;
-    };
-    let current = usize::try_from(current).ok();
-    let paths = menus.paths.borrow().clone();
+    }
+    if let Some(open) = menus.sub.open.get()
+        && menus.sub.keys.get()
+    {
+        let entries = submenu_entries(shell);
+        let current = current(shell, true);
+        match key {
+            "up" => set_current(shell, true, step(&entries, current, -1)),
+            "down" => set_current(shell, true, step(&entries, current, 1)),
+            // Back to the menu, on the submenu's row.
+            "left" | "escape" => {
+                close_submenu(shell);
+                set_current(shell, false, Some(open));
+            }
+            "enter" => {
+                if let Some(row) = current.and_then(|r| i32::try_from(r).ok()) {
+                    pick_submenu_row(shell, row);
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
     let entries = menus.entries.borrow().clone();
-    let path = current.and_then(|c| paths.get(c).copied());
-    let set_current = |row: Option<usize>| {
-        if let Some(window) = &*menus.window.borrow() {
-            window.set_current(row.map_or(-1, |r| r as i32));
-        }
-    };
+    let current = current(shell, false);
     match key {
-        "up" => set_current(step(&entries, &paths, current, -1)),
-        "down" => set_current(step(&entries, &paths, current, 1)),
+        "up" | "down" => {
+            // Moving on in the menu closes a submenu the mouse opened.
+            close_submenu(shell);
+            let delta = if key == "up" { -1 } else { 1 };
+            set_current(shell, false, step(&entries, current, delta));
+        }
         "right" => {
-            if let Some((i, None)) = path
-                && entries
-                    .get(i)
-                    .is_some_and(|e| !e.submenu.is_empty() && e.enabled)
-                && menus.expanded.get() != Some(i)
+            if let Some(row) = current
+                && opens_submenu(&entries, row)
             {
-                fold(shell, i, true);
+                open_submenu(shell, row, true);
             }
         }
-        "left" => {
-            if let Some((i, _)) = path
-                && menus.expanded.get() == Some(i)
-            {
-                fold(shell, i, false);
+        "enter" => match current.map(|row| pick(&entries, row)) {
+            Some(Pick::Run(action)) => {
+                close(shell);
+                run(shell, action);
             }
-        }
-        "enter" => {
-            if let Some(row) = current {
-                pick_row(shell, row as i32);
-            }
-        }
+            Some(Pick::Open(index)) => open_submenu(shell, index, true),
+            _ => {}
+        },
         "escape" => close(shell),
         _ => {}
     }
@@ -1118,6 +1561,11 @@ fn run(shell: &Shell, action: Action) {
         Action::StudioMode(on) => crate::set_studio_mode(shell, on),
         Action::SafeAreas(on) => crate::set_safe_areas(shell, on),
         Action::Screenshot => shell.commands.send(Command::Screenshot),
+        Action::SetTransition(index) => {
+            if let Ok(index) = i32::try_from(index) {
+                shell.main.global::<App>().invoke_set_transition(index);
+            }
+        }
         Action::RenameScene(id) => rename(shell, RenameTarget::Scene(id)),
         Action::RemoveScene(id) => send(Command::RemoveScene(id)),
         Action::MoveScene(id, order) => send(Command::MoveScene(id, order)),
@@ -1326,6 +1774,29 @@ fn close_rename(shell: &Shell) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The transition box opens its list as a menu (QA F56): every
+    /// transition, the current one checked, each picking its place.
+    #[test]
+    fn transition_list_as_a_menu() {
+        let names = [
+            "Schnitt".to_owned(),
+            "Überblendung".to_owned(),
+            "Wischen".to_owned(),
+        ];
+        let menu = transition_menu(&names, 1);
+        assert_eq!(menu.len(), 3);
+        assert_eq!(menu[1].label, "Überblendung");
+        assert_eq!(menu[1].action, Some(Action::SetTransition(1)));
+        let checked: Vec<_> = menu.iter().map(|e| e.checked).collect();
+        assert_eq!(checked, [Some(false), Some(true), Some(false)]);
+        assert!(menu.iter().all(Entry::selectable));
+        assert!(
+            transition_menu(&names, -1)
+                .iter()
+                .all(|e| e.checked == Some(false))
+        );
+    }
 
     fn source(index: usize, count: usize, interactive: bool) -> SourceFacts {
         SourceFacts {
@@ -1629,19 +2100,20 @@ mod tests {
     }
 
     #[test]
-    fn rows_unfold_one_submenu() {
+    fn submenu_rows_mark_the_open_one() {
         let entries = source_entries(source(1, 3, false), false);
         let order = entries.iter().position(|e| e.label == "Order").unwrap();
-        let folded = row_paths(&entries, None);
-        assert_eq!(folded.len(), entries.len());
-        let unfolded = row_paths(&entries, Some(order));
-        assert_eq!(unfolded.len(), entries.len() + 4);
-        assert_eq!(unfolded[order + 1], (order, Some(0)));
-        assert_eq!(
-            entry_at(&entries, unfolded[order + 2]).unwrap().label,
-            "Move up"
-        );
-        assert_eq!(entry_at(&entries, (order, Some(9))), None);
+        // One row per entry: a submenu no longer unfolds into the menu.
+        let rows = menu_rows(&entries, Some(order));
+        assert_eq!(rows.len(), entries.len());
+        assert!(rows[order].submenu && rows[order].expanded);
+        assert_eq!(rows.iter().filter(|r| r.expanded).count(), 1);
+        assert!(menu_rows(&entries, None).iter().all(|r| !r.expanded));
+        // The submenu's own rows: its entries, nothing open.
+        let sub = menu_rows(&entries[order].submenu, None);
+        assert_eq!(sub.len(), 4);
+        assert_eq!(sub[1].label.as_str(), "Move up");
+        assert!(sub.iter().all(|r| !r.submenu));
     }
 
     #[test]
@@ -1649,37 +2121,48 @@ mod tests {
         // Rename, Duplicate, Remove (off), separator, Move up (off), Move
         // down (off).
         let entries = scene_menu(3, 0, 1);
-        let rows = row_paths(&entries, None);
-        assert_eq!(step(&entries, &rows, None, 1), Some(0));
-        assert_eq!(step(&entries, &rows, Some(1), 1), Some(0));
+        assert_eq!(step(&entries, None, 1), Some(0));
+        assert_eq!(step(&entries, Some(1), 1), Some(0));
         let entries = scene_menu(3, 0, 2);
-        let rows = row_paths(&entries, None);
-        assert_eq!(step(&entries, &rows, Some(2), 1), Some(5));
+        assert_eq!(step(&entries, Some(2), 1), Some(5));
         // Wraps around.
-        assert_eq!(step(&entries, &rows, Some(5), 1), Some(0));
-        assert_eq!(step(&entries, &rows, Some(0), -1), Some(5));
-        assert_eq!(step(&entries, &rows, None, -1), Some(5));
-        assert_eq!(step(&disabled(entries.clone()), &rows, None, 1), None);
-        assert_eq!(step(&[], &[], None, 1), None);
+        assert_eq!(step(&entries, Some(5), 1), Some(0));
+        assert_eq!(step(&entries, Some(0), -1), Some(5));
+        assert_eq!(step(&entries, None, -1), Some(5));
+        assert_eq!(step(&disabled(entries.clone()), None, 1), None);
+        assert_eq!(step(&[], None, 1), None);
+        // In a submenu: Order of the top-most source, Move to top and Move
+        // up off.
+        let entries = source_entries(source(0, 3, false), false);
+        let order = &find(&entries, "Order").submenu;
+        assert_eq!(step(order, None, 1), Some(2));
+        assert_eq!(step(order, Some(3), 1), Some(2));
+        assert_eq!(step(order, None, -1), Some(3));
     }
 
     #[test]
     fn picking() {
         let entries = source_entries(source(0, 2, false), false);
         let order = entries.iter().position(|e| e.label == "Order").unwrap();
+        assert_eq!(pick(&entries, 0), Pick::Run(Action::SourceProperties(7)));
+        // A submenu row opens its submenu.
+        assert_eq!(pick(&entries, order), Pick::Open(order));
+        assert!(opens_submenu(&entries, order));
+        assert!(!opens_submenu(&entries, 0));
+        let submenu = &entries[order].submenu;
         assert_eq!(
-            pick(&entries, (0, None)),
-            Pick::Run(Action::SourceProperties(7))
-        );
-        assert_eq!(pick(&entries, (order, None)), Pick::Fold(order));
-        assert_eq!(
-            pick(&entries, (order, Some(2))),
+            pick(submenu, 2),
             Pick::Run(Action::MoveSource(7, Order::Down))
         );
         // Off, a separator, or nothing there.
-        assert_eq!(pick(&entries, (order, Some(1))), Pick::Nothing);
-        assert_eq!(pick(&entries, (2, None)), Pick::Nothing);
-        assert_eq!(pick(&entries, (99, None)), Pick::Nothing);
+        assert_eq!(pick(submenu, 1), Pick::Nothing);
+        assert_eq!(pick(&entries, 2), Pick::Nothing);
+        assert_eq!(pick(&entries, 99), Pick::Nothing);
+        // A submenu with nothing to pick opens nothing.
+        let alone = source_entries(source(0, 1, false), false);
+        let order = alone.iter().position(|e| e.label == "Order").unwrap();
+        assert_eq!(pick(&alone, order), Pick::Nothing);
+        assert!(!opens_submenu(&alone, order));
     }
 
     #[test]
@@ -1706,21 +2189,78 @@ mod tests {
         // Bigger text makes taller rows.
         assert_eq!(MenuMetrics::new(16.0, 4.0).row, 34.0);
         // Padding and border only, for no rows.
-        assert_eq!(menu_height(&[], None, m), 10.0);
+        assert_eq!(menu_height(&[], m), 10.0);
 
         let entries = source_entries(source(1, 3, true), false);
         let separators = entries.iter().filter(|e| e.separator).count() as f32;
         let rows = entries.len() as f32 - separators;
-        let folded = menu_height(&entries, None, m);
-        assert_eq!(folded, rows * 28.0 + separators * 9.0 + 10.0);
+        assert_eq!(
+            menu_height(&entries, m),
+            rows * 28.0 + separators * 9.0 + 10.0
+        );
+        // A submenu's window is sized to its own entries: Order's four.
+        let order = &find(&entries, "Order").submenu;
+        assert_eq!(menu_height(order, m), 4.0 * 28.0 + 10.0);
+        // Transform: six rows and a separator.
+        let transform = &find(&entries, "Transform").submenu;
+        assert_eq!(menu_height(transform, m), 6.0 * 28.0 + 9.0 + 10.0);
+    }
 
-        // Unfolding Order adds its four rows; folding takes them away again.
+    #[test]
+    fn rows_start_below_the_ones_before() {
+        let m = MenuMetrics::new(13.0, 4.0);
+        // Properties, Filters, Interact, separator, Rename, Remove,
+        // separator, Order, …
+        let entries = source_entries(source(1, 3, true), false);
+        assert_eq!(row_top(&entries, 0, m), 0.0);
+        assert_eq!(row_top(&entries, 1, m), 28.0);
+        assert_eq!(row_top(&entries, 4, m), 3.0 * 28.0 + 9.0);
         let order = entries.iter().position(|e| e.label == "Order").unwrap();
-        let unfolded = menu_height(&entries, Some(order), m);
-        assert_eq!(unfolded, folded + 4.0 * 28.0);
-        // A row that is no submenu unfolds nothing.
-        assert_eq!(menu_height(&entries, Some(0), m), folded);
-        assert_eq!(menu_height(&entries, Some(999), m), folded);
+        assert_eq!(order, 7);
+        assert_eq!(row_top(&entries, order, m), 5.0 * 28.0 + 2.0 * 9.0);
+        // Past the end: all rows.
+        assert_eq!(row_top(&entries, 99, m) + 10.0, menu_height(&entries, m));
+    }
+
+    #[test]
+    fn submenus_open_beside_their_row() {
+        let area = (0, 0, 1920, 1040);
+        // A menu at 100,100, 200 wide; the row 150 px below its top.
+        let menu = (100, 100, 200, 400);
+        // Right of the menu, its top level with the row.
+        assert_eq!(place_submenu(menu, 150, (180, 120), area), (300, 250));
+        // At the right edge: left of the menu.
+        let edge = (1600, 100, 200, 400);
+        assert_eq!(place_submenu(edge, 150, (180, 120), area), (1420, 250));
+        // Exactly fitting on the right still goes right.
+        let snug = (1540, 100, 200, 400);
+        assert_eq!(place_submenu(snug, 0, (180, 120), area), (1740, 100));
+        // Near the bottom: shifted up to end on the work area's bottom.
+        let low = (100, 800, 200, 230);
+        assert_eq!(place_submenu(low, 200, (180, 120), area), (300, 920));
+        // Taller than the work area: from its top.
+        assert_eq!(place_submenu(low, 200, (180, 2000), area), (300, 0));
+        // Room on neither side: on the side with more, pushed inside.
+        let wide = (300, 100, 1400, 400);
+        assert_eq!(place_submenu(wide, 0, (360, 120), area), (0, 100));
+        let wide_left = (100, 100, 1500, 400);
+        assert_eq!(place_submenu(wide_left, 0, (360, 120), area), (1560, 100));
+    }
+
+    #[test]
+    fn submenus_on_another_monitor() {
+        // A secondary monitor left of the primary, taskbar on top.
+        let left = (-1920, 214, 0, 1254);
+        // Room on the right inside that monitor.
+        let menu = (-1700, 300, 180, 500);
+        assert_eq!(place_submenu(menu, 84, (200, 112), left), (-1520, 384));
+        // A menu at the monitor's right edge flips left, not onto the
+        // primary monitor.
+        let edge = (-180, 300, 180, 500);
+        assert_eq!(place_submenu(edge, 84, (200, 112), left), (-380, 384));
+        // At the bottom, up to the work area's bottom.
+        let low = (-1700, 1100, 180, 154);
+        assert_eq!(place_submenu(low, 120, (200, 112), left), (-1520, 1142));
     }
 
     #[test]
@@ -1736,12 +2276,12 @@ mod tests {
     fn placing_after_a_resize() {
         let area = (0, 0, 1920, 1040);
         let at = (500, 700);
-        // Folded, it fits below the click.
+        // A short menu fits below the click.
         assert_eq!(place(at, (200, 300), area), (500, 700));
-        // Unfolded, it would run off the bottom: it flips up, its bottom at
-        // the click.
+        // Rebuilt taller (the preview menu after the selection changed), it
+        // would run off the bottom: it flips up, its bottom at the click.
         assert_eq!(place(at, (200, 420), area), (500, 280));
-        // Folded again, it goes back below the click.
+        // Short again, it goes back below the click.
         assert_eq!(place(at, (200, 300), area), (500, 700));
         // Taller than either side: pushed inside, bottom on the work area's.
         assert_eq!(place((500, 500), (200, 900), area), (500, 140));

@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use api::{ApiError, Poll, Session};
 use catalog::{Catalog, SharedCatalog};
+use onyxcast_i18n::tr;
 
 use crate::net::StopFlag;
 use crate::{Connection, EventSink, SecretStore, Service, ServiceEvent};
@@ -164,14 +165,14 @@ impl Manager {
         if needs_login && self.session.user().is_none() {
             (self.events)(ServiceEvent::Problem(
                 Service::Twitch,
-                "Connect Twitch in Settings first".into(),
+                tr!("Connect Twitch in Settings first").into(),
             ));
             return true;
         }
         match command {
             Command::Quit => return false,
             Command::Login if !self.enabled => self.state(Connection::Failed {
-                reason: "set a Client ID first".into(),
+                reason: tr!("set a Client ID first").into(),
             }),
             Command::Login => return self.device_login(rx),
             Command::Logout => {
@@ -233,13 +234,13 @@ impl Manager {
                 Ok(Command::Login) => return self.device_login(rx),
                 Ok(_) => (self.events)(ServiceEvent::Problem(
                     Service::Twitch,
-                    "Finish connecting Twitch first".into(),
+                    tr!("Finish connecting Twitch first").into(),
                 )),
                 Err(RecvTimeoutError::Timeout) => {}
             }
             if Instant::now() > deadline {
                 self.state(Connection::Failed {
-                    reason: "the code expired; connect again".into(),
+                    reason: tr!("the code expired; connect again").into(),
                 });
                 return true;
             }

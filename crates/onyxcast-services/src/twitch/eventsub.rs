@@ -88,7 +88,7 @@ fn connection(
             return Ended::Stopped;
         }
         if last_seen.elapsed() > keepalive + Duration::from_secs(10) {
-            return Ended::Lost("no keepalive".into());
+            return Ended::Lost(onyxcast_i18n::tr!("no keepalive").into());
         }
         let text = match net::read(&mut socket) {
             Read::Text(text) => text,

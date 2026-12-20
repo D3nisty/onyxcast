@@ -10,6 +10,7 @@ publish.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "gif", "webp", "jpeg"] }
 log = "0.4.35"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+onyxcast-i18n.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }

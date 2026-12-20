@@ -8,9 +8,23 @@
 
 use std::path::{Path, PathBuf};
 
+use onyxcast_i18n::tr;
+
 use crate::dock::Layout;
 
 pub(crate) const DEFAULT_PRESET: &str = "streaming";
+
+/// A preset's name as the UI shows it: a built-in preset under its
+/// built-in name in the current language, any other by its own name.
+pub(crate) fn display_name(id: &str, name: &str) -> String {
+    let shown = match (id, name) {
+        ("streaming", "Streaming") => tr!("Streaming"),
+        ("recording", "Recording") => tr!("Recording"),
+        ("minimal", "Minimal") => tr!("Minimal"),
+        _ => name,
+    };
+    shown.to_owned()
+}
 
 const BUILT_IN: [(&str, &str); 3] = [
     ("streaming", include_str!("../layouts/streaming.toml")),
@@ -52,7 +66,9 @@ impl Presets {
             .iter()
             .map(|(id, _)| PresetInfo {
                 id: (*id).to_owned(),
-                name: Self::built_in(id).map(|l| l.name).unwrap_or_default(),
+                name: Self::built_in(id)
+                    .map(|l| display_name(id, &l.name))
+                    .unwrap_or_default(),
             })
             .collect();
         let mut extra = Vec::new();
@@ -88,14 +104,14 @@ impl Presets {
                 Ok(layout) => return (id.to_owned(), layout, None),
                 Err(err) => {
                     log::warn!("layout {}: {err}", path.display());
-                    problem = Some(format!("Layout file {} is invalid: {err}", path.display()));
+                    problem = Some(tr!("Layout file {0} is invalid: {1}", path.display(), err));
                 }
             }
         }
         if let Some(layout) = Self::built_in(id) {
             return (id.to_owned(), layout, problem);
         }
-        let problem = problem.or_else(|| Some(format!("Layout “{id}” not found")));
+        let problem = problem.or_else(|| Some(tr!("Layout “{0}” not found", id)));
         let layout = Self::built_in(DEFAULT_PRESET).expect("the default preset is built in");
         (DEFAULT_PRESET.to_owned(), layout, problem)
     }

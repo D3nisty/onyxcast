@@ -14,6 +14,7 @@ use onyxcast_core::{
     Command, Monitor, NativeWindow, ProjectorEvent, ProjectorSettings, ProjectorTarget,
     ProjectorWindow, client_origin, is_on_a_monitor, monitors, restored_rect, work_area,
 };
+use onyxcast_i18n::tr;
 
 use slint::ComponentHandle;
 
@@ -73,10 +74,11 @@ impl Projectors {
 
 /// The window's title, as OBS names its projectors.
 pub(crate) fn title(target: &ProjectorTarget, fullscreen: bool) -> String {
-    let mode = if fullscreen { "Fullscreen" } else { "Windowed" };
-    match target.name() {
-        Some(name) => format!("{mode} Projector ({}) - {name}", target.label()),
-        None => format!("{mode} Projector ({})", target.label()),
+    match (target.name(), fullscreen) {
+        (Some(name), true) => tr!("Fullscreen Projector ({0}) - {1}", target.label(), name),
+        (Some(name), false) => tr!("Windowed Projector ({0}) - {1}", target.label(), name),
+        (None, true) => tr!("Fullscreen Projector ({0})", target.label()),
+        (None, false) => tr!("Windowed Projector ({0})", target.label()),
     }
 }
 
@@ -93,9 +95,13 @@ pub(crate) struct ScreenLabel {
 pub(crate) fn screen_label(index: usize, monitor: &Monitor) -> ScreenLabel {
     let (left, top, right, bottom) = monitor.rect;
     let size = format!("{}×{}", right - left, bottom - top);
-    let primary = if monitor.primary { ", primary" } else { "" };
+    let short = if monitor.primary {
+        tr!("Display {0} ({1}, primary)", index + 1, size)
+    } else {
+        tr!("Display {0} ({1})", index + 1, size)
+    };
     ScreenLabel {
-        short: format!("Display {} ({size}{primary})", index + 1),
+        short,
         full: monitor_label(index, monitor),
     }
 }
@@ -103,13 +109,26 @@ pub(crate) fn screen_label(index: usize, monitor: &Monitor) -> ScreenLabel {
 /// A monitor's full label: "Display 2: 2560×1440 @ 1920,0".
 pub(crate) fn monitor_label(index: usize, monitor: &Monitor) -> String {
     let (left, top, right, bottom) = monitor.rect;
-    let primary = if monitor.primary { " (primary)" } else { "" };
-    format!(
-        "Display {}: {}×{} @ {left},{top}{primary}",
-        index + 1,
-        right - left,
-        bottom - top
-    )
+    let (number, width, height) = (index + 1, right - left, bottom - top);
+    if monitor.primary {
+        tr!(
+            "Display {0}: {1}×{2} @ {3},{4} (primary)",
+            number,
+            width,
+            height,
+            left,
+            top
+        )
+    } else {
+        tr!(
+            "Display {0}: {1}×{2} @ {3},{4}",
+            number,
+            width,
+            height,
+            left,
+            top
+        )
+    }
 }
 
 /// The monitor a saved fullscreen projector goes back to: the one with the
@@ -245,7 +264,7 @@ fn create(
         Ok(window) => window,
         Err(err) => {
             log::error!("cannot open a projector: {err}");
-            shell.notice(&format!("Projector unavailable: {err}"));
+            shell.notice(&tr!("Projector unavailable: {0}", err));
             return;
         }
     };

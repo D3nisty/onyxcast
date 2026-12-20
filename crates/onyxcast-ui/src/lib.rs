@@ -24,6 +24,7 @@ mod docking;
 mod filters;
 mod fonts;
 mod hotkeys;
+mod i18n;
 mod interact;
 mod layouts;
 mod library;
@@ -50,6 +51,7 @@ use onyxcast_core::{
     Event, GlobalHotkeys, NativeWindow, ObsCollection, Profile, Profiles, RecordingState,
     ReplayState, Settings, SourceKind, Tracks, check_collection_name,
 };
+use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_themes::{Resolved, Scheme, Tokens};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -222,6 +224,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         .map(Settings::load)
         .unwrap_or_default();
     let settings_meter_rate = settings.meter_rate;
+    // Before anything shows text: Slint's and our own, and libobs' plugins'.
+    config.locale = i18n::select(i18n::resolve(settings.language)).to_owned();
     let profiles =
         Profiles::new(Profiles::default_dir().unwrap_or_else(|| PathBuf::from("profiles")));
     let profile_name = settings
@@ -274,17 +278,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         scenes: Rc::new(VecModel::default()),
         mini_scenes: Rc::new(VecModel::default()),
         sources: Rc::new(VecModel::default()),
-        source_kinds: Rc::new(VecModel::from(
-            SourceKind::ALL
-                .iter()
-                .enumerate()
-                .map(|(index, kind)| SourceKindRow {
-                    index: index as i32,
-                    label: kind.label().into(),
-                    hint: kind.hint().into(),
-                })
-                .collect::<Vec<_>>(),
-        )),
+        source_kinds: Rc::new(VecModel::from(source_kind_rows())),
         engine_ready: Cell::new(false),
         recording_timer: Timer::default(),
         themes: RefCell::new(themes),
@@ -343,10 +337,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         shell.notice(&problem);
     }
     if !plugin_problems.is_empty() {
-        shell.notice(&format!(
-            "Plugins not loaded: {}",
-            plugin_problems.join("; ")
-        ));
+        shell.notice(&tr!("Plugins not loaded: {0}", plugin_problems.join("; ")));
     }
     if dock_urls_moved {
         // The addresses are in the Credential Manager now: off the disk.
@@ -377,6 +368,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         window_places::apply(shell.main.window(), &saved, background);
     }
     shell.main.show()?;
+    docking::prepare_native(&shell, &shell.main);
     window_places::after_show(&shell);
     docking::start(&shell);
     drop(shell);
@@ -523,6 +515,39 @@ impl Shell {
             log::warn!("cannot save {}: {err}", path.display());
         }
     }
+
+    /// Rebuilds the texts the Rust side put into models, after the
+    /// language changed (`i18n`). Slint's own `@tr` texts follow by
+    /// themselves.
+    pub(crate) fn refresh_texts(&self) {
+        let kinds = source_kind_rows();
+        for (row, kind) in kinds.into_iter().enumerate() {
+            self.source_kinds.set_row_data(row, kind);
+        }
+        // Panel titles, the library's headings, the presets' names.
+        docking::refresh_texts(self);
+        // The default transitions' names ("Cut" → "Schnitt").
+        transition::refresh_texts(self);
+        // The mixer's levels: a decimal comma in German.
+        live::refresh_texts(self);
+        // The connections' status lines.
+        services::refresh_texts(self);
+        // The settings window's lists and search results.
+        settings_window::refresh_texts(self);
+    }
+}
+
+/// The "Add source" list: each source type's name and hint.
+fn source_kind_rows() -> Vec<SourceKindRow> {
+    SourceKind::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| SourceKindRow {
+            index: index as i32,
+            label: kind.label().into(),
+            hint: kind.hint().into(),
+        })
+        .collect()
 }
 
 /// A Slint window's native handle, once winit has created it.
@@ -795,12 +820,12 @@ fn watch_themes(shell: &Shell) {
                     let name = resolved.info.name.clone();
                     apply_theme(&shell, resolved);
                     if quiet {
-                        shell.notice(&format!("Theme “{name}” reloaded"));
+                        shell.notice(&tr!("Theme “{0}” reloaded", name));
                     }
                 }
                 Err(reason) => {
                     log::warn!("theme not reloaded: {reason}");
-                    shell.notice(&format!("Theme not reloaded: {reason}"));
+                    shell.notice(&tr!("Theme not reloaded: {0}", reason));
                 }
             }
         });
@@ -866,7 +891,7 @@ fn apply(shell: &Shell, event: Event) {
                         id: s.id as i32,
                         name: s.name.into(),
                         kind: if s.missing_plugin {
-                            format!("{} · plugin missing", s.type_name).into()
+                            tr!("{0} · plugin missing", s.type_name).into()
                         } else {
                             s.type_name.into()
                         },

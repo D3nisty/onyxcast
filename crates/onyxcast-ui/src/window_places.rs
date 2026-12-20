@@ -21,10 +21,11 @@ use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use onyxcast_core::{
-    Monitor, WindowSettings, foreground_window, is_foreground, monitor_scale, monitors,
-    window_placement, work_area,
+    Monitor, NativeWindow, WindowSettings, foreground_window, is_foreground, monitor_scale,
+    monitors, window_placement, work_area,
 };
 use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::{ComponentHandle, LogicalSize, PhysicalPosition, Timer, TimerMode};
 
 use crate::{Shell, native_handle};
@@ -41,6 +42,22 @@ thread_local! {
     static MAXIMIZE_WHEN_ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// Watches for that.
     static WATCH: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    /// The next window Slint creates is owned by this window (a dialog).
+    static CREATE_OWNED_BY: Cell<Option<NativeWindow>> = const { Cell::new(None) };
+}
+
+/// Creates the next native window (Slint creates it a moment after its
+/// first show) as an owned window of `owner`, as a dialog is: winit then
+/// gives it no taskbar button of its own (QA N15). Call before the first
+/// show of a dialog window.
+pub(crate) fn create_next_owned_by(owner: NativeWindow) {
+    CREATE_OWNED_BY.set(Some(owner));
+}
+
+/// Forgets [`create_next_owned_by`] once the dialog's window exists, so a
+/// later window is never owned by mistake.
+pub(crate) fn created_owned() {
+    CREATE_OWNED_BY.set(None);
 }
 
 /// Whether the app starts behind another app: the window in front is
@@ -60,6 +77,10 @@ pub(crate) fn select_backend(background: bool) {
     CREATE_INACTIVE.set(background);
     let selected = slint::BackendSelector::new()
         .with_winit_window_attributes_hook(|attributes| {
+            let attributes = match CREATE_OWNED_BY.take() {
+                Some(owner) => attributes.with_owner_window(owner.0),
+                None => attributes,
+            };
             if CREATE_INACTIVE.replace(false) {
                 MAIN_INACTIVE.set(true);
                 attributes.with_active(false)

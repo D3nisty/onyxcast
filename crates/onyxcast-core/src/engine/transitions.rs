@@ -6,6 +6,7 @@
 //! OBS does (`transitions`, `current_transition`, `transition_duration`,
 //! `quick_transitions`).
 
+use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, Scene, Source};
 
 use super::{Engine, MAX_NAME_CHARS, unique_name};
@@ -154,14 +155,14 @@ impl Engine<'_> {
     pub(super) fn set_transition(&mut self, id: &str) {
         match self.transition_index(id) {
             Some(index) => self.use_transition(index),
-            None => self.notice("That transition isn't available"),
+            None => self.notice(tr!("That transition isn't available")),
         }
     }
 
     pub(super) fn select_transition(&mut self, name: &str) {
         match self.transitions.iter().position(|t| t.name() == name) {
             Some(index) => self.use_transition(index),
-            None => self.notice(format!("There is no transition called “{name}”")),
+            None => self.notice(tr!("There is no transition called “{0}”", name)),
         }
     }
 
@@ -174,7 +175,7 @@ impl Engine<'_> {
         }
         match self.create_transition(id, name) {
             Some(index) => self.use_transition(index),
-            None => self.notice("That transition isn't available"),
+            None => self.notice(tr!("That transition isn't available")),
         }
     }
 
@@ -183,7 +184,7 @@ impl Engine<'_> {
             return;
         };
         if self.transitions.len() == 1 {
-            self.notice("The last transition can't be removed");
+            self.notice(tr!("The last transition can't be removed"));
             return;
         }
         if self.transition == index {
@@ -221,7 +222,7 @@ impl Engine<'_> {
             }
         };
         if let Err(err) = self.transitions[index].set_name(&name) {
-            self.notice(format!("Could not rename the transition: {err}"));
+            self.notice(tr!("Could not rename the transition: {0}", err));
             return;
         }
         for quick in &mut self.quick_transitions {
@@ -257,7 +258,7 @@ impl Engine<'_> {
 
     pub(super) fn add_quick_transition(&mut self, transition: &str, ms: u32) {
         if !self.transitions.iter().any(|t| t.name() == transition) {
-            self.notice(format!("There is no transition called “{transition}”"));
+            self.notice(tr!("There is no transition called “{0}”", transition));
             return;
         }
         let id = (self.quick_transitions.iter().map(|q| q.id).max()).map_or(1, |id| id + 1);
@@ -295,10 +296,7 @@ impl Engine<'_> {
             return;
         };
         let Some(index) = self.transition_named(&quick.transition) else {
-            self.notice(format!(
-                "There is no transition called “{}”",
-                quick.transition
-            ));
+            self.notice(tr!("There is no transition called “{0}”", quick.transition));
             return;
         };
         if self.studio {
@@ -402,15 +400,16 @@ fn default_quick() -> Vec<QuickTransition> {
 fn checked_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("A name can't be empty".into());
+        return Err(tr!("A name can't be empty").into());
     }
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err(format!(
-            "A name can have at most {MAX_NAME_CHARS} characters"
+        return Err(tr!(
+            "A name can have at most {0} characters",
+            MAX_NAME_CHARS
         ));
     }
     if name.chars().any(char::is_control) {
-        return Err("A name can't contain control characters".into());
+        return Err(tr!("A name can't contain control characters").into());
     }
     Ok(name)
 }
@@ -434,7 +433,7 @@ fn name_for_rename(old: &str, wanted: &str, taken: &[String]) -> Result<Option<S
         return Ok(None);
     }
     if taken.iter().any(|t| t == name) {
-        return Err(format!("There is already a transition called “{name}”"));
+        return Err(tr!("There is already a transition called “{0}”", name));
     }
     Ok(Some(name.to_owned()))
 }

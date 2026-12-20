@@ -43,13 +43,15 @@ pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,
     TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
 };
+pub use onyxcast_i18n::{Language, LanguageSetting};
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,
-    PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, client_origin,
-    cursor_position, delete_secret, foreground_window, is_foreground, is_minimized,
-    is_on_a_monitor, is_process_running, load_secret, local_clock, make_popup, monitor_scale,
-    monitors, restored_rect, set_dark_title_bar, store_secret, utc_offset_minutes, window_at,
-    window_placement, work_area, z_depth,
+    PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_instead,
+    client_origin, cursor_position, delete_secret, enforce_min_size, foreground_window,
+    is_foreground, is_minimized, is_on_a_monitor, is_process_running, is_visible, load_secret,
+    local_clock, make_popup, monitor_scale, monitors, own_foreground_window, restored_rect,
+    set_dark_title_bar, set_owner, set_window_enabled, show_again, store_secret, user_ui_language,
+    utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
@@ -71,8 +73,8 @@ pub use settings::{
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 pub use stream_services::{
-    Recommended, ServiceServer, StreamService, load_stream_services, parse_stream_services,
-    services_file,
+    OwnServer, Recommended, ServiceServer, StreamService, load_stream_services,
+    parse_stream_services, services_file, with_builtin_services,
 };
 
 /// Identifies a scene for as long as the core runs.
@@ -127,6 +129,9 @@ pub enum Command {
     /// Studio mode: selecting a scene only changes the preview, and
     /// [`Command::StudioTransition`] sends it live. Off, what is live stays.
     SetStudioMode(bool),
+    /// The locale plugins show their texts in (property names, list
+    /// items), e.g. `"de-DE"` (`docs/concept.md` §5.17).
+    SetLocale(String),
     /// Sends the preview's scene live through the current transition.
     StudioTransition,
     /// Which source the Interact window works with (a browser source), or
@@ -923,6 +928,9 @@ pub struct CoreConfig {
     /// Source types written in Rust to register at start, e.g. the chat
     /// ([`CHAT_SOURCE`]).
     pub frame_sources: Vec<FrameSourceType>,
+    /// The locale plugins show their texts in, e.g. `"de-DE"`
+    /// (`docs/concept.md` §5.17).
+    pub locale: String,
 }
 
 impl Default for CoreConfig {
@@ -946,6 +954,7 @@ impl Default for CoreConfig {
                 .map(|d| vec![PathBuf::from(d).join("onyxcast").join("plugins")])
                 .unwrap_or_default(),
             frame_sources: Vec::new(),
+            locale: "en-US".into(),
             mixer_filters: appdata.map(|d| d.join("Onyxcast").join("mixer-filters.json")),
         }
     }

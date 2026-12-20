@@ -5,14 +5,17 @@
 // native window draws over everything inside its parent. Rust builds the
 // entries (src/context_menu.rs), sizes the window to `content-width` × the
 // height it computes from the rows (`menu_height`, which must follow the
-// row heights here), places it at the cursor and closes it again.
+// row heights here), places it at the cursor and closes it again. A submenu
+// is a second window of this component, beside its row; the first menu
+// keeps the keyboard and Rust routes the keys.
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, TextField } from "widgets.slint";
 
-// One row of a menu. A submenu's entries follow it, indented, while it is
-// unfolded (`expanded`). `checked`: -1 not a toggle, 0 off, 1 on.
+// One row of a menu. A submenu row opens its entries in a second menu
+// window beside it (`expanded` while that is open). `checked`: -1 not a
+// toggle, 0 off, 1 on.
 export struct MenuRow {
     label: string,
     // What screen readers say when that is more than the label (a
@@ -25,7 +28,6 @@ export struct MenuRow {
     checked: int,
     submenu: bool,
     expanded: bool,
-    depth: int,
 }
 
 export component ContextMenu inherits Window {
@@ -41,8 +43,10 @@ export component ContextMenu inherits Window {
     // the native window (after the first show), so Rust must apply the
     // owner's zoom again then.
     out property <float> device-scale: 1px / 1phx;
-    // A row was clicked (or Enter): run it, or fold its submenu in or out.
+    // A row was clicked: run it, or open its submenu.
     callback picked(int);
+    // The mouse came onto a row (Rust opens or closes submenus after a delay).
+    callback hovered(int);
     // "up", "down", "left", "right", "enter" or "escape".
     callback key(string);
     // The rows were laid out anew or the scale changed: Rust sizes and
@@ -59,7 +63,7 @@ export component ContextMenu inherits Window {
         root.relayout();
     }
 
-    title: "Menu";
+    title: @tr("Menu");
     no-frame: true;
     background: Theme.bg-raised;
     default-font-family: Theme.family-ui;
@@ -122,7 +126,7 @@ export component ContextMenu inherits Window {
                 // Rectangle doesn't pass on its children's).
                 preferred-width: row.separator ? 0px : line.preferred-width;
                 border-radius: Theme.radius-sm;
-                background: !row.separator && row.enabled && i == root.current ? Theme.accent.with-alpha(0.25) : transparent;
+                background: !row.separator && row.enabled && (i == root.current || row.expanded) ? Theme.accent.with-alpha(0.25) : transparent;
 
                 if row.separator: Rectangle {
                     x: Theme.space-xs;
@@ -137,6 +141,8 @@ export component ContextMenu inherits Window {
                     accessible-checkable: row.checked >= 0;
                     accessible-checked: row.checked == 1;
                     accessible-description: row.shortcut;
+                    accessible-expandable: row.submenu;
+                    accessible-expanded: row.expanded;
                     accessible-action-default => {
                         root.picked(i);
                     }
@@ -145,6 +151,7 @@ export component ContextMenu inherits Window {
                     changed has-hover => {
                         if self.has-hover {
                             root.current = i;
+                            root.hovered(i);
                         }
                     }
                     clicked => {
@@ -153,7 +160,7 @@ export component ContextMenu inherits Window {
                 }
                 line := HorizontalLayout {
                     visible: !row.separator;
-                    padding-left: Theme.space-sm + row.depth * Theme.space-md;
+                    padding-left: Theme.space-sm;
                     padding-right: Theme.space-sm;
                     spacing: Theme.space-sm;
                     // A check mark for toggles that are on, else the icon.
@@ -182,7 +189,7 @@ export component ContextMenu inherits Window {
                         accessible-role: none;
                     }
                     if row.submenu: Text {
-                        text: row.expanded ? Icons.submenu-open : Icons.submenu;
+                        text: Icons.submenu;
                         font-family: Theme.family-icon;
                         font-size: Theme.size-sm - 2px;
                         color: row.enabled ? Theme.fg-muted : Theme.fg-muted.with-alpha(0.4);
@@ -204,7 +211,7 @@ export component RenameWindow inherits Window {
     callback ok(string);
     callback cancel();
 
-    title: "Rename " + root.what;
+    title: root.what == "scene" ? @tr("Rename scene") : @tr("Rename source");
     preferred-width: 360px;
     min-width: 240px;
     background: Theme.bg-app;
@@ -233,12 +240,12 @@ export component RenameWindow inherits Window {
             spacing: Theme.space-sm;
             alignment: start;
             Text {
-                text: "Name";
+                text: @tr("Name");
                 color: Theme.fg-primary;
             }
             field := TextField {
                 text <=> root.name;
-                placeholder: "Name";
+                placeholder: @tr("Name");
                 accepted(text) => {
                     root.ok(text);
                 }
@@ -247,7 +254,7 @@ export component RenameWindow inherits Window {
                 spacing: Theme.space-xs;
                 alignment: end;
                 Button {
-                    text: "OK";
+                    text: @tr("OK");
                     show-text: true;
                     primary: true;
                     enabled: root.name != "";
@@ -256,7 +263,7 @@ export component RenameWindow inherits Window {
                     }
                 }
                 Button {
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     show-text: true;
                     clicked => {
                         root.cancel();
