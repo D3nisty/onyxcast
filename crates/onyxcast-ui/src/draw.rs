@@ -1,0 +1,524 @@
+//! Drawing for the sources Onyxcast paints itself (chat, Now Playing,
+//! PNGTuber): straight-alpha RGBA canvases, shapes and text from the
+//! Windows fonts.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use onyxcast_core::Frame;
+
+// --- Fonts ---------------------------------------------------------------------
+
+/// The regular font first, then fallbacks for other scripts and symbols.
+const REGULAR_FONTS: [&str; 7] = [
+    "segoeui.ttf",
+    "seguisym.ttf",
+    "seguiemj.ttf",
+    "msyh.ttc",
+    "YuGothR.ttc",
+    "malgun.ttf",
+    "Nirmala.ttc",
+];
+
+/// The fonts, each loaded on first use. fontdue turns every glyph of a
+/// font into outlines when it loads it, so the CJK fallbacks alone took
+/// hundreds of MB; loading them all at the first chat source made that the
+/// app's biggest share of private memory at idle (QA F40). A fallback now
+/// loads only when a character the fonts before it lack shows up.
+pub(crate) struct Fonts {
+    dir: PathBuf,
+    regular: [OnceLock<Option<fontdue::Font>>; REGULAR_FONTS.len()],
+    bold: OnceLock<Option<fontdue::Font>>,
+}
+
+impl Fonts {
+    fn load(&self, file: &str) -> Option<fontdue::Font> {
+        let bytes = std::fs::read(self.dir.join(file)).ok()?;
+        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok();
+        log::info!("drawn sources: loaded {file}");
+        font
+    }
+
+    /// The `i`th regular font, if it exists.
+    pub(crate) fn regular(&self, i: usize) -> Option<&fontdue::Font> {
+        let file = REGULAR_FONTS.get(i)?;
+        self.regular[i].get_or_init(|| self.load(file)).as_ref()
+    }
+
+    fn bold(&self) -> Option<&fontdue::Font> {
+        self.bold.get_or_init(|| self.load("segoeuib.ttf")).as_ref()
+    }
+
+    /// The first regular font that exists: draws "missing" boxes and gives
+    /// the line metrics.
+    pub(crate) fn first(&self) -> Option<(usize, &fontdue::Font)> {
+        (0..REGULAR_FONTS.len()).find_map(|i| self.regular(i).map(|f| (i, f)))
+    }
+}
+
+pub(crate) fn fonts() -> &'static Fonts {
+    static FONTS: OnceLock<Fonts> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let dir = std::env::var_os("WINDIR")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+            .join("Fonts");
+        let fonts = Fonts {
+            dir,
+            regular: Default::default(),
+            bold: OnceLock::new(),
+        };
+        if fonts.first().is_none() {
+            log::warn!("drawn sources: no fonts found in {}", fonts.dir.display());
+        }
+        fonts
+    })
+}
+
+/// Which font draws `ch`: 0 is bold (if wanted and it has the glyph),
+/// 1.. the regular list. Fallbacks load only as far as needed.
+fn font_for(fonts: &Fonts, ch: char, bold: bool) -> Option<(usize, &fontdue::Font)> {
+    if bold
+        && let Some(font) = fonts.bold()
+        && font.lookup_glyph_index(ch) != 0
+    {
+        return Some((0, font));
+    }
+    let found = (0..REGULAR_FONTS.len()).find_map(|i| {
+        fonts
+            .regular(i)
+            .filter(|f| f.lookup_glyph_index(ch) != 0)
+            .map(|f| (i, f))
+    });
+    // No font has it: the first one draws its "missing" box.
+    found.or_else(|| fonts.first()).map(|(i, f)| (i + 1, f))
+}
+
+/// How a run of text is drawn.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ink {
+    pub bold: bool,
+    pub px: f32,
+    pub color: [u8; 3],
+    pub alpha: f32,
+    pub shadow: bool,
+}
+
+/// Rasterised glyphs, by (font, char, size in tenths of a pixel).
+#[derive(Default)]
+pub(crate) struct Glyphs {
+    cache: HashMap<(usize, char, u32), (fontdue::Metrics, Vec<u8>)>,
+}
+
+impl Glyphs {
+    pub(crate) fn glyph(
+        &mut self,
+        ch: char,
+        bold: bool,
+        px: f32,
+    ) -> Option<&(fontdue::Metrics, Vec<u8>)> {
+        let (index, font) = font_for(fonts(), ch, bold)?;
+        let key = (index, ch, (px * 10.0) as u32);
+        Some(
+            self.cache
+                .entry(key)
+                .or_insert_with(|| font.rasterize(ch, px)),
+        )
+    }
+
+    pub(crate) fn text_width(&mut self, text: &str, bold: bool, px: f32) -> f32 {
+        text.chars()
+            .map(|ch| {
+                self.glyph(ch, bold, px)
+                    .map_or(0.0, |(m, _)| m.advance_width)
+            })
+            .sum()
+    }
+
+    /// Draws `text` from `x`, centred in the line `top`..`top + line_h`,
+    /// showing only what falls between `clip.0` and `clip.1`.
+    pub(crate) fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        text: &str,
+        ink: Ink,
+        (x, top, line_h): (f32, f32, f32),
+        clip: (f32, f32),
+    ) {
+        let px = ink.px;
+        let Some(metrics) = fonts()
+            .first()
+            .and_then(|(_, f)| f.horizontal_line_metrics(px))
+        else {
+            return;
+        };
+        let baseline = top + (line_h - (metrics.ascent - metrics.descent)) / 2.0 + metrics.ascent;
+        let offset = (px / 12.0).max(1.0).round();
+        let passes: &[(f32, [u8; 3], f32)] = if ink.shadow {
+            &[(offset, [0, 0, 0], 0.8), (0.0, ink.color, 1.0)]
+        } else {
+            &[(0.0, ink.color, 1.0)]
+        };
+        let clip = (clip.0.floor() as i32, clip.1.ceil() as i32);
+        for &(shift, color, strength) in passes {
+            let mut pen = x;
+            for ch in text.chars() {
+                let Some((m, coverage)) = self.glyph(ch, ink.bold, px) else {
+                    continue;
+                };
+                let gx = (pen + m.xmin as f32 + shift).round() as i32;
+                let gy = (baseline - m.ymin as f32 - m.height as f32 + shift).round() as i32;
+                if gx + (m.width as i32) >= clip.0 && gx <= clip.1 {
+                    canvas.coverage(
+                        coverage,
+                        m.width,
+                        m.height,
+                        (gx, gy),
+                        color,
+                        ink.alpha * strength,
+                        clip,
+                    );
+                }
+                pen += m.advance_width;
+                if pen > clip.1 as f32 + px {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// `text` cut to fit `width`, with "…" if it was cut.
+    pub(crate) fn fit(&mut self, text: &str, bold: bool, px: f32, width: f32) -> String {
+        if self.text_width(text, bold, px) <= width {
+            return text.to_owned();
+        }
+        let dots = self.text_width("…", bold, px);
+        let mut out = String::new();
+        let mut used = dots;
+        for ch in text.chars() {
+            let w = self
+                .glyph(ch, bold, px)
+                .map_or(0.0, |(m, _)| m.advance_width);
+            if used + w > width {
+                break;
+            }
+            used += w;
+            out.push(ch);
+        }
+        out.trim_end().to_owned() + "…"
+    }
+}
+
+// --- Canvas ----------------------------------------------------------------------
+
+/// 0xAABBGGRR, as OBS stores colours, to RGBA.
+pub(crate) fn rgba(color: u32) -> [u8; 4] {
+    let [r, g, b, a] = color.to_le_bytes();
+    [r, g, b, a]
+}
+
+/// How much of a pixel at distance `d` (negative inside) a shape covers.
+fn cover(d: f32) -> f32 {
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// Signed distance from `p` to a rectangle with rounded corners: `x, y, w, h`
+/// and corner radius `r`; negative inside.
+pub(crate) fn rounded_distance(
+    (px, py): (f32, f32),
+    (x, y, w, h): (f32, f32, f32, f32),
+    r: f32,
+) -> f32 {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let qx = (px - cx).abs() - (w / 2.0 - r);
+    let qy = (py - cy).abs() - (h / 2.0 - r);
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    outside + qx.max(qy).min(0.0) - r
+}
+
+/// A straight-alpha RGBA picture being drawn.
+#[derive(Clone)]
+pub(crate) struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    pixels: Vec<u8>,
+}
+
+impl Canvas {
+    pub(crate) fn new(width: u32, height: u32, fill: [u8; 4]) -> Self {
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        for px in pixels.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&fill);
+        }
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    pub(crate) fn into_frame(self) -> Frame {
+        Frame {
+            width: self.width,
+            height: self.height,
+            rgba: self.pixels,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let i = (y as usize * self.width as usize + x as usize) * 4;
+        [
+            self.pixels[i],
+            self.pixels[i + 1],
+            self.pixels[i + 2],
+            self.pixels[i + 3],
+        ]
+    }
+
+    /// Puts `color` at `alpha` (0–1) over pixel x, y.
+    pub(crate) fn blend(&mut self, x: i32, y: i32, color: [f32; 3], alpha: f32) {
+        if alpha <= 0.0 || x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return;
+        }
+        let alpha = alpha.min(1.0);
+        let i = (y as usize * self.width as usize + x as usize) * 4;
+        let dst = &mut self.pixels[i..i + 4];
+        let da = f32::from(dst[3]) / 255.0;
+        let out = alpha + da * (1.0 - alpha);
+        if out <= 0.0 {
+            return;
+        }
+        for c in 0..3 {
+            let mixed = (color[c] * alpha + f32::from(dst[c]) * da * (1.0 - alpha)) / out;
+            dst[c] = mixed.round().clamp(0.0, 255.0) as u8;
+        }
+        dst[3] = (out * 255.0).round() as u8;
+    }
+
+    /// A glyph's coverage bitmap at `x`, `y` in `color`, only between the
+    /// columns `clip.0` and `clip.1`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn coverage(
+        &mut self,
+        bitmap: &[u8],
+        w: usize,
+        h: usize,
+        (x, y): (i32, i32),
+        color: [u8; 3],
+        alpha: f32,
+        clip: (i32, i32),
+    ) {
+        let color = color.map(f32::from);
+        for row in 0..h {
+            for col in 0..w {
+                let px = x + col as i32;
+                if px < clip.0 || px >= clip.1 {
+                    continue;
+                }
+                let a = f32::from(bitmap[row * w + col]) / 255.0 * alpha;
+                self.blend(px, y + row as i32, color, a);
+            }
+        }
+    }
+
+    /// Darkens every pixel by `amount` (0–1), keeping transparency.
+    pub(crate) fn darken(&mut self, amount: f32) {
+        let keep = (1.0 - amount).clamp(0.0, 1.0);
+        for px in self.pixels.as_chunks_mut::<4>().0 {
+            for c in &mut px[..3] {
+                *c = (f32::from(*c) * keep).round() as u8;
+            }
+        }
+    }
+
+    /// A filled rectangle `x, y, w, h` with corner radius `r`, smooth edges.
+    pub(crate) fn rounded(
+        &mut self,
+        rect: (f32, f32, f32, f32),
+        r: f32,
+        color: [u8; 3],
+        alpha: f32,
+    ) {
+        let (x, y, w, h) = rect;
+        let color = color.map(f32::from);
+        let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+        let (x1, y1) = ((x + w).ceil() as i32, (y + h).ceil() as i32);
+        for py in y0.max(0)..y1.min(self.height as i32) {
+            for px in x0.max(0)..x1.min(self.width as i32) {
+                let d = rounded_distance((px as f32 + 0.5, py as f32 + 0.5), rect, r);
+                self.blend(px, py, color, cover(d) * alpha);
+            }
+        }
+    }
+
+    /// A soft glow around the rounded rectangle `rect`: `spread` pixels
+    /// wide, strongest at the edge.
+    pub(crate) fn glow(
+        &mut self,
+        rect: (f32, f32, f32, f32),
+        r: f32,
+        spread: f32,
+        color: [u8; 3],
+        alpha: f32,
+    ) {
+        if spread <= 0.0 {
+            return;
+        }
+        let (x, y, w, h) = rect;
+        let color = color.map(f32::from);
+        let (x0, y0) = ((x - spread).floor() as i32, (y - spread).floor() as i32);
+        let (x1, y1) = (
+            (x + w + spread).ceil() as i32,
+            (y + h + spread).ceil() as i32,
+        );
+        for py in y0.max(0)..y1.min(self.height as i32) {
+            for px in x0.max(0)..x1.min(self.width as i32) {
+                let d = rounded_distance((px as f32 + 0.5, py as f32 + 0.5), rect, r);
+                if d <= 0.0 {
+                    continue;
+                }
+                let t = d / spread;
+                if t >= 1.0 {
+                    continue;
+                }
+                // A gaussian-like fall-off that reaches 0 at `spread`.
+                let a = (-(t * 2.2).powi(2)).exp() * (1.0 - t);
+                self.blend(px, py, color, a * alpha);
+            }
+        }
+    }
+
+    /// A picture (straight RGBA, `size`) scaled into the box `x, y, w, h`.
+    pub(crate) fn picture(
+        &mut self,
+        rgba: &[u8],
+        size: (u32, u32),
+        rect: (f32, f32, f32, f32),
+        alpha: f32,
+    ) {
+        self.picture_rounded(rgba, size, rect, 0.0, alpha);
+    }
+
+    /// A picture scaled into `x, y, w, h`, its corners rounded by `r`.
+    pub(crate) fn picture_rounded(
+        &mut self,
+        rgba: &[u8],
+        (sw, sh): (u32, u32),
+        (x, y, w, h): (f32, f32, f32, f32),
+        r: f32,
+        alpha: f32,
+    ) {
+        if sw == 0 || sh == 0 || w < 1.0 || h < 1.0 || rgba.len() < (sw * sh * 4) as usize {
+            return;
+        }
+        let (x0, y0) = (x.round() as i32, y.round() as i32);
+        let (bw, bh) = (w.round() as i32, h.round() as i32);
+        let rect = (x0 as f32, y0 as f32, bw as f32, bh as f32);
+        for dy in 0..bh {
+            if y0 + dy < 0 || y0 + dy >= self.height as i32 {
+                continue;
+            }
+            for dx in 0..bw {
+                if x0 + dx < 0 || x0 + dx >= self.width as i32 {
+                    continue;
+                }
+                let mask = if r > 0.0 {
+                    let p = ((x0 + dx) as f32 + 0.5, (y0 + dy) as f32 + 0.5);
+                    cover(rounded_distance(p, rect, r))
+                } else {
+                    1.0
+                };
+                if mask <= 0.0 {
+                    continue;
+                }
+                // Bilinear sample at the box pixel's centre, premultiplied.
+                let fx = ((dx as f32 + 0.5) * sw as f32 / w - 0.5).clamp(0.0, sw as f32 - 1.0);
+                let fy = ((dy as f32 + 0.5) * sh as f32 / h - 0.5).clamp(0.0, sh as f32 - 1.0);
+                let (ix, iy) = (fx.floor() as u32, fy.floor() as u32);
+                let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+                let mut acc = [0.0f32; 4];
+                for (ox, oy, weight) in [
+                    (0, 0, (1.0 - tx) * (1.0 - ty)),
+                    (1, 0, tx * (1.0 - ty)),
+                    (0, 1, (1.0 - tx) * ty),
+                    (1, 1, tx * ty),
+                ] {
+                    let sx = (ix + ox).min(sw - 1);
+                    let sy = (iy + oy).min(sh - 1);
+                    let i = (sy as usize * sw as usize + sx as usize) * 4;
+                    let a = f32::from(rgba[i + 3]) / 255.0;
+                    for c in 0..3 {
+                        acc[c] += f32::from(rgba[i + c]) * a * weight;
+                    }
+                    acc[3] += a * weight;
+                }
+                if acc[3] <= 0.0 {
+                    continue;
+                }
+                let color = [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]];
+                self.blend(x0 + dx, y0 + dy, color, acc[3] * alpha * mask);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounded_rectangles_have_soft_corners() {
+        let mut c = Canvas::new(20, 20, [0, 0, 0, 0]);
+        c.rounded((0.0, 0.0, 20.0, 20.0), 8.0, [255, 0, 0], 1.0);
+        assert_eq!(c.pixel(10, 10), [255, 0, 0, 255]);
+        assert_eq!(c.pixel(0, 0)[3], 0, "the corner is cut off");
+        assert_eq!(c.pixel(0, 10)[3], 255, "the side is not");
+    }
+
+    #[test]
+    fn glow_fades_outwards() {
+        let mut c = Canvas::new(40, 20, [0, 0, 0, 0]);
+        c.glow((10.0, 5.0, 20.0, 10.0), 2.0, 8.0, [255, 0, 0], 1.0);
+        let near = c.pixel(9, 10)[3];
+        let far = c.pixel(3, 10)[3];
+        assert!(near > far, "{near} > {far}");
+        assert_eq!(c.pixel(20, 10)[3], 0, "nothing inside the shape");
+    }
+
+    #[test]
+    fn fallback_fonts_load_only_when_needed() {
+        let fonts = Fonts {
+            dir: fonts().dir.clone(),
+            regular: Default::default(),
+            bold: OnceLock::new(),
+        };
+        if fonts.regular(0).is_none() {
+            return; // No Segoe UI here.
+        }
+        // Latin text needs only Segoe UI: the CJK fallbacks stay unloaded.
+        assert_eq!(font_for(&fonts, 'a', false).map(|(i, _)| i), Some(1));
+        assert!(fonts.regular[1..].iter().all(|f| f.get().is_none()));
+        assert!(fonts.bold.get().is_none());
+        // A character Segoe UI lacks loads fallbacks up to one that has it.
+        if let Some((i, _)) = font_for(&fonts, '漢', false)
+            && i > 1
+        {
+            assert!(fonts.regular[i..].iter().all(|f| f.get().is_none()));
+        }
+    }
+
+    #[test]
+    fn text_fits_with_an_ellipsis() {
+        let mut glyphs = Glyphs::default();
+        if fonts().first().is_none() {
+            return;
+        }
+        let long = "A very long song title that does not fit";
+        let cut = glyphs.fit(long, false, 16.0, 80.0);
+        assert!(cut.ends_with('…'));
+        assert!(glyphs.text_width(&cut, false, 16.0) <= 80.0 + 0.5);
+        assert_eq!(glyphs.fit("Hi", false, 16.0, 80.0), "Hi");
+    }
+}

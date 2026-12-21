@@ -25,8 +25,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use onyxcast_core::{
-    Arrange, AudioId, Command, FilterOwner, ItemId, ItemTransform, NativeWindow, Order,
-    ProjectorTarget, SceneId, Transform, make_popup, monitors, work_area,
+    Arrange, AudioId, CameraLayout, Command, FilterOwner, ItemId, ItemTransform, NativeWindow,
+    Order, ProjectorTarget, SceneId, Transform, make_popup, monitors, work_area,
 };
 use onyxcast_i18n::tr;
 use slint::platform::WindowEvent;
@@ -69,6 +69,10 @@ mod icon {
     pub(super) const CLOSE: &str = "\u{E711}";
     /// "Camera", for a screenshot.
     pub(super) const SCREENSHOT: &str = "\u{E722}";
+    /// A filled circle, as the record button.
+    pub(super) const RECORD: &str = "\u{E7C8}";
+    /// "View all", a grid of squares.
+    pub(super) const GRID: &str = "\u{E80A}";
 }
 
 /// What a new projector shows, as menus know it.
@@ -120,6 +124,10 @@ pub(crate) enum Action {
     /// Picks the scene transition at this place in the transition list
     /// (`App.transition-names`).
     SetTransition(usize),
+    /// Records the source to a file of its own as well, or stops it.
+    RecordSeparately(ItemId, bool),
+    /// Places the scene's cameras in a layout.
+    ArrangeCameras(CameraLayout),
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -212,6 +220,10 @@ pub(crate) struct SourceFacts {
     pub(crate) transform_copied: bool,
     /// Another source's filters were copied.
     pub(crate) filters_copied: bool,
+    /// It has a picture, so it can be recorded separately.
+    pub(crate) has_video: bool,
+    /// It is recorded separately.
+    pub(crate) isolated: bool,
 }
 
 /// A source's entries, in the Sources list or on the preview (where Delete
@@ -306,9 +318,9 @@ pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry
 }
 
 /// A source's lock and its filter clipboard, as their own group.
-fn editing_entries(source: SourceFacts) -> [Entry; 4] {
+fn editing_entries(source: SourceFacts) -> Vec<Entry> {
     let id = source.id;
-    [
+    let mut entries = vec![
         Entry::separator(),
         Entry::new(
             tr!("Lock"),
@@ -319,7 +331,36 @@ fn editing_entries(source: SourceFacts) -> [Entry; 4] {
         Entry::new(tr!("Copy filters"), icon::COPY, Action::CopyFilters(id)),
         Entry::new(tr!("Paste filters"), icon::PASTE, Action::PasteFilters(id))
             .enabled(source.filters_copied),
-    ]
+    ];
+    if source.has_video {
+        entries.push(
+            Entry::new(
+                tr!("Record separately"),
+                icon::RECORD,
+                Action::RecordSeparately(id, !source.isolated),
+            )
+            .checked(source.isolated),
+        );
+    }
+    entries
+}
+
+/// "Arrange cameras": the layouts for the scene's `cameras` (visible
+/// camera sources), which need two of them.
+pub(crate) fn arrange_cameras(cameras: usize) -> Entry {
+    let layout = |label: &str, layout| {
+        Entry::new(label, "", Action::ArrangeCameras(layout)).enabled(cameras >= 2)
+    };
+    Entry::submenu(
+        tr!("Arrange cameras"),
+        icon::GRID,
+        vec![
+            layout(tr!("Grid"), CameraLayout::Grid),
+            layout(tr!("Side by side"), CameraLayout::SideBySide),
+            layout(tr!("Main camera with a row"), CameraLayout::MainAndRow),
+            layout(tr!("Picture in picture"), CameraLayout::PictureInPicture),
+        ],
+    )
 }
 
 /// The preview's menu: the source under the cursor (if any), then the
@@ -868,7 +909,24 @@ fn source_facts(shell: &Shell, id: ItemId) -> Option<SourceFacts> {
         transform_copied: menus.copied_transform.get().is_some(),
         filters_copied: (menus.copied_filters.borrow().as_deref())
             .is_some_and(|from| from != row.name.as_str()),
+        has_video: row.has_video,
+        isolated: row.isolated,
     })
+}
+
+/// How many visible cameras the current scene has.
+fn cameras(shell: &Shell) -> usize {
+    shell.sources.iter().filter(|s| s.camera).count()
+}
+
+/// `entries` with "Arrange cameras" at the end if the scene has a camera.
+fn with_cameras(shell: &Shell, mut entries: Vec<Entry>) -> Vec<Entry> {
+    let cameras = cameras(shell);
+    if cameras > 0 {
+        entries.push(Entry::separator());
+        entries.push(arrange_cameras(cameras));
+    }
+    entries
 }
 
 /// How many mixer channels are hidden.
@@ -898,11 +956,14 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
             let app = shell.main.global::<App>();
             let studio = app.get_studio_mode();
             with_projectors(
-                preview_menu(
-                    selected,
-                    studio,
-                    app.get_safe_areas(),
-                    app.get_lock_preview(),
+                with_cameras(
+                    shell,
+                    preview_menu(
+                        selected,
+                        studio,
+                        app.get_safe_areas(),
+                        app.get_lock_preview(),
+                    ),
                 ),
                 preview_projectors(studio, &monitor_labels()),
             )
@@ -1574,6 +1635,8 @@ fn run(shell: &Shell, action: Action) {
         Action::AudioProperties(id) => audio_properties(shell, id),
         Action::DuplicateScene(id) => send(Command::DuplicateScene(id)),
         Action::LockSource(id, on) => send(Command::SetSourceLocked(id, on)),
+        Action::RecordSeparately(id, on) => send(Command::SetRecordSeparately(id, on)),
+        Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
         Action::LockPreview(on) => crate::set_lock_preview(shell, on),
         Action::HideAudio(id) => send(Command::SetAudioHidden(id, true)),
         Action::UnhideAllAudio => crate::unhide_audio(shell),
@@ -1807,6 +1870,8 @@ mod tests {
             locked: false,
             transform_copied: false,
             filters_copied: false,
+            has_video: false,
+            isolated: false,
         }
     }
 
@@ -1891,6 +1956,46 @@ mod tests {
         // Interact only for sources that take input.
         let browser = preview_menu(Some(source(0, 1, true)), false, false, false);
         assert_eq!(find(&browser, "Interact").action, Some(Action::Interact(7)));
+    }
+
+    #[test]
+    fn record_separately_for_sources_with_a_picture() {
+        let entries = source_entries(source(0, 1, false), false);
+        assert!(!entries.iter().any(|e| e.label == "Record separately"));
+        let camera = SourceFacts {
+            has_video: true,
+            ..source(0, 1, false)
+        };
+        let entries = source_entries(camera, false);
+        let record = find(&entries, "Record separately");
+        assert_eq!(record.checked, Some(false));
+        assert_eq!(record.action, Some(Action::RecordSeparately(7, true)));
+        let recorded = SourceFacts {
+            isolated: true,
+            ..camera
+        };
+        let entries = source_entries(recorded, true);
+        let record = find(&entries, "Record separately");
+        assert_eq!(record.checked, Some(true));
+        assert_eq!(record.action, Some(Action::RecordSeparately(7, false)));
+    }
+
+    #[test]
+    fn arrange_cameras_needs_two() {
+        let one = arrange_cameras(1);
+        assert!(!one.enabled);
+        assert!(one.submenu.iter().all(|e| !e.enabled));
+        let two = arrange_cameras(2);
+        assert!(two.enabled);
+        assert_eq!(
+            two.submenu.iter().map(|e| e.action).collect::<Vec<_>>(),
+            [
+                Some(Action::ArrangeCameras(CameraLayout::Grid)),
+                Some(Action::ArrangeCameras(CameraLayout::SideBySide)),
+                Some(Action::ArrangeCameras(CameraLayout::MainAndRow)),
+                Some(Action::ArrangeCameras(CameraLayout::PictureInPicture)),
+            ]
+        );
     }
 
     #[test]

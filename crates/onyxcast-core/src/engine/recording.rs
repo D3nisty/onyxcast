@@ -29,7 +29,7 @@ pub(super) fn first_path(dir: &Path, extension: &str) -> PathBuf {
 
 /// `path` if it is free, else the first free `name (2).ext`, `name (3).ext`
 /// and so on, as libobs picks the names of split files.
-fn free_path(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
+pub(super) fn free_path(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
     if !exists(&path) {
         return path;
     }
@@ -48,7 +48,7 @@ fn free_path(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
 }
 
 /// libobs wants forward slashes in paths.
-fn slashed(path: &Path) -> String {
+pub(super) fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
@@ -108,6 +108,9 @@ impl Engine<'_> {
                 tr!("The recording could not be resumed; try again in a moment")
             });
             return;
+        }
+        for iso in &recording.isolated {
+            iso.set_paused(paused);
         }
         let now = Instant::now();
         if paused {

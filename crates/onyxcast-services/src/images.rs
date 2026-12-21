@@ -288,6 +288,8 @@ enum Fit {
     Still,
     /// Every frame, at most [`SMALL_SIDE`].
     Small,
+    /// Every frame, at most this many pixels a side.
+    Sized(u32),
 }
 
 impl Fit {
@@ -303,10 +305,10 @@ impl Fit {
     }
 
     fn side(self) -> u32 {
-        if self == Self::Small {
-            SMALL_SIDE
-        } else {
-            MAX_SIDE
+        match self {
+            Self::Small => SMALL_SIDE,
+            Self::Sized(side) => side.max(1),
+            Self::Full | Self::Still => MAX_SIDE,
         }
     }
 }
@@ -314,6 +316,12 @@ impl Fit {
 /// Decodes PNG, JPEG, GIF or WebP, every frame of an animation.
 pub fn decode(bytes: &[u8]) -> Result<Frames, String> {
     decode_with(bytes, Fit::Full)
+}
+
+/// Decodes PNG, JPEG, GIF or WebP like [`decode`], scaled down to at most
+/// `side` pixels a side (local pictures shown big, e.g. a PNGTuber).
+pub fn decode_sized(bytes: &[u8], side: u32) -> Result<Frames, String> {
+    decode_with(bytes, Fit::Sized(side))
 }
 
 /// Decodes a picture as `fit` asks.
@@ -347,7 +355,11 @@ fn decode_with(bytes: &[u8], fit: Fit) -> Result<Frames, String> {
         images.push((image.into_rgba8(), 0));
     }
     let (width, height) = images[0].0.dimensions();
-    if width == 0 || height == 0 || width > MAX_SIDE * 4 || height > MAX_SIDE * 4 {
+    if width == 0
+        || height == 0
+        || width > fit.side().max(MAX_SIDE) * 4
+        || height > fit.side().max(MAX_SIDE) * 4
+    {
         return Err(format!("unexpected size {width}x{height}"));
     }
     let images: Vec<(RgbaImage, u32)> = images
@@ -445,6 +457,8 @@ mod tests {
         assert_eq!(Fit::of("https://a/b#small"), ("https://a/b", Fit::Small));
         assert_eq!(Fit::of("https://a/b#still"), ("https://a/b", Fit::Still));
         assert_eq!(Fit::of("https://a/b"), ("https://a/b", Fit::Full));
+        let big = decode_sized(&png(1000, 500), 600).unwrap();
+        assert_eq!((big.width, big.height), (600, 300));
     }
 
     #[test]

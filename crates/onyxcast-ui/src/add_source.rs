@@ -1,0 +1,547 @@
+//! The Add Source dialog (`docs/concept.md` §5.2): every kind of source by
+//! category, each with a showcase, a short explanation and how to set it
+//! up. "Add" makes the source (it is selected); the dialog then shows its
+//! settings and, for sources with a picture, a live view of it, which the
+//! core renders into a native child window over the dialog's view area.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use onyxcast_core::{Command, PreviewWindow, SourceKind};
+use onyxcast_i18n::tr;
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, Timer, VecModel};
+
+use crate::docking::{Host, place_near_main};
+use crate::{
+    AddSourceWindow, Shell, SourceKindRow, current_shell, defer, init_window, native_handle,
+};
+
+/// How long "Add" waits for the new source before giving up.
+const ADD_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub(crate) struct State {
+    /// The native view, kept once made: the core may still render into it
+    /// for a moment after a detach.
+    view: RefCell<Option<PreviewWindow>>,
+    attached: Cell<bool>,
+    size: Cell<(i32, i32)>,
+    /// "Add" was pressed; the next selection is the new source.
+    pending: Cell<bool>,
+    /// The source the dialog added (an item id).
+    added: Cell<Option<u64>>,
+    /// The kinds matching the search.
+    rows: Rc<VecModel<SourceKindRow>>,
+}
+
+/// The headings of the dialog's list, in order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Category {
+    Capture,
+    Camera,
+    Media,
+    Audio,
+    Stream,
+}
+
+impl Category {
+    fn name(self) -> &'static str {
+        match self {
+            Category::Capture => tr!("Screen and games"),
+            Category::Camera => tr!("Camera and avatar"),
+            Category::Media => tr!("Pictures, videos and text"),
+            Category::Audio => tr!("Sound"),
+            Category::Stream => tr!("Stream widgets and web"),
+        }
+    }
+}
+
+/// What the dialog tells about a kind.
+struct Guide {
+    category: Category,
+    description: &'static str,
+    steps: [&'static str; 3],
+    tip: &'static str,
+}
+
+fn guide(kind: SourceKind) -> Guide {
+    use Category as C;
+    use SourceKind as K;
+    let (category, description, steps, tip) = match kind {
+        K::Display => (
+            C::Capture,
+            tr!(
+                "Shows everything on one monitor: every window, the desktop and the mouse. The easiest way to show what you do."
+            ),
+            [
+                tr!("Add it, then choose the monitor under Display."),
+                tr!("Turn off Capture Cursor if the mouse should not be seen."),
+                tr!("Drag a corner in the preview to resize it."),
+            ],
+            tr!(
+                "Showing a single app? Window Capture keeps your other windows, notifications and passwords private."
+            ),
+        ),
+        K::Window => (
+            C::Capture,
+            tr!(
+                "Shows one app window, even while other windows are on top of it. Good for browsers, editors, Discord or Steam."
+            ),
+            [
+                tr!("Add it, then choose the window under Window."),
+                tr!("Keep the app open; minimised windows show nothing."),
+                tr!("If it stays black, try another Capture Method."),
+            ],
+            tr!("For fullscreen games, Game Capture is faster and smoother."),
+        ),
+        K::Game => (
+            C::Capture,
+            tr!(
+                "Captures a game straight from its graphics, without the delay and stutter of a screen capture. Works with fullscreen games."
+            ),
+            [
+                tr!("Add it and start your game."),
+                tr!("Choose a Mode: any fullscreen application, or one specific window."),
+                tr!("Switch to the game once, so the capture can hook in."),
+            ],
+            tr!(
+                "Some anti-cheat systems block game capture; use Window or Display Capture for those games."
+            ),
+        ),
+        K::Camera => (
+            C::Camera,
+            tr!("Your webcam, a capture card or a camera on USB, shown live on stream."),
+            [
+                tr!("Add it, then choose the device under Device."),
+                tr!("Set the resolution if the picture looks blurry."),
+                tr!("Place and size it in the preview, e.g. in a corner."),
+            ],
+            tr!("Right-click it and add a filter such as Chroma Key to remove a green screen."),
+        ),
+        K::Image => (
+            C::Media,
+            tr!(
+                "A picture file: a logo, a frame around your camera, a background or a \u{201c}be right back\u{201d} screen. PNGs keep their transparency."
+            ),
+            [
+                tr!("Add it, then click Browse and choose the file."),
+                tr!("Drag it into place in the preview."),
+                tr!("Animated GIFs play by themselves."),
+            ],
+            tr!("Right-click it and choose Filters to crop it or change its colours."),
+        ),
+        K::Media => (
+            C::Media,
+            tr!(
+                "Plays a video or sound file: an intro, a clip, background music or a looping animation."
+            ),
+            [
+                tr!("Add it, then choose the file under Local File."),
+                tr!("Turn on Loop for backgrounds and animations."),
+                tr!("Its sound shows up in the Mixer."),
+            ],
+            tr!("WebM videos with transparency work well as animated overlays."),
+        ),
+        K::Color => (
+            C::Media,
+            tr!(
+                "A plain area of one colour: a background, a bar behind text or a dark layer over a game."
+            ),
+            [
+                tr!("Add it, then pick the colour."),
+                tr!("Set Width and Height, or drag its corners."),
+                tr!("Move it down in Sources to put it behind other things."),
+            ],
+            tr!(
+                "A colour with some transparency darkens what is behind it, so text on top is easier to read."
+            ),
+        ),
+        K::Text => (
+            C::Media,
+            tr!(
+                "A line of text on stream: a title, your social media name or \u{201c}back in five minutes\u{201d}."
+            ),
+            [
+                tr!("Add it, then type the text."),
+                tr!("Choose a font, size and colour."),
+                tr!("Turn on Outline so it stays readable on any background."),
+            ],
+            tr!("Text can also come from a file that another app updates."),
+        ),
+        K::Browser => (
+            C::Stream,
+            tr!(
+                "A web page on stream with a transparent background: alerts, goals, widgets from Streamlabs or StreamElements, and more."
+            ),
+            [
+                tr!("Copy the widget's link from its website."),
+                tr!("Add it and paste the link under URL."),
+                tr!("Set Width and Height to what the widget asks for."),
+            ],
+            tr!("Choose Interact to click inside the page, e.g. to log in."),
+        ),
+        K::AudioInput => (
+            C::Audio,
+            tr!("A microphone or another recording device, as a channel of its own in the Mixer."),
+            [
+                tr!("Add it, then choose the device."),
+                tr!("Speak and watch its meter in the Mixer."),
+                tr!("Add filters such as Noise Suppression with right-click."),
+            ],
+            tr!("Your default microphone is already in the Mixer; add this only for a second one."),
+        ),
+        K::AudioOutput => (
+            C::Audio,
+            tr!(
+                "Everything a playback device plays: e.g. the headset you hear the game and calls on."
+            ),
+            [
+                tr!("Add it, then choose the device."),
+                tr!("Check its level in the Mixer."),
+                tr!("Mute it with a hotkey when you need to."),
+            ],
+            tr!(
+                "Your default desktop sound is already in the Mixer; add this only for another device."
+            ),
+        ),
+        K::AppAudio => (
+            C::Audio,
+            tr!(
+                "The sound of only one app or game, without the rest: e.g. the game on stream, but not Discord or Spotify."
+            ),
+            [
+                tr!("Start the app first."),
+                tr!("Add it, then choose the app's window."),
+                tr!("Mute the desktop sound if you only want this app."),
+            ],
+            tr!("Needs Windows 10 version 2004 or newer."),
+        ),
+        K::Chat => (
+            C::Stream,
+            tr!(
+                "Your Twitch chat on stream, with emotes and badges, drawn by Onyxcast itself, without a browser."
+            ),
+            [
+                tr!("Log in to Twitch in the settings, under Accounts & Alerts."),
+                tr!("Add it and place it beside your game."),
+                tr!("Choose the text size, colours and how long messages stay."),
+            ],
+            tr!("It uses much less memory and CPU than a browser chat widget."),
+        ),
+        K::NowPlaying => (
+            C::Stream,
+            tr!(
+                "The song playing right now, with its cover: from Spotify, YouTube Music, Apple Music and other players."
+            ),
+            [
+                tr!("Start your music player."),
+                tr!("Add it and choose a style."),
+                tr!("It hides itself when nothing is playing, if you want."),
+            ],
+            tr!("It reads what Windows shows in its media controls, so no login is needed."),
+        ),
+        K::PngTuber => (
+            C::Camera,
+            tr!("A picture of a character that moves its mouth when you talk, without a camera."),
+            [
+                tr!("Add it and choose a picture for quiet and one for talking."),
+                tr!("Talk and watch it react."),
+                tr!("Set the Mic's input sensitivity in the Mixer to change when it talks."),
+            ],
+            tr!("Add pictures with blinking eyes to make it feel more alive."),
+        ),
+        K::VTubeStudio => (
+            C::Camera,
+            tr!(
+                "Your VTube Studio avatar with a transparent background, through Spout2: sharp and without a green screen."
+            ),
+            [
+                tr!("In VTube Studio, turn on Spout2 output in the settings."),
+                tr!("Add it; it finds VTube Studio by itself."),
+                tr!("Place your avatar in the preview."),
+            ],
+            tr!("Other apps that send Spout2 work too; choose them under Sender."),
+        ),
+    };
+    Guide {
+        category,
+        description,
+        steps,
+        tip,
+    }
+}
+
+/// Every kind, by category, as the dialog lists them.
+pub(crate) fn rows() -> Vec<SourceKindRow> {
+    let mut kinds: Vec<(usize, SourceKind)> = SourceKind::ALL.into_iter().enumerate().collect();
+    kinds.sort_by_key(|&(index, kind)| (guide(kind).category, index));
+    kinds
+        .into_iter()
+        .map(|(index, kind)| row(index, kind))
+        .collect()
+}
+
+fn row(index: usize, kind: SourceKind) -> SourceKindRow {
+    let guide = guide(kind);
+    let steps: Vec<SharedString> = guide.steps.iter().map(|&s| s.into()).collect();
+    SourceKindRow {
+        index: index as i32,
+        id: kind.id().into(),
+        label: kind.label().into(),
+        hint: kind.hint().into(),
+        category: guide.category.name().into(),
+        description: guide.description.into(),
+        steps: ModelRc::new(VecModel::from(steps)),
+        tip: guide.tip.into(),
+    }
+}
+
+/// Whether a row matches the search `query` (already lower case).
+fn matches(row: &SourceKindRow, query: &str) -> bool {
+    query.is_empty()
+        || [
+            &row.label,
+            &row.hint,
+            &row.category,
+            &row.description,
+            &row.id,
+        ]
+        .iter()
+        .any(|text| text.to_lowercase().contains(query))
+}
+
+fn search(shell: &Shell, query: &str) {
+    let query = query.trim().to_lowercase();
+    let rows: Vec<SourceKindRow> = rows().into_iter().filter(|r| matches(r, &query)).collect();
+    // The details follow the list: the first match once the shown kind is
+    // filtered out, and nothing to add when nothing matches (QA run 24d).
+    if let Some(window) = &*shell.add_source_window.borrow() {
+        let current = window.get_current().index;
+        if !rows.iter().any(|r| r.index == current) {
+            window.set_current(rows.first().cloned().unwrap_or(SourceKindRow {
+                index: -1,
+                ..SourceKindRow::default()
+            }));
+        }
+    }
+    shell.add_source.rows.set_vec(rows);
+}
+
+/// Opens the Add Source dialog (or brings it up), choosing again.
+pub(crate) fn open(shell: &Shell) {
+    if shell.add_source_window.borrow().is_none() {
+        let window = match AddSourceWindow::new() {
+            Ok(window) => window,
+            Err(err) => {
+                log::error!("cannot open the add source window: {err}");
+                return;
+            }
+        };
+        init_window(shell, &window, Host::Main);
+        window.set_kinds(ModelRc::from(shell.add_source.rows.clone()));
+        window.on_search(|text| {
+            if let Some(shell) = current_shell() {
+                search(&shell, &text);
+            }
+        });
+        window.on_add(|index| defer(move |shell| add(shell, index)));
+        window.on_done(|| defer(close));
+        window.on_cancel(|| defer(cancel));
+        window.on_geometry_changed(|| defer(place));
+        // Closing it keeps what was added, as "Done" does.
+        window.window().on_close_requested(|| {
+            defer(close);
+            CloseRequestResponse::HideWindow
+        });
+        place_near_main(shell, window.window(), |(x, y, width, _), scale| {
+            let own = (860.0 * scale) as i32;
+            (x + ((width - own) / 2).max(0), y + (60.0 * scale) as i32)
+        });
+        *shell.add_source_window.borrow_mut() = Some(window);
+    }
+    let state = &shell.add_source;
+    state.pending.set(false);
+    state.added.set(None);
+    search(shell, "");
+    if let Some(window) = &*shell.add_source_window.borrow() {
+        window.set_query(SharedString::new());
+        window.set_stage(0);
+        window.set_show_detail(false);
+        if let Some(first) = rows().into_iter().next() {
+            window.set_current(first);
+        }
+        crate::docking::show(shell, window);
+    }
+}
+
+fn add(shell: &Shell, index: i32) {
+    let Some(&kind) = SourceKind::ALL.get(usize::try_from(index).unwrap_or(usize::MAX)) else {
+        return;
+    };
+    let state = &shell.add_source;
+    if state.pending.get() || state.added.get().is_some() {
+        return;
+    }
+    state.pending.set(true);
+    if let Some(window) = &*shell.add_source_window.borrow() {
+        window.set_stage(1);
+    }
+    shell.commands.send(Command::AddSource(kind));
+    // No new source (it failed, with a notice): back to choosing.
+    Timer::single_shot(ADD_TIMEOUT, || {
+        if let Some(shell) = current_shell()
+            && shell.add_source.pending.replace(false)
+            && let Some(window) = &*shell.add_source_window.borrow()
+        {
+            window.set_stage(0);
+        }
+    });
+}
+
+/// The core selected `item`: after "Add" that is the new source.
+pub(crate) fn selection_changed(shell: &Shell, item: Option<u64>) {
+    let state = &shell.add_source;
+    let Some(item) = item.filter(|_| state.pending.get()) else {
+        return;
+    };
+    state.pending.set(false);
+    state.added.set(Some(item));
+    if let Some(window) = &*shell.add_source_window.borrow() {
+        window.set_stage(2);
+        window.set_show_detail(true);
+    }
+    attach(shell, 0);
+}
+
+/// "Don't add" (or "Cancel" before adding): removes what was added.
+fn cancel(shell: &Shell) {
+    if let Some(item) = shell.add_source.added.take() {
+        shell.commands.send(Command::RemoveSource(item));
+    }
+    close(shell);
+}
+
+fn close(shell: &Shell) {
+    let state = &shell.add_source;
+    state.pending.set(false);
+    state.added.set(None);
+    if let Some(view) = &*state.view.borrow() {
+        view.set_visible(false);
+    }
+    if state.attached.replace(false) {
+        shell.commands.send(Command::DetachSourceView);
+    }
+    if let Some(window) = &*shell.add_source_window.borrow() {
+        window.set_stage(0);
+        let _ = window.hide();
+    }
+}
+
+/// Makes the native view (once) and hands it to the core. The window may
+/// get its native window a moment after it is shown, so this retries.
+fn attach(shell: &Shell, attempt: u32) {
+    let state = &shell.add_source;
+    if state.attached.get() {
+        place(shell);
+        return;
+    }
+    let handle =
+        (shell.add_source_window.borrow().as_ref()).and_then(|w| native_handle(w.window()));
+    let Some(handle) = handle else {
+        if attempt < 50 {
+            Timer::single_shot(Duration::from_millis(20), move || {
+                if let Some(shell) = current_shell() {
+                    attach(&shell, attempt + 1);
+                }
+            });
+        } else {
+            log::error!("the add source window has no native handle");
+        }
+        return;
+    };
+    if state.view.borrow().is_none() {
+        match PreviewWindow::new(handle, |_| {}) {
+            Ok(view) => *state.view.borrow_mut() = Some(view),
+            Err(err) => {
+                log::warn!("cannot create the source view: {err}");
+                return;
+            }
+        }
+    }
+    let Some(view) = state.view.borrow().as_ref().map(PreviewWindow::handle) else {
+        return;
+    };
+    let (width, height) = area_size(shell);
+    state.size.set((width, height));
+    shell.commands.send(Command::AttachSourceView {
+        window: view,
+        width: width.max(1) as u32,
+        height: height.max(1) as u32,
+    });
+    state.attached.set(true);
+    place(shell);
+}
+
+fn area_size(shell: &Shell) -> (i32, i32) {
+    (shell.add_source_window.borrow().as_ref())
+        .map_or((1, 1), |w| (w.get_px_width(), w.get_px_height()))
+}
+
+/// Puts the native view over the dialog's view area, shown while it is.
+fn place(shell: &Shell) {
+    let state = &shell.add_source;
+    let Some(window) = &*shell.add_source_window.borrow() else {
+        return;
+    };
+    let Some(view) = &*state.view.borrow() else {
+        return;
+    };
+    let (x, y, width, height) = (
+        window.get_px_x(),
+        window.get_px_y(),
+        window.get_px_width(),
+        window.get_px_height(),
+    );
+    let shown = state.attached.get() && window.get_view_shown() && width > 0 && height > 0;
+    view.set_rect(x, y, width, height);
+    view.set_visible(shown);
+    if state.attached.get() && shown && state.size.replace((width, height)) != (width, height) {
+        shell.commands.send(Command::ResizeSourceView {
+            width: width.max(1) as u32,
+            height: height.max(1) as u32,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_is_listed_once_by_category() {
+        let rows = rows();
+        assert_eq!(rows.len(), SourceKind::ALL.len());
+        let mut seen: Vec<i32> = rows.iter().map(|r| r.index).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..SourceKind::ALL.len() as i32).collect::<Vec<_>>());
+        // Each category's kinds come together.
+        let mut headings: Vec<SharedString> = rows.iter().map(|r| r.category.clone()).collect();
+        headings.dedup();
+        assert_eq!(headings.len(), 5);
+    }
+
+    #[test]
+    fn search_looks_at_names_and_descriptions() {
+        let rows = rows();
+        let found = |q: &str| -> Vec<SharedString> {
+            (rows.iter().filter(|r| matches(r, q)))
+                .map(|r| r.id.clone())
+                .collect()
+        };
+        assert_eq!(found("").len(), rows.len());
+        assert!(found("webcam").contains(&"camera".into()));
+        assert!(found("spotify").contains(&"now_playing".into()));
+        assert!(found("zzz").is_empty());
+    }
+}

@@ -34,6 +34,14 @@ export component ColorPicker inherits VerticalLayout {
         root.changed(root.sent);
     }
 
+    // Typing in the field ends its binding: the field follows the colour
+    // again whenever it doesn't have the cursor (QA run 18).
+    changed hex => {
+        if !hex-field.has-focus {
+            hex-field.text = root.hex;
+        }
+    }
+
     changed value => {
         if root.value.with-alpha(1) != root.sent.with-alpha(1) {
             root.hue = root.value.to-hsv().hue;
@@ -181,6 +189,7 @@ export component ColorPicker inherits VerticalLayout {
         }
         hex-field := TextField {
             text: root.hex;
+            label: @tr("{} colour code", root.label);
             placeholder: "#RRGGBB";
             accepted(text) => {
                 root.hex-entered(text);

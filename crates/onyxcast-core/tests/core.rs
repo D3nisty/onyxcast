@@ -692,6 +692,7 @@ fn audio_devices(core: &Core, rx: &mpsc::Receiver<Event>, mic: u64) {
         fader: 0.5,
         tracks: Tracks::FIRST.with(1, false).with(2, true),
         hidden: false,
+        gate: onyxcast_core::Gate::default(),
     };
     core.send(Command::SetAudioChannelState(AudioChannel::Mic2, state));
     core.send(Command::SetAudioDevice(

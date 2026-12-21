@@ -225,6 +225,16 @@ component Page inherits Rectangle {
         // The preferred height, not the default (the minimum one): at its
         // minimum an open drop-down list got only two rows (QA F45).
         content-height: max(self.visible-height, form.preferred-height);
+        // A click on the page's empty space takes the cursor out of a
+        // field, so a field that saves when left does (QA run 19: the
+        // theme name stayed unsaved).
+        FocusScope {
+            x: 0px;
+            y: 0px;
+            width: scroll.visible-width;
+            height: scroll.content-height;
+            focus-on-tab-navigation: false;
+        }
         form := VerticalLayout {
             padding: Theme.space-lg;
             spacing: Theme.space-sm;
@@ -263,6 +273,8 @@ export component SettingsWindow inherits Window {
     // 6 Accounts & Alerts, 7 Hotkeys (src/settings_window/search.rs, `Tab`,
     // in the same order).
     in-out property <int> tab;
+    // Onyxcast's version, shown under About.
+    in property <string> version;
     // The user picked a tab (Rust remembers it).
     callback tab-chosen(int);
     property <[string]> tab-names: [
@@ -435,6 +447,9 @@ export component SettingsWindow inherits Window {
     // the slider is let go.
     in-out property <int> ui-scale: 100;
     callback ui-scale-chosen();
+    // The Chat panel's text size in px; 0 follows the theme.
+    in-out property <int> chat-text-size;
+    callback chat-text-size-chosen();
 
     // --- Appearance: themes and the theme editor (src/settings_window/themes.rs)
     in property <[string]> theme-names;
@@ -567,6 +582,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "theme" {
             return { top: theme-heading.y, height: theme-row.y + theme-row.height - theme-heading.y };
+        }
+        if anchor == "chat-text" {
+            return { top: chat-text-row.y, height: chat-text-row.height };
         }
         if anchor == "ui-scale" {
             return { top: ui-scale-heading.y, height: ui-scale-row.y + ui-scale-row.height - ui-scale-heading.y };
@@ -974,6 +992,21 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
+
+                    Section {
+                        text: @tr("ABOUT");
+                    }
+                    Text {
+                        text: @tr("Onyxcast {} · made by D3nisty", root.version);
+                        color: Theme.fg-primary;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: @tr("Copyright (C) 2026 D3nisty. Free software under the GNU GPL 3.0 or later. Contains libobs from OBS Studio; not affiliated with the OBS Project.");
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        wrap: word-wrap;
+                    }
                 }
 
                 // Appearance ------------------------------------------------------------
@@ -1000,10 +1033,11 @@ export component SettingsWindow inherits Window {
                                 spacing: Theme.space-sm;
                                 Slider {
                                     label: @tr("Interface size");
-                                    value: (root.ui-scale - 100) / 100;
+                                    // 50 to 200 % in 5 % steps.
+                                    value: (root.ui-scale - 50) / 150;
                                     value-text: @tr("{} %", root.ui-scale);
                                     changed(v) => {
-                                        root.ui-scale = 100 + Math.round(v * 20) * 5;
+                                        root.ui-scale = 50 + Math.round(v * 30) * 5;
                                     }
                                     released => {
                                         root.ui-scale-chosen();
@@ -1021,7 +1055,49 @@ export component SettingsWindow inherits Window {
                             }
                         }
                         Hint {
-                            text: @tr("Makes text, buttons and everything else bigger in every window. A small window shrinks it again so the layout fits.");
+                            text: @tr("Makes text, buttons and everything else bigger or smaller in every window. A small window shrinks it again so the layout fits.");
+                        }
+                    }
+                    chat-text-row := VerticalLayout {
+                        spacing: Theme.space-xs;
+                        property <int> shown: root.chat-text-size > 0 ? root.chat-text-size : Math.round(Theme.size-md / 1px);
+                        FormRow {
+                            label: @tr("Chat text size");
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Slider {
+                                    label: @tr("Chat text size");
+                                    value: (chat-text-row.shown - 10) / 30;
+                                    value-text: @tr("{} px", chat-text-row.shown);
+                                    changed(v) => {
+                                        root.chat-text-size = 10 + Math.round(v * 30);
+                                    }
+                                    released => {
+                                        root.chat-text-size-chosen();
+                                    }
+                                }
+                                Text {
+                                    min-width: 48px;
+                                    text: @tr("{} px", chat-text-row.shown);
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.size-md;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    accessible-role: none;
+                                }
+                                Button {
+                                    text: @tr("Theme size");
+                                    tooltip: @tr("Use the theme's text size again");
+                                    enabled: root.chat-text-size > 0;
+                                    clicked => {
+                                        root.chat-text-size = 0;
+                                        root.chat-text-size-chosen();
+                                    }
+                                }
+                            }
+                        }
+                        Hint {
+                            text: @tr("Only the Chat panel's messages, on top of the interface size. The chat on stream has its own size in the Chat source's properties.");
                         }
                     }
 
@@ -1046,10 +1122,35 @@ export component SettingsWindow inherits Window {
                         }
                         if root.theme-editable: FormRow {
                             label: @tr("Name");
+                            // Renamed on Enter or when the field is left, not on
+                            // every key (QA run 18: deleting the name saved
+                            // each shorter one); left empty, the name comes back.
                             TextField {
+                                label: @tr("Theme name");
                                 text: root.theme-name;
-                                edited(text) => {
-                                    root.theme-renamed(text);
+                                // Typing breaks the binding; follow every new
+                                // name (rename, copy, other theme) again
+                                // (QA run 20, B4: a stale name renamed a copy).
+                                property <string> model: root.theme-name;
+                                changed model => {
+                                    self.text = self.model;
+                                }
+                                accepted(text) => {
+                                    self.commit();
+                                }
+                                changed has-focus => {
+                                    if !self.has-focus {
+                                        self.commit();
+                                    }
+                                }
+                                function commit() {
+                                    if self.text == root.theme-name {
+                                        return;
+                                    }
+                                    root.theme-renamed(self.text);
+                                    if self.text.is-empty {
+                                        self.text = root.theme-name;
+                                    }
                                 }
                             }
                         }
@@ -1185,8 +1286,16 @@ export component SettingsWindow inherits Window {
                             // rows, and the slider away from the pointer.
                             HorizontalLayout {
                                 property <float> live: n.value;
+                                // Dragging ends both bindings: follow the
+                                // model again when it changes (QA run 19:
+                                // the ordering moved a dragged row's size).
+                                property <float> model: n.value;
+                                changed model => {
+                                    self.live = self.model;
+                                    size-slider.value = (self.model - n.min) / (n.max - n.min);
+                                }
                                 spacing: Theme.space-sm;
-                                Slider {
+                                size-slider := Slider {
                                     label: n.label;
                                     value: (n.value - n.min) / (n.max - n.min);
                                     value-text: @tr("{} px", parent.live);

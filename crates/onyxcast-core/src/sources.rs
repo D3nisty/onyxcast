@@ -1,11 +1,15 @@
 //! The kinds of sources the UI can add, and how each one is set up.
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{Context, Data, Source};
+use onyxcast_obs::{Context, Data, SPOUT_SOURCE, Source};
 
 /// The libobs type id of the chat source; the UI registers the type
 /// (see [`crate::CoreConfig::frame_sources`]).
 pub const CHAT_SOURCE: &str = "onyxcast_chat";
+/// The libobs type id of the Now Playing source (registered by the UI).
+pub const NOW_PLAYING_SOURCE: &str = "onyxcast_now_playing";
+/// The libobs type id of the PNGTuber source (registered by the UI).
+pub const PNGTUBER_SOURCE: &str = "onyxcast_pngtuber";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -38,11 +42,17 @@ pub enum SourceKind {
     AppAudio,
     /// The Twitch chat, drawn by Onyxcast (no browser).
     Chat,
+    /// The song playing in Spotify, YouTube Music, Apple Music, …
+    NowPlaying,
+    /// A picture that talks when the mic hears the streamer.
+    PngTuber,
+    /// VTube Studio or another Spout2 sender, with transparency.
+    VTubeStudio,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 13] = [
+    pub const ALL: [SourceKind; 16] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -56,6 +66,9 @@ impl SourceKind {
         SourceKind::AudioOutput,
         SourceKind::AppAudio,
         SourceKind::Chat,
+        SourceKind::NowPlaying,
+        SourceKind::PngTuber,
+        SourceKind::VTubeStudio,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -74,6 +87,9 @@ impl SourceKind {
             SourceKind::AudioOutput => tr!("Audio Output Capture"),
             SourceKind::AppAudio => tr!("Application Audio Capture"),
             SourceKind::Chat => tr!("Chat"),
+            SourceKind::NowPlaying => tr!("Now Playing"),
+            SourceKind::PngTuber => tr!("PNGTuber"),
+            SourceKind::VTubeStudio => tr!("VTube Studio"),
         }
     }
 
@@ -93,6 +109,9 @@ impl SourceKind {
             SourceKind::AudioOutput => "audio_output",
             SourceKind::AppAudio => "app_audio",
             SourceKind::Chat => "chat",
+            SourceKind::NowPlaying => "now_playing",
+            SourceKind::PngTuber => "pngtuber",
+            SourceKind::VTubeStudio => "vtube_studio",
         }
     }
 
@@ -117,6 +136,9 @@ impl SourceKind {
             SourceKind::AudioOutput => tr!("desktop sound"),
             SourceKind::AppAudio => tr!("only the sound of a window or game"),
             SourceKind::Chat => tr!("Twitch chat on stream"),
+            SourceKind::NowPlaying => tr!("the song playing, with its cover"),
+            SourceKind::PngTuber => tr!("a picture that talks with your mic"),
+            SourceKind::VTubeStudio => tr!("your avatar via Spout2, transparent"),
         }
     }
 
@@ -134,6 +156,9 @@ impl SourceKind {
                 | SourceKind::AudioOutput
                 | SourceKind::AppAudio
                 | SourceKind::Chat
+                | SourceKind::NowPlaying
+                | SourceKind::PngTuber
+                | SourceKind::VTubeStudio
         )
     }
 
@@ -172,6 +197,9 @@ impl SourceKind {
             SourceKind::AudioOutput => "wasapi_output_capture",
             SourceKind::AppAudio => "wasapi_process_output_capture",
             SourceKind::Chat => CHAT_SOURCE,
+            SourceKind::NowPlaying => NOW_PLAYING_SOURCE,
+            SourceKind::PngTuber => PNGTUBER_SOURCE,
+            SourceKind::VTubeStudio => SPOUT_SOURCE,
         }
     }
 
@@ -214,7 +242,10 @@ impl SourceKind {
             | SourceKind::Camera
             | SourceKind::Image
             | SourceKind::AppAudio
-            | SourceKind::Chat => Data::new(),
+            | SourceKind::Chat
+            | SourceKind::NowPlaying
+            | SourceKind::PngTuber
+            | SourceKind::VTubeStudio => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

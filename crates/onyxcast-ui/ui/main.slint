@@ -11,6 +11,7 @@ import { PauseRecordingButton } from "panels.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
 import { AudioDeviceRow, HotkeyRow, SettingsWindow } from "settings.slint";
 import { PropertiesWindow } from "properties.slint";
+import { AddSourceWindow } from "add_source.slint";
 import { FilterChoiceRow, FilterRow, FiltersWindow } from "filters.slint";
 import { InteractWindow } from "interact.slint";
 import { BrowserDockWindow } from "browser_dock.slint";
@@ -19,7 +20,7 @@ import { ContextMenu, MenuRow, RenameWindow } from "context_menu.slint";
 import { ConfirmWindow } from "confirm.slint";
 import { UiLanguage } from "language.slint";
 
-export { Theme, App, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow, UiLanguage }
+export { Theme, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow, UiLanguage }
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {
@@ -540,6 +541,9 @@ export component MainWindow inherits Window {
     out property <length> dock-height: dock.height;
     callback dock-resized();
     // The window's logical size changed: Rust refits the UI zoom (zoom.rs).
+    // The window is under 1100 logical pixels wide (zoom.rs): the edit
+    // bar shows its buttons as icons only.
+    in property <bool> narrow;
     callback size-changed();
     changed width => {
         root.size-changed();
@@ -695,9 +699,16 @@ export component MainWindow inherits Window {
                 // arrangement and Reset. It takes the stream line's place in
                 // the top bar, so the dock area keeps its size (Done is the
                 // Edit layout button further right).
-                if App.editing: Rectangle {
+                // Narrow (a small window, a big interface size), the
+                // buttons show only their icons and the bar clips, so
+                // nothing runs over the layout buttons (QA run 15).
+                if App.editing: edit-bar := Rectangle {
+                    // From Rust (zoom.rs), not the layout: the bar's width
+                    // comes from its buttons.
+                    property <bool> tight: root.narrow;
                     horizontal-stretch: 1;
                     min-width: 0px;
+                    clip: true;
                     background: Theme.accent.with-alpha(0.16);
                     border-radius: Theme.radius-md;
                     border-width: 1px;
@@ -711,8 +722,9 @@ export component MainWindow inherits Window {
                         Button {
                             height: Theme.control-height - 4px;
                             text: root.library-open ? @tr("Hide the panel library") : @tr("Panel library");
+                            tooltip: edit-bar.tight || root.library-open ? self.text : "";
                             icon: Icons.add;
-                            show-text: !root.library-open;
+                            show-text: !root.library-open && !edit-bar.tight;
                             checked: root.library-open;
                             flat: true;
                             clicked => {
@@ -723,6 +735,7 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
                             min-width: 0px;
                             min-height: 0px;
+                            visible: self.width > 48px;
                             text: root.grid-mode ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize.") : @tr("Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.");
                             color: Theme.fg-muted;
                             font-size: Theme.size-sm;
@@ -746,6 +759,8 @@ export component MainWindow inherits Window {
                                 Button {
                                     height: Theme.control-height - 8px;
                                     text: @tr("Grid");
+                                    icon: edit-bar.tight ? Icons.grid : "";
+                                    tooltip: edit-bar.tight ? self.text : "";
                                     checked: root.grid-mode;
                                     flat: true;
                                     clicked => {
@@ -755,6 +770,8 @@ export component MainWindow inherits Window {
                                 Button {
                                     height: Theme.control-height - 8px;
                                     text: @tr("Docked");
+                                    icon: edit-bar.tight ? Icons.dock : "";
+                                    tooltip: edit-bar.tight ? self.text : "";
                                     checked: !root.grid-mode;
                                     flat: true;
                                     clicked => {
@@ -766,8 +783,9 @@ export component MainWindow inherits Window {
                         Button {
                             height: Theme.control-height - 4px;
                             text: @tr("Reset layout");
+                            tooltip: edit-bar.tight ? self.text : "";
                             icon: Icons.reset;
-                            show-text: true;
+                            show-text: !edit-bar.tight;
                             flat: true;
                             clicked => {
                                 root.reset-layout();
@@ -861,7 +879,10 @@ export component MainWindow inherits Window {
                     // The only Done: edit mode has no banner of its own.
                     text: App.editing ? @tr("Done") : @tr("Edit layout");
                     icon: App.editing ? Icons.check : Icons.edit;
-                    show-text: true;
+                    // Narrow: icons only, so the edit bar keeps its room
+                    // (QA run 19: Reset layout was cut off at 150 %).
+                    show-text: !root.narrow;
+                    tooltip: root.narrow ? self.text : "";
                     primary: App.editing;
                     clicked => {
                         root.set-editing(!App.editing);
@@ -877,7 +898,8 @@ export component MainWindow inherits Window {
                 Button {
                     text: @tr("Settings");
                     icon: Icons.settings;
-                    show-text: true;
+                    show-text: !root.narrow;
+                    tooltip: root.narrow ? self.text : "";
                     clicked => {
                         App.open-settings();
                     }

@@ -43,8 +43,11 @@ mod properties;
 mod runtime;
 mod safe_areas;
 mod screenshot;
+mod source_recording;
+mod spout;
 mod transitions;
 mod virtualcam;
+mod voice_gate;
 mod window;
 
 use std::ffi::CStr;
@@ -75,15 +78,21 @@ pub use projector::{ProjectorEvent, ProjectorWindow};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use runtime::RuntimePaths;
 pub use screenshot::Screenshot;
+pub use source_recording::SourceRecording;
+pub use spout::{SPOUT_SOURCE, SenderInfo, spout_sender, spout_senders};
 pub use sys::PINNED_VERSION;
 pub use transitions::TransitionType;
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
+pub use voice_gate::{
+    AUTO_MARGIN_DB, GATE_MAX_DB, GATE_MIN_DB, GateLevels, GateMode, VOICE_GATE_FILTER, VoiceGate,
+};
 pub use window::{
-    ForegroundWindow, Monitor, NativeView, PreviewWindow, WindowPlacement, activate_instead,
-    client_origin, cursor_position, enforce_min_size, foreground_window, is_foreground,
-    is_minimized, is_on_a_monitor, is_visible, make_popup, monitor_scale, monitors,
-    own_foreground_window, restored_rect, set_dark_title_bar, set_owner, set_window_enabled,
-    show_again, window_at, window_placement, work_area, z_depth,
+    ForegroundWindow, Monitor, NativeView, PreviewWindow, WindowPlacement,
+    activate_if_app_in_front, activate_instead, client_origin, cursor_position, enforce_min_size,
+    foreground_window, is_foreground, is_minimized, is_on_a_monitor, is_visible, make_popup,
+    monitor_scale, monitors, own_foreground_window, restored_rect, set_dark_title_bar, set_owner,
+    set_window_enabled, show_again, started_without_activation, window_at, window_placement,
+    work_area, z_depth,
 };
 
 /// Errors from the libobs wrapper.

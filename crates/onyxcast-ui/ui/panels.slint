@@ -4,9 +4,9 @@
 
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Chip, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, Chip, GateRow, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
-import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, SourceKindRow, StatLine } from "app.slint";
+import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -657,11 +657,10 @@ export component TransitionsPanel inherits Panel {
 
 export component SourcesPanel inherits Panel {
     in property <[SourceRow]> sources;
-    in property <[SourceKindRow]> source-kinds;
     in property <bool> engine-ready;
     in-out property <int> selected-source: -1;
-    in-out property <bool> adding-source;
-    callback add-source(int);
+    // Opens the Add Source dialog.
+    callback add-source();
     callback remove-source(int);
     callback set-source-visible(int, bool);
     callback set-source-locked(int, bool);
@@ -679,9 +678,7 @@ export component SourcesPanel inherits Panel {
     in property <int> rename-request-id: -1;
     in property <int> rename-request-count;
     changed rename-request-count => {
-        if !root.adding-source {
-            root.start-rename(root.rename-request-id);
-        }
+        root.start-rename(root.rename-request-id);
     }
     // The item being renamed, or -1.
     property <int> renaming: -1;
@@ -740,7 +737,7 @@ export component SourcesPanel inherits Panel {
     function run(a: int) {
         if a == 0 {
             root.renaming = -1;
-            root.adding-source = true;
+            root.add-source();
         } else if a == 1 {
             root.remove-source(root.selected-source);
             root.selected-source = -1;
@@ -759,7 +756,7 @@ export component SourcesPanel inherits Panel {
         }
     }
 
-    title: root.adding-source ? @tr("ADD SOURCE") : @tr("SOURCES");
+    title: @tr("SOURCES");
 
     function start-rename(id: int) {
         if root.engine-ready && id >= 0 {
@@ -768,32 +765,7 @@ export component SourcesPanel inherits Panel {
         }
     }
 
-    // Choosing a kind happens inline, not in a popup: a popup over the
-    // preview would be hidden behind its native window.
-    if root.adding-source: ListFrame {
-        vertical-stretch: 1;
-        for kind in root.source-kinds: ListRow {
-            text: kind.label;
-            selectable: false;
-            // The kind's name wins the room; the description elides first.
-            text-first: true;
-            Text {
-                min-width: 0px;
-                horizontal-stretch: 1;
-                text: kind.hint;
-                color: Theme.fg-muted;
-                font-size: Theme.size-sm;
-                vertical-alignment: center;
-                overflow: elide;
-                accessible-role: none;
-            }
-            clicked => {
-                root.adding-source = false;
-                root.add-source(kind.index);
-            }
-        }
-    }
-    if !root.adding-source: ListFrame {
+    ListFrame {
         vertical-stretch: 1;
         for source in root.sources: ListRow {
             text: source.name;
@@ -812,6 +784,16 @@ export component SourcesPanel inherits Panel {
                 root.selected-source = source.id;
                 root.select-source(source.id);
                 root.source-menu(source.id, mx, my);
+            }
+            // Recorded to a file of its own as well.
+            if source.isolated: Text {
+                text: Icons.record;
+                font-family: Theme.family-icon;
+                font-size: Theme.size-sm;
+                color: Theme.rec;
+                vertical-alignment: center;
+                accessible-role: text;
+                accessible-label: @tr("Recorded separately");
             }
             Toggle {
                 hint: @tr("Visible");
@@ -838,7 +820,7 @@ export component SourcesPanel inherits Panel {
             }
         }
     }
-    if root.renaming >= 0 && !root.adding-source: RenameBar {
+    if root.renaming >= 0: RenameBar {
         name: root.rename-text;
         done(name) => {
             root.rename-source(root.renaming, name);
@@ -848,21 +830,12 @@ export component SourcesPanel inherits Panel {
             root.renaming = -1;
         }
     }
-    if root.adding-source: HorizontalLayout {
-        alignment: start;
-        Button {
-            text: @tr("Cancel");
-            clicked => {
-                root.adding-source = false;
-            }
-        }
-    }
     // One row, always (QA F43): with room for every action it shows them
     // all; else a page of them and "More", which turns to the next page in
     // the same row (nothing opens above or below it, so the list keeps its
     // height and the row stays at the panel's bottom). A new selection
     // goes back to the first page.
-    if root.renaming < 0 && !root.adding-source: HorizontalLayout {
+    if root.renaming < 0: HorizontalLayout {
         spacing: Theme.space-xs;
         alignment: start;
         for i in min(root.per-page, root.actions.length - root.first): Button {
@@ -1142,7 +1115,13 @@ export component ControlsPanel inherits Panel {
 export component MixerPanel inherits Panel {
     in property <[AudioRow]> audio;
     in property <[float]> levels;
+    // Three per row: a mic's level before its voice activation, the
+    // threshold in use (meter positions), and 1 while it is open.
+    in property <[float]> gate-levels;
     callback set-muted(int, bool);
+    // A mic's voice activation: its id, the mode (0 off, 1 automatic,
+    // 2 manual) and the manual threshold's meter position.
+    callback set-gate(int, int, float);
     callback set-fader(int, float);
     callback show-filters(int);
     // A channel's audio tracks: its id and the new mask (bit 0: track 1).
@@ -1171,6 +1150,8 @@ export component MixerPanel inherits Panel {
                 VerticalLayout {
                     // The Tracks button shows the channel's track row below it.
                     property <bool> show-tracks;
+                    // The mic button shows the input sensitivity row.
+                    property <bool> show-gate;
                     padding: Theme.space-xs;
                     spacing: Theme.space-xs;
                     HorizontalLayout {
@@ -1237,6 +1218,27 @@ export component MixerPanel inherits Panel {
                             clicked => {
                                 show-tracks = !show-tracks;
                             }
+                        }
+                        if channel.gate-mode >= 0: Button {
+                            text: @tr("Input sensitivity of {}", channel.name);
+                            icon: Icons.mic;
+                            toggle: true;
+                            // Whether the row is open (QA run 24c: lit while the
+                            // gate was on, it no longer told).
+                            checked: show-gate;
+                            clicked => {
+                                show-gate = !show-gate;
+                            }
+                        }
+                    }
+                    if show-gate && channel.gate-mode >= 0: GateRow {
+                        channel-name: channel.name;
+                        mode: channel.gate-mode;
+                        level: root.gate-levels[row * 3];
+                        threshold: root.gate-levels[row * 3 + 1];
+                        open: root.gate-levels[row * 3 + 2] > 0.5;
+                        changed(mode, position) => {
+                            root.set-gate(channel.id, mode, position);
                         }
                     }
                     // Like OBS's Advanced Audio Properties: the tracks it is mixed
@@ -1319,6 +1321,7 @@ component StatusLine inherits Text {
 component ChatPiece inherits HorizontalLayout {
     in property <ChatToken> token;
     in property <length> picture-height;
+    in property <length> text-size: Theme.size-md;
 
     if root.token.frames.length > 0: Image {
         height: root.picture-height;
@@ -1331,7 +1334,7 @@ component ChatPiece inherits HorizontalLayout {
     if root.token.frames.length == 0: Text {
         text: root.token.text;
         color: root.token.badge ? Theme.accent : Theme.fg-primary;
-        font-size: root.token.badge ? Theme.size-sm : Theme.size-md;
+        font-size: root.token.badge ? root.text-size * 0.85 : root.text-size;
         font-weight: root.token.badge ? 600 : 400;
         overflow: elide;
     }
@@ -1797,6 +1800,8 @@ export component ChatPanel inherits Panel {
     callback send(string);
 
     property <bool> picking;
+    // Its own text size, or the theme's.
+    property <length> text-size: App.chat-text-size > 0px ? App.chat-text-size : Theme.size-md;
 
     title: @tr("CHAT");
 
@@ -1862,17 +1867,19 @@ export component ChatPanel inherits Panel {
                 cross-axis-alignment: center;
                 for token in line.badges: ChatPiece {
                     token: token;
-                    picture-height: Theme.size-md + 5px;
+                    text-size: root.text-size;
+                    picture-height: root.text-size + 5px;
                 }
                 Text {
                     text: line.user + ":";
                     color: line.has-color ? line.color : Theme.fg-primary;
-                    font-size: Theme.size-md;
+                    font-size: root.text-size;
                     font-weight: 600;
                 }
                 for token in line.words: ChatPiece {
                     token: token;
-                    picture-height: Theme.size-md * 2;
+                    text-size: root.text-size;
+                    picture-height: root.text-size * 2;
                 }
             }
         }
@@ -2379,11 +2386,10 @@ export component PanelContent inherits Rectangle {
         height: parent.height;
         chrome: false;
         sources: App.sources;
-        source-kinds: App.source-kinds;
         engine-ready: App.engine-ready;
         selected-source <=> App.selected-source;
-        add-source(index) => {
-            App.add-source(index);
+        add-source => {
+            App.open-add-source();
         }
         remove-source(id) => {
             App.remove-source(id);
@@ -2453,6 +2459,10 @@ export component PanelContent inherits Rectangle {
         chrome: false;
         audio: App.audio;
         levels: App.levels;
+        gate-levels: App.gate-levels;
+        set-gate(id, mode, position) => {
+            App.set-audio-gate(id, mode, position);
+        }
         set-muted(id, muted) => {
             App.set-audio-muted(id, muted);
         }

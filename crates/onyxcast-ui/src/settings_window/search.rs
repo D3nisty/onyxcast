@@ -146,6 +146,7 @@ const ENTRIES: &[Entry] = &[
     // Appearance
     entry(Tab::Appearance, INTERFACE, tr_noop!("Interface size"), "ui-scale", &["zoom", "scale", "bigger", "larger", "smaller", "text size", "button size", "ui size", "accessibility", "größer", "groß", "skalierung", "barrierefreiheit"]),
     entry(Tab::Appearance, THEME, tr_noop!("Theme"), "theme", &["themes", "dark", "light", "colours", "colors", "colour", "color", "colour picker", "font", "fonts", "font size", "design", "customize", "look", "skin", "corners", "spacing", "farbe", "farben", "farbwähler", "schrift", "schriftart", "schriftgröße", "aussehen", "thema", "ecken", "abstand", "hell", "dunkel"]),
+    entry(Tab::Appearance, INTERFACE, tr_noop!("Chat text size"), "chat-text", &["chat", "font size", "text size", "font", "bigger", "smaller", "chat font", "schriftgröße", "textgröße", "schrift", "größer", "kleiner"]),
     // Stream
     entry(Tab::Stream, STREAM, tr_noop!("Service"), "service", &["platform", "twitch", "youtube", "kick", "tiktok", "x", "twitter", "facebook", "trovo", "linkedin", "restream", "show all services"]),
     entry(Tab::Stream, STREAM, tr_noop!("Show all services"), "service", &["more services", "platforms", "linkedin", "restream"]),

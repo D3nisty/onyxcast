@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    AudioChannel, AudioInfo, Command, METER_CHANNELS, OutputStats, Stats, StreamState, db_to_meter,
-    fader_to_db,
+    AudioChannel, AudioInfo, Command, GateMode, METER_CHANNELS, OutputStats, Stats, StreamState,
+    db_to_meter, fader_to_db,
 };
 use onyxcast_i18n::{decimal, tr};
 use slint::{Model, SharedString, Timer, TimerMode, VecModel};
@@ -47,6 +47,9 @@ pub(crate) struct Live {
     pub(crate) audio: Rc<VecModel<AudioRow>>,
     /// Four meter positions per audio row (see `App.levels`).
     pub(crate) levels: Rc<VecModel<f32>>,
+    /// Three values per audio row for a mic's voice activation (see
+    /// `App.gate-levels`).
+    pub(crate) gate_levels: Rc<VecModel<f32>>,
     /// The core's mixer entries, with their shared meters.
     audio_info: RefCell<Vec<AudioInfo>>,
     meters: RefCell<Vec<[ChannelMeter; METER_CHANNELS]>>,
@@ -71,6 +74,7 @@ impl Live {
         Self {
             audio: Rc::new(VecModel::default()),
             levels: Rc::new(VecModel::default()),
+            gate_levels: Rc::new(VecModel::default()),
             audio_info: RefCell::new(Vec::new()),
             meters: RefCell::new(Vec::new()),
             meter_timer: Timer::default(),
@@ -152,6 +156,7 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
 // --- Mixer ------------------------------------------------------------------------
 
 pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
+    crate::levels::set(&entries);
     let live = &shell.live;
     let rows: Vec<AudioRow> = entries
         .iter()
@@ -164,6 +169,12 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
             has_meter: a.meter.is_some(),
             tracks: a.state.tracks.mask() as i32,
             hidden: a.state.hidden,
+            gate_mode: match (&a.gate, a.state.gate.mode) {
+                (None, _) => -1,
+                (Some(_), GateMode::Off) => 0,
+                (Some(_), GateMode::Auto) => 1,
+                (Some(_), GateMode::Manual) => 2,
+            },
         })
         .collect();
     // Keep meter state for entries that stay.
@@ -174,6 +185,7 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
     if !same_entries {
         *live.meters.borrow_mut() = vec![Default::default(); entries.len()];
         live.levels.set_vec(vec![0.0; entries.len() * 4]);
+        live.gate_levels.set_vec(vec![0.0; entries.len() * 3]);
     }
     crate::docking::set_rows(&live.audio, rows);
     let hidden = entries.iter().filter(|a| a.state.hidden).count() as i32;
@@ -339,6 +351,11 @@ fn update_meters(live: &Live, scope: MeterScope) {
         if !scope.covers(entry.channel, entry.state.hidden) {
             continue;
         }
+        if scope == MeterScope::Mixer
+            && let Some(gate) = &entry.gate
+        {
+            update_gate(live, i, &gate.0, entry.state.gate.mode);
+        }
         let Some(levels) = entry.meter.as_ref().map(|m| m.get()) else {
             continue;
         };
@@ -368,6 +385,30 @@ fn update_meters(live: &Live, scope: MeterScope) {
             if live.levels.row_data(index).is_some_and(|old| old != value) {
                 live.levels.set_row_data(index, value);
             }
+        }
+    }
+}
+
+/// Moves a mic's input sensitivity meter (row `i`).
+fn update_gate(live: &Live, i: usize, gate: &onyxcast_core::GateLevels, mode: GateMode) {
+    let quantize = |v: f32| (v * 120.0).round() / 120.0;
+    let values = [
+        quantize(db_to_meter(gate.input_db())),
+        quantize(db_to_meter(gate.threshold_db())),
+        if mode != GateMode::Off && gate.is_open() {
+            1.0
+        } else {
+            0.0
+        },
+    ];
+    for (k, value) in values.into_iter().enumerate() {
+        let index = i * 3 + k;
+        if live
+            .gate_levels
+            .row_data(index)
+            .is_some_and(|old| old != value)
+        {
+            live.gate_levels.set_row_data(index, value);
         }
     }
 }
@@ -553,6 +594,7 @@ mod tests {
             name: format!("audio {id}"),
             state: Default::default(),
             meter: None,
+            gate: None,
         }
     }
 

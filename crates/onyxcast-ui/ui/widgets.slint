@@ -12,6 +12,8 @@ export global Icons {
     out property <string> remove: "\u{E74D}";
     out property <string> rename: "\u{E8AC}";
     out property <string> up: "\u{E74A}";
+    // Back to the previous view (a narrow dialog's list).
+    out property <string> back: "\u{E72B}";
     out property <string> down: "\u{E74B}";
     out property <string> settings: "\u{E713}";
     out property <string> volume: "\u{E767}";
@@ -24,6 +26,8 @@ export global Icons {
     // Pop a panel out into its own window, and put it back.
     out property <string> float: "\u{E8A7}";
     out property <string> dock: "\u{E73F}";
+    // A grid of squares (ViewAll): the free grid arrangement.
+    out property <string> grid: "\u{E80A}";
     out property <string> theme: "\u{E790}";
     out property <string> reset: "\u{E72C}";
     out property <string> stream: "\u{E93E}";
@@ -384,6 +388,126 @@ export component TrackButtons inherits HorizontalLayout {
     }
 }
 
+// A mic's voice activation, as Discord's input sensitivity: the modes Off,
+// Automatic and Manual, and a meter of the mic's level (before the gate)
+// with the threshold on it. Pressing or dragging on the meter sets the
+// threshold by hand (and switches to Manual). Positions are on the
+// mixer's -60…0 dB meter scale.
+export component GateRow inherits VerticalLayout {
+    // 0: off, 1: automatic, 2: manual.
+    in property <int> mode;
+    in property <float> level;
+    // The threshold in use (the automatic one, or the manual one).
+    in property <float> threshold;
+    in property <bool> open;
+    // What the row belongs to, for screen readers, e.g. "Mic/Aux".
+    in property <string> channel-name;
+    // A mode and the manual threshold's position.
+    callback changed(/* mode */ int, /* position */ float);
+
+    property <int> threshold-db: Math.round(root.threshold * 60 - 60);
+    spacing: Theme.space-xs;
+    accessible-role: groupbox;
+    accessible-label: @tr("Input sensitivity of {}", root.channel-name);
+
+    // The heading and the threshold in use, then the modes: on two rows,
+    // so a narrow mixer keeps the heading readable (QA run 24c).
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Text {
+            min-width: 0;
+            horizontal-stretch: 1;
+            text: @tr("Input sensitivity");
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // Keeps its width while hidden, so nothing moves when it shows.
+        Text {
+            min-width: Theme.size-sm * 4;
+            horizontal-alignment: right;
+            text: root.mode == 0 ? "" : @tr("{} dB", root.threshold-db);
+            color: Theme.fg-muted;
+            font-family: Theme.family-mono;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        for label[i] in [@tr("Off"), @tr("Automatic"), @tr("Manual")]: Button {
+            horizontal-stretch: 1;
+            // Equal widths: they grow from the same start.
+            preferred-width: 1px;
+            text: label;
+            show-text: true;
+            toggle: true;
+            checked: root.mode == i;
+            clicked => {
+                root.changed(i, root.threshold);
+            }
+        }
+    }
+    bar := Rectangle {
+        height: 14px;
+        border-radius: 3px;
+        background: Theme.meter-trough;
+        accessible-role: slider;
+        accessible-label: @tr("Threshold of {}", root.channel-name);
+        accessible-value: @tr("{} dB", root.threshold-db);
+        accessible-value-minimum: -60;
+        accessible-value-maximum: 0;
+        accessible-value-step: 1;
+        accessible-action-increment => {
+            root.changed(2, min(1, root.threshold + 1 / 60));
+        }
+        accessible-action-decrement => {
+            root.changed(2, max(0, root.threshold - 1 / 60));
+        }
+        // The level: green while the mic is heard, grey under the threshold
+        // (and while the gate is off, the plain level).
+        Rectangle {
+            x: 0;
+            width: parent.width * max(0, min(1, root.level));
+            border-radius: parent.border-radius;
+            background: root.mode == 0 ? Theme.fg-muted : root.open ? Theme.meter-green : Theme.fg-muted;
+            opacity: root.mode == 0 ? 0.5 : root.open ? 1 : 0.45;
+        }
+        // The threshold: a line with a handle.
+        Rectangle {
+            x: parent.width * root.threshold - 1px;
+            width: 2px;
+            background: root.mode == 0 ? Theme.fg-muted : Theme.fg-primary;
+        }
+        Rectangle {
+            x: parent.width * root.threshold - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            visible: root.mode != 0;
+            background: root.mode == 2 ? Theme.accent : Theme.fg-muted;
+            border-width: 2px;
+            border-color: Theme.bg-panel;
+        }
+        TouchArea {
+            mouse-cursor: ew-resize;
+            property <float> position: max(0, min(1, self.mouse-x / parent.width));
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                    root.changed(2, self.position);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.changed(2, self.position);
+                }
+            }
+        }
+    }
+}
+
 // A titled panel. Panels are self-contained, so a layout can put them
 // anywhere. In a dock group, which has its own frame and tab, `chrome` is
 // off: no title, border or background.
@@ -487,6 +611,8 @@ export component TextField inherits Rectangle {
     in property <bool> password;
     in property <bool> enabled: true;
     in property <bool> invalid;
+    // Its name for screen readers, where no label beside it says it.
+    in property <string> label;
     out property <bool> has-focus: input.has-focus;
     // The cursor and the other end of the selection, as byte offsets.
     out property <int> cursor: input.cursor-position-byte-offset;
@@ -519,11 +645,23 @@ export component TextField inherits Rectangle {
     background: Theme.bg-app;
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: text-input;
+    accessible-label: root.label;
     accessible-value: root.password ? "" : root.text;
     accessible-placeholder-text: root.placeholder;
     accessible-action-set-value(value) => {
         root.text = value;
         root.edited(value);
+    }
+
+    // A click on the padding beside the text goes to the field, not to
+    // whatever is behind it (QA run 20, B5: the page background took the
+    // focus away).
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
     }
 
     if root.text == "" && !input.has-focus: Text {

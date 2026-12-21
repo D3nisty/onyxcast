@@ -572,6 +572,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     style_window(&window, &shell.theme.borrow().tokens);
     crate::zoom::follow(&window);
     themes::connect(&window);
+    window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
     window.on_choose_profile(|name| {
         defer(move |shell| {
@@ -666,6 +667,18 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             };
             shell.save_settings();
             crate::zoom::set_user(factor);
+        });
+    });
+    window.on_chat_text_size_chosen(|| {
+        defer(|shell| {
+            let size = (shell.settings_window.borrow().as_ref())
+                .and_then(|w| u32::try_from(w.get_chat_text_size()).ok());
+            let Some(size) = size else {
+                return;
+            };
+            shell.settings.borrow_mut().chat_text_size = size;
+            shell.save_settings();
+            crate::apply_chat_text_size(shell);
         });
     });
     // A problem with the alert sound goes once another sound is chosen.
@@ -1084,6 +1097,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_overlay(shell, w);
     fill_audio(shell, w);
     w.set_ui_scale(shell.settings.borrow().ui_scale_percent() as i32);
+    w.set_chat_text_size(shell.settings.borrow().chat_text_px().unwrap_or(0) as i32);
     themes::fill(shell, w);
     let rate = crate::live::nearest_rate(shell.settings.borrow().meter_rate);
     w.set_meter_rate(rate.to_string().into());

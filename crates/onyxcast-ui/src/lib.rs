@@ -14,6 +14,7 @@
 
 slint::include_modules!();
 
+mod add_source;
 mod alerts;
 mod browser_docks;
 mod chat_overlay;
@@ -21,6 +22,7 @@ mod confirm;
 mod context_menu;
 mod dock;
 mod docking;
+mod draw;
 mod emotes;
 mod filters;
 mod fonts;
@@ -28,10 +30,13 @@ mod hotkeys;
 mod i18n;
 mod interact;
 mod layouts;
+mod levels;
 mod library;
 mod live;
 mod notices;
+mod now_playing;
 mod plugins;
+mod pngtuber;
 mod projectors;
 mod properties;
 mod services;
@@ -111,6 +116,8 @@ pub(crate) struct Shell {
     filters_window: RefCell<Option<FiltersWindow>>,
     interact_window: RefCell<Option<InteractWindow>>,
     interact: interact::State,
+    add_source_window: RefCell<Option<AddSourceWindow>>,
+    add_source: add_source::State,
     /// The scene transition as the core last sent it.
     transition: RefCell<Option<onyxcast_core::TransitionState>>,
     transition_rows: Rc<VecModel<PropRow>>,
@@ -254,6 +261,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     config
         .frame_sources
         .push(chat_overlay::source_type(chat_feed.clone()));
+    config.frame_sources.push(now_playing::source_type());
+    config.frame_sources.push(pngtuber::source_type());
 
     let core = Core::spawn(config, move |event| {
         // Fails only once the event loop has quit; then nobody is listening.
@@ -283,7 +292,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         scenes: Rc::new(VecModel::default()),
         mini_scenes: Rc::new(VecModel::default()),
         sources: Rc::new(VecModel::default()),
-        source_kinds: Rc::new(VecModel::from(source_kind_rows())),
+        source_kinds: Rc::new(VecModel::from(add_source::rows())),
         engine_ready: Cell::new(false),
         recording_timer: Timer::default(),
         themes: RefCell::new(themes),
@@ -316,6 +325,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         filters_window: RefCell::new(None),
         interact_window: RefCell::new(None),
         interact: interact::State::default(),
+        add_source_window: RefCell::new(None),
+        add_source: add_source::State::default(),
         transition: RefCell::new(None),
         transition_rows: Rc::new(VecModel::default()),
         transition_window: RefCell::new(None),
@@ -332,6 +343,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     bind_app(&shell, &shell.main.global::<App>(), Host::Main);
     docking::connect_main(&shell);
     zoom::set_user(shell.settings.borrow().ui_scale_factor());
+    apply_chat_text_size(&shell);
     zoom::connect(&shell.main, || {
         current_shell().and_then(|shell| docking::arranged_window_size(&shell))
     });
@@ -425,6 +437,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.properties_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.add_source_window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         context_menu::hide_all(shell);
         confirm::close(shell);
         docking::close_windows(shell);
@@ -466,6 +481,7 @@ app_window!(
     MiniWindow,
     SettingsWindow,
     PropertiesWindow,
+    AddSourceWindow,
     FiltersWindow,
     TransitionWindow,
     InteractWindow,
@@ -498,6 +514,9 @@ impl Shell {
         if let Some(window) = &*self.properties_window.borrow() {
             f(window);
         }
+        if let Some(window) = &*self.add_source_window.borrow() {
+            f(window);
+        }
         self.menus.each_window(&f);
         if let Some(window) = &*self.confirm.window.borrow() {
             f(window);
@@ -526,7 +545,7 @@ impl Shell {
     /// language changed (`i18n`). Slint's own `@tr` texts follow by
     /// themselves.
     pub(crate) fn refresh_texts(&self) {
-        let kinds = source_kind_rows();
+        let kinds = add_source::rows();
         for (row, kind) in kinds.into_iter().enumerate() {
             self.source_kinds.set_row_data(row, kind);
         }
@@ -543,19 +562,6 @@ impl Shell {
     }
 }
 
-/// The "Add source" list: each source type's name and hint.
-fn source_kind_rows() -> Vec<SourceKindRow> {
-    SourceKind::ALL
-        .iter()
-        .enumerate()
-        .map(|(index, kind)| SourceKindRow {
-            index: index as i32,
-            label: kind.label().into(),
-            hint: kind.hint().into(),
-        })
-        .collect()
-}
-
 /// A Slint window's native handle, once winit has created it.
 pub(crate) fn native_handle(window: &slint::Window) -> Option<NativeWindow> {
     let handle = window.window_handle();
@@ -563,6 +569,12 @@ pub(crate) fn native_handle(window: &slint::Window) -> Option<NativeWindow> {
         RawWindowHandle::Win32(win32) => Some(NativeWindow(win32.hwnd.get())),
         _ => None,
     }
+}
+
+/// Gives every window the Chat panel's text size from the settings.
+pub(crate) fn apply_chat_text_size(shell: &Shell) {
+    let px = shell.settings.borrow().chat_text_px().unwrap_or(0) as f32;
+    shell.each_app(|app| app.set_chat_text_size(px));
 }
 
 /// Prepares a newly opened window: its `App` global gets the current state
@@ -579,6 +591,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_safe_areas(main.get_safe_areas());
     app.set_lock_preview(main.get_lock_preview());
     app.set_hidden_audio(main.get_hidden_audio());
+    app.set_chat_text_size(main.get_chat_text_size());
     app.set_program_scene(main.get_program_scene());
     app.set_recording(main.get_recording());
     app.set_recording_stopping(main.get_recording_stopping());
@@ -612,6 +625,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.set_source_kinds(ModelRc::from(shell.source_kinds.clone()));
     app.set_audio(ModelRc::from(shell.live.audio.clone()));
     app.set_levels(ModelRc::from(shell.live.levels.clone()));
+    app.set_gate_levels(ModelRc::from(shell.live.gate_levels.clone()));
     app.set_stats(ModelRc::from(shell.live.stats.clone()));
     app.on_scene_name({
         let scenes = shell.scenes.clone();
@@ -675,6 +689,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
             }
         }
     });
+    app.on_open_add_source(|| defer(add_source::open));
     app.on_remove_source(send(|item| Command::RemoveSource(id(item))));
     app.on_set_source_visible({
         let commands = commands.clone();
@@ -726,6 +741,22 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         move |audio, mask| {
             let tracks = Tracks::from_mask(u32::try_from(mask).unwrap_or(0));
             commands.send(Command::SetAudioTracks(id(audio), tracks));
+        }
+    });
+    app.on_set_audio_gate({
+        let commands = commands.clone();
+        move |audio, mode, position| {
+            let mode = match mode {
+                1 => onyxcast_core::GateMode::Auto,
+                2 => onyxcast_core::GateMode::Manual,
+                _ => onyxcast_core::GateMode::Off,
+            };
+            // Whole dB, from the meter scale (-60…0 dB).
+            let threshold = ((position.clamp(0.0, 1.0) - 1.0) * 60.0).round();
+            commands.send(Command::SetAudioGate(
+                id(audio),
+                onyxcast_core::Gate { mode, threshold },
+            ));
         }
     });
     app.on_open_settings(|| defer(settings_window::open));
@@ -908,6 +939,9 @@ fn apply(shell: &Shell, event: Event) {
                         visible: s.visible,
                         interactive: s.interactive,
                         locked: s.locked,
+                        has_video: s.has_video,
+                        isolated: s.record_separately,
+                        camera: s.visible && s.kind == Some(onyxcast_core::SourceKind::Camera),
                     })
                     .collect::<Vec<_>>(),
             );
@@ -1026,6 +1060,7 @@ fn apply(shell: &Shell, event: Event) {
             let id = item.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_selected_source(id));
             context_menu::selection_changed(shell);
+            add_source::selection_changed(shell, item);
         }
         Event::Properties(props) => properties::show(shell, props),
         Event::Filters(filters) => filters::show(shell, filters),

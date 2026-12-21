@@ -320,6 +320,14 @@ impl Context {
         crate::custom::register(kind);
     }
 
+    /// Registers the Spout2 receiver (VTube Studio and other senders),
+    /// with its name, its sender setting's label and the text for picking
+    /// a sender automatically, in the UI's language.
+    pub fn register_spout_source(&self, name: &str, sender_label: &str, automatic: &str) {
+        // libobs is running while `self` lives.
+        crate::spout::register(name, sender_label, automatic);
+    }
+
     /// Registered encoder ids, e.g. `obs_nvenc_h264_tex`, `obs_x264`.
     pub fn encoder_types(&self) -> Vec<String> {
         enum_ids(|i, id| {

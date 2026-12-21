@@ -42,19 +42,20 @@ pub use collections::{
     obs_browser_docks, obs_collections,
 };
 pub use mixer::{
-    AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, Level, METER_CHANNELS, Meter,
-    TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
+    AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
+    GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, TRACK_COUNT, Tracks,
+    db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_i18n::{Language, LanguageSetting};
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,
-    PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_instead,
-    client_origin, cursor_position, delete_secret, enforce_min_size, font_families,
-    foreground_window, is_foreground, is_minimized, is_on_a_monitor, is_process_running,
-    is_visible, load_secret, local_clock, make_popup, monitor_scale, monitors,
+    PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_if_app_in_front,
+    activate_instead, client_origin, cursor_position, delete_secret, enforce_min_size,
+    font_families, foreground_window, is_foreground, is_minimized, is_on_a_monitor,
+    is_process_running, is_visible, load_secret, local_clock, make_popup, monitor_scale, monitors,
     own_foreground_window, restored_rect, set_dark_title_bar, set_owner, set_window_enabled,
-    show_again, store_secret, user_ui_language, utc_offset_minutes, window_at, window_placement,
-    work_area, z_depth,
+    show_again, started_without_activation, store_secret, user_ui_language, utc_offset_minutes,
+    window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
@@ -69,12 +70,12 @@ pub use profile::{
 };
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
-    DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeyGroup,
-    HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind, ProjectorSettings,
-    ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN,
-    WindowSettings, app_dir, default_device,
+    CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
+    HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind,
+    ProjectorSettings, ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, UI_SCALE_MAX,
+    UI_SCALE_MIN, WindowSettings, app_dir, default_device,
 };
-pub use sources::{CHAT_SOURCE, SourceKind};
+pub use sources::{CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{
     OwnServer, Recommended, ServiceServer, StreamService, load_stream_services,
     parse_stream_services, services_file, with_builtin_services,
@@ -152,6 +153,19 @@ pub enum Command {
         height: u32,
     },
     DetachInteract,
+    /// The Add Source dialog's view: renders the selected source at its
+    /// own size, or nothing for a source without a picture (see
+    /// [`Command::AttachPreview`]).
+    AttachSourceView {
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    ResizeSourceView {
+        width: u32,
+        height: u32,
+    },
+    DetachSourceView,
     /// The mouse over the Interact view, at `x`,`y` in its physical pixels.
     InteractMouse {
         action: InteractMouse,
@@ -272,6 +286,13 @@ pub enum Command {
     /// Locks or unlocks a source (OBS's padlock): a locked one can be
     /// selected but not moved or resized in the preview. Saved as `locked`.
     SetSourceLocked(ItemId, bool),
+    /// Records a source also to a file of its own while recording ("ISO"
+    /// recording, e.g. each camera for editing later). Saved with the
+    /// source; applies at once while recording.
+    SetRecordSeparately(ItemId, bool),
+    /// Places the current scene's cameras (Video Capture Devices) in a
+    /// layout; the bottom-most one is the main camera.
+    ArrangeCameras(CameraLayout),
     StartRecording,
     StopRecording,
     /// Pauses (`true`) or resumes the recording. The replay buffer and the
@@ -315,6 +336,8 @@ pub enum Command {
     /// The audio tracks a mixer entry is mixed into (OBS's Advanced Audio
     /// Properties). A scene's source keeps them in the collection.
     SetAudioTracks(AudioId, Tracks),
+    /// A mic's voice activation ("input sensitivity").
+    SetAudioGate(AudioId, Gate),
     /// Hides a mixer entry (OBS's "Hide") or shows it again. A hidden
     /// one keeps working. A scene's source keeps it in the collection.
     SetAudioHidden(AudioId, bool),
@@ -455,6 +478,20 @@ pub enum MouseAction {
     Press,
     Move,
     Release,
+}
+
+/// How [`Command::ArrangeCameras`] places the cameras.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraLayout {
+    /// As many columns as rows, or one more.
+    Grid,
+    /// All in one row.
+    SideBySide,
+    /// The main camera large, the others in a row below it.
+    MainAndRow,
+    /// The main camera fills the canvas, the others small in the
+    /// bottom-right corner.
+    PictureInPicture,
 }
 
 /// Placement presets for a source.
@@ -643,6 +680,10 @@ pub struct SourceInfo {
     pub interactive: bool,
     /// Locked (OBS's padlock): it can't be moved or resized in the preview.
     pub locked: bool,
+    /// It has a picture (so it can be recorded separately).
+    pub has_video: bool,
+    /// Also recorded to a file of its own ([`Command::SetRecordSeparately`]).
+    pub record_separately: bool,
 }
 
 /// The recording output's state.

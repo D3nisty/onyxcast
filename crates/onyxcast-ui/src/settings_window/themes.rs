@@ -172,6 +172,7 @@ pub(super) fn connect(w: &SettingsWindow) {
                 *shell.theme.borrow_mut() = resolved;
                 shell.each_app(|app| app.set_theme_name(label.as_str().into()));
                 super::with_window(shell, |w| {
+                    w.set_theme_name(label.as_str().into());
                     let list = shell.themes.borrow().list();
                     let names: Vec<slint::SharedString> =
                         list.iter().map(|t| t.name.as_str().into()).collect();
@@ -215,11 +216,21 @@ pub(super) fn connect(w: &SettingsWindow) {
                 return;
             };
             let value = value.round().clamp(min, max);
-            edit(shell, |t| *slot(t) = value);
+            edit(shell, |t| {
+                *slot(t) = value;
+                order_text_sizes(t, index as usize);
+            });
+            // The ordering may have moved the other text sizes too.
+            let mut tokens = shell.theme.borrow().tokens.clone();
             set_row(|_, numbers| {
-                if let Some(mut row) = numbers.row_data(index as usize) {
-                    row.value = value;
-                    numbers.set_row_data(index as usize, row);
+                for (i, (_, slot, _, _)) in NUMBERS.iter().enumerate() {
+                    if let Some(mut row) = numbers.row_data(i) {
+                        let now = *slot(&mut tokens);
+                        if row.value != now {
+                            row.value = now;
+                            numbers.set_row_data(i, row);
+                        }
+                    }
                 }
             });
         });
@@ -263,6 +274,27 @@ pub(super) fn connect(w: &SettingsWindow) {
     });
 }
 
+/// Keeps small ≤ normal ≤ large text after text size `changed` (rows 0
+/// to 2 of `NUMBERS`) moved: the others follow it (QA run 17: normal
+/// could be set larger than large).
+fn order_text_sizes(t: &mut Tokens, changed: usize) {
+    match changed {
+        0 => {
+            t.size_md = t.size_md.max(t.size_sm);
+            t.size_lg = t.size_lg.max(t.size_md);
+        }
+        1 => {
+            t.size_sm = t.size_sm.min(t.size_md);
+            t.size_lg = t.size_lg.max(t.size_md);
+        }
+        2 => {
+            t.size_md = t.size_md.min(t.size_lg);
+            t.size_sm = t.size_sm.min(t.size_md);
+        }
+        _ => {}
+    }
+}
+
 fn refill(shell: &Shell) {
     super::with_window(shell, |w| fill(shell, w));
 }
@@ -282,12 +314,12 @@ fn set_color(shell: &Shell, index: i32, new: impl FnOnce(Color) -> Color) {
     };
     let old = *slot(&mut shell.theme.borrow().tokens.clone());
     let color = new(old);
+    clear_error(shell);
     if color == old {
         return;
     }
     edit(shell, |t| *slot(t) = color);
     set_row(|colors, _| colors.set_row_data(index as usize, color_row(label, color)));
-    clear_error(shell);
 }
 
 /// Takes away a problem the editor reported, once fixed (QA run 17: the
@@ -383,4 +415,34 @@ fn ask_delete(shell: &Shell) {
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use onyxcast_themes::{DEFAULT_THEME, Library};
+
+    use super::{NUMBERS, order_text_sizes};
+
+    #[test]
+    fn text_sizes_stay_in_order() {
+        let mut t = Library::built_in().resolve(DEFAULT_THEME).tokens;
+        (t.size_sm, t.size_md, t.size_lg) = (12.0, 20.0, 16.0);
+        order_text_sizes(&mut t, 1);
+        assert_eq!((t.size_sm, t.size_md, t.size_lg), (12.0, 20.0, 20.0));
+        t.size_lg = 10.0;
+        order_text_sizes(&mut t, 2);
+        assert_eq!((t.size_sm, t.size_md, t.size_lg), (10.0, 10.0, 10.0));
+        t.size_sm = 14.0;
+        order_text_sizes(&mut t, 0);
+        assert_eq!((t.size_sm, t.size_md, t.size_lg), (14.0, 14.0, 14.0));
+        // Rows 0 to 2 are the text sizes, small to large.
+        let mut probe = t.clone();
+        *(NUMBERS[0].1)(&mut probe) = 1.0;
+        *(NUMBERS[1].1)(&mut probe) = 2.0;
+        *(NUMBERS[2].1)(&mut probe) = 3.0;
+        assert_eq!(
+            (probe.size_sm, probe.size_md, probe.size_lg),
+            (1.0, 2.0, 3.0)
+        );
+    }
 }

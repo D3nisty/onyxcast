@@ -717,13 +717,28 @@ fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEn
     })
 }
 
-/// Shows a window and gives it a title bar that matches the theme.
+/// Shows a window and gives it a title bar that matches the theme. It
+/// takes the focus only while the app is in front: opened while the user
+/// is in a game (by a hotkey, a plugin or remote control), it opens behind
+/// it (QA run 21: the Settings window took a fullscreen game's focus).
 pub(crate) fn show<T: ComponentHandle + 'static>(shell: &Shell, window: &T) {
+    let in_front = onyxcast_core::own_foreground_window().is_some();
+    if native_handle(window.window()).is_none() {
+        crate::window_places::create_next_inactive();
+    }
     if let Err(err) = window.show() {
         log::error!("cannot show a window: {err}");
         return;
     }
-    prepare_native(shell, window);
+    match native_handle(window.window()) {
+        Some(handle) => {
+            native_ready(shell, handle);
+            if in_front {
+                onyxcast_core::activate_if_app_in_front(handle);
+            }
+        }
+        None => title_bar_later(window.as_weak(), 0, in_front),
+    }
 }
 
 /// Gives a shown window its themed title bar and makes it keep its minimum
@@ -733,7 +748,7 @@ pub(crate) fn prepare_native<T: ComponentHandle + 'static>(shell: &Shell, window
     match native_handle(window.window()) {
         Some(handle) => native_ready(shell, handle),
         // winit creates the native window a moment later.
-        None => title_bar_later(window.as_weak(), 0),
+        None => title_bar_later(window.as_weak(), 0, false),
     }
 }
 
@@ -742,14 +757,25 @@ fn native_ready(shell: &Shell, handle: NativeWindow) {
     onyxcast_core::enforce_min_size(handle);
 }
 
-fn title_bar_later<T: ComponentHandle + 'static>(window: slint::Weak<T>, attempt: u32) {
+/// Waits for winit to create the native window, then themes its title bar
+/// and, if `activate`, brings it forward (only while the app is in front).
+fn title_bar_later<T: ComponentHandle + 'static>(
+    window: slint::Weak<T>,
+    attempt: u32,
+    activate: bool,
+) {
     Timer::single_shot(Duration::from_millis(20), move || {
         let (Some(strong), Some(shell)) = (window.upgrade(), current_shell()) else {
             return;
         };
         match native_handle(strong.window()) {
-            Some(handle) => native_ready(&shell, handle),
-            None if attempt < 50 => title_bar_later(window, attempt + 1),
+            Some(handle) => {
+                native_ready(&shell, handle);
+                if activate {
+                    onyxcast_core::activate_if_app_in_front(handle);
+                }
+            }
+            None if attempt < 50 => title_bar_later(window, attempt + 1, activate),
             None => {}
         }
     });

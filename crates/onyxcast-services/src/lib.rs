@@ -21,7 +21,7 @@ use onyxcast_i18n::{tr, trn};
 pub use cache::{DiskCache, Lru};
 pub use images::{
     DISK_BUDGET, Frames, ImageStore, MEMORY_BUDGET, RemoteImage, SMALL, STILL,
-    decode as decode_image, loaded as loaded_image,
+    decode as decode_image, decode_sized as decode_image_sized, loaded as loaded_image,
 };
 pub use twitch::Twitch;
 

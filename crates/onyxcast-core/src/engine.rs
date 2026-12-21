@@ -19,8 +19,9 @@ use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
 use crate::{
     AUDIO_DISABLED, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event,
-    ItemId, ItemTransform, Message, Meter, MouseAction, RecordingState, SceneId, SceneInfo,
-    SourceInfo, SourceKind, SourceProperties, Stats, StreamState, Tracks, TransformChange,
+    GATE_MAX_DB, GATE_MIN_DB, Gate, GateMeter, ItemId, ItemTransform, Message, Meter, MouseAction,
+    RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind, SourceProperties, Stats,
+    StreamState, Tracks, TransformChange,
 };
 
 const NVENC: &str = "obs_nvenc_h264_tex";
@@ -168,10 +169,13 @@ struct Recording {
     /// When the current pause began.
     paused_at: Option<Instant>,
     stop_requested: Option<Instant>,
+    /// Sources recorded to files of their own; they share `audio`, so they
+    /// drop before it.
+    isolated: Vec<isolated::Isolated>,
     // The output holds its own references; these keep ours until it's done.
     _video: Encoder,
     /// One per recorded track.
-    _audio: Vec<Encoder>,
+    audio: Vec<Encoder>,
 }
 
 struct Stream {
@@ -191,6 +195,8 @@ struct Stream {
 /// source of the current scene. Field order: the meter goes first.
 struct AudioEntry {
     meter: Option<VolMeter>,
+    /// A mic's voice activation (taken off before the source goes).
+    gate: Option<onyxcast_obs::VoiceGate>,
     id: AudioId,
     /// `None` for a scene's source, whose state the collection saves.
     channel: Option<AudioChannel>,
@@ -255,6 +261,8 @@ struct Engine<'a> {
     interact_view: Option<Display>,
     interact_size: (u32, u32),
     interact_item: Option<ItemId>,
+    /// The Add Source dialog's view of the selected source.
+    source_view: Option<Display>,
     /// Browser docks by id: their pages and views.
     browser_docks: std::collections::HashMap<String, browser_docks::BrowserDock>,
     /// Open projectors and their views.
@@ -354,6 +362,12 @@ impl<'a> Engine<'a> {
         for kind in &config.frame_sources {
             ctx.register_frame_source(kind);
         }
+        ctx.register_voice_gate(tr!("Voice activation"));
+        ctx.register_spout_source(
+            tr!("VTube Studio"),
+            tr!("Sender"),
+            tr!("Automatic (VTube Studio first)"),
+        );
         log::info!(
             "plugins: {} loaded, {} skipped (need the OBS frontend), {} failed",
             report.loaded.len(),
@@ -394,6 +408,7 @@ impl<'a> Engine<'a> {
             interact_view: None,
             interact_size: (1, 1),
             interact_item: None,
+            source_view: None,
             browser_docks: std::collections::HashMap::new(),
             projectors: Vec::new(),
             program_enabled: true,
@@ -529,6 +544,17 @@ impl<'a> Engine<'a> {
                 }
             }
             C::DetachInteract => self.interact_view = None,
+            C::AttachSourceView {
+                window,
+                width,
+                height,
+            } => self.attach_source_view(window, width, height),
+            C::ResizeSourceView { width, height } => {
+                if let Some(view) = &self.source_view {
+                    view.resize(width, height);
+                }
+            }
+            C::DetachSourceView => self.source_view = None,
             C::InteractMouse {
                 action,
                 x,
@@ -601,6 +627,8 @@ impl<'a> Engine<'a> {
             C::RemoveScene(id) => self.remove_scene(id),
             C::DuplicateScene(id) => self.duplicate_scene(id),
             C::SetSourceLocked(id, locked) => self.set_source_locked(id, locked),
+            C::SetRecordSeparately(id, on) => self.set_record_separately(id, on),
+            C::ArrangeCameras(layout) => self.arrange_cameras(layout),
             C::SetAudioHidden(id, hidden) => self.set_audio_hidden(id, hidden),
             C::PasteTransform(id, transform) => self.paste_transform(id, transform),
             C::PasteFilters { from, to } => self.paste_filters(&from, to),
@@ -651,6 +679,12 @@ impl<'a> Engine<'a> {
             C::SetAudioFader(id, fader) => self.set_audio(id, |s| s.fader = fader.clamp(0.0, 1.0)),
             C::SetAudioDevice(channel, device) => self.set_audio_device(channel, &device),
             C::SetAudioTracks(id, tracks) => self.set_audio(id, |s| s.tracks = tracks),
+            C::SetAudioGate(id, gate) => self.set_audio(id, |s| {
+                s.gate = Gate {
+                    threshold: gate.threshold.clamp(GATE_MIN_DB, GATE_MAX_DB),
+                    ..gate
+                };
+            }),
             C::SetAudioChannelState(channel, state) => self.set_channel_state(channel, state),
             C::ListAudioDevices => self.list_audio_devices(),
             C::SwitchCollection(name) => {
@@ -1293,6 +1327,8 @@ impl<'a> Engine<'a> {
                         visible: i.visible,
                         interactive: i.source.is_interactive(),
                         locked: i.locked,
+                        has_video: i.source.has_video(),
+                        record_separately: i.source.private_flag(isolated::FLAG),
                     })
                     .collect()
             })
@@ -1300,6 +1336,7 @@ impl<'a> Engine<'a> {
         self.emit(Event::Sources(items));
         self.publish_transforms();
         self.check_interact();
+        self.show_in_source_view();
         // The selected source may be gone, or in another scene now.
         if self.selected.is_some_and(|id| self.find_item(id).is_none()) {
             self.drag = None;
@@ -1359,6 +1396,34 @@ impl<'a> Engine<'a> {
         }
         self.emit(Event::Selected(id));
         self.publish_properties();
+        self.show_in_source_view();
+    }
+
+    fn attach_source_view(&mut self, window: NativeWindow, width: u32, height: u32) {
+        self.source_view = None;
+        match self
+            .ctx
+            .create_display(window, width.max(1), height.max(1), self.preview_background)
+        {
+            Ok(view) => {
+                view.set_source_own_size(true);
+                self.source_view = Some(view);
+                self.show_in_source_view();
+            }
+            Err(err) => log::warn!("cannot create the source view: {err}"),
+        }
+    }
+
+    /// Shows the selected source in the Add Source dialog's view, if it has
+    /// a picture.
+    fn show_in_source_view(&self) {
+        let Some(view) = &self.source_view else {
+            return;
+        };
+        let entry = (self.selected)
+            .and_then(|id| self.find_item(id))
+            .filter(|e| e.source.has_video());
+        view.set_source(entry.map(|e| &e.source as &dyn AsSource));
     }
 
     fn publish_properties(&self) {
@@ -1556,6 +1621,9 @@ impl<'a> Engine<'a> {
         if let Some(view) = &self.interact_view {
             view.set_source(None);
         }
+        if let Some(view) = &self.source_view {
+            view.set_source(None);
+        }
         self.scenes.clear();
         self.ctx.wait_for_destroyed();
         self.collection = name;
@@ -1750,6 +1818,15 @@ impl<'a> Engine<'a> {
         source.set_volume(fader_to_multiplier(state.fader));
         source.set_audio_mixers(state.tracks.mask());
         self.restore_mixer_filters(channel, &source);
+        let gate = (!channel.is_desktop())
+            .then(|| self.ctx.add_voice_gate(&source, tr!("Voice activation")))
+            .and_then(|gate| {
+                gate.map_err(|err| log::warn!("no voice activation for {}: {err}", channel.label()))
+                    .ok()
+            });
+        if let Some(gate) = &gate {
+            gate.set(state.gate.obs_mode(), state.gate.threshold);
+        }
         self.ctx.set_output_source(obs_channel, Some(&source));
         let meter = VolMeter::new(&source);
         if meter.is_none() {
@@ -1763,6 +1840,7 @@ impl<'a> Engine<'a> {
             at,
             AudioEntry {
                 meter,
+                gate,
                 id,
                 channel: Some(channel),
                 name: channel.label().into(),
@@ -1785,6 +1863,12 @@ impl<'a> Engine<'a> {
         entry
             .source
             .set_volume(fader_to_multiplier(entry.state.fader));
+        if entry.state.gate != before.gate
+            && let Some(gate) = &entry.gate
+        {
+            gate.set(entry.state.gate.obs_mode(), entry.state.gate.threshold);
+            log::info!("{} voice activation: {:?}", entry.name, entry.state.gate);
+        }
         let tracks_changed = entry.state.tracks != before.tracks;
         if tracks_changed {
             entry.source.set_audio_mixers(entry.state.tracks.mask());
@@ -1851,9 +1935,11 @@ impl<'a> Engine<'a> {
                 fader: multiplier_to_fader(source.volume()),
                 tracks: Tracks::from_mask(source.audio_mixers()),
                 hidden: source.private_flag(crate::mixer::MIXER_HIDDEN),
+                ..AudioState::default()
             };
             kept.push(AudioEntry {
                 meter: VolMeter::new(&source),
+                gate: None,
                 id: self.next_id(),
                 channel: None,
                 name,
@@ -1877,6 +1963,7 @@ impl<'a> Engine<'a> {
                         .map_or_else(|| a.name.clone(), |c| c.display_name().into()),
                     state: a.state,
                     meter: a.meter.as_ref().map(|m| Meter(m.levels())),
+                    gate: a.gate.as_ref().map(|g| GateMeter(g.levels())),
                 })
                 .collect(),
         ));
@@ -1920,14 +2007,16 @@ impl<'a> Engine<'a> {
         }
         output.watch_files();
         output.start().map_err(err)?;
+        let isolated = self.start_isolated(&path, &audio);
         Ok(Recording {
             output,
             path,
             since: Instant::now(),
             paused_at: None,
             stop_requested: None,
+            isolated,
             _video: video,
-            _audio: audio,
+            audio,
         })
     }
 
@@ -1935,19 +2024,7 @@ impl<'a> Engine<'a> {
     /// profile, and AAC at 192 kbit/s for each of the profile's recording
     /// tracks, in track order. Named `{what} Video` and `{what} Audio <n>`.
     fn file_encoders(&self, what: &str) -> Result<(Encoder, Vec<Encoder>), String> {
-        let quality = i64::from(self.profile.recording.quality);
-        let encoder_id = self.video_encoder_id();
-        let video_settings = if encoder_id == NVENC {
-            Data::new()
-                .set_string("rate_control", "CQP")
-                .set_int("cqp", quality)
-                .set_string("preset", "p5")
-        } else {
-            Data::new()
-                .set_string("rate_control", "CRF")
-                .set_int("crf", quality)
-                .set_string("preset", "veryfast")
-        };
+        let (encoder_id, video_settings) = self.file_video_settings();
         let err = |e: onyxcast_obs::Error| e.to_string();
         let video = self
             .ctx
@@ -1968,6 +2045,25 @@ impl<'a> Engine<'a> {
         Ok((video, audio))
     }
 
+    /// The video encoder and its settings for files: constant quality from
+    /// the profile.
+    fn file_video_settings(&self) -> (&'static str, Data) {
+        let quality = i64::from(self.profile.recording.quality);
+        let encoder_id = self.video_encoder_id();
+        let settings = if encoder_id == NVENC {
+            Data::new()
+                .set_string("rate_control", "CQP")
+                .set_int("cqp", quality)
+                .set_string("preset", "p5")
+        } else {
+            Data::new()
+                .set_string("rate_control", "CRF")
+                .set_int("crf", quality)
+                .set_string("preset", "veryfast")
+        };
+        (encoder_id, settings)
+    }
+
     fn stop_recording(&mut self) {
         let Some(recording) = &mut self.recording else {
             return;
@@ -1975,6 +2071,9 @@ impl<'a> Engine<'a> {
         if recording.stop_requested.is_none() {
             recording.stop_requested = Some(Instant::now());
             recording.output.stop();
+            for iso in &recording.isolated {
+                iso.stop();
+            }
             self.emit(Event::Recording(RecordingState::Stopping));
         }
     }
@@ -2008,6 +2107,7 @@ impl<'a> Engine<'a> {
                 "The recording did not finish in time; the file may be cut short"
             )),
         }
+        isolated::finish(&recording.isolated);
         drop(recording);
         self.emit(Event::Recording(RecordingState::Idle));
         self.apply_video();
@@ -2535,9 +2635,11 @@ fn file_tracks(tracks: Tracks) -> Vec<usize> {
 
 mod audio_devices;
 mod browser_docks;
+mod cameras;
 mod editing;
 mod filters;
 mod interact;
+mod isolated;
 mod projectors;
 mod recording;
 mod replay;

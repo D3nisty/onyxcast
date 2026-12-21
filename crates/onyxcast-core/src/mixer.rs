@@ -7,7 +7,7 @@ use std::sync::Arc;
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-pub use onyxcast_obs::{Level, METER_CHANNELS, MeterLevels};
+pub use onyxcast_obs::{GATE_MAX_DB, GATE_MIN_DB, GateLevels, Level, METER_CHANNELS, MeterLevels};
 
 /// Identifies an audio source for as long as the core runs.
 pub type AudioId = u64;
@@ -237,6 +237,8 @@ pub struct AudioState {
     /// Left out of the mixer (OBS's "Hide"); it keeps working.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Voice activation (a mic's input sensitivity).
+    pub gate: Gate,
 }
 
 impl Default for AudioState {
@@ -246,7 +248,67 @@ impl Default for AudioState {
             fader: 1.0,
             tracks: Tracks::FIRST,
             hidden: false,
+            gate: Gate::default(),
         }
+    }
+}
+
+/// How a mic's voice activation chooses its threshold, as Discord's
+/// "input sensitivity" (`docs/concept.md` §5.20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GateMode {
+    /// The mic is always heard.
+    #[default]
+    Off,
+    /// Above the room's noise, found by itself.
+    Auto,
+    /// Above a threshold set by hand.
+    Manual,
+}
+
+/// A mic's voice activation: only heard above a threshold.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gate {
+    pub mode: GateMode,
+    /// The threshold for [`GateMode::Manual`], in dBFS (−60…0).
+    pub threshold: f32,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self {
+            mode: GateMode::Off,
+            threshold: -40.0,
+        }
+    }
+}
+
+impl Gate {
+    pub(crate) fn obs_mode(self) -> onyxcast_obs::GateMode {
+        match self.mode {
+            GateMode::Off => onyxcast_obs::GateMode::Off,
+            GateMode::Auto => onyxcast_obs::GateMode::Auto,
+            GateMode::Manual => onyxcast_obs::GateMode::Manual,
+        }
+    }
+}
+
+/// A mic's voice activation as it runs: the level before it, the
+/// threshold in use and whether it is open. Compares by identity.
+#[derive(Clone)]
+pub struct GateMeter(pub Arc<GateLevels>);
+
+impl PartialEq for GateMeter {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for GateMeter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("GateMeter")
     }
 }
 
@@ -264,11 +326,31 @@ pub struct AudioInfo {
     pub state: AudioState,
     /// `None` if no meter could be attached.
     pub meter: Option<Meter>,
+    /// The voice activation of a mic channel.
+    pub gate: Option<GateMeter>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_is_saved_with_the_channel() {
+        let state = AudioState {
+            gate: Gate {
+                mode: GateMode::Manual,
+                threshold: -33.0,
+            },
+            ..AudioState::default()
+        };
+        let text = toml::to_string(&state).unwrap();
+        assert!(text.contains("mode = \"manual\""), "{text}");
+        assert_eq!(toml::from_str::<AudioState>(&text).unwrap(), state);
+        // Settings from before: no gate, so off.
+        let old: AudioState = toml::from_str("muted = true\nfader = 0.5").unwrap();
+        assert_eq!(old.gate, Gate::default());
+        assert_eq!(old.gate.mode, GateMode::Off);
+    }
 
     #[test]
     fn fader() {

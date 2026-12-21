@@ -1105,6 +1105,31 @@ impl ForegroundWindow {
     }
 }
 
+/// Whether whoever started this process asked for its window to show
+/// without being activated (`SW_SHOWNOACTIVATE`, `SW_SHOWNA` or
+/// `SW_SHOWMINNOACTIVE` in its start-up info), e.g. a launcher or script
+/// that must not take the focus from a game.
+pub fn started_without_activation() -> bool {
+    use windows_sys::Win32::System::Threading::{
+        GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SW_SHOWMINNOACTIVE, SW_SHOWNA, SW_SHOWNOACTIVATE,
+    };
+    // SAFETY: GetStartupInfoW fills the zeroed struct it is given and
+    // cannot fail.
+    let info = unsafe {
+        let mut info: STARTUPINFOW = std::mem::zeroed();
+        info.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        GetStartupInfoW(&mut info);
+        info
+    };
+    info.dwFlags & STARTF_USESHOWWINDOW != 0
+        && [SW_SHOWNOACTIVATE, SW_SHOWNA, SW_SHOWMINNOACTIVE]
+            .iter()
+            .any(|&show| u32::from(info.wShowWindow) == show as u32)
+}
+
 /// The foreground window now, or `None` if there is none (e.g. while the
 /// desktop is locked).
 pub fn foreground_window() -> Option<ForegroundWindow> {
@@ -1228,6 +1253,30 @@ pub fn set_window_enabled(window: NativeWindow, enabled: bool) {
     // SAFETY: a plain call on a window handle; an invalid one makes it fail.
     unsafe {
         EnableWindow(window.0 as HWND, i32::from(enabled));
+    }
+}
+
+/// Brings `window` (one of this thread's) to the front, but only while one
+/// of this thread's windows is in front: a window opened while the user is
+/// in another app (a fullscreen game; a hotkey, plugin or remote control
+/// opened it) leaves the focus where it is (QA run 21). Returns whether it
+/// was brought forward.
+pub fn activate_if_app_in_front(window: NativeWindow) -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+    };
+    // SAFETY: plain calls; the handles may be null or go away meanwhile,
+    // which only makes them fail.
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.is_null() || front == window.0 as HWND {
+            return false;
+        }
+        if GetWindowThreadProcessId(front, std::ptr::null_mut()) != GetCurrentThreadId() {
+            return false;
+        }
+        SetForegroundWindow(window.0 as HWND) != 0
     }
 }
 

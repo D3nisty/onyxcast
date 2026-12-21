@@ -4,6 +4,7 @@ description = "Onyxcast app state, profiles, scene collections, hotkeys and sett
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 publish.workspace = true
 
 [dependencies]

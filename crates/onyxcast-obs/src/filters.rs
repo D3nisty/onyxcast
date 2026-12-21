@@ -106,7 +106,8 @@ impl Context {
 }
 
 impl Source {
-    /// The source's filters, in the order they run.
+    /// The source's filters, in the order they run; without the app's own
+    /// voice activation ([`crate::VoiceGate`]), which the user doesn't manage.
     pub fn filters(&self) -> Vec<Source> {
         unsafe extern "C" fn collect(
             _: *mut sys::obs_source_t,
@@ -117,7 +118,9 @@ impl Source {
             // is a live filter lent for the callback.
             unsafe {
                 let list = &mut *param.cast::<Vec<Source>>();
-                if let Some(filter) = Source::from_borrowed(child) {
+                if let Some(filter) = Source::from_borrowed(child)
+                    && filter.full_type_id() != crate::VOICE_GATE_FILTER
+                {
                     list.push(filter);
                 }
             }
@@ -184,12 +187,28 @@ impl Source {
     /// The source's filters with their settings, as JSON, for sources that
     /// no scene collection saves (the mixer's microphone and desktop audio).
     pub fn filters_json(&self) -> String {
-        // SAFETY: the source is live; the array is a new reference, handed
-        // to `data` (which takes its own) and then released.
+        // SAFETY: the source is live; `all` and each item taken from it are
+        // new references, released here; the new array takes its own item
+        // references, is handed to `data` (which takes its own) and released.
         unsafe {
-            let array = sys::obs_source_backup_filters(self.as_ptr());
+            let all = sys::obs_source_backup_filters(self.as_ptr());
             let data = crate::Data::new();
-            if !array.is_null() {
+            if !all.is_null() {
+                // Without the voice activation: the app adds it itself.
+                let array = sys::obs_data_array_create();
+                let id_key = cstring("id");
+                for i in 0..sys::obs_data_array_count(all) {
+                    let item = sys::obs_data_array_item(all, i);
+                    if item.is_null() {
+                        continue;
+                    }
+                    let id = owned_str(sys::obs_data_get_string(item, id_key.as_ptr()));
+                    if id != crate::VOICE_GATE_FILTER {
+                        sys::obs_data_array_push_back(array, item);
+                    }
+                    sys::obs_data_release(item);
+                }
+                sys::obs_data_array_release(all);
                 let key = cstring("filters");
                 sys::obs_data_set_array(data.as_ptr(), key.as_ptr(), array);
                 sys::obs_data_array_release(array);

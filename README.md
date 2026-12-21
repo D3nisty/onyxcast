@@ -28,6 +28,14 @@ cargo test -p onyxcast-core --test core -- --ignored    # scenes, sources, recor
 
 `fetch-obs` puts the pinned OBS release (see `crates/onyxcast-obs-sys/obs-pin.toml`) into `third_party/obs/<version>/` and checks its SHA-256. The build script makes `obs.dll` and its dependencies available to `cargo run` and `cargo test`, and copies them next to `target/<profile>/onyxcast.exe`.
 
+### Test versions for testers
+
+```sh
+cargo xtask package     # build a release and pack target/dist/Onyxcast-<version>-win64.zip
+```
+
+Testers unpack the zip anywhere and start `Onyxcast.exe`; the README inside explains the rest (in English and German). For a test version, set a version with a suffix in `Cargo.toml` (`version = "0.2.0-beta.1"`), commit, and push the tag `v0.2.0-beta.1`: the Release workflow then publishes the zip as a GitHub pre-release. `cargo xtask icon` re-renders the icon from `crates/onyxcast/assets/onyxcast.svg`. See concept §8.4.
+
 ### Updating libobs
 
 1. Change the version, URLs and SHA-256 hashes in `crates/onyxcast-obs-sys/obs-pin.toml`.
@@ -46,8 +54,11 @@ cargo test -p onyxcast-core --test core -- --ignored    # scenes, sources, recor
 | `onyxcast-services` | Platform connections: Twitch login, chat, events and channel info; Streamlabs and StreamElements tips |
 | `onyxcast-ui` | Slint UI: the dock layout model, floating windows, layout presets, mini mode, the embedded native preview, the settings window, global hotkeys, plugin panels and the Chat, Activity and Stream Info panels |
 | `onyxcast` | The application binary |
-| `xtask` | Dev tasks: `fetch-obs`, `bindgen` |
+| `onyxcast-launcher` | `Onyxcast.exe` at the top of a tester package: starts `bin\64bit\onyxcast.exe` without a console |
+| `xtask` | Dev tasks: `fetch-obs`, `bindgen`, `i18n`, `icon`, `package` |
 
 ## License
+
+Copyright (C) 2026 D3nisty. Made by D3nisty.
 
 GPL-3.0-or-later. See [LICENSE](LICENSE). libobs is GPL-2.0-or-later, and Slint is used under GPLv3.

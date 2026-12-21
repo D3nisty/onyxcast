@@ -4,6 +4,7 @@ description = "Safe Rust wrapper around libobs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -22,6 +23,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security_Credentials",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Time",

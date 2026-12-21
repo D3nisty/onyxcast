@@ -25,7 +25,8 @@ use onyxcast_core::{
     monitors, window_placement, work_area,
 };
 use slint::winit_030::WinitWindowAccessor;
-use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+use slint::winit_030::winit::window::Icon;
 use slint::{ComponentHandle, LogicalSize, PhysicalPosition, Timer, TimerMode};
 
 use crate::{Shell, native_handle};
@@ -42,6 +43,9 @@ thread_local! {
     static MAXIMIZE_WHEN_ACTIVE: Cell<bool> = const { Cell::new(false) };
     /// Watches for that.
     static WATCH: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    /// The next window Slint creates is shown without activating it (each
+    /// time); [`crate::docking::show`] activates it while the app is in front.
+    static CREATE_NEXT_INACTIVE: Cell<bool> = const { Cell::new(false) };
     /// The next window Slint creates is owned by this window (a dialog).
     static CREATE_OWNED_BY: Cell<Option<NativeWindow>> = const { Cell::new(None) };
 }
@@ -54,6 +58,13 @@ pub(crate) fn create_next_owned_by(owner: NativeWindow) {
     CREATE_OWNED_BY.set(Some(owner));
 }
 
+/// Creates the next native window without activation: winit then never
+/// activates it when showing it, and the caller activates it only while
+/// the app is in front. Call before a window's first show.
+pub(crate) fn create_next_inactive() {
+    CREATE_NEXT_INACTIVE.set(true);
+}
+
 /// Forgets [`create_next_owned_by`] once the dialog's window exists, so a
 /// later window is never owned by mistake.
 pub(crate) fn created_owned() {
@@ -64,9 +75,11 @@ pub(crate) fn created_owned() {
 /// another program's and fills its monitor without being maximised (a
 /// fullscreen game or video, on any monitor: activating the app on another
 /// monitor would still take the game's focus, and an exclusive-fullscreen
-/// game would minimise).
+/// game would minimise), or whoever started it asked for no activation
+/// (`SW_SHOWNOACTIVATE`, e.g. a launcher or script).
 pub(crate) fn starts_in_background() -> bool {
-    foreground_window().is_some_and(|window| window.is_fullscreen_app())
+    onyxcast_core::started_without_activation()
+        || foreground_window().is_some_and(|window| window.is_fullscreen_app())
 }
 
 /// Selects Slint's backend (winit with the software renderer, as without
@@ -77,12 +90,29 @@ pub(crate) fn select_backend(background: bool) {
     CREATE_INACTIVE.set(background);
     let selected = slint::BackendSelector::new()
         .with_winit_window_attributes_hook(|attributes| {
+            // Every window gets the app's icon (title bar, taskbar, Alt+Tab).
+            let attributes = match app_icon() {
+                Some(icon) => attributes
+                    .with_window_icon(Some(icon.clone()))
+                    .with_taskbar_icon(Some(icon)),
+                None => attributes,
+            };
             let attributes = match CREATE_OWNED_BY.take() {
                 Some(owner) => attributes.with_owner_window(owner.0),
                 None => attributes,
             };
             if CREATE_INACTIVE.replace(false) {
                 MAIN_INACTIVE.set(true);
+                attributes.with_active(false)
+            } else if CREATE_NEXT_INACTIVE.replace(false)
+                || onyxcast_core::own_foreground_window().is_none()
+            {
+                // Also any window made while the app isn't in front: Slint
+                // creates windows a moment after their first show, in its
+                // own order, so the one-shot flag can miss one (QA run 24:
+                // the Add Source dialog took a game's focus). winit then
+                // never activates it when showing it; `docking::show`
+                // brings it forward only while the app is in front.
                 attributes.with_active(false)
             } else {
                 attributes
@@ -95,6 +125,15 @@ pub(crate) fn select_backend(background: bool) {
     if background {
         log::info!("a fullscreen app is in front: opening without taking the focus");
     }
+}
+
+/// The icon embedded in the executable (resource 1, see
+/// `crates/onyxcast/build.rs`); none in test binaries.
+fn app_icon() -> Option<Icon> {
+    thread_local! {
+        static ICON: Option<Icon> = Icon::from_resource(1, None).ok();
+    }
+    ICON.with(Clone::clone)
 }
 
 /// Brings the main window forward when it comes back from mini mode: a

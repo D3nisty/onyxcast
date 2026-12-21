@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Onyxcast: a cut onyx in the Onyx Night colours, with the live dot. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1C2A48"/>
+      <stop offset="1" stop-color="#0A1020"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#tile)"/>
+  <rect x="13.5" y="13.5" width="229" height="229" rx="54.5" fill="none" stroke="#2C3D63" stroke-width="3"/>
+  <!-- Crown -->
+  <polygon points="80,78 176,78 210,118 46,118" fill="#3B67E6"/>
+  <polygon points="102,78 154,78 168,118 88,118" fill="#7C9BF4"/>
+  <polygon points="80,78 102,78 88,118 46,118" fill="#5C82EE"/>
+  <!-- Pavilion -->
+  <polygon points="46,118 88,118 128,212" fill="#2A4FC4"/>
+  <polygon points="88,118 168,118 128,212" fill="#3B67E6"/>
+  <polygon points="168,118 210,118 128,212" fill="#1D3A9A"/>
+  <!-- Table highlight -->
+  <polygon points="106,84 132,84 120,112 96,112" fill="#FFFFFF" fill-opacity="0.28"/>
+  <!-- Live -->
+  <circle cx="198" cy="58" r="22" fill="#0A1020"/>
+  <circle cx="198" cy="58" r="16" fill="#FF4A5C"/>
+</svg>

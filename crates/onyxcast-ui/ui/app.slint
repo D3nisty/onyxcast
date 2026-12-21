@@ -20,6 +20,12 @@ export struct SourceRow {
     visible: bool,
     interactive: bool,
     locked: bool,
+    // It has a picture, so it can be recorded to a file of its own.
+    has-video: bool,
+    // Also recorded to a file of its own.
+    isolated: bool,
+    // A video capture device.
+    camera: bool,
 }
 
 // One property of the selected source (docs/concept.md §5.2). `kind`:
@@ -58,11 +64,21 @@ export struct PropRow {
     description: string,
 }
 
+// A kind of source in the Add Source dialog (add_source.slint).
 export struct SourceKindRow {
+    // Its index in SourceKind::ALL, or -1 for none.
     index: int,
+    // SourceKind::id: which showcase to draw.
+    id: string,
     label: string,
-    // What the kind is for, shown next to the label in the Add list.
+    // What the kind is for, in a few words.
     hint: string,
+    // The heading it is listed under.
+    category: string,
+    description: string,
+    // How to set it up, step by step.
+    steps: [string],
+    tip: string,
 }
 
 // The built-in panels (docs/concept.md §5.1).
@@ -118,6 +134,9 @@ export struct AudioRow {
     tracks: int,
     // Left out of the mixer (OBS's "Hide"); it keeps working.
     hidden: bool,
+    // A mic's voice activation: -1 none (not a mic), 0 off, 1 automatic,
+    // 2 manual. Its live levels are in `App.gate-levels`.
+    gate-mode: int,
 }
 
 // One line of the stats panel. `warn`: the value is a problem (dropped
@@ -301,6 +320,9 @@ export global App {
     // of its own, so the ~30 updates a second while the mixer is visible
     // only touch the meters.
     in property <[float]> levels;
+    // Three per `audio` row: a mic's level before its voice activation, the
+    // threshold in use (meter positions), 1 while it is open.
+    in property <[float]> gate-levels;
     in property <[StatLine]> stats;
     in property <string> profile-name;
     in property <string> notice;
@@ -342,6 +364,8 @@ export global App {
     in property <[ChatLine]> chat;
     // Milliseconds, counting while animated emotes are in the chat.
     in property <int> chat-ms;
+    // The Chat panel's text size (Settings → Appearance); 0px follows the theme.
+    in property <length> chat-text-size;
     // The emote picker (docs/concept.md §5.6): the emotes of the tab and
     // search last asked for (`emote-filter`), and why the list is empty.
     in property <[EmoteCell]> emote-cells;
@@ -381,6 +405,8 @@ export global App {
     callback remove-scene(int);
     callback select-scene(int);
     callback add-source(int);
+    // Opens the Add Source dialog.
+    callback open-add-source();
     callback remove-source(int);
     callback select-source(int);
     // Opens (or shows) the Properties panel.
@@ -481,6 +507,9 @@ export global App {
     callback set-audio-fader(int, float);
     // A mixer channel's audio tracks: its id and the new mask.
     callback set-audio-tracks(int, int);
+    // A mic's voice activation: its id, the mode (0 off, 1 automatic,
+    // 2 manual) and the manual threshold as a meter position.
+    callback set-audio-gate(int, int, float);
     // Brings every hidden mixer channel back.
     callback unhide-audio();
     callback open-settings();

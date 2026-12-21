@@ -14,8 +14,11 @@ pub use onyxcast_i18n::LanguageSetting;
 pub const SETTINGS_SCHEMA: u32 = 1;
 
 /// The smallest and largest interface size, in percent.
-pub const UI_SCALE_MIN: u32 = 100;
+pub const UI_SCALE_MIN: u32 = 50;
 pub const UI_SCALE_MAX: u32 = 200;
+/// The smallest and largest chat text size, in pixels (0: the theme's).
+pub const CHAT_TEXT_MIN: u32 = 10;
+pub const CHAT_TEXT_MAX: u32 = 40;
 
 impl Settings {
     /// The interface size in percent, within the range (an edited file
@@ -24,9 +27,15 @@ impl Settings {
         self.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX)
     }
 
-    /// The interface size as a factor: 1.0 to 2.0.
+    /// The interface size as a factor: 0.5 to 2.0.
     pub fn ui_scale_factor(&self) -> f32 {
         self.ui_scale_percent() as f32 / 100.0
+    }
+
+    /// The Chat panel's text size in pixels, within the range; `None`
+    /// follows the theme.
+    pub fn chat_text_px(&self) -> Option<u32> {
+        (self.chat_text_size > 0).then(|| self.chat_text_size.clamp(CHAT_TEXT_MIN, CHAT_TEXT_MAX))
     }
 }
 
@@ -45,6 +54,9 @@ pub struct Settings {
     /// The interface size in percent (text, buttons and everything else
     /// in every window): `UI_SCALE_MIN` to `UI_SCALE_MAX`, 100 by default.
     pub ui_scale: u32,
+    /// The Chat panel's text size in pixels (before the interface size);
+    /// 0 uses the theme's text size.
+    pub chat_text_size: u32,
     /// The id of the active layout preset (`layouts\<id>.toml`); `None`
     /// uses the default preset.
     pub layout: Option<String>,
@@ -723,6 +735,7 @@ impl Default for Settings {
             language: LanguageSetting::System,
             theme: None,
             ui_scale: 100,
+            chat_text_size: 0,
             layout: None,
             profile: None,
             collection: None,

@@ -220,6 +220,7 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
                     .and_then(|s| s.get(crate::mixer::MIXER_HIDDEN))
                     .and_then(Value::as_bool)
                     .unwrap_or(defaults.hidden),
+                gate: defaults.gate,
             };
             Some(ObsAudioDevice {
                 channel,

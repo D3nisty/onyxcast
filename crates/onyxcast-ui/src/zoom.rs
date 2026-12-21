@@ -26,6 +26,8 @@ use crate::MainWindow;
 const DESIGN: (f32, f32) = (1280.0, 820.0);
 /// The main window's smallest logical size (ui/main.slint).
 const SMALLEST: (f32, f32) = (640.0, 420.0);
+/// Narrower than this (logical pixels), the edit bar shows icons only.
+const NARROW: f32 = 1100.0;
 /// The smallest zoom: below it text gets hard to read, so panels clip instead.
 const MIN_ZOOM: f32 = 0.6;
 
@@ -222,6 +224,7 @@ fn fit(main: &MainWindow, state: &Cell<Zoom>, need: Option<(f32, f32)>) {
     if (target - zoom.applied).abs() > 1e-3 {
         theme.set_hairline(hairline(target));
     }
+    main.set_narrow((size.width as f32) / target < NARROW);
     zoom.applied = target;
     state.set(zoom);
 }
@@ -240,10 +243,14 @@ pub(crate) fn hairline(scale: f32) -> f32 {
 
 /// The main window's factor: the fit zoom times the interface size, but
 /// never so large that the window has less logical room than its smallest
-/// size (the layout would be cut off).
+/// size (the layout would be cut off). A window too small for the layout
+/// shrinks it to `MIN_ZOOM` at most, or to the interface size if that was
+/// chosen smaller.
 fn scaled((width, height): (u32, u32), native: f32, fit: f32, user: f32) -> f32 {
     let room = (width as f32 / SMALLEST.0).min(height as f32 / SMALLEST.1);
-    (native * fit * user).min(room).max(native * MIN_ZOOM)
+    (native * fit * user)
+        .min(room)
+        .max(native * MIN_ZOOM.min(user))
 }
 
 /// How much of `design` (logical pixels) the UI gets in a window of
@@ -290,6 +297,17 @@ mod tests {
             1280.0 / s >= 640.0 - 0.01 && 820.0 / s >= 420.0 - 0.01,
             "{s}"
         );
+    }
+
+    #[test]
+    fn interface_size_shrinks_too() {
+        // 50 %: half the size, also below the smallest zoom for small windows.
+        assert!((scaled((2560, 1640), 1.0, 1.0, 0.5) - 0.5).abs() < 1e-3);
+        assert!((scaled((1280, 820), 1.5, 1.0, 0.5) - 0.75).abs() < 1e-3);
+        // A small window shrinks a chosen 80 % to the smallest zoom, not further.
+        assert!((scaled((900, 600), 1.0, 0.6, 0.8) - 0.6).abs() < 1e-3);
+        // …and never below what was chosen.
+        assert!((scaled((800, 500), 1.0, 0.6, 0.5) - 0.5).abs() < 1e-3);
     }
 
     #[test]

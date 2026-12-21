@@ -1,0 +1,64 @@
+# Test and beta versions for testers (docs/concept.md §8.4).
+#
+# Pushing a tag `v<version>` (the workspace version in Cargo.toml, e.g.
+# v0.2.0-beta.1) builds the tester zip with `cargo xtask package` and
+# publishes it as a GitHub release. A version with a suffix (`-beta.1`,
+# `-rc.1`) becomes a pre-release.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache pinned libobs
+        uses: actions/cache@v6
+        with:
+          path: third_party/obs
+          key: libobs-${{ hashFiles('crates/onyxcast-obs-sys/obs-pin.toml') }}
+
+      - name: Fetch libobs
+        run: cargo xtask fetch-obs
+
+      - name: Check the tag against the version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match the version $version in Cargo.toml"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Package
+        run: cargo xtask package
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$VERSION" in *-*) flags="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" "target/dist/Onyxcast-$VERSION-win64.zip" \
+            --title "Onyxcast $VERSION" --generate-notes $flags

@@ -76,6 +76,19 @@ impl SettingsView<'_> {
         // SAFETY: as in `int`.
         unsafe { sys::obs_data_get_bool(self.raw, name.as_ptr()) }
     }
+
+    pub fn string(&self, name: &str) -> String {
+        let name = cstring(name);
+        // SAFETY: as in `int`; libobs returns a NUL-terminated string the
+        // settings own, copied before the call returns.
+        unsafe {
+            let raw = sys::obs_data_get_string(self.raw, name.as_ptr());
+            if raw.is_null() {
+                return String::new();
+            }
+            std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned()
+        }
+    }
 }
 
 /// One setting of a frame source type, as shown in Properties.
@@ -101,6 +114,13 @@ pub enum Setting {
         name: &'static str,
         label: &'static str,
         default: u32,
+    },
+    /// A file, chosen with "Browse…"; `filter` like Qt's, e.g.
+    /// `"Images (*.png *.gif);;All files (*.*)"`. Starts empty.
+    Path {
+        name: &'static str,
+        label: &'static str,
+        filter: &'static str,
     },
 }
 
@@ -173,6 +193,12 @@ pub(crate) fn register(kind: &FrameSourceType) {
                 Setting::Bool { name, label, .. } | Setting::Color { name, label, .. } => {
                     (*name, *label, "")
                 }
+                // The filter goes where other settings keep their suffix.
+                Setting::Path {
+                    name,
+                    label,
+                    filter,
+                } => (*name, *label, *filter),
             };
             (s.clone(), cstring(name), cstring(label), cstring(suffix))
         })
@@ -233,6 +259,9 @@ unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::ob
                 Setting::Color { default, .. } => {
                     sys::obs_data_set_default_int(settings, name.as_ptr(), i64::from(*default));
                 }
+                Setting::Path { .. } => {
+                    sys::obs_data_set_default_string(settings, name.as_ptr(), c"".as_ptr());
+                }
             }
         }
     }
@@ -266,6 +295,16 @@ unsafe extern "C" fn get_properties(
                 }
                 Setting::Color { .. } => {
                     sys::obs_properties_add_color_alpha(props, name.as_ptr(), label.as_ptr());
+                }
+                Setting::Path { .. } => {
+                    sys::obs_properties_add_path(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        sys::OBS_PATH_FILE,
+                        suffix.as_ptr(),
+                        std::ptr::null(),
+                    );
                 }
             }
         }

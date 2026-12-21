@@ -6,10 +6,9 @@
 //! that draws the newest messages that fit into its size and hands the
 //! picture to libobs.
 
-use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
@@ -17,6 +16,8 @@ use onyxcast_core::{
 };
 use onyxcast_i18n::tr;
 use onyxcast_services::RemoteImage;
+
+use crate::draw::{Canvas, Glyphs, Ink, rgba};
 
 /// Messages kept for the chat on stream.
 const KEEP: usize = 100;
@@ -235,92 +236,6 @@ fn draw_loop(feed: &ChatFeed, styles: &Receiver<Style>, sink: &FrameSink) {
     }
 }
 
-// --- Fonts ---------------------------------------------------------------------
-
-/// The regular font first, then fallbacks for other scripts and symbols.
-const REGULAR_FONTS: [&str; 7] = [
-    "segoeui.ttf",
-    "seguisym.ttf",
-    "seguiemj.ttf",
-    "msyh.ttc",
-    "YuGothR.ttc",
-    "malgun.ttf",
-    "Nirmala.ttc",
-];
-
-/// The fonts, each loaded on first use. fontdue turns every glyph of a
-/// font into outlines when it loads it, so the CJK fallbacks alone took
-/// hundreds of MB; loading them all at the first chat source made that the
-/// app's biggest share of private memory at idle (QA F40). A fallback now
-/// loads only when a character the fonts before it lack shows up.
-struct Fonts {
-    dir: PathBuf,
-    regular: [OnceLock<Option<fontdue::Font>>; REGULAR_FONTS.len()],
-    bold: OnceLock<Option<fontdue::Font>>,
-}
-
-impl Fonts {
-    fn load(&self, file: &str) -> Option<fontdue::Font> {
-        let bytes = std::fs::read(self.dir.join(file)).ok()?;
-        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok();
-        log::info!("chat on stream: loaded {file}");
-        font
-    }
-
-    /// The `i`th regular font, if it exists.
-    fn regular(&self, i: usize) -> Option<&fontdue::Font> {
-        let file = REGULAR_FONTS.get(i)?;
-        self.regular[i].get_or_init(|| self.load(file)).as_ref()
-    }
-
-    fn bold(&self) -> Option<&fontdue::Font> {
-        self.bold.get_or_init(|| self.load("segoeuib.ttf")).as_ref()
-    }
-
-    /// The first regular font that exists: draws "missing" boxes and gives
-    /// the line metrics.
-    fn first(&self) -> Option<(usize, &fontdue::Font)> {
-        (0..REGULAR_FONTS.len()).find_map(|i| self.regular(i).map(|f| (i, f)))
-    }
-}
-
-fn fonts() -> &'static Fonts {
-    static FONTS: OnceLock<Fonts> = OnceLock::new();
-    FONTS.get_or_init(|| {
-        let dir = std::env::var_os("WINDIR")
-            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
-            .join("Fonts");
-        let fonts = Fonts {
-            dir,
-            regular: Default::default(),
-            bold: OnceLock::new(),
-        };
-        if fonts.first().is_none() {
-            log::warn!("chat on stream: no fonts found in {}", fonts.dir.display());
-        }
-        fonts
-    })
-}
-
-/// Which font draws `ch`: 0 is bold (if wanted and it has the glyph),
-/// 1.. the regular list. Fallbacks load only as far as needed.
-fn font_for(fonts: &Fonts, ch: char, bold: bool) -> Option<(usize, &fontdue::Font)> {
-    if bold
-        && let Some(font) = fonts.bold()
-        && font.lookup_glyph_index(ch) != 0
-    {
-        return Some((0, font));
-    }
-    let found = (0..REGULAR_FONTS.len()).find_map(|i| {
-        fonts
-            .regular(i)
-            .filter(|f| f.lookup_glyph_index(ch) != 0)
-            .map(|f| (i, f))
-    });
-    // No font has it: the first one draws its "missing" box.
-    found.or_else(|| fonts.first()).map(|(i, f)| (i + 1, f))
-}
-
 // --- Layout and drawing ----------------------------------------------------------
 
 /// Something placed on a line: a run of text or a picture.
@@ -351,28 +266,12 @@ impl Atom {
 
 #[derive(Default)]
 struct Painter {
-    /// Rasterised glyphs by (font, char, size in tenths of a pixel).
-    glyphs: HashMap<(usize, char, u32), (fontdue::Metrics, Vec<u8>)>,
+    glyphs: Glyphs,
 }
 
 impl Painter {
-    fn glyph(&mut self, ch: char, bold: bool, px: f32) -> Option<&(fontdue::Metrics, Vec<u8>)> {
-        let (index, font) = font_for(fonts(), ch, bold)?;
-        let key = (index, ch, (px * 10.0) as u32);
-        Some(
-            self.glyphs
-                .entry(key)
-                .or_insert_with(|| font.rasterize(ch, px)),
-        )
-    }
-
     fn text_width(&mut self, text: &str, bold: bool, px: f32) -> f32 {
-        text.chars()
-            .map(|ch| {
-                self.glyph(ch, bold, px)
-                    .map_or(0.0, |(m, _)| m.advance_width)
-            })
-            .sum()
+        self.glyphs.text_width(text, bold, px)
     }
 
     /// Draws the newest messages that fit. Returns the picture and whether
@@ -544,43 +443,20 @@ impl Painter {
         text: &str,
         bold: bool,
         px: f32,
-        (x, top, line_h): (f32, f32, f32),
+        line: (f32, f32, f32),
         color: [u8; 3],
         alpha: f32,
         shadow: bool,
     ) {
-        let Some(metrics) = fonts()
-            .first()
-            .and_then(|(_, f)| f.horizontal_line_metrics(px))
-        else {
-            return;
+        let ink = Ink {
+            bold,
+            px,
+            color,
+            alpha,
+            shadow,
         };
-        let baseline = top + (line_h - (metrics.ascent - metrics.descent)) / 2.0 + metrics.ascent;
-        let offset = (px / 12.0).max(1.0).round();
-        let passes: &[(f32, [u8; 3], f32)] = if shadow {
-            &[(offset, [0, 0, 0], 0.8), (0.0, color, 1.0)]
-        } else {
-            &[(0.0, color, 1.0)]
-        };
-        for &(shift, color, strength) in passes {
-            let mut pen = x;
-            for ch in text.chars() {
-                let Some((m, coverage)) = self.glyph(ch, bold, px) else {
-                    continue;
-                };
-                let gx = (pen + m.xmin as f32 + shift).round() as i32;
-                let gy = (baseline - m.ymin as f32 - m.height as f32 + shift).round() as i32;
-                canvas.coverage(
-                    coverage,
-                    m.width,
-                    m.height,
-                    (gx, gy),
-                    color,
-                    alpha * strength,
-                );
-                pen += m.advance_width;
-            }
-        }
+        let width = canvas.width as f32;
+        self.glyphs.draw(canvas, text, ink, line, (0.0, width));
     }
 }
 
@@ -600,124 +476,6 @@ fn wrap(atoms: Vec<Atom>, width: f32, space: f32) -> Lines {
         x += w + space;
     }
     lines
-}
-
-/// 0xAABBGGRR to RGBA.
-fn rgba(color: u32) -> [u8; 4] {
-    let [r, g, b, a] = color.to_le_bytes();
-    [r, g, b, a]
-}
-
-/// A straight-alpha RGBA picture being drawn.
-struct Canvas {
-    width: u32,
-    height: u32,
-    pixels: Vec<u8>,
-}
-
-impl Canvas {
-    fn new(width: u32, height: u32, fill: [u8; 4]) -> Self {
-        let mut pixels = vec![0; width as usize * height as usize * 4];
-        for px in pixels.as_chunks_mut::<4>().0 {
-            px.copy_from_slice(&fill);
-        }
-        Self {
-            width,
-            height,
-            pixels,
-        }
-    }
-
-    fn into_frame(self) -> Frame {
-        Frame {
-            width: self.width,
-            height: self.height,
-            rgba: self.pixels,
-        }
-    }
-
-    /// Puts `color` at `alpha` (0–1) over pixel x, y.
-    fn blend(&mut self, x: i32, y: i32, color: [f32; 3], alpha: f32) {
-        if alpha <= 0.0 || x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
-            return;
-        }
-        let i = (y as usize * self.width as usize + x as usize) * 4;
-        let dst = &mut self.pixels[i..i + 4];
-        let da = f32::from(dst[3]) / 255.0;
-        let out = alpha + da * (1.0 - alpha);
-        if out <= 0.0 {
-            return;
-        }
-        for c in 0..3 {
-            let mixed = (color[c] * alpha + f32::from(dst[c]) * da * (1.0 - alpha)) / out;
-            dst[c] = mixed.round().clamp(0.0, 255.0) as u8;
-        }
-        dst[3] = (out * 255.0).round() as u8;
-    }
-
-    /// A glyph's coverage bitmap at `x`, `y` in `color`.
-    fn coverage(
-        &mut self,
-        bitmap: &[u8],
-        w: usize,
-        h: usize,
-        (x, y): (i32, i32),
-        color: [u8; 3],
-        alpha: f32,
-    ) {
-        let color = color.map(f32::from);
-        for row in 0..h {
-            for col in 0..w {
-                let a = f32::from(bitmap[row * w + col]) / 255.0 * alpha;
-                self.blend(x + col as i32, y + row as i32, color, a);
-            }
-        }
-    }
-
-    /// A picture (straight RGBA, `size`) scaled into the box `x, y, w, h`.
-    fn picture(
-        &mut self,
-        rgba: &[u8],
-        (sw, sh): (u32, u32),
-        (x, y, w, h): (f32, f32, f32, f32),
-        alpha: f32,
-    ) {
-        if sw == 0 || sh == 0 || w < 1.0 || h < 1.0 {
-            return;
-        }
-        let (x0, y0) = (x.round() as i32, y.round() as i32);
-        let (bw, bh) = (w.round() as i32, h.round() as i32);
-        for dy in 0..bh {
-            for dx in 0..bw {
-                // Bilinear sample at the box pixel's centre, premultiplied.
-                let fx = ((dx as f32 + 0.5) * sw as f32 / w - 0.5).clamp(0.0, sw as f32 - 1.0);
-                let fy = ((dy as f32 + 0.5) * sh as f32 / h - 0.5).clamp(0.0, sh as f32 - 1.0);
-                let (ix, iy) = (fx.floor() as u32, fy.floor() as u32);
-                let (tx, ty) = (fx - ix as f32, fy - iy as f32);
-                let mut acc = [0.0f32; 4];
-                for (ox, oy, weight) in [
-                    (0, 0, (1.0 - tx) * (1.0 - ty)),
-                    (1, 0, tx * (1.0 - ty)),
-                    (0, 1, (1.0 - tx) * ty),
-                    (1, 1, tx * ty),
-                ] {
-                    let sx = (ix + ox).min(sw - 1);
-                    let sy = (iy + oy).min(sh - 1);
-                    let i = (sy as usize * sw as usize + sx as usize) * 4;
-                    let a = f32::from(rgba[i + 3]) / 255.0;
-                    for c in 0..3 {
-                        acc[c] += f32::from(rgba[i + c]) * a * weight;
-                    }
-                    acc[3] += a * weight;
-                }
-                if acc[3] <= 0.0 {
-                    continue;
-                }
-                let color = [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]];
-                self.blend(x0 + dx, y0 + dy, color, acc[3] * alpha);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -783,35 +541,13 @@ mod tests {
         assert!(!moving);
         // The emote: a block of opaque red.
         assert!(count(&frame, |p| p == [255, 0, 0, 255]) > 200);
-        if fonts().first().is_some() {
+        if crate::draw::fonts().first().is_some() {
             // The green name and white text.
             assert!(count(&frame, |p| p[1] > 200 && p[0] < 50 && p[3] > 200) > 10);
             assert!(count(&frame, |p| p[..3] == [255, 255, 255] && p[3] > 200) > 10);
         }
         // Nothing else: the background stays transparent.
         assert!(count(&frame, |p| p[3] == 0) > 50_000);
-    }
-
-    #[test]
-    fn fallback_fonts_load_only_when_needed() {
-        let fonts = Fonts {
-            dir: fonts().dir.clone(),
-            regular: Default::default(),
-            bold: OnceLock::new(),
-        };
-        if fonts.regular(0).is_none() {
-            return; // No Segoe UI here.
-        }
-        // Latin text needs only Segoe UI: the CJK fallbacks stay unloaded.
-        assert_eq!(font_for(&fonts, 'a', false).map(|(i, _)| i), Some(1));
-        assert!(fonts.regular[1..].iter().all(|f| f.get().is_none()));
-        assert!(fonts.bold.get().is_none());
-        // A character Segoe UI lacks loads fallbacks up to one that has it.
-        if let Some((i, _)) = font_for(&fonts, '漢', false)
-            && i > 1
-        {
-            assert!(fonts.regular[i..].iter().all(|f| f.get().is_none()));
-        }
     }
 
     #[test]

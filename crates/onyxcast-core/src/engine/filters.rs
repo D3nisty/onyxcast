@@ -64,9 +64,18 @@ impl Engine<'_> {
                 audio: t.audio,
             })
             .collect();
+        // A mixer channel goes by the name the mixer shows ("Mikrofon/AUX"),
+        // not its libobs source's English one (QA run 24c).
+        let channel = match owner {
+            FilterOwner::Audio(id) => {
+                (self.audio.iter().find(|a| a.id == id)).and_then(|a| a.channel)
+            }
+            FilterOwner::Item(_) => None,
+        };
+        let source_name = channel.map_or_else(|| source.name(), |c| c.display_name().to_owned());
         self.emit(Event::Filters(Some(SourceFilters {
             owner,
-            source_name: source.name(),
+            source_name,
             filters: info,
             selected,
             properties,

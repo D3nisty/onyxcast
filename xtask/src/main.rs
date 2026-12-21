@@ -3,6 +3,8 @@
 mod bindgen_task;
 mod fetch;
 mod i18n;
+mod icon;
+mod package;
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +23,11 @@ Tasks:
               texts (crates/onyxcast-ui/translations). Options:
               --with <file.po>  also take translations from that catalog
               --list            print the untranslated texts
+  icon        Render crates/onyxcast/assets/onyxcast.svg into onyxcast.ico
+              and onyxcast.png
+  package     Build a release and pack it for testers into
+              target/dist/Onyxcast-<version>-win64.zip. Options:
+              --no-build        pack what target/release has
 ";
 
 fn main() -> Result<()> {
@@ -29,6 +36,10 @@ fn main() -> Result<()> {
         Some("fetch-obs") => fetch::run(&Pin::load()?),
         Some("bindgen") => bindgen_task::run(&Pin::load()?),
         Some("i18n") => i18n::run(&std::env::args().skip(2).collect::<Vec<_>>()),
+        Some("icon") => icon::run(),
+        Some("package") => {
+            package::run(&Pin::load()?, &std::env::args().skip(2).collect::<Vec<_>>())
+        }
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
             Ok(())
