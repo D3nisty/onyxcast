@@ -20,6 +20,7 @@ use onyxcast_i18n::{Language, tr_noop};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tab {
     General,
+    Appearance,
     Stream,
     Output,
     Video,
@@ -29,8 +30,9 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 7] = [
+    pub(crate) const ALL: [Tab; 8] = [
         Tab::General,
+        Tab::Appearance,
         Tab::Stream,
         Tab::Output,
         Tab::Video,
@@ -54,6 +56,7 @@ impl Tab {
     pub(crate) fn key(self) -> &'static str {
         match self {
             Tab::General => "general",
+            Tab::Appearance => "appearance",
             Tab::Stream => "stream",
             Tab::Output => "output",
             Tab::Video => "video",
@@ -74,6 +77,7 @@ impl Tab {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Tab::General => tr_noop!("General"),
+            Tab::Appearance => tr_noop!("Appearance"),
             Tab::Stream => tr_noop!("Stream"),
             Tab::Output => tr_noop!("Output"),
             Tab::Video => tr_noop!("Video"),
@@ -117,6 +121,8 @@ const fn entry(
 const PROFILE: &str = tr_noop!("Profile");
 const COLLECTION: &str = tr_noop!("Scene collection");
 const LANGUAGE: &str = tr_noop!("Language");
+const INTERFACE: &str = tr_noop!("Interface");
+const THEME: &str = tr_noop!("Theme");
 const STREAM: &str = tr_noop!("Stream");
 const ENCODER: &str = tr_noop!("Encoder");
 const RECORDING: &str = tr_noop!("Recording");
@@ -137,6 +143,9 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
     // The languages by their own names too, so either finds the row.
     entry(Tab::General, LANGUAGE, tr_noop!("Language"), "language", &["sprache", "english", "englisch", "deutsch", "german", "translation", "locale", "system language"]),
+    // Appearance
+    entry(Tab::Appearance, INTERFACE, tr_noop!("Interface size"), "ui-scale", &["zoom", "scale", "bigger", "larger", "smaller", "text size", "button size", "ui size", "accessibility", "größer", "groß", "skalierung", "barrierefreiheit"]),
+    entry(Tab::Appearance, THEME, tr_noop!("Theme"), "theme", &["themes", "dark", "light", "colours", "colors", "colour", "color", "colour picker", "font", "fonts", "font size", "design", "customize", "look", "skin", "corners", "spacing", "farbe", "farben", "farbwähler", "schrift", "schriftart", "schriftgröße", "aussehen", "thema", "ecken", "abstand", "hell", "dunkel"]),
     // Stream
     entry(Tab::Stream, STREAM, tr_noop!("Service"), "service", &["platform", "twitch", "youtube", "kick", "tiktok", "x", "twitter", "facebook", "trovo", "linkedin", "restream", "show all services"]),
     entry(Tab::Stream, STREAM, tr_noop!("Show all services"), "service", &["more services", "platforms", "linkedin", "restream"]),
@@ -400,6 +409,9 @@ mod tests {
         // Texts of the page among the keywords: found translated (N26).
         assert_eq!(german("mithören")[0].anchor, "alert-monitor");
         assert_eq!(german("gong")[0].anchor, "alert-sound");
+        assert_eq!(german("farbe")[0].anchor, "theme");
+        assert_eq!(german("schrift")[0].anchor, "theme");
+        assert_eq!(german("zoom")[0].anchor, "ui-scale");
         // Hotkeys: by the group's heading or its English key.
         let rows = [(
             "Mikrofon/AUX stummschalten".to_owned(),
@@ -448,7 +460,7 @@ mod tests {
             assert_eq!(Tab::from_index(i as i32), Some(tab));
             assert_eq!(Tab::from_key(tab.key()), tab);
         }
-        assert_eq!(Tab::from_index(7), None);
+        assert_eq!(Tab::from_index(8), None);
         assert_eq!(Tab::from_index(-1), None);
         assert_eq!(Tab::from_key(""), Tab::General);
         assert_eq!(Tab::from_key("gone"), Tab::General);

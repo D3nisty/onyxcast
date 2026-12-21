@@ -217,10 +217,54 @@ impl Kind {
 trait Token: Sized {
     const KIND: Kind;
     fn from_value(value: &Value) -> Option<Self>;
+    /// The value as written in `theme.toml` (a TOML literal).
+    fn write(&self) -> String;
+}
+
+/// A TOML basic string.
+pub(crate) fn quoted(text: &str) -> String {
+    let mut out = String::from('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A length without needless decimals: `12`, `12.5`.
+fn number(value: f32) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e6 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+impl Color {
+    fn write_token(&self) -> String {
+        quoted(&self.to_string())
+    }
+}
+
+impl Shadow {
+    fn write_token(&self) -> String {
+        quoted(&format!(
+            "{} {} {} {}",
+            number(self.x),
+            number(self.y),
+            number(self.blur),
+            self.color
+        ))
+    }
 }
 
 macro_rules! token_type {
-    ($ty:ty, $kind:ident, $variant:ident) => {
+    ($ty:ty, $kind:ident, $variant:ident, $write:expr) => {
         impl Token for $ty {
             const KIND: Kind = Kind::$kind;
             fn from_value(value: &Value) -> Option<Self> {
@@ -229,17 +273,27 @@ macro_rules! token_type {
                     _ => None,
                 }
             }
+            fn write(&self) -> String {
+                let write: fn(&$ty) -> String = $write;
+                write(self)
+            }
         }
     };
 }
 
-token_type!(Color, Color, Color);
-token_type!(f32, Size, Size);
-token_type!(String, Family, Text);
-token_type!(bool, Flag, Flag);
-token_type!(Shadow, Shadow, Shadow);
-token_type!(Scheme, Scheme, Scheme);
-token_type!(MeterStyle, MeterStyle, MeterStyle);
+token_type!(Color, Color, Color, |c| c.write_token());
+token_type!(f32, Size, Size, |v| number(*v));
+token_type!(String, Family, Text, |s| quoted(s));
+token_type!(bool, Flag, Flag, |b| b.to_string());
+token_type!(Shadow, Shadow, Shadow, |s| s.write_token());
+token_type!(Scheme, Scheme, Scheme, |s| match s {
+    Scheme::Dark => quoted("dark"),
+    Scheme::Light => quoted("light"),
+});
+token_type!(MeterStyle, MeterStyle, MeterStyle, |m| match m {
+    MeterStyle::Segmented => quoted("segmented"),
+    MeterStyle::Smooth => quoted("smooth"),
+});
 
 macro_rules! tokens {
     ($( $(#[$doc:meta])* $field:ident: $ty:ty = $key:literal, )*) => {
@@ -253,6 +307,11 @@ macro_rules! tokens {
         pub const SCHEMA: &[(&str, Kind)] = &[ $( ($key, <$ty as Token>::KIND), )* ];
 
         impl Tokens {
+            /// Every token as `(key, TOML literal)`, in declaration order.
+            pub fn written(&self) -> Vec<(&'static str, String)> {
+                vec![ $( ($key, Token::write(&self.$field)), )* ]
+            }
+
             /// Builds the struct from resolved values. Missing or mistyped
             /// values (impossible after resolution) get the kind's fallback.
             pub(crate) fn from_values(values: &HashMap<&'static str, Value>) -> Self {

@@ -33,13 +33,16 @@ pub enum SourceKind {
     AudioInput,
     /// What a playback device plays (e.g. one app's headset).
     AudioOutput,
+    /// Only the sound of one app or game, without its picture (Windows 10
+    /// 2004 or later).
+    AppAudio,
     /// The Twitch chat, drawn by Onyxcast (no browser).
     Chat,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 12] = [
+    pub const ALL: [SourceKind; 13] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -51,6 +54,7 @@ impl SourceKind {
         SourceKind::Browser,
         SourceKind::AudioInput,
         SourceKind::AudioOutput,
+        SourceKind::AppAudio,
         SourceKind::Chat,
     ];
 
@@ -68,6 +72,7 @@ impl SourceKind {
             SourceKind::Browser => tr!("Browser"),
             SourceKind::AudioInput => tr!("Audio Input Capture"),
             SourceKind::AudioOutput => tr!("Audio Output Capture"),
+            SourceKind::AppAudio => tr!("Application Audio Capture"),
             SourceKind::Chat => tr!("Chat"),
         }
     }
@@ -86,6 +91,7 @@ impl SourceKind {
             SourceKind::Browser => "browser",
             SourceKind::AudioInput => "audio_input",
             SourceKind::AudioOutput => "audio_output",
+            SourceKind::AppAudio => "app_audio",
             SourceKind::Chat => "chat",
         }
     }
@@ -109,6 +115,7 @@ impl SourceKind {
             SourceKind::Browser => tr!("web page, widgets, alerts"),
             SourceKind::AudioInput => tr!("microphone"),
             SourceKind::AudioOutput => tr!("desktop sound"),
+            SourceKind::AppAudio => tr!("only the sound of a window or game"),
             SourceKind::Chat => tr!("Twitch chat on stream"),
         }
     }
@@ -125,6 +132,7 @@ impl SourceKind {
                 | SourceKind::Color
                 | SourceKind::AudioInput
                 | SourceKind::AudioOutput
+                | SourceKind::AppAudio
                 | SourceKind::Chat
         )
     }
@@ -162,6 +170,7 @@ impl SourceKind {
             SourceKind::Browser => "browser_source",
             SourceKind::AudioInput => "wasapi_input_capture",
             SourceKind::AudioOutput => "wasapi_output_capture",
+            SourceKind::AppAudio => "wasapi_process_output_capture",
             SourceKind::Chat => CHAT_SOURCE,
         }
     }
@@ -200,9 +209,12 @@ impl SourceKind {
             SourceKind::Window => {
                 Data::new().set_int("method", crate::collections::WINDOW_CAPTURE_WGC)
             }
-            SourceKind::Display | SourceKind::Camera | SourceKind::Image | SourceKind::Chat => {
-                Data::new()
-            }
+            // No window chosen: the user picks one in Properties.
+            SourceKind::Display
+            | SourceKind::Camera
+            | SourceKind::Image
+            | SourceKind::AppAudio
+            | SourceKind::Chat => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

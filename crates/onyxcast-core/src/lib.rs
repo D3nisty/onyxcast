@@ -49,11 +49,12 @@ pub use onyxcast_i18n::{Language, LanguageSetting};
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,
     PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_instead,
-    client_origin, cursor_position, delete_secret, enforce_min_size, foreground_window,
-    is_foreground, is_minimized, is_on_a_monitor, is_process_running, is_visible, load_secret,
-    local_clock, make_popup, monitor_scale, monitors, own_foreground_window, restored_rect,
-    set_dark_title_bar, set_owner, set_window_enabled, show_again, store_secret, user_ui_language,
-    utc_offset_minutes, window_at, window_placement, work_area, z_depth,
+    client_origin, cursor_position, delete_secret, enforce_min_size, font_families,
+    foreground_window, is_foreground, is_minimized, is_on_a_monitor, is_process_running,
+    is_visible, load_secret, local_clock, make_popup, monitor_scale, monitors,
+    own_foreground_window, restored_rect, set_dark_title_bar, set_owner, set_window_enabled,
+    show_again, store_secret, user_ui_language, utc_offset_minutes, window_at, window_placement,
+    work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
@@ -70,8 +71,8 @@ pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings, HotkeyAction, HotkeyGroup,
     HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind, ProjectorSettings,
-    ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, WindowSettings, app_dir,
-    default_device,
+    ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN,
+    WindowSettings, app_dir, default_device,
 };
 pub use sources::{CHAT_SOURCE, SourceKind};
 pub use stream_services::{

@@ -331,6 +331,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
 
     bind_app(&shell, &shell.main.global::<App>(), Host::Main);
     docking::connect_main(&shell);
+    zoom::set_user(shell.settings.borrow().ui_scale_factor());
     zoom::connect(&shell.main, || {
         current_shell().and_then(|shell| docking::arranged_window_size(&shell))
     });
@@ -766,7 +767,7 @@ fn icon_font() -> &'static str {
 }
 
 /// Applies a theme to every window and the preview, and reports problems.
-fn apply_theme(shell: &Shell, resolved: Resolved) {
+pub(crate) fn apply_theme(shell: &Shell, resolved: Resolved) {
     let started = Instant::now();
     shell.each_window(|w| style_window(w, &resolved.tokens));
     let name = resolved.info.name.as_str();
@@ -820,6 +821,10 @@ fn watch_themes(shell: &Shell) {
             };
             let result = shell.themes.borrow_mut().reload();
             match result {
+                // The theme editor wrote what is already shown.
+                Ok(resolved)
+                    if resolved.info.id == shell.theme.borrow().info.id
+                        && resolved.tokens == shell.theme.borrow().tokens => {}
                 Ok(resolved) => {
                     let quiet = resolved.diagnostics.is_empty();
                     let name = resolved.info.name.clone();

@@ -28,6 +28,7 @@ mod custom;
 mod data;
 mod display;
 mod filters;
+mod fonts;
 mod hotkeys;
 mod instance;
 mod interact;
@@ -58,6 +59,7 @@ pub use custom::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, Settin
 pub use data::Data;
 pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
+pub use fonts::font_families;
 pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instance_name};
 pub use interact::{KeyEvent, Modifiers, MouseButton};

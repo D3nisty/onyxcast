@@ -15,10 +15,26 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, FormRow, HotkeyField, ListRow, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, FormRow, HotkeyField, ListRow, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
+import { ColorPicker } from "color_picker.slint";
+
+// A colour of the theme being edited.
+export struct ThemeColorRow {
+    label: string,
+    value: color,
+    hex: string,
+}
+
+// A size of the theme being edited (text, spacing, corners), in px.
+export struct ThemeNumberRow {
+    label: string,
+    value: float,
+    min: float,
+    max: float,
+}
 
 // A hotkey in the list. Rows stay in place while filtering (`shown`), so
 // their index keeps naming the action; `header` puts the group's title
@@ -243,13 +259,15 @@ export component SettingsWindow inherits Window {
     default-font-size: Theme.size-md;
 
     // --- Tabs ----------------------------------------------------------------------
-    // 0 General, 1 Stream, 2 Output, 3 Video, 4 Audio, 5 Accounts & Alerts,
-    // 6 Hotkeys (src/settings_window/search.rs, `Tab`, in the same order).
+    // 0 General, 1 Appearance, 2 Stream, 3 Output, 4 Video, 5 Audio,
+    // 6 Accounts & Alerts, 7 Hotkeys (src/settings_window/search.rs, `Tab`,
+    // in the same order).
     in-out property <int> tab;
     // The user picked a tab (Rust remembers it).
     callback tab-chosen(int);
     property <[string]> tab-names: [
         @tr("General"),
+        @tr("Appearance"),
         @tr("Stream"),
         @tr("Output"),
         @tr("Video"),
@@ -257,9 +275,9 @@ export component SettingsWindow inherits Window {
         @tr("Accounts & Alerts"),
         @tr("Hotkeys"),
     ];
-    // Segoe Fluent Icons: Settings, Streaming, Record, Video, Volume,
-    // People, Keyboard.
-    property <[string]> tab-icons: ["\u{E713}", "\u{E93E}", "\u{E7C8}", "\u{E714}", "\u{E767}", "\u{E716}", "\u{E765}"];
+    // Segoe Fluent Icons: Settings, Color, Streaming, Record, Video,
+    // Volume, People, Keyboard.
+    property <[string]> tab-icons: ["\u{E713}", "\u{E790}", "\u{E93E}", "\u{E7C8}", "\u{E714}", "\u{E767}", "\u{E716}", "\u{E765}"];
     // A narrow window lists the tabs by their icons only.
     property <bool> compact: root.width < 620px;
     // Too narrow for the language chips beside their label (QA F53).
@@ -411,7 +429,40 @@ export component SettingsWindow inherits Window {
     // "default" (the built-in chime), "none" or "file" (alert-sound).
     in-out property <string> alert-sound-kind: "default";
     in-out property <string> alert-sound;
-    in-out property <string> alert-volume: "75";
+    // 0 to 1.
+    in-out property <float> alert-volume: 0.75;
+    // The interface size in percent (zoom.rs), 100 to 200; it applies when
+    // the slider is let go.
+    in-out property <int> ui-scale: 100;
+    callback ui-scale-chosen();
+
+    // --- Appearance: themes and the theme editor (src/settings_window/themes.rs)
+    in property <[string]> theme-names;
+    in property <int> theme-index;
+    // The current theme is the user's own: it can be edited and deleted.
+    in property <bool> theme-editable;
+    in property <string> theme-name;
+    in property <[ThemeColorRow]> theme-colors;
+    in property <[ThemeNumberRow]> theme-numbers;
+    in property <[string]> font-names;
+    in property <int> font-ui-index: -1;
+    in property <int> font-mono-index: -1;
+    in property <bool> theme-light;
+    in property <bool> meter-smooth;
+    in property <bool> meter-peak-hold;
+    // The colour row whose picker is open; -1 none.
+    property <int> open-color: -1;
+    callback theme-chosen(int);
+    callback theme-copy();
+    callback theme-delete();
+    callback theme-renamed(string);
+    callback theme-color-changed(int, color);
+    callback theme-color-hex(int, string);
+    callback theme-number-changed(int, float);
+    // false: the UI font, true: the monospace one.
+    callback theme-font-chosen(bool, int);
+    // "light", "smooth" or "peak-hold".
+    callback theme-flag-changed(string, bool);
     // Play alert sounds on the streamer's speakers too (audio monitoring).
     in-out property <bool> alert-monitor: true;
     // Shows a sample alert with the form's settings (not saved).
@@ -469,7 +520,7 @@ export component SettingsWindow inherits Window {
     // further down if device row `row` would be out of view; and keeps it
     // so while the layout settles.
     public function scroll-to-audio(row: int) {
-        root.tab = 4;
+        root.tab = 5;
         root.audio-row = row;
         root.marking = false;
         root.anchor = "audio";
@@ -513,6 +564,12 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "import-obs" {
             return { top: obs-import.y, height: obs-import.height };
+        }
+        if anchor == "theme" {
+            return { top: theme-heading.y, height: theme-row.y + theme-row.height - theme-heading.y };
+        }
+        if anchor == "ui-scale" {
+            return { top: ui-scale-heading.y, height: ui-scale-row.y + ui-scale-row.height - ui-scale-heading.y };
         }
         if anchor == "language" {
             return { top: language-heading.y, height: language-row.y + language-row.height - language-heading.y };
@@ -919,10 +976,283 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                // Stream ----------------------------------------------------------------
-                stream := Page {
+                // Appearance ------------------------------------------------------------
+                appearance := Page {
                     visible: root.search == "" && root.tab == 1;
                     holding: root.tab == 1 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    // Bigger text, buttons and everything else, in every
+                    // window (src/zoom.rs).
+                    ui-scale-heading := Section {
+                        text: @tr("INTERFACE");
+                    }
+                    ui-scale-row := VerticalLayout {
+                        spacing: Theme.space-xs;
+                        FormRow {
+                            label: @tr("Interface size");
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Slider {
+                                    label: @tr("Interface size");
+                                    value: (root.ui-scale - 100) / 100;
+                                    value-text: @tr("{} %", root.ui-scale);
+                                    changed(v) => {
+                                        root.ui-scale = 100 + Math.round(v * 20) * 5;
+                                    }
+                                    released => {
+                                        root.ui-scale-chosen();
+                                    }
+                                }
+                                Text {
+                                    min-width: 48px;
+                                    text: @tr("{} %", root.ui-scale);
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.size-md;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    accessible-role: none;
+                                }
+                            }
+                        }
+                        Hint {
+                            text: @tr("Makes text, buttons and everything else bigger in every window. A small window shrinks it again so the layout fits.");
+                        }
+                    }
+
+                    Gap { }
+                    theme-heading := Section {
+                        text: @tr("THEME");
+                    }
+                    theme-row := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        PickerRow {
+                            label: @tr("Theme");
+                            DropDown {
+                                horizontal-stretch: 1;
+                                label: @tr("Theme");
+                                options: root.theme-names;
+                                current: root.theme-index;
+                                chosen(i) => {
+                                    root.open-color = -1;
+                                    root.theme-chosen(i);
+                                }
+                            }
+                        }
+                        if root.theme-editable: FormRow {
+                            label: @tr("Name");
+                            TextField {
+                                text: root.theme-name;
+                                edited(text) => {
+                                    root.theme-renamed(text);
+                                }
+                            }
+                        }
+                        FormRow {
+                            label: "";
+                            HorizontalLayout {
+                                spacing: Theme.space-xs;
+                                alignment: start;
+                                Button {
+                                    text: root.theme-editable ? @tr("Duplicate") : @tr("Customize");
+                                    primary: !root.theme-editable;
+                                    clicked => {
+                                        root.open-color = -1;
+                                        root.theme-copy();
+                                    }
+                                }
+                                if root.theme-editable: Button {
+                                    text: @tr("Delete theme");
+                                    clicked => {
+                                        root.open-color = -1;
+                                        root.theme-delete();
+                                    }
+                                }
+                            }
+                        }
+                        Hint {
+                            text: root.theme-editable
+                                ? @tr("Your own theme: every change shows at once and is saved.")
+                                : @tr("Built-in themes can't be changed. Customize makes your own copy to design: colours, fonts, sizes and more.");
+                        }
+                    }
+
+                    if root.theme-editable: Gap { }
+                    if root.theme-editable: theme-colors-heading := Section {
+                        text: @tr("COLOURS");
+                    }
+                    if root.theme-editable: VerticalLayout {
+                        spacing: Theme.space-xs;
+                        for row[i] in root.theme-colors: VerticalLayout {
+                            spacing: Theme.space-xs;
+                            FormRow {
+                                label: row.label;
+                                HorizontalLayout {
+                                    spacing: Theme.space-sm;
+                                    alignment: start;
+                                    Rectangle {
+                                        width: Theme.control-height * 1.6;
+                                        height: Theme.control-height;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: root.open-color == i ? 2px : Theme.hairline;
+                                        border-color: root.open-color == i ? Theme.focus : Theme.border;
+                                        background: row.value;
+                                        accessible-role: button;
+                                        accessible-label: @tr("{0}: {1}", row.label, row.hex);
+                                        accessible-action-default => {
+                                            root.open-color = root.open-color == i ? -1 : i;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.open-color = root.open-color == i ? -1 : i;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: row.hex;
+                                        color: Theme.fg-muted;
+                                        font-family: Theme.family-mono;
+                                        font-size: Theme.size-md;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            if root.open-color == i: HorizontalLayout {
+                                padding-left: 150px + Theme.space-sm;
+                                ColorPicker {
+                                    max-width: 320px;
+                                    label: row.label;
+                                    value: row.value;
+                                    hex: row.hex;
+                                    changed(c) => {
+                                        root.theme-color-changed(i, c);
+                                    }
+                                    hex-entered(text) => {
+                                        root.theme-color-hex(i, text);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.theme-editable: Gap { }
+                    if root.theme-editable: Section {
+                        text: @tr("FONTS");
+                    }
+                    if root.theme-editable: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        PickerRow {
+                            label: @tr("Text font");
+                            DropDown {
+                                horizontal-stretch: 1;
+                                label: @tr("Text font");
+                                options: root.font-names;
+                                current: root.font-ui-index;
+                                chosen(i) => {
+                                    root.theme-font-chosen(false, i);
+                                }
+                            }
+                        }
+                        PickerRow {
+                            label: @tr("Monospace font");
+                            DropDown {
+                                horizontal-stretch: 1;
+                                label: @tr("Monospace font");
+                                options: root.font-names;
+                                current: root.font-mono-index;
+                                chosen(i) => {
+                                    root.theme-font-chosen(true, i);
+                                }
+                            }
+                        }
+                    }
+
+                    if root.theme-editable: Gap { }
+                    if root.theme-editable: Section {
+                        text: @tr("SIZES");
+                    }
+                    if root.theme-editable: VerticalLayout {
+                        spacing: Theme.space-xs;
+                        for n[i] in root.theme-numbers: FormRow {
+                            label: n.label;
+                            // Applied when let go: bigger text moves the
+                            // rows, and the slider away from the pointer.
+                            HorizontalLayout {
+                                property <float> live: n.value;
+                                spacing: Theme.space-sm;
+                                Slider {
+                                    label: n.label;
+                                    value: (n.value - n.min) / (n.max - n.min);
+                                    value-text: @tr("{} px", parent.live);
+                                    changed(v) => {
+                                        parent.live = Math.round(n.min + v * (n.max - n.min));
+                                    }
+                                    released => {
+                                        root.theme-number-changed(i, parent.live);
+                                    }
+                                }
+                                Text {
+                                    min-width: 48px;
+                                    text: @tr("{} px", parent.live);
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.size-md;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    accessible-role: none;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.theme-editable: Gap { }
+                    if root.theme-editable: Section {
+                        text: @tr("STYLE");
+                    }
+                    if root.theme-editable: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        FormRow {
+                            label: @tr("Light theme");
+                            Toggle {
+                                text: @tr("Light scroll bars and standard parts");
+                                checked: root.theme-light;
+                                toggled => {
+                                    root.theme-flag-changed("light", self.checked);
+                                }
+                            }
+                        }
+                        FormRow {
+                            label: @tr("Audio meters");
+                            Toggle {
+                                text: @tr("Smooth instead of segmented");
+                                checked: root.meter-smooth;
+                                toggled => {
+                                    root.theme-flag-changed("smooth", self.checked);
+                                }
+                            }
+                        }
+                        FormRow {
+                            label: @tr("Peak hold");
+                            Toggle {
+                                text: @tr("Keep the loudest moment visible on meters");
+                                checked: root.meter-peak-hold;
+                                toggled => {
+                                    root.theme-flag-changed("peak-hold", self.checked);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Stream ----------------------------------------------------------------
+                stream := Page {
+                    visible: root.search == "" && root.tab == 2;
+                    holding: root.tab == 2 && root.anchor != "";
                     target-top: root.held.top;
                     target-bottom: root.held.top + root.held.height;
                     marked: root.marking;
@@ -1087,8 +1417,8 @@ export component SettingsWindow inherits Window {
 
                 // Output ----------------------------------------------------------------
                 output := Page {
-                    visible: root.search == "" && root.tab == 2;
-                    holding: root.tab == 2 && root.anchor != "";
+                    visible: root.search == "" && root.tab == 3;
+                    holding: root.tab == 3 && root.anchor != "";
                     target-top: root.held.top;
                     target-bottom: root.held.top + root.held.height;
                     marked: root.marking;
@@ -1252,8 +1582,8 @@ export component SettingsWindow inherits Window {
 
                 // Video -----------------------------------------------------------------
                 video := Page {
-                    visible: root.search == "" && root.tab == 3;
-                    holding: root.tab == 3 && root.anchor != "";
+                    visible: root.search == "" && root.tab == 4;
+                    holding: root.tab == 4 && root.anchor != "";
                     target-top: root.held.top;
                     target-bottom: root.held.top + root.held.height;
                     marked: root.marking;
@@ -1291,8 +1621,8 @@ export component SettingsWindow inherits Window {
 
                 // Audio -----------------------------------------------------------------
                 audio := Page {
-                    visible: root.search == "" && root.tab == 4;
-                    holding: root.tab == 4 && root.anchor != "";
+                    visible: root.search == "" && root.tab == 5;
+                    holding: root.tab == 5 && root.anchor != "";
                     target-top: root.held.top;
                     target-bottom: root.held.top + root.held.height;
                     marked: root.marking;
@@ -1338,8 +1668,8 @@ export component SettingsWindow inherits Window {
 
                 // Accounts & Alerts -----------------------------------------------------
                 accounts := Page {
-                    visible: root.search == "" && root.tab == 5;
-                    holding: root.tab == 5 && root.anchor != "";
+                    visible: root.search == "" && root.tab == 6;
+                    holding: root.tab == 6 && root.anchor != "";
                     target-top: root.held.top;
                     target-bottom: root.held.top + root.held.height;
                     marked: root.marking;
@@ -1558,10 +1888,22 @@ export component SettingsWindow inherits Window {
                     }
                     alert-volume-row := FormRow {
                         label: @tr("Sound volume");
-                        Choice {
-                            options: ["25", "50", "75", "100"];
-                            labels: [@tr("{} %", 25), @tr("{} %", 50), @tr("{} %", 75), @tr("{} %", 100)];
-                            value <=> root.alert-volume;
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Slider {
+                                label: @tr("Sound volume");
+                                value-text: @tr("{} %", Math.round(root.alert-volume * 100));
+                                value <=> root.alert-volume;
+                            }
+                            Text {
+                                min-width: 40px;
+                                text: @tr("{} %", Math.round(root.alert-volume * 100));
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
                         }
                     }
                     alert-monitor-row := FormRow {
@@ -1626,8 +1968,8 @@ export component SettingsWindow inherits Window {
 
                 // Hotkeys ---------------------------------------------------------------
                 hotkeys-page := Page {
-                    visible: root.search == "" && root.tab == 6;
-                    holding: root.tab == 6 && root.anchor != "";
+                    visible: root.search == "" && root.tab == 7;
+                    holding: root.tab == 7 && root.anchor != "";
                     target-top: root.held.top;
                     target-bottom: root.held.top + root.held.height;
                     // A picked hotkey row marks itself, not the page.

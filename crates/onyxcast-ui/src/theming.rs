@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use onyxcast_i18n::{tr, trn};
 use onyxcast_themes::{
-    Color, DEFAULT_THEME, Library, MeterStyle, Resolved, Scheme, Severity, ThemeWatcher, Tokens,
+    Color, DEFAULT_THEME, Library, MeterStyle, Origin, Resolved, Scheme, Severity, ThemeInfo,
+    ThemeWatcher, Tokens, theme_file, theme_id,
 };
 
 use crate::Theme;
@@ -85,6 +86,77 @@ impl Themes {
         }
         self.library = library;
         Ok(self.resolve())
+    }
+
+    /// Every theme, built-in ones first.
+    pub(crate) fn list(&self) -> Vec<ThemeInfo> {
+        self.library.themes()
+    }
+
+    /// The file of the user's theme `id`; `None` for a built-in one.
+    fn file_of(&self, id: &str) -> Option<PathBuf> {
+        (self.library.themes().into_iter())
+            .find(|t| t.id == id)
+            .and_then(|t| match t.origin {
+                Origin::File(path) => Some(path),
+                Origin::BuiltIn => None,
+            })
+    }
+
+    /// Whether `id` is one of the user's themes (which the editor changes).
+    pub(crate) fn is_user(&self, id: &str) -> bool {
+        self.file_of(id).is_some()
+    }
+
+    /// Makes a user theme called `name` with `tokens` and selects it.
+    pub(crate) fn create(&mut self, name: &str, tokens: &Tokens) -> Result<Resolved, String> {
+        let dir = self
+            .dir
+            .clone()
+            .ok_or_else(|| tr!("no folder for themes"))?;
+        let id = theme_id(name, |id| {
+            self.library.contains(id) || dir.join(id).exists()
+        });
+        let folder = dir.join(&id);
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        std::fs::write(folder.join("theme.toml"), theme_file(&id, name, tokens))
+            .map_err(|e| e.to_string())?;
+        self.library = Library::load(Some(&dir));
+        Ok(self.select(&id))
+    }
+
+    /// Saves the user's theme `id` as `name` with `tokens`; with
+    /// `relist`, reads the library again (a new name shows in the list).
+    pub(crate) fn save(
+        &mut self,
+        id: &str,
+        name: &str,
+        tokens: &Tokens,
+        relist: bool,
+    ) -> Result<(), String> {
+        let path = self
+            .file_of(id)
+            .ok_or_else(|| tr!("built-in themes can't be changed"))?;
+        std::fs::write(&path, theme_file(id, name, tokens)).map_err(|e| e.to_string())?;
+        if relist {
+            self.library = Library::load(self.dir.as_deref());
+        }
+        Ok(())
+    }
+
+    /// Deletes the user's theme `id` (its file, and its folder if that is
+    /// then empty) and selects the default theme.
+    pub(crate) fn delete(&mut self, id: &str) -> Result<Resolved, String> {
+        let path = self
+            .file_of(id)
+            .ok_or_else(|| tr!("built-in themes can't be deleted"))?;
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        if let Some(folder) = path.parent() {
+            // Only if empty: the user may keep other files there.
+            let _ = std::fs::remove_dir(folder);
+        }
+        self.library = Library::load(self.dir.as_deref());
+        Ok(self.select(DEFAULT_THEME))
     }
 
     /// Starts watching the user's theme folder; `on_change` runs on a

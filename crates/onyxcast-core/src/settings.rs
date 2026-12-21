@@ -13,6 +13,23 @@ pub use onyxcast_i18n::LanguageSetting;
 /// forward when loaded.
 pub const SETTINGS_SCHEMA: u32 = 1;
 
+/// The smallest and largest interface size, in percent.
+pub const UI_SCALE_MIN: u32 = 100;
+pub const UI_SCALE_MAX: u32 = 200;
+
+impl Settings {
+    /// The interface size in percent, within the range (an edited file
+    /// can't make the UI unusably small or large).
+    pub fn ui_scale_percent(&self) -> u32 {
+        self.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX)
+    }
+
+    /// The interface size as a factor: 1.0 to 2.0.
+    pub fn ui_scale_factor(&self) -> f32 {
+        self.ui_scale_percent() as f32 / 100.0
+    }
+}
+
 /// Mixer meter updates a second unless the settings say otherwise.
 pub const DEFAULT_METER_RATE: u32 = 20;
 
@@ -25,6 +42,9 @@ pub struct Settings {
     pub language: LanguageSetting,
     /// The id of the active theme; `None` uses the default theme.
     pub theme: Option<String>,
+    /// The interface size in percent (text, buttons and everything else
+    /// in every window): `UI_SCALE_MIN` to `UI_SCALE_MAX`, 100 by default.
+    pub ui_scale: u32,
     /// The id of the active layout preset (`layouts\<id>.toml`); `None`
     /// uses the default preset.
     pub layout: Option<String>,
@@ -702,6 +722,7 @@ impl Default for Settings {
             schema: SETTINGS_SCHEMA,
             language: LanguageSetting::System,
             theme: None,
+            ui_scale: 100,
             layout: None,
             profile: None,
             collection: None,

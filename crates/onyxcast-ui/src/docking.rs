@@ -676,6 +676,8 @@ fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEn
     window.set_groups(ModelRc::from(groups.clone()));
     window.set_splitters(ModelRc::from(splitters.clone()));
     window.on_dock_resized(|| {
+        // A move to a monitor with other display scaling resets its factor.
+        crate::zoom::rescale_others();
         if let Some(shell) = current_shell() {
             refresh_float_frames(&shell);
         }
@@ -704,6 +706,8 @@ fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEn
     if !shell.dock.mini_active.get() {
         show(shell, &window);
     }
+    crate::zoom::follow(&window);
+    crate::zoom::rescale_others_soon();
     Some(FloatEntry {
         id,
         window,

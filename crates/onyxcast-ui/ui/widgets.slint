@@ -569,6 +569,10 @@ export component Slider inherits Rectangle {
     // of the range when empty.
     in property <string> value-text;
     callback changed(float);
+    // The user let go: the mouse button came up, or a key or a screen
+    // reader set the value. For settings too costly to apply while
+    // dragging (the interface size).
+    callback released();
 
     height: Theme.control-height * 0.7;
     min-width: 60px;
@@ -585,16 +589,19 @@ export component Slider inherits Rectangle {
     accessible-action-increment => {
         if root.enabled {
             root.set(root.value + 0.05);
+            root.released();
         }
     }
     accessible-action-decrement => {
         if root.enabled {
             root.set(root.value - 0.05);
+            root.released();
         }
     }
     accessible-action-set-value(text) => {
         if root.enabled && text.is-float() {
             root.set(text.to-float() / 100);
+            root.released();
         }
     }
 
@@ -634,6 +641,9 @@ export component Slider inherits Rectangle {
                 focus.focus();
                 root.set((self.mouse-x - knob.width / 2) / (root.width - knob.width));
             }
+            if event.kind == PointerEventKind.up {
+                root.released();
+            }
         }
         moved => {
             if self.pressed {
@@ -651,10 +661,12 @@ export component Slider inherits Rectangle {
         key-pressed(event) => {
             if event.text == Key.RightArrow || event.text == Key.UpArrow {
                 root.set(root.value + 0.02);
+                root.released();
                 return accept;
             }
             if event.text == Key.LeftArrow || event.text == Key.DownArrow {
                 root.set(root.value - 0.02);
+                root.released();
                 return accept;
             }
             reject

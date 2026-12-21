@@ -1,0 +1,386 @@
+//! Settings → Appearance: choosing a theme and the theme editor
+//! (`docs/concept.md` §4.3). Built-in themes can't be changed; Customize
+//! copies the current one into the user's theme folder, and every change
+//! to a user theme shows at once in every window and is written to its
+//! `theme.toml` (the file watcher then finds nothing new to apply).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use onyxcast_i18n::{tr, tr_noop};
+use onyxcast_themes::{Color, MeterStyle, Resolved, Scheme, Tokens};
+use slint::{Model, ModelRc, VecModel};
+
+use crate::{SettingsWindow, Shell, ThemeColorRow, ThemeNumberRow, defer};
+
+type ColorSlot = fn(&mut Tokens) -> &mut Color;
+type NumberSlot = fn(&mut Tokens) -> &mut f32;
+
+/// The colours the editor offers, as the rows show them.
+const COLORS: &[(&str, ColorSlot)] = &[
+    (tr_noop!("Window background"), |t| &mut t.bg_app),
+    (tr_noop!("Panels"), |t| &mut t.bg_panel),
+    (tr_noop!("Buttons and hovered rows"), |t| &mut t.bg_raised),
+    (tr_noop!("Text"), |t| &mut t.fg_primary),
+    (tr_noop!("Secondary text"), |t| &mut t.fg_muted),
+    (tr_noop!("Accent"), |t| &mut t.accent),
+    (tr_noop!("Text on the accent"), |t| &mut t.fg_on_accent),
+    (tr_noop!("Borders"), |t| &mut t.border),
+    (tr_noop!("Keyboard focus"), |t| &mut t.focus),
+    (tr_noop!("Live"), |t| &mut t.live),
+    (tr_noop!("Recording"), |t| &mut t.rec),
+    (tr_noop!("Meter: quiet"), |t| &mut t.meter_green),
+    (tr_noop!("Meter: loud"), |t| &mut t.meter_yellow),
+    (tr_noop!("Meter: too loud"), |t| &mut t.meter_red),
+    (tr_noop!("Meter background"), |t| &mut t.meter_trough),
+    (tr_noop!("Preview frame"), |t| &mut t.preview_frame),
+    (tr_noop!("Around the preview"), |t| {
+        &mut t.preview_background
+    }),
+    (tr_noop!("Safe-area guides"), |t| &mut t.preview_safe_areas),
+    (tr_noop!("Menu shadow"), |t| &mut t.shadow_popup.color),
+];
+
+/// The sizes the editor offers, in px, with their range.
+const NUMBERS: &[(&str, NumberSlot, f32, f32)] = &[
+    (tr_noop!("Small text"), |t| &mut t.size_sm, 8.0, 24.0),
+    (tr_noop!("Normal text"), |t| &mut t.size_md, 9.0, 28.0),
+    (tr_noop!("Large text"), |t| &mut t.size_lg, 10.0, 36.0),
+    (tr_noop!("Spacing: tiny"), |t| &mut t.space_xs, 0.0, 16.0),
+    (tr_noop!("Spacing: small"), |t| &mut t.space_sm, 0.0, 24.0),
+    (tr_noop!("Spacing: medium"), |t| &mut t.space_md, 0.0, 32.0),
+    (tr_noop!("Spacing: large"), |t| &mut t.space_lg, 0.0, 48.0),
+    (tr_noop!("Corners: small"), |t| &mut t.radius_sm, 0.0, 16.0),
+    (tr_noop!("Corners: medium"), |t| &mut t.radius_md, 0.0, 24.0),
+    (tr_noop!("Corners: large"), |t| &mut t.radius_lg, 0.0, 32.0),
+    (
+        tr_noop!("Menu shadow blur"),
+        |t| &mut t.shadow_popup.blur,
+        0.0,
+        48.0,
+    ),
+];
+
+type Rows = (Rc<VecModel<ThemeColorRow>>, Rc<VecModel<ThemeNumberRow>>);
+
+thread_local! {
+    /// The rows the window shows, changed in place while editing so an
+    /// open colour picker isn't rebuilt under the pointer.
+    static ROWS: RefCell<Option<Rows>> =
+        const { RefCell::new(None) };
+}
+
+/// The installed font families, read once.
+fn fonts() -> &'static [String] {
+    static FONTS: OnceLock<Vec<String>> = OnceLock::new();
+    FONTS.get_or_init(onyxcast_core::font_families)
+}
+
+fn slint_color(c: Color) -> slint::Color {
+    slint::Color::from_argb_u8(c.a, c.r, c.g, c.b)
+}
+
+fn color_row(label: &str, c: Color) -> ThemeColorRow {
+    ThemeColorRow {
+        label: onyxcast_i18n::translate("", label).into(),
+        value: slint_color(c),
+        hex: c.to_string().into(),
+    }
+}
+
+fn number_row(label: &str, value: f32, min: f32, max: f32) -> ThemeNumberRow {
+    ThemeNumberRow {
+        label: onyxcast_i18n::translate("", label).into(),
+        value,
+        min,
+        max,
+    }
+}
+
+/// Shows the themes, the current one and, for a user theme, its tokens.
+pub(super) fn fill(shell: &Shell, w: &SettingsWindow) {
+    let themes = shell.themes.borrow();
+    let list = themes.list();
+    let theme = shell.theme.borrow();
+    let id = &theme.info.id;
+    let names: Vec<slint::SharedString> = list.iter().map(|t| t.name.as_str().into()).collect();
+    w.set_theme_names(ModelRc::from(Rc::new(VecModel::from(names))));
+    let index = list
+        .iter()
+        .position(|t| &t.id == id)
+        .map_or(-1, |i| i as i32);
+    w.set_theme_index(index);
+    w.set_theme_editable(themes.is_user(id));
+    w.set_theme_name(theme.info.name.as_str().into());
+    let mut tokens = theme.tokens.clone();
+    let colors: Vec<ThemeColorRow> = (COLORS.iter())
+        .map(|(label, slot)| color_row(label, *slot(&mut tokens)))
+        .collect();
+    let numbers: Vec<ThemeNumberRow> = (NUMBERS.iter())
+        .map(|(label, slot, min, max)| number_row(label, *slot(&mut tokens), *min, *max))
+        .collect();
+    let colors = Rc::new(VecModel::from(colors));
+    let numbers = Rc::new(VecModel::from(numbers));
+    w.set_theme_colors(ModelRc::from(colors.clone()));
+    w.set_theme_numbers(ModelRc::from(numbers.clone()));
+    ROWS.with_borrow_mut(|r| *r = Some((colors, numbers)));
+    let fonts = fonts();
+    let names: Vec<slint::SharedString> = fonts.iter().map(|f| f.as_str().into()).collect();
+    w.set_font_names(ModelRc::from(Rc::new(VecModel::from(names))));
+    let index_of = |family: &str| {
+        (fonts.iter())
+            .position(|f| f.eq_ignore_ascii_case(family))
+            .map_or(-1, |i| i as i32)
+    };
+    w.set_font_ui_index(index_of(&tokens.family_ui));
+    w.set_font_mono_index(index_of(&tokens.family_mono));
+    w.set_theme_light(tokens.scheme == Scheme::Light);
+    w.set_meter_smooth(tokens.meter_style == MeterStyle::Smooth);
+    w.set_meter_peak_hold(tokens.meter_peak_hold);
+}
+
+/// Connects the Appearance tab's theme callbacks.
+pub(super) fn connect(w: &SettingsWindow) {
+    w.on_theme_chosen(|index| {
+        defer(move |shell| {
+            let id = usize::try_from(index)
+                .ok()
+                .and_then(|i| shell.themes.borrow().list().get(i).map(|t| t.id.clone()));
+            if let Some(id) = id {
+                crate::select_theme(shell, &id);
+                refill(shell);
+            }
+        });
+    });
+    w.on_theme_copy(|| defer(copy));
+    w.on_theme_delete(|| defer(ask_delete));
+    w.on_theme_renamed(|name| {
+        defer(move |shell| {
+            let name = name.trim();
+            if name.is_empty() {
+                super::with_window(shell, |w| {
+                    super::say(w, tr!("A theme needs a name; the old one stays"), true);
+                });
+                return;
+            }
+            clear_error(shell);
+            let mut resolved = shell.theme.borrow().clone();
+            resolved.info.name = name.to_owned();
+            if save(shell, &resolved, true) {
+                let label = resolved.info.name.clone();
+                *shell.theme.borrow_mut() = resolved;
+                shell.each_app(|app| app.set_theme_name(label.as_str().into()));
+                super::with_window(shell, |w| {
+                    let list = shell.themes.borrow().list();
+                    let names: Vec<slint::SharedString> =
+                        list.iter().map(|t| t.name.as_str().into()).collect();
+                    w.set_theme_names(ModelRc::from(Rc::new(VecModel::from(names))));
+                });
+            }
+        });
+    });
+    w.on_theme_color_changed(|index, picked| {
+        defer(move |shell| {
+            set_color(shell, index, |old| Color {
+                r: picked.red(),
+                g: picked.green(),
+                b: picked.blue(),
+                // The picker has no alpha: keep the colour's own.
+                a: old.a,
+            });
+        });
+    });
+    w.on_theme_color_hex(|index, text| {
+        defer(move |shell| {
+            let text = text.trim();
+            let hex = if text.starts_with('#') {
+                text.to_owned()
+            } else {
+                format!("#{text}")
+            };
+            match Color::parse(&hex) {
+                Some(color) => set_color(shell, index, |_| color),
+                None => super::with_window(shell, |w| {
+                    super::say(w, tr!("Not a colour: use #RRGGBB or #RRGGBBAA"), true);
+                }),
+            }
+        });
+    });
+    w.on_theme_number_changed(|index, value| {
+        defer(move |shell| {
+            let Some(&(_, slot, min, max)) =
+                usize::try_from(index).ok().and_then(|i| NUMBERS.get(i))
+            else {
+                return;
+            };
+            let value = value.round().clamp(min, max);
+            edit(shell, |t| *slot(t) = value);
+            set_row(|_, numbers| {
+                if let Some(mut row) = numbers.row_data(index as usize) {
+                    row.value = value;
+                    numbers.set_row_data(index as usize, row);
+                }
+            });
+        });
+    });
+    w.on_theme_font_chosen(|mono, index| {
+        defer(move |shell| {
+            let Some(family) = usize::try_from(index).ok().and_then(|i| fonts().get(i)) else {
+                return;
+            };
+            edit(shell, |t| {
+                if mono {
+                    t.family_mono = family.clone();
+                } else {
+                    t.family_ui = family.clone();
+                }
+            });
+            super::with_window(shell, |w| {
+                if mono {
+                    w.set_font_mono_index(index);
+                } else {
+                    w.set_font_ui_index(index);
+                }
+            });
+        });
+    });
+    w.on_theme_flag_changed(|key, on| {
+        defer(move |shell| {
+            edit(shell, |t| match key.as_str() {
+                "light" => t.scheme = if on { Scheme::Light } else { Scheme::Dark },
+                "smooth" => {
+                    t.meter_style = if on {
+                        MeterStyle::Smooth
+                    } else {
+                        MeterStyle::Segmented
+                    }
+                }
+                "peak-hold" => t.meter_peak_hold = on,
+                _ => {}
+            });
+        });
+    });
+}
+
+fn refill(shell: &Shell) {
+    super::with_window(shell, |w| fill(shell, w));
+}
+
+fn set_row(f: impl FnOnce(&VecModel<ThemeColorRow>, &VecModel<ThemeNumberRow>)) {
+    ROWS.with_borrow(|rows| {
+        if let Some((colors, numbers)) = rows {
+            f(colors, numbers);
+        }
+    });
+}
+
+/// Sets colour row `index` to `new(old)` in the theme and in the row.
+fn set_color(shell: &Shell, index: i32, new: impl FnOnce(Color) -> Color) {
+    let Some(&(label, slot)) = usize::try_from(index).ok().and_then(|i| COLORS.get(i)) else {
+        return;
+    };
+    let old = *slot(&mut shell.theme.borrow().tokens.clone());
+    let color = new(old);
+    if color == old {
+        return;
+    }
+    edit(shell, |t| *slot(t) = color);
+    set_row(|colors, _| colors.set_row_data(index as usize, color_row(label, color)));
+    clear_error(shell);
+}
+
+/// Takes away a problem the editor reported, once fixed (QA run 17: the
+/// hex error stayed).
+fn clear_error(shell: &Shell) {
+    super::with_window(shell, |w| {
+        if w.get_message_error() {
+            super::say(w, "", false);
+        }
+    });
+}
+
+/// Changes the current (user) theme's tokens, shows the result in every
+/// window and saves it.
+fn edit(shell: &Shell, change: impl FnOnce(&mut Tokens)) {
+    let mut resolved = shell.theme.borrow().clone();
+    if !shell.themes.borrow().is_user(&resolved.info.id) {
+        return;
+    }
+    change(&mut resolved.tokens);
+    if resolved.tokens == shell.theme.borrow().tokens {
+        return;
+    }
+    // Problems of the file as loaded no longer apply to what is shown.
+    resolved.diagnostics.clear();
+    save(shell, &resolved, false);
+    crate::apply_theme(shell, resolved);
+}
+
+/// Writes `resolved` to its file; says why not in the window.
+fn save(shell: &Shell, resolved: &Resolved, relist: bool) -> bool {
+    let result = shell.themes.borrow_mut().save(
+        &resolved.info.id,
+        &resolved.info.name,
+        &resolved.tokens,
+        relist,
+    );
+    match result {
+        Ok(()) => true,
+        Err(why) => {
+            log::warn!("theme not saved: {why}");
+            super::with_window(shell, |w| {
+                super::say(w, &tr!("Theme not saved: {0}", why), true);
+            });
+            false
+        }
+    }
+}
+
+/// Copies the current theme into a new user theme and selects it.
+fn copy(shell: &Shell) {
+    let current = shell.theme.borrow().clone();
+    let name = tr!("{0} (copy)", current.info.name);
+    let result = shell.themes.borrow_mut().create(&name, &current.tokens);
+    match result {
+        Ok(resolved) => {
+            crate::choose_theme(shell, resolved);
+            refill(shell);
+        }
+        Err(why) => super::with_window(shell, |w| {
+            super::say(w, &tr!("Theme not created: {0}", why), true);
+        }),
+    }
+}
+
+/// Asks before deleting the current user theme, then deletes it.
+fn ask_delete(shell: &Shell) {
+    let (id, name) = {
+        let theme = shell.theme.borrow();
+        (theme.info.id.clone(), theme.info.name.clone())
+    };
+    if !shell.themes.borrow().is_user(&id) {
+        return;
+    }
+    crate::confirm::ask(
+        shell,
+        tr!("Delete Theme"),
+        &tr!("Delete the theme “{0}”? This can't be undone.", name),
+        tr!("Delete"),
+        move |shell| {
+            if shell.theme.borrow().info.id != id {
+                return;
+            }
+            let result = shell.themes.borrow_mut().delete(&id);
+            match result {
+                Ok(resolved) => {
+                    crate::choose_theme(shell, resolved);
+                    refill(shell);
+                }
+                Err(why) => super::with_window(shell, |w| {
+                    super::say(w, &tr!("Theme not deleted: {0}", why), true);
+                }),
+            }
+        },
+    );
+}

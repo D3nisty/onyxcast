@@ -28,6 +28,7 @@ use crate::services;
 use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_window};
 
 mod search;
+mod themes;
 use search::{Hit, Tab};
 
 // --- Profiles ---------------------------------------------------------------------
@@ -549,6 +550,7 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
         window.set_tab(tab.index());
         scroll(window, to);
         show(shell, window);
+        crate::zoom::rescale_others_soon();
         // Once shown, the layout has the window's real size.
         scroll(window, to);
     }
@@ -568,6 +570,8 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         }
     };
     style_window(&window, &shell.theme.borrow().tokens);
+    crate::zoom::follow(&window);
+    themes::connect(&window);
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
     window.on_choose_profile(|name| {
         defer(move |shell| {
@@ -648,6 +652,22 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         });
     });
     window.on_browse(|what| defer(move |shell| browse(shell, &what)));
+    window.on_ui_scale_chosen(|| {
+        defer(|shell| {
+            let percent = (shell.settings_window.borrow().as_ref())
+                .and_then(|w| u32::try_from(w.get_ui_scale()).ok());
+            let Some(percent) = percent else {
+                return;
+            };
+            let factor = {
+                let mut settings = shell.settings.borrow_mut();
+                settings.ui_scale = percent;
+                settings.ui_scale_factor()
+            };
+            shell.save_settings();
+            crate::zoom::set_user(factor);
+        });
+    });
     // A problem with the alert sound goes once another sound is chosen.
     window.on_alert_sound_kind_changed(|| {
         defer(|shell| {
@@ -954,7 +974,7 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
     };
     w.set_alert_sound_kind(kind.into());
     w.set_alert_sound(file.into());
-    w.set_alert_volume(((a.volume * 100.0).round() as u32).to_string().into());
+    w.set_alert_volume(a.volume.clamp(0.0, 1.0));
     w.set_alert_monitor(a.monitor_sound);
 
     let g = &settings.goal;
@@ -1013,10 +1033,8 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
             },
             _ => AlertSound::Default,
         },
-        volume: bad
-            .take(number(&w.get_alert_volume(), tr!("Sound volume")), 75)
-            .min(100) as f32
-            / 100.0,
+        // Whole percent, as shown.
+        volume: (w.get_alert_volume().clamp(0.0, 1.0) * 100.0).round() / 100.0,
         monitor_sound: w.get_alert_monitor(),
         follows: w.get_alert_follows(),
         subs: w.get_alert_subs(),
@@ -1065,6 +1083,8 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_accounts(shell, w);
     fill_overlay(shell, w);
     fill_audio(shell, w);
+    w.set_ui_scale(shell.settings.borrow().ui_scale_percent() as i32);
+    themes::fill(shell, w);
     let rate = crate::live::nearest_rate(shell.settings.borrow().meter_rate);
     w.set_meter_rate(rate.to_string().into());
     let name = shell.profile_name.borrow().clone();

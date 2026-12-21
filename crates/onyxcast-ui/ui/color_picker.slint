@@ -1,0 +1,190 @@
+// A colour picker for the theme editor (docs/concept.md §4.3): a
+// saturation/brightness square, a hue bar and the hex code. Everything is
+// inline (no popup, which would hide behind the preview's native window).
+// `changed` reports each new colour while dragging; Rust writes the hex
+// code back into `hex`. Keys: the arrows move the focused square's or
+// bar's handle.
+
+import { Theme } from "theme.slint";
+import { TextField } from "widgets.slint";
+
+export component ColorPicker inherits VerticalLayout {
+    // The colour shown; set it before the picker shows (it reads its hue,
+    // saturation and brightness from it once).
+    in property <color> value;
+    in property <string> hex;
+    in property <string> label;
+    callback changed(color);
+    callback hex-entered(string);
+
+    property <float> hue: root.value.to-hsv().hue;
+    property <float> sat: root.value.to-hsv().saturation;
+    property <float> val: root.value.to-hsv().value;
+    // The colour this picker last reported: when `value` comes back as
+    // that, the handles stay where the user put them (the hue of a grey
+    // isn't in its RGB); anything else (a hex code typed in) moves them
+    // (QA run 17: they stayed on the old colour).
+    property <color> sent;
+
+    function pick(h: float, s: float, v: float) {
+        root.hue = max(0, min(359.9, h));
+        root.sat = max(0, min(1, s));
+        root.val = max(0, min(1, v));
+        root.sent = hsv(root.hue, root.sat, root.val);
+        root.changed(root.sent);
+    }
+
+    changed value => {
+        if root.value.with-alpha(1) != root.sent.with-alpha(1) {
+            root.hue = root.value.to-hsv().hue;
+            root.sat = root.value.to-hsv().saturation;
+            root.val = root.value.to-hsv().value;
+        }
+    }
+
+    spacing: Theme.space-sm;
+
+    square := Rectangle {
+        height: 140px;
+        border-radius: Theme.radius-sm;
+        clip: true;
+        background: hsv(root.hue, 1, 1);
+        accessible-role: slider;
+        accessible-label: @tr("{} saturation and brightness", root.label);
+        accessible-value: @tr("{0} % saturation, {1} % brightness", Math.round(root.sat * 100), Math.round(root.val * 100));
+        Rectangle {
+            background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%);
+        }
+        Rectangle {
+            background: @linear-gradient(180deg, #00000000 0%, #000000 100%);
+        }
+        Rectangle {
+            x: root.sat * parent.width - self.width / 2;
+            y: (1 - root.val) * parent.height - self.height / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            border-width: 2px;
+            border-color: root.val > 0.5 && root.sat < 0.5 ? #000000 : #ffffff;
+            background: hsv(root.hue, root.sat, root.val);
+        }
+        square-touch := TouchArea {
+            mouse-cursor: crosshair;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    square-keys.focus();
+                    root.pick(root.hue, self.mouse-x / self.width, 1 - self.mouse-y / self.height);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.pick(root.hue, self.mouse-x / self.width, 1 - self.mouse-y / self.height);
+                }
+            }
+        }
+        square-keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                if event.text == Key.RightArrow {
+                    root.pick(root.hue, root.sat + 0.02, root.val);
+                    return accept;
+                }
+                if event.text == Key.LeftArrow {
+                    root.pick(root.hue, root.sat - 0.02, root.val);
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    root.pick(root.hue, root.sat, root.val + 0.02);
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    root.pick(root.hue, root.sat, root.val - 0.02);
+                    return accept;
+                }
+                reject
+            }
+        }
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: square-keys.has-focus ? 2px : Theme.hairline;
+            border-color: square-keys.has-focus ? Theme.focus : Theme.border;
+        }
+    }
+
+    bar := Rectangle {
+        height: 16px;
+        border-radius: 8px;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+        border-width: bar-keys.has-focus ? 2px : 0px;
+        border-color: Theme.focus;
+        accessible-role: slider;
+        accessible-label: @tr("{} hue", root.label);
+        accessible-value: Math.round(root.hue) + "°";
+        accessible-value-minimum: 0;
+        accessible-value-maximum: 360;
+        accessible-value-step: 5;
+        accessible-action-increment => {
+            root.pick(root.hue + 5, root.sat, root.val);
+        }
+        accessible-action-decrement => {
+            root.pick(root.hue - 5, root.sat, root.val);
+        }
+        Rectangle {
+            x: root.hue / 360 * parent.width - self.width / 2;
+            width: 8px;
+            height: parent.height + 4px;
+            y: -2px;
+            border-radius: 4px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: hsv(root.hue, 1, 1);
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    bar-keys.focus();
+                    root.pick(self.mouse-x / self.width * 360, root.sat, root.val);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.pick(self.mouse-x / self.width * 360, root.sat, root.val);
+                }
+            }
+        }
+        bar-keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                    root.pick(root.hue + 2, root.sat, root.val);
+                    return accept;
+                }
+                if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                    root.pick(root.hue - 2, root.sat, root.val);
+                    return accept;
+                }
+                reject
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Rectangle {
+            width: Theme.control-height;
+            height: Theme.control-height;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            background: root.value;
+        }
+        hex-field := TextField {
+            text: root.hex;
+            placeholder: "#RRGGBB";
+            accepted(text) => {
+                root.hex-entered(text);
+            }
+        }
+    }
+}

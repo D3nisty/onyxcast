@@ -25,6 +25,7 @@
 mod library;
 mod tokens;
 mod watch;
+mod write;
 
 pub use library::{
     DEFAULT_THEME, Diagnostic, Library, MAX_DEPTH, Origin, ROOT_THEME, Resolved, SCHEMA_VERSION,
@@ -32,3 +33,4 @@ pub use library::{
 };
 pub use tokens::{Color, Kind, MeterStyle, SCHEMA, Scheme, Shadow, Tokens};
 pub use watch::ThemeWatcher;
+pub use write::{theme_file, theme_id};

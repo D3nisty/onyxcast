@@ -8,6 +8,10 @@
 //! display scaling) gives a smaller window more logical room, so the whole UI
 //! shrinks evenly. Mouse input and the preview's native window use the same
 //! factor, so they stay aligned.
+//!
+//! The interface size the user chose (Settings → General) multiplies the
+//! factor of every window: the main window (and the menus and dialogs that
+//! copy its factor), floating panel windows and the settings window.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -32,10 +36,131 @@ pub(crate) struct Zoom {
     native: f32,
     /// The factor last given to the window; 0 before the first fit.
     applied: f32,
+    /// Other windows: the logical size they should have, and the physical
+    /// size last given for it. While the window still has that size, the
+    /// wanted one counts, so a size cut to fit the screen at 200 % comes
+    /// back at 100 % (QA run 16).
+    wanted: (f32, f32),
+    given: (u32, u32),
 }
 
 thread_local! {
     static REFIT: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+    /// The interface size the user chose, as a factor (1.0 to 2.0).
+    static USER: Cell<f32> = const { Cell::new(1.0) };
+    /// Rescales the other windows that follow the interface size; each
+    /// answers false once its window is gone.
+    static OTHERS: RefCell<Vec<Rc<dyn Fn() -> bool>>> = RefCell::new(Vec::new());
+}
+
+/// The interface size the user chose, as a factor.
+pub(crate) fn user() -> f32 {
+    USER.get()
+}
+
+/// Sets the interface size and rescales every window that follows it.
+pub(crate) fn set_user(factor: f32) {
+    if (USER.get() - factor).abs() < 1e-3 {
+        return;
+    }
+    USER.set(factor);
+    refit();
+    rescale_others();
+}
+
+/// Gives the windows that follow the interface size their factor again:
+/// after one was shown (winit sets the monitor's factor a moment later) or
+/// resized (also by a move to a monitor with other display scaling).
+pub(crate) fn rescale_others() {
+    let others = OTHERS.with_borrow(Clone::clone);
+    let alive: Vec<_> = others.into_iter().filter(|apply| apply()).collect();
+    OTHERS.with_borrow_mut(|o| *o = alive);
+}
+
+/// `rescale_others` once winit has given a just shown window its factor.
+pub(crate) fn rescale_others_soon() {
+    Timer::single_shot(Duration::from_millis(60), rescale_others);
+}
+
+/// Makes a window other than the main one follow the interface size (see
+/// `rescale_others` for when to apply it again).
+pub(crate) fn follow<T: ComponentHandle + 'static>(window: &T) {
+    let weak = window.as_weak();
+    let state = Rc::new(Cell::new(Zoom::default()));
+    let apply: Rc<dyn Fn() -> bool> = Rc::new(move || match weak.upgrade() {
+        Some(strong) => {
+            rescale(strong.window(), &state);
+            true
+        }
+        None => false,
+    });
+    apply();
+    OTHERS.with_borrow_mut(|o| o.push(apply));
+}
+
+/// Gives `window` its monitor's factor times the interface size. It keeps
+/// its logical size, so it grows on the screen with the interface (QA:
+/// at 200 % the settings window kept its pixels and was cut off), but
+/// never beyond the work area of its monitor.
+fn rescale(window: &slint::Window, state: &Cell<Zoom>) {
+    let size = window.size();
+    if size.width == 0 || size.height == 0 || window.is_minimized() {
+        return;
+    }
+    let current = window.scale_factor();
+    let mut zoom = state.get();
+    if zoom.applied == 0.0 || (current - zoom.applied).abs() > 1e-3 {
+        zoom.native = current;
+    }
+    let target = zoom.native * user();
+    if (target - current).abs() > 1e-3 {
+        if (size.width, size.height) != zoom.given {
+            // New, or resized by the user since.
+            let logical = size.to_logical(current);
+            zoom.wanted = (logical.width, logical.height);
+        }
+        let wanted = (
+            (zoom.wanted.0 * target).round() as i32,
+            (zoom.wanted.1 * target).round() as i32,
+        );
+        let position = window.position();
+        let origin = crate::native_handle(window).and_then(onyxcast_core::client_origin);
+        // The title bar and borders: the work area holds the whole frame.
+        let frame = origin.map_or((8, 40), |(x, y)| (x - position.x, y - position.y));
+        let work = onyxcast_core::work_area(position.x, position.y);
+        let ((x, y), (width, height)) = match work {
+            Some(work) => fit_in(work, (position.x, position.y), frame, wanted),
+            None => ((position.x, position.y), wanted),
+        };
+        window.dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: target,
+        });
+        if (x, y) != (position.x, position.y) {
+            window.set_position(slint::PhysicalPosition::new(x, y));
+        }
+        let given = (width.max(1) as u32, height.max(1) as u32);
+        window.set_size(slint::PhysicalSize::new(given.0, given.1));
+        zoom.given = given;
+    }
+    zoom.applied = target;
+    state.set(zoom);
+}
+
+/// Where a window of client size `size` goes in the work area `(left,
+/// top, right, bottom)`: as big as it fits (its frame `(border, top
+/// edge)` included) and moved up or left only as far as it must, from its
+/// outer position `at`. Physical pixels.
+fn fit_in(
+    (left, top, right, bottom): (i32, i32, i32, i32),
+    at: (i32, i32),
+    (border, edge): (i32, i32),
+    (width, height): (i32, i32),
+) -> ((i32, i32), (i32, i32)) {
+    let width = width.min(right - left - 2 * border).max(200);
+    let height = height.min(bottom - top - edge - border).max(150);
+    let x = at.0.min(right - width - 2 * border).max(left);
+    let y = at.1.min(bottom - height - edge - border).max(top);
+    ((x, y), (width, height))
 }
 
 /// Refits the main window's zoom whenever its size changes. `need` gives the
@@ -80,7 +205,12 @@ fn fit(main: &MainWindow, state: &Cell<Zoom>, need: Option<(f32, f32)>) {
         zoom.native = current;
     }
     let design = need.map_or(DESIGN, |(w, h)| (w.max(SMALLEST.0), h.max(SMALLEST.1)));
-    let target = zoom.native * zoom_for((size.width, size.height), zoom.native, design);
+    let target = scaled(
+        (size.width, size.height),
+        zoom.native,
+        zoom_for((size.width, size.height), zoom.native, design),
+        user(),
+    );
     if (target - current).abs() > 1e-3 {
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: target,
@@ -108,6 +238,14 @@ pub(crate) fn hairline(scale: f32) -> f32 {
     }
 }
 
+/// The main window's factor: the fit zoom times the interface size, but
+/// never so large that the window has less logical room than its smallest
+/// size (the layout would be cut off).
+fn scaled((width, height): (u32, u32), native: f32, fit: f32, user: f32) -> f32 {
+    let room = (width as f32 / SMALLEST.0).min(height as f32 / SMALLEST.1);
+    (native * fit * user).min(room).max(native * MIN_ZOOM)
+}
+
 /// How much of `design` (logical pixels) the UI gets in a window of
 /// `physical` pixels on a monitor scaled by `native`: 1 when it fits, down
 /// to `MIN_ZOOM`.
@@ -119,7 +257,40 @@ fn zoom_for((width, height): (u32, u32), native: f32, design: (f32, f32)) -> f32
 
 #[cfg(test)]
 mod tests {
-    use super::{DESIGN, hairline, zoom_for};
+    use super::{DESIGN, fit_in, hairline, scaled, zoom_for};
+
+    #[test]
+    fn grown_windows_stay_in_the_work_area() {
+        let work = (-1920, 174, 0, 1206);
+        // Fits as it is: stays.
+        assert_eq!(
+            fit_in(work, (-1800, 200), (8, 39), (800, 600)),
+            ((-1800, 200), (800, 600))
+        );
+        // Too low: moves up so the frame's bottom is at the taskbar.
+        assert_eq!(
+            fit_in(work, (-1800, 400), (8, 39), (1186, 999)),
+            ((-1800, 160 + 14), (1186, 985))
+        );
+        // Too big: as big as the work area, at its top left.
+        let ((x, y), (w, h)) = fit_in(work, (-1800, 400), (8, 39), (2400, 2000));
+        assert_eq!((x, y), (-1920, 174));
+        assert_eq!((w + 16, h + 39 + 8), (1920, 1032));
+    }
+
+    #[test]
+    fn interface_size_enlarges_within_the_smallest_room() {
+        // A big window: the chosen size applies in full.
+        assert!((scaled((2560, 1640), 1.0, 1.0, 1.5) - 1.5).abs() < 1e-3);
+        // At 100 % nothing changes.
+        assert!((scaled((1280, 820), 1.25, 0.8, 1.0) - 1.0).abs() < 1e-3);
+        // A small window keeps at least its smallest logical size.
+        let s = scaled((1280, 820), 1.0, 1.0, 2.0);
+        assert!(
+            1280.0 / s >= 640.0 - 0.01 && 820.0 / s >= 420.0 - 0.01,
+            "{s}"
+        );
+    }
 
     #[test]
     fn hairlines_stay_one_physical_pixel() {
