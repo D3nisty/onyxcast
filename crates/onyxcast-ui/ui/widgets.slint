@@ -598,7 +598,18 @@ export component ListRow inherits Rectangle {
 
 export component ListFrame inherits Rectangle {
     background: transparent;
-    ScrollView {
+
+    // Scrolls just enough that a part of the list can be seen: it starts
+    // `top` below the frame's top as shown now and is `size` tall. Its
+    // top wins when it is taller than the frame.
+    public function reveal(top: length, size: length) {
+        scroll.content-y = clamp(
+            scroll.content-y - (top + size > scroll.visible-height ? min(top + size - scroll.visible-height, top) : min(top, 0px)),
+            min(0px, scroll.visible-height - scroll.content-height),
+            0px);
+    }
+
+    scroll := ScrollView {
         VerticalLayout {
             padding: Theme.space-xs;
             alignment: start;

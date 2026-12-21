@@ -1135,10 +1135,19 @@ export component MixerPanel inherits Panel {
 
     title: @tr("MIXER");
 
-    ListFrame {
+    channels := ListFrame {
         vertical-stretch: 1;
         for channel[row] in root.audio: VerticalLayout {
-            if !channel.hidden: Rectangle {
+            if !channel.hidden: channel-box := Rectangle {
+                // A row (sensitivity, tracks) was just opened: once it is
+                // laid out, the list scrolls so the channel can be seen.
+                property <bool> reveal;
+                changed height => {
+                    if self.reveal {
+                        self.reveal = false;
+                        channels.reveal(self.absolute-position.y - channels.absolute-position.y, self.height);
+                    }
+                }
                 // Under the channel's controls: right-clicks between them.
                 TouchArea {
                     pointer-event(event) => {
@@ -1216,6 +1225,7 @@ export component MixerPanel inherits Panel {
                             toggle: true;
                             checked: show-tracks;
                             clicked => {
+                                channel-box.reveal = !show-tracks;
                                 show-tracks = !show-tracks;
                             }
                         }
@@ -1227,6 +1237,7 @@ export component MixerPanel inherits Panel {
                             // gate was on, it no longer told).
                             checked: show-gate;
                             clicked => {
+                                channel-box.reveal = !show-gate;
                                 show-gate = !show-gate;
                             }
                         }
