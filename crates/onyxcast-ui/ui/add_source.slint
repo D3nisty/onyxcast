@@ -839,7 +839,8 @@ export component AddSourceWindow inherits Window {
                         }
                     }
                 }
-                Showcase {
+                // Nothing chosen (no search match): no empty stage.
+                if root.current.index >= 0: Showcase {
                     kind: root.current.id;
                     height: clamp(self.width * 9 / 16, 120px, max(120px, root.height * 0.4));
                 }

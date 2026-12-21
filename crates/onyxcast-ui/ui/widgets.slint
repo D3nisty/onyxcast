@@ -436,11 +436,14 @@ export component GateRow inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: Theme.space-xs;
-        for label[i] in [@tr("Off"), @tr("Automatic"), @tr("Manual")]: Button {
+        // Short labels, so the three fit a narrow mixer at equal widths;
+        // screen readers get the whole word.
+        for label[i] in [@tr("Off"), @tr("Auto"), @tr("Manual")]: Button {
             horizontal-stretch: 1;
             // Equal widths: they grow from the same start.
             preferred-width: 1px;
             text: label;
+            full-text: i == 1 ? @tr("Automatic") : label;
             show-text: true;
             toggle: true;
             checked: root.mode == i;
