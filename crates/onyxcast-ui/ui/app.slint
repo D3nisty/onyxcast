@@ -532,6 +532,8 @@ export global App {
     in property <int> transition-ms;
     in property <bool> transition-fixed;
     in property <[PropRow]> transition-props;
+    // Which files it works with, or "" if it needs none.
+    in property <string> transition-hint;
     callback set-transition(int);
     // The transition box was clicked: its list opens as a menu (the
     // context menu's window) at x, y, the box's bottom-left corner in
@@ -549,6 +551,10 @@ export global App {
     in property <[QuickTransitionRow]> quick-transitions;
     // Adds a transition of type `kind` (index into transition-kinds).
     callback add-transition(int, string);
+    // Asks for an image, GIF or video and adds a transition made of it;
+    // what that is called in the lists.
+    in property <string> transition-own-label;
+    callback add-own-transition();
     callback remove-transition();
     callback rename-transition(string);
     // Adds the current transition and length as a quick transition.

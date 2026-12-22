@@ -102,7 +102,7 @@ pub(super) fn image_texts() -> ImageTransitionTexts<'static> {
         pictures_filter: tr!("Images"),
         sounds_filter: tr!("Sounds"),
         no_file: tr!("No image chosen yet. Until then the scenes just fade."),
-        missing_file: tr!("The file is gone. Until it is back the scenes just fade."),
+        missing_file: tr!("The file is gone. Without it the scenes just fade."),
         broken_file: tr!("This file can't be opened. The scenes just fade."),
         movement: tr!("Movement"),
         movements: [

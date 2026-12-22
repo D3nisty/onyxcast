@@ -134,6 +134,8 @@ pub(crate) enum Action {
     /// Picks the scene transition at this place in the transition list
     /// (`App.transition-names`).
     SetTransition(usize),
+    /// Makes a transition from a file of the user's.
+    OwnTransition,
     /// Records the source to a file of its own as well, or stops it.
     RecordSeparately(ItemId, bool),
     /// Places the scene's cameras in a layout.
@@ -570,13 +572,20 @@ pub(crate) fn projector_menu(
 }
 
 /// The transition box's list as a menu: every transition, the current one
-/// checked.
+/// checked, then the way to one of the user's own.
 pub(crate) fn transition_menu(names: &[String], current: i32) -> Vec<Entry> {
-    (names.iter().enumerate())
+    let mut entries: Vec<Entry> = (names.iter().enumerate())
         .map(|(i, name)| {
             Entry::new(name, "", Action::SetTransition(i)).checked(i32::try_from(i) == Ok(current))
         })
-        .collect()
+        .collect();
+    entries.push(Entry::separator());
+    entries.push(Entry::new(
+        crate::transition::own_label(),
+        "",
+        Action::OwnTransition,
+    ));
+    entries
 }
 
 /// The same entries, all turned off (the engine isn't running).
@@ -1673,6 +1682,7 @@ fn run(shell: &Shell, action: Action) {
                 shell.main.global::<App>().invoke_set_transition(index);
             }
         }
+        Action::OwnTransition => crate::transition::add_own(),
         Action::RenameScene(id) => rename(shell, RenameTarget::Scene(id)),
         Action::RemoveScene(id) => send(Command::RemoveScene(id)),
         Action::MoveScene(id, order) => send(Command::MoveScene(id, order)),
@@ -1893,7 +1903,8 @@ mod tests {
     use super::*;
 
     /// The transition box opens its list as a menu (QA F56): every
-    /// transition, the current one checked, each picking its place.
+    /// transition, the current one checked, each picking its place, and
+    /// one of the user's own last.
     #[test]
     fn transition_list_as_a_menu() {
         let names = [
@@ -1902,14 +1913,18 @@ mod tests {
             "Wischen".to_owned(),
         ];
         let menu = transition_menu(&names, 1);
-        assert_eq!(menu.len(), 3);
+        assert_eq!(menu.len(), 5);
+        assert!(menu[3].separator);
+        assert_eq!(menu[4].action, Some(Action::OwnTransition));
+        assert_eq!((menu[4].checked, menu[4].selectable()), (None, true));
+        let menu = &menu[..3];
         assert_eq!(menu[1].label, "Überblendung");
         assert_eq!(menu[1].action, Some(Action::SetTransition(1)));
         let checked: Vec<_> = menu.iter().map(|e| e.checked).collect();
         assert_eq!(checked, [Some(false), Some(true), Some(false)]);
         assert!(menu.iter().all(Entry::selectable));
         assert!(
-            transition_menu(&names, -1)
+            transition_menu(&names, -1)[..3]
                 .iter()
                 .all(|e| e.checked == Some(false))
         );

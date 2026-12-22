@@ -5,12 +5,16 @@
 //! `App` state and callbacks, filled here. The core sends the state
 //! ([`onyxcast_core::Event::Transition`]) at start and after every change.
 
-use onyxcast_core::{Command, Property, TransitionState};
+use std::path::PathBuf;
+
+use onyxcast_core::{
+    Command, IMAGE_TRANSITION, PICTURE_EXTENSIONS, Property, TransitionState, VIDEO_EXTENSIONS,
+};
 use onyxcast_i18n::{Language, tr, tr_noop};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::docking::{Host, place_near_main};
-use crate::properties::{self, Rows};
+use crate::properties::{self, Picker, Picks, Rows};
 use crate::{
     App, PropRow, QuickTransitionRow, Shell, TransitionWindow, current_shell, defer, init_window,
 };
@@ -108,6 +112,54 @@ pub(crate) fn parse_length(text: &str) -> Result<u32, String> {
     }
 }
 
+/// The entry that makes a transition from the user's own file.
+pub(crate) fn own_label() -> &'static str {
+    tr!("Own animation (image, GIF, video)…")
+}
+
+/// Asks for an image, GIF or video and makes a transition of it. The core
+/// answers with `FileTransitionAdded` (see [`added`]) or a notice.
+pub(crate) fn add_own() {
+    let list = |all: &[&str]| all.iter().map(|&e| e.to_owned()).collect::<Vec<String>>();
+    let (images, videos) = (list(PICTURE_EXTENSIONS), list(&VIDEO_EXTENSIONS));
+    let picker = Picker {
+        title: tr!("Choose an image, GIF or video").into(),
+        folder: PathBuf::new(),
+        filters: vec![
+            (
+                tr!("Images, GIFs and videos").into(),
+                [images.clone(), videos.clone()].concat(),
+            ),
+            (tr!("Images and GIFs").into(), images),
+            (tr!("Videos").into(), videos),
+        ],
+        what: Picks::File,
+    };
+    properties::pick(picker, |shell, path| {
+        shell.commands.send(Command::AddFileTransition(path));
+    });
+}
+
+/// The transition from the user's file is there and in use: shows its
+/// settings.
+pub(crate) fn added(shell: &Shell) {
+    open(shell);
+}
+
+/// Which files suit a transition of type `kind`, for its settings window;
+/// "" if it takes none.
+fn file_hint(kind: &str) -> &'static str {
+    match kind {
+        IMAGE_TRANSITION => {
+            tr!("PNG, WebP and GIF files can have a see-through background, JPG files can't.")
+        }
+        "obs_stinger_transition" => {
+            tr!("Videos with a see-through background work best: WebM (VP9) or MOV (ProRes 4444).")
+        }
+        _ => "",
+    }
+}
+
 /// Shows what the core sent in every window.
 pub(crate) fn show(shell: &Shell, state: TransitionState) {
     let rows: Vec<PropRow> = state.properties.iter().map(properties::row).collect();
@@ -153,6 +205,8 @@ fn apply(shell: &Shell, app: &App) {
     app.set_transition_name(display_name(state, &state.current_name).into());
     app.set_transition_ms(i32::try_from(state.duration_ms).unwrap_or(i32::MAX));
     app.set_transition_fixed(state.fixed);
+    app.set_transition_hint(file_hint(&state.current).into());
+    app.set_transition_own_label(own_label().into());
     let kinds: Vec<SharedString> = state
         .choices
         .iter()
@@ -261,6 +315,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
             })
         });
     });
+    app.on_add_own_transition(add_own);
     app.on_remove_transition(|| send(|t| Some(Command::RemoveTransition(t.current_name.clone()))));
     app.on_rename_transition(|name| {
         send(|t| {
@@ -342,6 +397,15 @@ mod tests {
         let last = picks.last().unwrap();
         assert_eq!(last.1, Pick::Kind("slide_transition".into()));
         assert_eq!(picks[3].1, Pick::Kind("swipe_transition".into()));
+    }
+
+    #[test]
+    fn only_transitions_with_a_file_have_a_hint() {
+        for kind in [IMAGE_TRANSITION, "obs_stinger_transition"] {
+            assert!(!file_hint(kind).is_empty());
+        }
+        assert_eq!(file_hint("fade_transition"), "");
+        assert_eq!(file_hint(""), "");
     }
 
     #[test]

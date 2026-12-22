@@ -42,6 +42,12 @@ export component TransitionWindow inherits Window {
             font-size: Theme.size-sm;
             wrap: word-wrap;
         }
+        if App.transition-hint != "": Text {
+            text: App.transition-hint;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+        }
         scroll := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;

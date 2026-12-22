@@ -570,6 +570,15 @@ export component TransitionsPanel inherits Panel {
     // behind its native window.
     if root.mode == "add": ListFrame {
         vertical-stretch: 1;
+        // First, as it is the one people look for.
+        ListRow {
+            text: App.transition-own-label;
+            selectable: false;
+            clicked => {
+                App.add-own-transition();
+                root.mode = "";
+            }
+        }
         for kind[i] in App.transition-kinds: ListRow {
             text: kind;
             selectable: false;

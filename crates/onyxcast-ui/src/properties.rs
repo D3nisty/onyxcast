@@ -6,7 +6,7 @@
 //! into commands. It also turns mouse and keys in the preview into canvas
 //! coordinates for the core, which selects, moves and resizes sources.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use onyxcast_core::{
     Arrange, Command, Crop, ItemId, ItemTurn, ListFormat, MouseAction, Order, Property,
@@ -551,8 +551,8 @@ fn number(p: &Property, value: f64) -> Option<PropertyValue> {
     }
 }
 
-/// Opens a file or folder picker for a path property, on its own thread
-/// (the dialog blocks), and sets the chosen path.
+/// Opens a file or folder picker for a path property and sets the chosen
+/// path.
 fn browse(target: Target, p: Property) {
     let PropertyKind::Path {
         directory,
@@ -567,40 +567,72 @@ fn browse(target: Target, p: Property) {
         PropertyValue::Text(s) => s.clone(),
         _ => String::new(),
     };
-    let (directory, save, filter, default_path) =
-        (*directory, *save, filter.clone(), default_path.clone());
+    let start = Path::new(&current);
+    let folder = if current.is_empty() {
+        Path::new(default_path)
+    } else if *directory {
+        start
+    } else {
+        start.parent().unwrap_or(start)
+    };
+    let picker = Picker {
+        title: p.label.clone(),
+        folder: folder.to_owned(),
+        filters: filters(filter),
+        what: match (directory, save) {
+            (true, _) => Picks::Folder,
+            (_, true) => Picks::NewFile,
+            _ => Picks::File,
+        },
+    };
+    pick(picker, move |shell, path| {
+        let path = path.to_string_lossy().replace('\\', "/");
+        set(shell, &target, &p, PropertyValue::Text(path));
+    });
+}
+
+/// What a file dialog lets the user choose.
+pub(crate) enum Picks {
+    File,
+    /// A file to save to.
+    NewFile,
+    Folder,
+}
+
+/// A file dialog.
+pub(crate) struct Picker {
+    pub(crate) title: String,
+    /// Where it starts; where the last one was if that isn't a folder.
+    pub(crate) folder: PathBuf,
+    /// Names with their file extensions.
+    pub(crate) filters: Vec<(String, Vec<String>)>,
+    pub(crate) what: Picks,
+}
+
+/// Shows a file dialog on its own thread (it blocks) and calls `done` on
+/// the UI's with what was chosen; not at all if it was cancelled.
+pub(crate) fn pick(picker: Picker, done: impl FnOnce(&Shell, PathBuf) + Send + 'static) {
     let spawned = std::thread::Builder::new()
         .name("file-dialog".into())
         .spawn(move || {
-            let mut dialog = rfd::FileDialog::new().set_title(p.label.as_str());
-            let start = Path::new(&current);
-            let folder = if current.is_empty() {
-                Path::new(&default_path)
-            } else if directory {
-                start
-            } else {
-                start.parent().unwrap_or(start)
-            };
-            if folder.is_dir() {
-                dialog = dialog.set_directory(folder);
+            let mut dialog = rfd::FileDialog::new().set_title(picker.title.as_str());
+            if picker.folder.is_dir() {
+                dialog = dialog.set_directory(&picker.folder);
             }
-            for (name, extensions) in filters(&filter) {
-                dialog = dialog.add_filter(name, &extensions);
+            for (name, extensions) in &picker.filters {
+                dialog = dialog.add_filter(name, extensions);
             }
-            let chosen = if directory {
-                dialog.pick_folder()
-            } else if save {
-                dialog.save_file()
-            } else {
-                dialog.pick_file()
+            let chosen = match picker.what {
+                Picks::Folder => dialog.pick_folder(),
+                Picks::NewFile => dialog.save_file(),
+                Picks::File => dialog.pick_file(),
             };
             let Some(path) = chosen else {
                 return;
             };
-            let path = path.to_string_lossy().replace('\\', "/");
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(shell) = current_shell() {
-                    set(&shell, &target, &p, PropertyValue::Text(path));
+                    done(&shell, path);
                 }
             });
         });
