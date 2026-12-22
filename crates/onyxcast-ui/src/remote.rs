@@ -380,19 +380,11 @@ pub(crate) fn connect(window: &SettingsWindow) {
     });
     window.on_apply_remote_port(|text| {
         defer(move |shell| match parse_port(&text) {
-            Some(port) => {
-                change(shell, |s| s.port = port);
+            Ok(port) => {
+                set_port(shell, port);
                 settings_window::say_in(shell, &tr!("Remote control uses port {0}", port), false);
             }
-            None => settings_window::say_in(
-                shell,
-                &tr!(
-                    "The port must be a number from {0} to {1}",
-                    PORT_MIN,
-                    u16::MAX
-                ),
-                true,
-            ),
+            Err(why) => settings_window::say_in(shell, &why, true),
         });
     });
     window.on_remote_show_password(|show| {
@@ -423,8 +415,21 @@ pub(crate) fn connect(window: &SettingsWindow) {
     });
 }
 
-fn parse_port(text: &str) -> Option<u16> {
-    (text.trim().parse::<u16>().ok()).filter(|port| *port >= PORT_MIN)
+pub(crate) fn parse_port(text: &str) -> Result<u16, String> {
+    (text.trim().parse::<u16>().ok())
+        .filter(|port| *port >= PORT_MIN)
+        .ok_or_else(|| {
+            tr!(
+                "The port must be a number from {0} to {1}",
+                PORT_MIN,
+                u16::MAX
+            )
+        })
+}
+
+/// Also when the window is saved: a port typed there without Apply counts.
+pub(crate) fn set_port(shell: &Shell, port: u16) {
+    change(shell, |s| s.port = port);
 }
 
 /// Changes the settings, saves them and lets the server follow.
@@ -538,10 +543,10 @@ mod tests {
 
     #[test]
     fn ports() {
-        assert_eq!(parse_port(" 4455 "), Some(4455));
-        assert_eq!(parse_port("65535"), Some(65535));
+        assert_eq!(parse_port(" 4455 "), Ok(4455));
+        assert_eq!(parse_port("65535"), Ok(65535));
         for bad in ["", "80", "1023", "65536", "-1", "abc", "44 55"] {
-            assert_eq!(parse_port(bad), None, "{bad}");
+            assert!(parse_port(bad).is_err(), "{bad}");
         }
     }
 

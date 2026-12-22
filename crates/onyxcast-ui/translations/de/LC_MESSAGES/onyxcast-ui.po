@@ -199,7 +199,7 @@ msgid "Start recording first"
 msgstr "Zuerst die Aufnahme starten"
 
 #: crates/onyxcast-core/src/engine/recording.rs:143
-#: crates/onyxcast-ui/src/settings_window.rs:1709
+#: crates/onyxcast-ui/src/settings_window.rs:1711
 msgid "Resume the recording first, then split"
 msgstr "Zuerst die Aufnahme fortsetzen, dann teilen"
 
@@ -2048,7 +2048,7 @@ msgid "Close"
 msgstr "Schließen"
 
 #: crates/onyxcast-ui/src/destinations.rs:90
-#: crates/onyxcast-ui/src/remote.rs:504
+#: crates/onyxcast-ui/src/remote.rs:509
 #: crates/onyxcast-ui/ui/settings.slint:1763
 #: crates/onyxcast-ui/ui/settings.slint:1909
 #: crates/onyxcast-ui/ui/settings.slint:1977
@@ -2581,35 +2581,35 @@ msgstr "Das Passwort konnte nicht in der Windows-Anmeldeinformationsverwaltung g
 msgid "Remote control uses port {0}"
 msgstr "Die Fernsteuerung benutzt Port {0}"
 
-#: crates/onyxcast-ui/src/remote.rs:389
-msgid "The port must be a number from {0} to {1}"
-msgstr "Der Port muss eine Zahl von {0} bis {1} sein"
-
-#: crates/onyxcast-ui/src/remote.rs:408
+#: crates/onyxcast-ui/src/remote.rs:400
 msgid "Password copied"
 msgstr "Passwort kopiert"
 
-#: crates/onyxcast-ui/src/remote.rs:417
+#: crates/onyxcast-ui/src/remote.rs:409
 msgid "New password"
 msgstr "Neues Passwort"
 
-#: crates/onyxcast-ui/src/remote.rs:418
+#: crates/onyxcast-ui/src/remote.rs:410
 msgid "Create a new password for remote control? Programs that use the old one can't connect until you give them the new one."
 msgstr "Neues Passwort für die Fernsteuerung erstellen? Programme mit dem alten können sich erst wieder verbinden, wenn du ihnen das neue gibst."
 
-#: crates/onyxcast-ui/src/remote.rs:419
+#: crates/onyxcast-ui/src/remote.rs:411
 msgid "Create"
 msgstr "Erstellen"
 
-#: crates/onyxcast-ui/src/remote.rs:451
+#: crates/onyxcast-ui/src/remote.rs:422
+msgid "The port must be a number from {0} to {1}"
+msgstr "Der Port muss eine Zahl von {0} bis {1} sein"
+
+#: crates/onyxcast-ui/src/remote.rs:456
 msgid "New password created"
 msgstr "Neues Passwort erstellt"
 
-#: crates/onyxcast-ui/src/remote.rs:505
+#: crates/onyxcast-ui/src/remote.rs:510
 msgid "Starting…"
 msgstr "Startet…"
 
-#: crates/onyxcast-ui/src/remote.rs:510
+#: crates/onyxcast-ui/src/remote.rs:515
 msgid "On at {0}, port {1}: {n} program connected"
 msgid_plural "On at {0}, port {1}: {n} programs connected"
 msgstr[0] "An unter {0}, Port {1}: {n} Programm verbunden"
@@ -3340,60 +3340,60 @@ msgstr "{0}: „{1}“ muss eine ganze Zahl sein"
 msgid "{0}: write the size like 1920x1080"
 msgstr "{0}: die Größe wie 1920x1080 angeben"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1465
-#: crates/onyxcast-ui/src/settings_window.rs:1518
+#: crates/onyxcast-ui/src/settings_window.rs:1466
+#: crates/onyxcast-ui/src/settings_window.rs:1520
 msgid "Could not save the profile: {0}"
 msgstr "Das Profil konnte nicht gespeichert werden: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1470
+#: crates/onyxcast-ui/src/settings_window.rs:1471
 msgid "Could not store the stream key: {0}"
 msgstr "Der Streamschlüssel konnte nicht gespeichert werden: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1490
+#: crates/onyxcast-ui/src/settings_window.rs:1492
 msgid "Saved profile “{0}”. Stream changes apply to the next stream."
 msgstr "Profil „{0}“ gespeichert. Änderungen am Stream gelten ab dem nächsten Stream."
 
-#: crates/onyxcast-ui/src/settings_window.rs:1495
+#: crates/onyxcast-ui/src/settings_window.rs:1497
 msgid "Saved profile “{0}”."
 msgstr "Profil „{0}“ gespeichert."
 
-#: crates/onyxcast-ui/src/settings_window.rs:1507
+#: crates/onyxcast-ui/src/settings_window.rs:1509
 msgid "A profile “{0}” already exists"
 msgstr "Ein Profil „{0}“ existiert bereits"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1527
+#: crates/onyxcast-ui/src/settings_window.rs:1529
 msgid "Added profile “{0}” (set its stream key)"
 msgstr "Profil „{0}“ hinzugefügt (Streamschlüssel dafür festlegen)"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1543
+#: crates/onyxcast-ui/src/settings_window.rs:1545
 msgid "Deleted profile “{0}”"
 msgstr "Profil „{0}“ gelöscht"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1547
+#: crates/onyxcast-ui/src/settings_window.rs:1549
 msgid "Could not delete: {0}"
 msgstr "Löschen nicht möglich: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1574
+#: crates/onyxcast-ui/src/settings_window.rs:1576
 msgid "That key can't be a hotkey"
 msgstr "Diese Taste kann kein Tastenkürzel sein"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1595
+#: crates/onyxcast-ui/src/settings_window.rs:1597
 msgid "Use letters, digits, F-keys or navigation keys for hotkeys"
 msgstr "Für Tastenkürzel Buchstaben, Ziffern, F-Tasten oder Navigationstasten verwenden"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1604
+#: crates/onyxcast-ui/src/settings_window.rs:1606
 msgid "Add Ctrl, Alt or Win: a plain key would be taken from your game"
 msgstr "Strg, Alt oder Win dazunehmen: Eine Taste allein ginge dem Spiel verloren"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1624
+#: crates/onyxcast-ui/src/settings_window.rs:1626
 msgid "Not a valid hotkey: {0}"
 msgstr "Kein gültiges Tastenkürzel: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1677
+#: crates/onyxcast-ui/src/settings_window.rs:1679
 msgid "Transition works in studio mode"
 msgstr "Übergang nur im Studio-Modus möglich"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1696
+#: crates/onyxcast-ui/src/settings_window.rs:1698
 #: crates/onyxcast-ui/ui/main.slint:1428
 msgid "Not recording"
 msgstr "Keine Aufnahme"

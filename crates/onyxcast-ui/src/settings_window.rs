@@ -1457,6 +1457,7 @@ fn save(shell: &Shell) {
     let mut bad = Problems::default();
     let profile = read_form(w, &mut bad);
     let (alerts, goal) = read_overlay(w, &mut bad);
+    let port = bad.take(crate::remote::parse_port(&w.get_remote_port()), 0);
     if let Err(why) = bad.check() {
         return say(w, &why, true);
     }
@@ -1485,6 +1486,7 @@ fn save(shell: &Shell) {
     }
     shell.save_settings();
     crate::alerts::update_goal(shell);
+    crate::remote::set_port(shell, port);
     let streaming = *shell.live.stream.borrow() != StreamState::Idle;
     let message = if streaming {
         tr!(
