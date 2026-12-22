@@ -377,7 +377,13 @@ export component TrackButtons inherits HorizontalLayout {
 
     for bit[i] in [1, 2, 4, 8, 16, 32]: Button {
         property <bool> on: Math.mod(Math.floor(root.mask / bit), 2) == 1;
-        width: Theme.control-height;
+        // Square where there is room; narrower in a narrow mixer, where
+        // six of them and the label didn't fit (QA run 24h). The digit is
+        // centred, so it still fits.
+        min-width: Theme.size-md * 1.7;
+        preferred-width: Theme.control-height;
+        max-width: Theme.control-height;
+        horizontal-stretch: 1;
         text: i + 1;
         accessible-label: @tr("Track {}", i + 1);
         toggle: true;
