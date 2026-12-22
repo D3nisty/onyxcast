@@ -51,6 +51,7 @@ impl Engine<'_> {
         if self.replay.is_some() {
             return;
         }
+        self.cancel_bandwidth_test();
         match self.create_replay() {
             Ok(replay) => {
                 log::info!("replay buffer on: {} s", self.profile.recording.replay_secs);

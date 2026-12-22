@@ -122,6 +122,7 @@ const fn entry(
 }
 
 // Sections, as the pages head them (there in capitals).
+const SETUP: &str = tr_noop!("Setup");
 const PROFILE: &str = tr_noop!("Profile");
 const COLLECTION: &str = tr_noop!("Scene collection");
 const LANGUAGE: &str = tr_noop!("Language");
@@ -145,6 +146,7 @@ const REMOTE: &str = tr_noop!("Remote control");
 #[rustfmt::skip]
 const ENTRIES: &[Entry] = &[
     // General
+    entry(Tab::General, SETUP, tr_noop!("Setup wizard"), "wizard", &["auto configuration", "first run", "bandwidth test", "upload test", "speed test", "recommended settings", "einrichtung", "assistent"]),
     entry(Tab::General, PROFILE, tr_noop!("Profile"), "profile", &["profiles", "new profile", "add profile", "delete profile", "copy"]),
     entry(Tab::General, COLLECTION, tr_noop!("Scene collection"), "collection", &["scenes", "sources", "collections", "new collection", "delete collection"]),
     entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),

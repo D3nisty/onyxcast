@@ -16,6 +16,19 @@ use crate::{SecretKey, SecretStore};
 /// The environment variable, e.g. `http://127.0.0.1:8099`.
 const ENV: &str = "ONYXCAST_TWITCH_MOCK";
 
+/// A stand-in for Twitch's list of ingest servers alone
+/// (`tools/ingest-mock.mjs`).
+const INGEST_ENV: &str = "ONYXCAST_INGEST_MOCK";
+
+/// Where the ingest list comes from if not from Twitch: its own mock's or
+/// else the Twitch mock's address, so that nothing real is contacted while
+/// either is set.
+pub(crate) fn ingests() -> Option<Result<String, String>> {
+    let own = std::env::var_os(INGEST_ENV).map(|v| v.to_string_lossy().trim().to_owned());
+    let base = own.filter(|v| !v.is_empty()).or_else(setting)?;
+    Some(loopback(INGEST_ENV, &base))
+}
+
 /// The mock server's endpoints if one is asked for; an error if the address
 /// is refused.
 pub(crate) fn endpoints() -> Option<Result<Endpoints, String>> {

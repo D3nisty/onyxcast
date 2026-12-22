@@ -94,6 +94,10 @@ pub struct Settings {
     /// (`docs/concept.md` §5.5).
     #[serde(skip_serializing_if = "SettingsWindowSettings::is_default")]
     pub settings_window: SettingsWindowSettings,
+    /// The setup wizard still has to open by itself: a fresh install that
+    /// hasn't been in front yet (`docs/concept.md` §5.28).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wizard_pending: bool,
     /// The panel library's categories as the user arranged them; empty for
     /// the built-in ones. Panels are named as in layout files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -889,6 +893,7 @@ impl Default for Settings {
             remote: RemoteSettings::default(),
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
+            wizard_pending: false,
             recent_sources: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),

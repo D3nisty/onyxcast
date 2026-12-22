@@ -11,6 +11,7 @@ use onyxcast_i18n::tr;
 use onyxcast_obs::{Data, Encoder, Output, Service};
 
 use super::{Engine, NVENC, STOP_TIMEOUT, encoder_label, stop_reason};
+use crate::bandwidth::fallback_servers;
 use crate::destinations::{
     Destination, load_destination_key, main_destination_name, upload_warning,
 };
@@ -27,6 +28,11 @@ pub(super) struct Stream {
     /// reconnecting); follows the profile while it stays the active one, so
     /// a corrected server counts when its destination is started again.
     settings: StreamSettings,
+    /// Where the main destination went when the profile's server could not
+    /// be reached.
+    fallback: Option<String>,
+    /// The servers still to try for it.
+    fallbacks: Vec<String>,
     destinations: Vec<Destination>,
     /// The main one first, then the profile's in their order.
     targets: Vec<Target>,
@@ -197,9 +203,22 @@ impl Stream {
         self.targets.len() > 1
     }
 
+    /// The server for the main destination to go to next, if `code` says
+    /// that the last one couldn't be reached. A refused key would be
+    /// refused everywhere.
+    fn next_server(&mut self, code: i64) -> Option<String> {
+        let unreachable = matches!(code, -1 | -2 | -5);
+        (unreachable && !self.stopping && !self.fallbacks.is_empty())
+            .then(|| self.fallbacks.remove(0))
+    }
+
     /// Takes over the profile's list. What runs goes on, but one that is
     /// no longer in the list stops (and leaves once it has).
     fn set_destinations(&mut self, settings: &StreamSettings, destinations: &[Destination]) {
+        if self.settings.server != settings.server {
+            self.fallback = None;
+            self.fallbacks = fallback_servers(&settings.server, &settings.other_servers);
+        }
         self.settings = settings.clone();
         self.destinations = destinations.to_vec();
         let mut old = std::mem::take(&mut self.targets);
@@ -262,6 +281,7 @@ impl Engine<'_> {
         if self.stream.is_some() {
             return;
         }
+        self.cancel_bandwidth_test();
         let enabled: Vec<String> = (self.profile.destinations.iter())
             .filter(|d| d.enabled)
             .map(|d| d.id.clone())
@@ -334,6 +354,8 @@ impl Engine<'_> {
         let mut stream = Stream {
             profile_name: self.profile_name.clone(),
             settings: settings.clone(),
+            fallback: None,
+            fallbacks: fallback_servers(&settings.server, &settings.other_servers),
             destinations: Vec::new(),
             targets: Vec::new(),
             live_since: None,
@@ -391,7 +413,8 @@ impl Engine<'_> {
         let read_error = |e| tr!("cannot read the stream key: {0}", e);
         let (server, protocol, key) = if id == MAIN_DESTINATION {
             let key = profile::load_stream_key(&stream.profile_name).map_err(read_error)?;
-            (&settings.server, settings.protocol()?, key)
+            let server = stream.fallback.as_ref().unwrap_or(&settings.server);
+            (server, settings.protocol()?, key)
         } else {
             let destination = (stream.destinations.iter().find(|d| d.id == id))
                 .ok_or_else(|| tr!("it was removed in the settings").to_owned())?;
@@ -567,6 +590,7 @@ impl Engine<'_> {
         };
         let multi = stream.is_multi();
         let mut notices = Vec::new();
+        let mut unreachable = None;
         for target in &mut stream.targets {
             let Some(running) = &mut target.running else {
                 continue;
@@ -583,6 +607,9 @@ impl Engine<'_> {
             target.running = None;
             match stop {
                 Some(stop) if !requested && !stop.is_success() => {
+                    if target.id == MAIN_DESTINATION {
+                        unreachable = Some(stop.code);
+                    }
                     let why = stop_reason(stop.code, stop.last_error.as_deref());
                     if multi {
                         notices.push(tr!("{0} stopped: {1}", target.name, why));
@@ -598,6 +625,16 @@ impl Engine<'_> {
                 _ => {}
             }
         }
+        if let Some(server) = unreachable.and_then(|code| stream.next_server(code)) {
+            // The main destination is the first one, and so is its notice,
+            // which makes way for the one below.
+            notices.remove(0);
+            stream.fallback = Some(server);
+            self.go_on_elsewhere();
+        }
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
         // One removed from the profile was only waiting to end.
         stream.targets.retain(|t| {
             t.running.is_some()
@@ -624,6 +661,20 @@ impl Engine<'_> {
         if over {
             self.apply_video();
         }
+    }
+
+    /// Starts the main destination again, at its fallback server.
+    fn go_on_elsewhere(&mut self) {
+        let Some(mut stream) = self.stream.take() else {
+            return;
+        };
+        log::info!("the stream's server can't be reached, trying another one");
+        let failed = self.launch(&mut stream, MAIN_DESTINATION);
+        self.stream = Some(stream);
+        self.notice(match failed {
+            Ok(()) => tr!("The stream server can't be reached; trying another one").to_owned(),
+            Err(why) => tr!("Stream stopped: {0}", why),
+        });
     }
 
     /// Tells the UI what changed, and lets go of a stream that is over.

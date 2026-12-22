@@ -15,10 +15,11 @@ use std::sync::OnceLock;
 use onyxcast_core::{
     AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AlertSound, AudioChannel, Command,
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
-    ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, OwnServer, Profile,
-    RecordingFormat, RecordingSettings, SplitMode, StreamService, StreamSettings, StreamState,
-    Tracks, VideoEncoder, check_collection_name, check_name, load_stream_key, load_stream_services,
-    obs_audio_devices, obs_collections, services_file, store_stream_key, with_builtin_services,
+    ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection, OverlayPosition, OwnServer,
+    Profile, RecordingFormat, RecordingSettings, SplitMode, StreamService, StreamSettings,
+    StreamState, Tracks, VideoEncoder, check_collection_name, check_name, load_stream_key,
+    load_stream_services, obs_audio_devices, obs_collections, services_file, store_stream_key,
+    with_builtin_services,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Service;
@@ -30,6 +31,7 @@ use crate::{platforms, services};
 
 mod destinations;
 mod search;
+pub(crate) mod servers;
 mod themes;
 use search::{Hit, Tab};
 
@@ -43,6 +45,7 @@ pub(crate) fn switch_profile(shell: &Shell, name: &str) {
         shell.notice(problem);
     }
     apply_profile(shell, name, profile);
+    crate::ingests::refresh_soon(shell);
     shell.settings.borrow_mut().profile = (name != DEFAULT_PROFILE).then(|| name.to_owned());
     shell.save_settings();
 }
@@ -56,7 +59,7 @@ pub(crate) fn choose_profile(shell: &Shell, name: &str) {
     });
 }
 
-fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
+pub(crate) fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
     shell.commands.send(Command::ApplyProfile {
         name: name.to_owned(),
         profile: Box::new(profile.clone()),
@@ -165,29 +168,32 @@ fn import_obs(shell: &Shell, index: i32) {
     else {
         return;
     };
-    match shell.collections.import_obs(&found.path) {
-        Ok(name) => {
-            log::info!("imported OBS collection {} as {name}", found.path.display());
-            let devices = import_obs_audio(shell, &obs_audio_devices(&found.path));
-            let message = if devices == 0 {
-                tr!("Imported “{0}” as “{1}”", found.name, name)
-            } else {
-                trn!(
-                    "Imported “{0}” as “{1}” with {n} audio device",
-                    "Imported “{0}” as “{1}” with {n} audio devices",
-                    devices,
-                    found.name,
-                    name
-                )
-            };
-            with_window(shell, |w| {
-                fill_audio(shell, w);
-                say(w, &message, false);
-            });
-            shell.commands.send(Command::SwitchCollection(name));
-        }
+    match import_collection(shell, &found) {
+        Ok(message) => with_window(shell, |w| say(w, &message, false)),
         Err(why) => with_window(shell, |w| say(w, &why, true)),
     }
+}
+
+/// Imports an OBS collection with its audio devices and switches to it.
+/// Returns what was done.
+pub(crate) fn import_collection(shell: &Shell, found: &ObsCollection) -> Result<String, String> {
+    let name = shell.collections.import_obs(&found.path)?;
+    log::info!("imported OBS collection {} as {name}", found.path.display());
+    let devices = import_obs_audio(shell, &obs_audio_devices(&found.path));
+    let message = if devices == 0 {
+        tr!("Imported “{0}” as “{1}”", found.name, name)
+    } else {
+        trn!(
+            "Imported “{0}” as “{1}” with {n} audio device",
+            "Imported “{0}” as “{1}” with {n} audio devices",
+            devices,
+            found.name,
+            name
+        )
+    };
+    with_window(shell, |w| fill_audio(shell, w));
+    shell.commands.send(Command::SwitchCollection(name));
+    Ok(message)
 }
 
 /// Takes over OBS's global audio devices from an imported collection: the
@@ -226,7 +232,7 @@ fn import_obs_audio(shell: &Shell, devices: &[ObsAudioDevice]) -> usize {
 /// The services from libobs' `services.json` and Onyxcast's own presets,
 /// read the first time they are needed. Only the own presets if the file
 /// is missing or broken.
-fn stream_services() -> &'static [StreamService] {
+pub(crate) fn stream_services() -> &'static [StreamService] {
     static SERVICES: OnceLock<Vec<StreamService>> = OnceLock::new();
     SERVICES.get_or_init(|| match load_stream_services(&services_file()) {
         Ok(services) => {
@@ -295,12 +301,7 @@ fn select_service(w: &SettingsWindow, index: Option<usize>) {
         .filter(|_| service.is_some())
         .and_then(|i| LISTED.with_borrow(|listed| listed.iter().position(|&l| l == i)));
     w.set_service_index(row.map_or(0, |row| row as i32 + 1));
-    let servers: Vec<slint::SharedString> = service
-        .map(|s| s.servers.iter().map(|v| v.name.as_str().into()).collect())
-        .unwrap_or_default();
-    w.set_service_servers(ModelRc::from(Rc::new(VecModel::from(servers))));
-    let server = service.and_then(|s| s.server_index(&w.get_server()));
-    w.set_server_index(server.map_or(-1, |i| i as i32));
+    servers::show(w, service);
     let own = service.and_then(|s| s.own_server);
     w.set_own_server(own.is_some());
     w.set_server_help(
@@ -331,7 +332,9 @@ fn choose_service(w: &SettingsWindow, choice: i32) {
     if let Some(own) = service.own_server {
         return choose_own_server(w, service, own);
     }
-    if w.get_server_index() < 0 {
+    if w.get_server_index() < 0 && service.name == onyxcast_core::TWITCH {
+        servers::choose_automatic(w, service);
+    } else if w.get_server_index() < 0 {
         let server = service.default_server(onyxcast_core::utc_offset_minutes());
         choose_server(w, i32::try_from(server).unwrap_or(0));
         let name = &service.servers[server].name;
@@ -383,12 +386,8 @@ fn is_preset_server(server: &str) -> bool {
 }
 
 fn choose_server(w: &SettingsWindow, index: i32) {
-    let server = chosen_service(w)
-        .zip(usize::try_from(index).ok())
-        .and_then(|(service, i)| service.servers.get(i));
-    if let Some(server) = server {
-        w.set_server(server.url.as_str().into());
-        w.set_server_index(index);
+    if let Some(service) = chosen_service(w) {
+        servers::choose(w, service, index);
     }
 }
 
@@ -525,11 +524,26 @@ pub(crate) fn audio_devices_listed(shell: &Shell, desktop: Vec<ListItem>, mic: V
 /// Applies a picked device at once and remembers it.
 fn choose_audio_device(shell: &Shell, channel: AudioChannel, row: usize) {
     let current = shell.settings.borrow().audio.device(channel).to_owned();
-    let (_, values, _) =
-        AUDIO_DEVICES.with_borrow(|lists| device_choices(&lists[channel_slot(channel)], &current));
-    let Some(device) = values.get(row).filter(|d| **d != current) else {
+    let (_, values, _) = device_rows(channel, &current);
+    if let Some(device) = values.get(row) {
+        set_audio_device(shell, channel, device);
+    }
+}
+
+/// A channel's device picker from the last list: labels, values and the row
+/// of `current`.
+pub(crate) fn device_rows(
+    channel: AudioChannel,
+    current: &str,
+) -> (Vec<String>, Vec<String>, usize) {
+    AUDIO_DEVICES.with_borrow(|lists| device_choices(&lists[channel_slot(channel)], current))
+}
+
+/// Gives a channel another device at once and remembers it.
+pub(crate) fn set_audio_device(shell: &Shell, channel: AudioChannel, device: &str) {
+    if shell.settings.borrow().audio.device(channel) == device {
         return;
-    };
+    }
     log::info!("{} device: {device}", channel.label());
     shell
         .settings
@@ -539,7 +553,7 @@ fn choose_audio_device(shell: &Shell, channel: AudioChannel, row: usize) {
     shell.save_settings();
     shell
         .commands
-        .send(Command::SetAudioDevice(channel, device.clone()));
+        .send(Command::SetAudioDevice(channel, device.to_owned()));
     with_window(shell, |w| fill_audio(shell, w));
 }
 
@@ -631,6 +645,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     crate::zoom::follow(&window);
     themes::connect(&window);
     destinations::connect(&window);
+    servers::connect(&window);
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
     crate::remote::connect(&window);
@@ -655,6 +670,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             shell.commands.send(Command::DeleteCollection(name));
         });
     });
+    window.on_open_wizard(|| defer(crate::wizard::open));
     window.on_import_obs(|index| defer(move |shell| import_obs(shell, index)));
     window.on_choose_audio_device(|channel, row| {
         let (Some(channel), Ok(row)) = (AudioChannel::from_key(&channel), usize::try_from(row))
@@ -1203,6 +1219,12 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
     (alerts, goal)
 }
 
+/// Shows the active profile and settings anew, after another window changed
+/// them.
+pub(crate) fn reload(shell: &Shell) {
+    with_window(shell, |w| fill(shell, w));
+}
+
 /// Fills the form from the active profile and settings.
 fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_collections(shell, w);
@@ -1225,6 +1247,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
 
     w.set_server(p.stream.server.as_str().into());
     let all = shell.settings.borrow().settings_window.all_services;
+    servers::fill(w, &p.stream);
     fill_services(w, p.stream.service.as_deref(), all);
     w.set_key("".into());
     w.set_key_stored(matches!(load_stream_key(&name), Ok(Some(_))));
@@ -1322,6 +1345,7 @@ fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
     let mut p = Profile::default();
     p.stream.server = w.get_server().trim().to_owned();
     p.stream.service = chosen_service(w).map(|s| s.name.clone());
+    servers::read(w, &mut p.stream);
     if let Some(problem) = chosen_service(w).and_then(|s| s.server_problem(&p.stream.server)) {
         bad.note(problem);
     }
