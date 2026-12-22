@@ -6,10 +6,10 @@
 //! moves the texts once a second and reads the ad schedule about once a
 //! minute; otherwise nothing runs.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::{
@@ -23,8 +23,11 @@ use slint::{
 
 use crate::dock::PanelId;
 use crate::docking::{Host, panel_shown, panel_visible, place_near_main, set_rows};
+use crate::raid_history::{RaidHistory, RaidedChannel, now, summary};
 use crate::services::said;
-use crate::{App, Shell, TwitchChoice, TwitchPanelData, TwitchWindow, confirm, defer, init_window};
+use crate::{
+    App, RaidRow, Shell, TwitchChoice, TwitchPanelData, TwitchWindow, confirm, defer, init_window,
+};
 
 /// How long polls and predictions can be open, in seconds.
 const DURATIONS: [u32; 8] = [30, 60, 120, 180, 300, 600, 900, 1800];
@@ -81,6 +84,20 @@ pub(crate) struct State {
     poll: Rc<VecModel<TwitchChoice>>,
     prediction: Rc<VecModel<TwitchChoice>>,
     options: Rc<VecModel<SharedString>>,
+    /// Whom the user raided; read once Twitch is connected.
+    raids: OnceCell<RefCell<RaidHistory>>,
+    /// Runs once, when a raid should have been reported.
+    raid_timer: Timer,
+    /// The raid form's lists.
+    recent: Rc<VecModel<RaidRow>>,
+    most: Rc<VecModel<RaidRow>>,
+}
+
+impl State {
+    fn raids(&self) -> &RefCell<RaidHistory> {
+        self.raids
+            .get_or_init(|| RefCell::new(RaidHistory::load(RaidHistory::default_path())))
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -111,6 +128,9 @@ struct Data {
     /// The name in the raid form wasn't changed since it was looked up.
     looked_up: bool,
     found: Option<RaidTarget>,
+    /// The live ones of the channels in the raid form's lists, by id, with
+    /// their viewers.
+    live_channels: HashMap<String, u32>,
     /// The prediction the resolve form shows, with its outcomes' ids.
     resolving: Option<(String, Vec<String>)>,
     refreshed_at: Option<i64>,
@@ -418,12 +438,6 @@ fn choices(info: Option<&PollInfo>) -> Vec<TwitchChoice> {
         .collect()
 }
 
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-}
-
 fn texts(list: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(
         list.into_iter().map(SharedString::from).collect::<Vec<_>>(),
@@ -611,6 +625,7 @@ fn tick(shell: &Shell) {
 pub(crate) fn stop(shell: &Shell) {
     let state = &shell.services.actions;
     state.timer.stop();
+    state.raid_timer.stop();
     if let Some(window) = state.window.borrow_mut().take() {
         let _ = window.hide();
     }
@@ -632,6 +647,9 @@ pub(crate) fn connection_changed(shell: &Shell, connection: &Connection) {
         Connection::Retrying { .. } => {}
         _ => {
             *shell.services.actions.data.borrow_mut() = Data::default();
+            if let Some(raids) = shell.services.actions.raids.get() {
+                raids.borrow_mut().log_out();
+            }
             defer(close);
         }
     }
@@ -643,7 +661,25 @@ pub(crate) fn apply(shell: &Shell, update: TwitchUpdate) {
         let mut data = shell.services.actions.data.borrow_mut();
         let now = now();
         match update {
-            TwitchUpdate::Access(access) => data.access = Some(access),
+            TwitchUpdate::Access(access) => {
+                let raids = shell.services.actions.raids();
+                raids.borrow_mut().log_in(&access.user_id);
+                data.access = Some(access);
+                // One may have waited since Onyxcast was closed.
+                defer(settle_raids);
+            }
+            TwitchUpdate::RaidEvents(on) => {
+                let raids = shell.services.actions.raids();
+                raids.borrow_mut().set_watching(on);
+            }
+            TwitchUpdate::Raided(target) => {
+                // Only one can wait, so whichever did is over.
+                data.raid = None;
+                let raids = shell.services.actions.raids();
+                raids.borrow_mut().raided(&target, now);
+                schedule_settling(shell);
+            }
+            TwitchUpdate::LiveChannels(live) => data.live_channels = live.into_iter().collect(),
             TwitchUpdate::Live(live) => {
                 if data.live != Some(live) {
                     data.ads.clear();
@@ -681,6 +717,17 @@ pub(crate) fn apply(shell: &Shell, update: TwitchUpdate) {
 /// dialog that waited for it.
 fn done(shell: &Shell, action: TwitchAction, result: Result<TwitchDone, ActionError>) {
     let state = &shell.services.actions;
+    match (&result, action) {
+        (Ok(TwitchDone::RaidPending(target)), _) => {
+            state.raids().borrow_mut().requested(target, now());
+            schedule_settling(shell);
+        }
+        (Ok(_), TwitchAction::CancelRaid) => {
+            state.raids().borrow_mut().cancelled();
+            schedule_settling(shell);
+        }
+        _ => {}
+    }
     let (awaited, notice, error) = {
         let mut data = state.data.borrow_mut();
         let data = &mut *data;
@@ -759,6 +806,31 @@ fn success(data: &mut Data, action: TwitchAction, done: TwitchDone, now: i64) ->
             _ => None,
         },
     }
+}
+
+/// Decides about raids that should have been reported by now.
+fn settle_raids(shell: &Shell) {
+    let state = &shell.services.actions;
+    state.raids().borrow_mut().settle(now());
+    schedule_settling(shell);
+    fill_form(shell);
+}
+
+/// Has [`settle_raids`] run once a raid's report is overdue, whether or not
+/// the panel shows. Nothing runs while no raid waits.
+fn schedule_settling(shell: &Shell) {
+    let state = &shell.services.actions;
+    let Some(at) = state.raids().borrow().settles_at() else {
+        state.raid_timer.stop();
+        return;
+    };
+    // An hour at most: the clock may have been wrong when it was saved.
+    let wait = u64::try_from((at - now()).clamp(0, 3600)).unwrap_or(0);
+    state
+        .raid_timer
+        .start(TimerMode::SingleShot, Duration::from_secs(wait), || {
+            defer(settle_raids);
+        });
 }
 
 // --- Actions --------------------------------------------------------------------
@@ -901,6 +973,16 @@ fn create(shell: &Shell) -> bool {
         });
     });
     window.on_look_up(|| defer(look_up));
+    window.set_recent_raids(ModelRc::from(state.recent.clone()));
+    window.set_most_raided(ModelRc::from(state.most.clone()));
+    window.on_pick_raid(|id| defer(move |shell| pick_raid(shell, &id)));
+    window.on_forget_raid(|id| {
+        defer(move |shell| {
+            shell.services.actions.raids().borrow_mut().remove(&id);
+            fill_form(shell);
+        });
+    });
+    window.on_clear_raids(|| defer(ask_clear_raids));
     window.on_add_option(|| {
         defer(|shell| {
             shell.services.actions.options.push(SharedString::new());
@@ -953,6 +1035,7 @@ fn open(shell: &Shell, form: Form) {
         data.awaiting = None;
         data.found = None;
         data.looked_up = false;
+        data.live_channels.clear();
         data.resolving = None;
         if form == Form::Resolve {
             let Some(prediction) = data.prediction.running() else {
@@ -992,6 +1075,23 @@ fn open(shell: &Shell, form: Form) {
         crate::zoom::rescale_others_soon();
         window.invoke_focus_first();
     }
+    if form == Form::Raid {
+        ask_who_is_live(shell);
+    }
+}
+
+/// Asks once which of the channels in the raid form's lists are live. If
+/// that fails, the rows just don't say.
+fn ask_who_is_live(shell: &Shell) {
+    let state = &shell.services.actions;
+    let mut ids: Vec<String> = (state.recent.iter().chain(state.most.iter()))
+        .map(|row| row.id.into())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if !ids.is_empty() {
+        (shell.services).with_twitch(|t| t.act(TwitchRequest::LiveChannels(ids)));
+    }
 }
 
 /// Hides the dialog. What it already sent goes on.
@@ -1017,6 +1117,12 @@ fn fill_form(shell: &Shell) {
         return;
     }
     let data = state.data.borrow();
+    if state.form.get() == Some(Form::Raid) {
+        let raids = state.raids().borrow();
+        let rows = |channels| raid_rows(channels, &data.live_channels, now());
+        set_rows(&state.recent, rows(raids.recent()));
+        set_rows(&state.most, rows(raids.most_raided()));
+    }
     let (name, detail) = data.found.as_ref().map_or_else(Default::default, found);
     if let Some(window) = &*state.window.borrow() {
         window.set_busy(data.awaiting.is_some());
@@ -1025,14 +1131,39 @@ fn fill_form(shell: &Shell) {
     }
 }
 
+/// A channel's name for the user. A display name in another script doesn't
+/// show which channel it is, so the login comes with it.
+fn channel_name(display_name: &str, login: &str) -> String {
+    if display_name.to_lowercase() == login {
+        display_name.to_owned()
+    } else {
+        format!("{display_name} ({login})")
+    }
+}
+
+/// The rows of one of the raid form's lists.
+fn raid_rows(channels: Vec<&RaidedChannel>, live: &HashMap<String, u32>, now: i64) -> Vec<RaidRow> {
+    (channels.into_iter())
+        .map(|c| {
+            let mut detail = summary(c.raids, c.last, now);
+            let viewers = live.get(&c.id);
+            if let Some(&viewers) = viewers {
+                detail += " · ";
+                detail += &trn!("{n} viewer", "{n} viewers", viewers);
+            }
+            RaidRow {
+                id: c.id.as_str().into(),
+                name: channel_name(&c.name, &c.login).into(),
+                detail: detail.into(),
+                live: viewers.is_some(),
+            }
+        })
+        .collect()
+}
+
 /// The channel to raid: its name, and what it streams.
 fn found(target: &RaidTarget) -> (String, String) {
-    // A display name in another script doesn't show which channel it is.
-    let name = if target.display_name.to_lowercase() == target.login {
-        target.display_name.clone()
-    } else {
-        format!("{} ({})", target.display_name, target.login)
-    };
+    let name = channel_name(&target.display_name, &target.login);
     let detail = match &target.live {
         Some(live) => {
             let viewers = trn!("{n} viewer", "{n} viewers", live.viewers);
@@ -1076,9 +1207,28 @@ fn send_from_form(shell: &Shell, request: TwitchRequest) {
 fn look_up(shell: &Shell) {
     let state = &shell.services.actions;
     let name = (state.window.borrow().as_ref()).map(|w| w.get_channel().trim().to_owned());
-    let Some(name) = name.filter(|n| !n.is_empty()) else {
+    if let Some(name) = name.filter(|n| !n.is_empty()) {
+        find(shell, TwitchRequest::FindRaid(name));
+    }
+}
+
+/// Puts a channel raided before into the name field and looks it up.
+fn pick_raid(shell: &Shell, id: &str) {
+    let state = &shell.services.actions;
+    let channel = state.raids().borrow().get(id).cloned();
+    let Some(channel) = channel.filter(|_| state.data.borrow().awaiting.is_none()) else {
         return;
     };
+    if let Some(window) = &*state.window.borrow() {
+        window.set_channel(channel.login.as_str().into());
+    }
+    let (id, login) = (channel.id, channel.login);
+    find(shell, TwitchRequest::FindRaidAgain { id, login });
+}
+
+/// Looks a channel up for the raid form.
+fn find(shell: &Shell, request: TwitchRequest) {
+    let state = &shell.services.actions;
     if state.data.borrow().awaiting.is_some() {
         return;
     }
@@ -1087,7 +1237,27 @@ fn look_up(shell: &Shell) {
         data.found = None;
         data.looked_up = true;
     }
-    send_from_form(shell, TwitchRequest::FindRaid(name));
+    send_from_form(shell, request);
+}
+
+fn ask_clear_raids(shell: &Shell) {
+    let account = (shell.services.actions.raids().borrow().account()).to_owned();
+    confirm::ask(
+        shell,
+        tr!("Clear Raid History"),
+        tr!("Forget every channel you raided so far? This can't be undone."),
+        confirm::Kind::Deletes(tr!("Clear history")),
+        move |shell| {
+            {
+                let mut raids = shell.services.actions.raids().borrow_mut();
+                // Not another account's, logged in meanwhile.
+                if raids.account() == account {
+                    raids.clear();
+                }
+            }
+            fill_form(shell);
+        },
+    );
 }
 
 fn submit(shell: &Shell) {
@@ -1323,6 +1493,25 @@ mod tests {
         assert!(data.pending_raid(NOW + RAID_COUNTDOWN).is_none());
         success(&mut data, TwitchAction::CancelRaid, TwitchDone::Done, NOW);
         assert!(data.raid.is_none() && !data.ticks(NOW));
+    }
+
+    #[test]
+    fn raided_channels_say_who_is_live() {
+        let channel = |id: &str, name: &str, raids| RaidedChannel {
+            id: id.into(),
+            login: "grace".into(),
+            name: name.into(),
+            raids,
+            last: NOW,
+        };
+        let (a, b) = (channel("1", "Grace", 3), channel("2", "グレース", 1));
+        let live = HashMap::from([("1".to_owned(), 1), ("9".to_owned(), 5)]);
+        let rows = raid_rows(vec![&a, &b], &live, NOW);
+        assert_eq!(rows[0].name, "Grace");
+        assert_eq!(rows[0].detail, "3 raids · today · 1 viewer");
+        assert_eq!(rows[1].name, "グレース (grace)");
+        assert_eq!(rows[1].detail, "1 raid · today");
+        assert!(rows[0].live && !rows[1].live);
     }
 
     /// A lookup's answer for a name that was changed meanwhile is dropped.

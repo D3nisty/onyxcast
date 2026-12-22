@@ -7,7 +7,7 @@ import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, ListRow, Panel, TextField } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
-import { App, TwitchChoice } from "app.slint";
+import { App, RaidRow, TwitchChoice } from "app.slint";
 
 component Hint inherits Text {
     color: Theme.fg-muted;
@@ -395,6 +395,138 @@ export component TwitchActionsPanel inherits Panel {
     }
 }
 
+// A channel raided before: a click (or Enter) picks it, the button beside
+// it takes it off the list.
+component RaidedRow inherits HorizontalLayout {
+    in property <RaidRow> raided;
+    in property <bool> enabled: true;
+    callback picked();
+    callback removed();
+    // The keyboard came here: the list scrolls to it.
+    callback focused();
+
+    spacing: Theme.space-xs;
+
+    Rectangle {
+        horizontal-stretch: 1;
+        border-radius: Theme.radius-md;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.focus;
+        background: root.enabled && touch.has-hover ? Theme.bg-raised : Theme.bg-panel;
+        accessible-role: button;
+        accessible-label: root.raided.live ? @tr("{0}, live, {1}", root.raided.name, root.raided.detail) : root.raided.name + ", " + root.raided.detail;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if root.enabled {
+                root.picked();
+            }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                root.picked();
+            }
+        }
+        focus := FocusScope {
+            focus-on-click: false;
+            enabled: root.enabled;
+            changed has-focus => {
+                if self.has-focus {
+                    root.focused();
+                }
+            }
+            key-pressed(event) => {
+                if event.text == " " || event.text == "\n" {
+                    root.picked();
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        VerticalLayout {
+            padding-left: Theme.space-sm;
+            padding-right: Theme.space-sm;
+            padding-top: Theme.space-xs;
+            padding-bottom: Theme.space-xs;
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.raided.name;
+                    color: Theme.fg-primary;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                if root.raided.live: Text {
+                    text: @tr("LIVE");
+                    color: Theme.live;
+                    font-size: Theme.size-sm;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+            Hint {
+                text: root.raided.detail;
+                accessible-role: none;
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        Button {
+            icon: Icons.remove;
+            text: @tr("Remove {} from the raid history", root.raided.name);
+            tooltip: self.text;
+            flat: true;
+            clicked => {
+                root.removed();
+            }
+            changed has-focus => {
+                if self.has-focus {
+                    root.focused();
+                }
+            }
+        }
+    }
+}
+
+// One of the raid form's lists.
+component RaidedList inherits VerticalLayout {
+    in property <string> heading;
+    in property <[RaidRow]> rows;
+    in property <bool> enabled: true;
+    callback picked(string);
+    callback removed(string);
+    // The row that has the keyboard: its top in the window, and its height.
+    callback focused(length, length);
+
+    spacing: Theme.space-xs;
+    accessible-role: groupbox;
+    accessible-label: root.heading;
+
+    Heading {
+        text: root.heading;
+        accessible-role: none;
+    }
+    for channel in root.rows: RaidedRow {
+        raided: channel;
+        enabled: root.enabled;
+        picked => {
+            root.picked(channel.id);
+        }
+        removed => {
+            root.removed(channel.id);
+        }
+        focused => {
+            root.focused(self.absolute-position.y, self.height);
+        }
+    }
+}
+
 // The dialog for a raid, a new poll or prediction, or a prediction's result.
 export component TwitchWindow inherits Window {
     // "raid", "poll", "prediction" or "resolve".
@@ -408,6 +540,10 @@ export component TwitchWindow inherits Window {
     in-out property <string> channel;
     in property <string> found-name;
     in property <string> found-detail;
+    // The channels raided last, and most often (empty while that would be
+    // the same list).
+    in property <[RaidRow]> recent-raids;
+    in property <[RaidRow]> most-raided;
     // Poll and prediction.
     in-out property <string> question;
     in-out property <[string]> options;
@@ -421,6 +557,10 @@ export component TwitchWindow inherits Window {
     // The name changed: whoever was found no longer counts.
     callback channel-edited();
     callback look-up();
+    // By their ids; clearing the whole history asks first.
+    callback pick-raid(string);
+    callback forget-raid(string);
+    callback clear-raids();
     callback add-option();
     callback remove-option();
     callback submit();
@@ -437,6 +577,29 @@ export component TwitchWindow inherits Window {
 
     public function sync-color-scheme() {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Scrolls just enough to show what has the keyboard: it starts at `top`
+    // in the window and is `size` tall.
+    function reveal(top: length, size: length) {
+        scroll.content-y = clamp(
+            scroll.content-y - (top - scroll.absolute-position.y + size > scroll.visible-height ? top - scroll.absolute-position.y + size - scroll.visible-height : min(top - scroll.absolute-position.y, 0px)),
+            min(0px, scroll.visible-height - scroll.content-height),
+            0px);
+    }
+
+    // Looks a channel from the lists up. The rows go once it is found, so
+    // the keyboard moves to the name first.
+    function pick(id: string) {
+        name.focus-keep();
+        scroll.content-y = 0px;
+        root.pick-raid(id);
+    }
+
+    // The row may be gone in a moment, and the keyboard with it.
+    function forget(id: string) {
+        keys.focus();
+        root.forget-raid(id);
     }
 
     // Puts the cursor where typing starts; Rust calls it once the window is
@@ -492,6 +655,11 @@ export component TwitchWindow inherits Window {
                             accepted => {
                                 root.look-up();
                             }
+                            changed has-focus => {
+                                if self.has-focus {
+                                    root.reveal(self.absolute-position.y, self.height);
+                                }
+                            }
                         }
                         Button {
                             text: @tr("Look up");
@@ -515,6 +683,59 @@ export component TwitchWindow inherits Window {
                             }
                             Hint {
                                 text: root.found-detail;
+                            }
+                        }
+                    }
+
+                    if root.form == "raid" && root.found-name == "" && root.recent-raids.length == 0: Hint {
+                        text: @tr("Channels you raid will be listed here.");
+                    }
+                    if root.form == "raid" && root.found-name == "" && root.recent-raids.length > 0: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        RaidedList {
+                            heading: @tr("Recently raided");
+                            rows: root.recent-raids;
+                            enabled: !root.busy;
+                            picked(id) => {
+                                root.pick(id);
+                            }
+                            removed(id) => {
+                                root.forget(id);
+                            }
+                            focused(top, size) => {
+                                root.reveal(top, size);
+                            }
+                        }
+                        if root.most-raided.length > 0: RaidedList {
+                            heading: @tr("Most raided");
+                            rows: root.most-raided;
+                            enabled: !root.busy;
+                            picked(id) => {
+                                root.pick(id);
+                            }
+                            removed(id) => {
+                                root.forget(id);
+                            }
+                            focused(top, size) => {
+                                root.reveal(top, size);
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                icon: Icons.remove;
+                                text: @tr("Clear history");
+                                show-text: true;
+                                flat: true;
+                                clicked => {
+                                    keys.focus();
+                                    root.clear-raids();
+                                }
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.reveal(self.absolute-position.y, self.height);
+                                    }
+                                }
                             }
                         }
                     }

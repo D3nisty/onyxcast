@@ -8,6 +8,8 @@
 //! Without the variable it does nothing: it never talks to the real Twitch.
 #![cfg(debug_assertions)]
 
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -27,6 +29,21 @@ fn wait<T>(rx: &Receiver<ServiceEvent>, pick: impl Fn(ServiceEvent) -> Option<T>
             return found;
         }
     }
+}
+
+/// Changes what the mock plays: `/mock/set?<query>`.
+fn set(query: &str) {
+    let base = std::env::var("ONYXCAST_TWITCH_MOCK").unwrap();
+    let address = base.trim_end_matches('/').strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "GET /mock/set?{query} HTTP/1.1\r\nHost: mock\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 }
 
 #[test]
@@ -98,11 +115,43 @@ fn every_action_against_the_mock() {
         panic!("no raid target");
     };
     assert!(target.live.is_some());
+    set("raid_after=2&raid_twice=1");
     assert_eq!(
         done(TwitchRequest::Raid(target.clone())),
         Ok(TwitchDone::RaidPending(target))
     );
     assert_eq!(done(TwitchRequest::CancelRaid), Ok(TwitchDone::Done));
+    // Raids that happen are reported, each once; the cancelled one isn't.
+    let raided = || {
+        wait(&rx, |e| match e {
+            ServiceEvent::Twitch(TwitchUpdate::Raided(target)) => Some(target.login),
+            _ => None,
+        })
+    };
+    let ada = TwitchRequest::FindRaidAgain {
+        id: "2001".into(),
+        login: "ada".into(),
+    };
+    let Ok(TwitchDone::RaidTarget(target)) = done(ada) else {
+        panic!("no raid target");
+    };
+    twitch.act(TwitchRequest::Raid(target));
+    assert_eq!(raided(), "ada");
+    // Started on Twitch's site.
+    set("raid=linus");
+    assert_eq!(raided(), "linus");
+    set("raid=grace&raid_twice=0");
+    assert_eq!(raided(), "grace");
+
+    let ids = ["2000", "2001", "3000", "nobody"];
+    let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+    twitch.act(TwitchRequest::LiveChannels(ids));
+    let mut live = wait(&rx, |e| match e {
+        ServiceEvent::Twitch(TwitchUpdate::LiveChannels(live)) => Some(live),
+        _ => None,
+    });
+    live.sort();
+    assert_eq!(live, [("2000".into(), 1234), ("2001".into(), 87)]);
 
     let choices = ["Yes".to_owned(), "No".to_owned()];
     let new = NewPoll::check(POLL_LIMITS, "Again?", &choices, 60).unwrap();
@@ -135,4 +184,18 @@ fn every_action_against_the_mock() {
     assert_eq!(resolved, Ok(TwitchDone::Done));
     let end = prediction(PollStatus::Ended);
     assert_eq!(end.winner, Some(outcome));
+
+    // Without the subscription the app is told that raids go unseen.
+    let watched = || {
+        wait(&rx, |e| match e {
+            ServiceEvent::Twitch(TwitchUpdate::RaidEvents(on)) => Some(on),
+            _ => None,
+        })
+    };
+    set("raid_events=0&drop=1");
+    assert!(!watched(), "the connection is lost");
+    assert!(!watched(), "back, but without raids");
+    set("raid_events=1&drop=1");
+    assert!(!watched());
+    assert!(watched());
 }

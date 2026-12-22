@@ -965,93 +965,93 @@ msgstr "Abonnieren fehlgeschlagen"
 msgid "token refused: {0}"
 msgstr "Token abgelehnt: {0}"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:136
+#: crates/onyxcast-services/src/twitch/actions.rs:140
 #: crates/onyxcast-ui/src/services.rs:485
-#: crates/onyxcast-ui/ui/app.slint:408
+#: crates/onyxcast-ui/ui/app.slint:418
 msgid "Twitch is not connected"
 msgstr "Twitch ist nicht verbunden"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:137
+#: crates/onyxcast-services/src/twitch/actions.rs:141
 msgid "Log in to Twitch again to use this"
 msgstr "Melde dich dafür neu bei Twitch an"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:138
+#: crates/onyxcast-services/src/twitch/actions.rs:142
 msgid "Only for Twitch affiliates and partners"
 msgstr "Nur für Twitch-Affiliates und -Partner"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:139
+#: crates/onyxcast-services/src/twitch/actions.rs:143
 msgid "Only while you are live"
 msgstr "Nur während du live bist"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:258
+#: crates/onyxcast-services/src/twitch/actions.rs:270
 msgid "Give it a title."
 msgstr "Gib einen Titel ein."
 
-#: crates/onyxcast-services/src/twitch/actions.rs:261
+#: crates/onyxcast-services/src/twitch/actions.rs:273
 msgid "The title is too long ({0} characters at most)."
 msgstr "Der Titel ist zu lang (höchstens {0} Zeichen)."
 
-#: crates/onyxcast-services/src/twitch/actions.rs:271
+#: crates/onyxcast-services/src/twitch/actions.rs:283
 msgid "It needs at least two choices."
 msgstr "Es braucht mindestens zwei Antworten."
 
-#: crates/onyxcast-services/src/twitch/actions.rs:274
+#: crates/onyxcast-services/src/twitch/actions.rs:286
 msgid "It can have {0} choices at most."
 msgstr "Höchstens {0} Antworten sind möglich."
 
-#: crates/onyxcast-services/src/twitch/actions.rs:277
+#: crates/onyxcast-services/src/twitch/actions.rs:289
 msgid "“{0}” is too long ({1} characters at most)."
 msgstr "„{0}“ ist zu lang (höchstens {1} Zeichen)."
 
-#: crates/onyxcast-services/src/twitch/actions.rs:443
+#: crates/onyxcast-services/src/twitch/actions.rs:462
 msgid "Too soon; try again in {0} s"
 msgstr "Zu früh; versuch es in {0} s noch einmal"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:444
+#: crates/onyxcast-services/src/twitch/actions.rs:463
 msgid "Too many requests; try again in a moment"
 msgstr "Zu viele Anfragen; versuch es gleich noch einmal"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:471
+#: crates/onyxcast-services/src/twitch/actions.rs:490
 msgid "Clips are turned off or limited in this channel's settings"
 msgstr "Clips sind in den Einstellungen dieses Kanals ausgeschaltet oder eingeschränkt"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:474
+#: crates/onyxcast-services/src/twitch/actions.rs:493
 msgid "No marker: you are not live, past broadcasts (VODs) are off, or the stream has only just started"
 msgstr "Keine Markierung: Du bist nicht live, vergangene Übertragungen (VODs) sind aus oder der Stream hat gerade erst begonnen"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:478
+#: crates/onyxcast-services/src/twitch/actions.rs:497
 msgid "No raid is waiting"
 msgstr "Es wartet kein Raid"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:479
+#: crates/onyxcast-services/src/twitch/actions.rs:498
 msgid "Twitch does not find this channel any more"
 msgstr "Twitch findet diesen Kanal nicht mehr"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:480
+#: crates/onyxcast-services/src/twitch/actions.rs:499
 msgid "Another raid is already waiting"
 msgstr "Es wartet schon ein anderer Raid"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:481
+#: crates/onyxcast-services/src/twitch/actions.rs:500
 msgid "No snooze left, or an ad is just starting"
 msgstr "Kein Verschieben mehr übrig, oder eine Werbung beginnt gerade"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:727
+#: crates/onyxcast-services/src/twitch/actions.rs:601
 msgid "“{0}” is not a channel name"
 msgstr "„{0}“ ist kein Kanalname"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:733
+#: crates/onyxcast-services/src/twitch/actions.rs:772
 msgid "There is no Twitch channel “{0}”"
 msgstr "Es gibt keinen Twitch-Kanal „{0}“"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:740
+#: crates/onyxcast-services/src/twitch/actions.rs:779
 msgid "You can't raid your own channel"
 msgstr "Du kannst nicht deinen eigenen Kanal raiden"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:765
+#: crates/onyxcast-services/src/twitch/actions.rs:804
 msgid "Twitch made no clip"
 msgstr "Twitch hat keinen Clip erstellt"
 
-#: crates/onyxcast-services/src/twitch/actions.rs:794
+#: crates/onyxcast-services/src/twitch/actions.rs:833
 msgid "Twitch did not finish the clip; try again"
 msgstr "Twitch hat den Clip nicht fertiggestellt; versuch es noch einmal"
 
@@ -1088,7 +1088,7 @@ msgstr "Twitch hat die Nachricht nicht gesendet"
 msgid "Twitch answered {0}"
 msgstr "Twitch antwortete mit {0}"
 
-#: crates/onyxcast-services/src/twitch/eventsub.rs:90
+#: crates/onyxcast-services/src/twitch/eventsub.rs:97
 msgid "no keepalive"
 msgstr "kein Keepalive"
 
@@ -2032,19 +2032,19 @@ msgstr "Layout-Datei {0} ist ungültig: {1}"
 msgid "Layout “{0}” not found"
 msgstr "Layout „{0}“ nicht gefunden"
 
-#: crates/onyxcast-ui/src/lib.rs:362
+#: crates/onyxcast-ui/src/lib.rs:363
 msgid "Plugins not loaded: {0}"
 msgstr "Plugins nicht geladen: {0}"
 
-#: crates/onyxcast-ui/src/lib.rs:878
+#: crates/onyxcast-ui/src/lib.rs:879
 msgid "Theme “{0}” reloaded"
 msgstr "Design „{0}“ neu geladen"
 
-#: crates/onyxcast-ui/src/lib.rs:883
+#: crates/onyxcast-ui/src/lib.rs:884
 msgid "Theme not reloaded: {0}"
 msgstr "Design nicht neu geladen: {0}"
 
-#: crates/onyxcast-ui/src/lib.rs:949
+#: crates/onyxcast-ui/src/lib.rs:950
 msgid "{0} · plugin missing"
 msgstr "{0} · Plugin fehlt"
 
@@ -2252,6 +2252,44 @@ msgstr "Bildschirm {0}: {1}×{2} @ {3},{4} (Hauptbildschirm)"
 #: crates/onyxcast-ui/src/projectors.rs:123
 msgid "Display {0}: {1}×{2} @ {3},{4}"
 msgstr "Bildschirm {0}: {1}×{2} @ {3},{4}"
+
+#: crates/onyxcast-ui/src/raid_history.rs:406
+msgid "{n} raid"
+msgid_plural "{n} raids"
+msgstr[0] "{n} Raid"
+msgstr[1] "{n} Raids"
+
+#: crates/onyxcast-ui/src/raid_history.rs:414
+msgid "today"
+msgstr "heute"
+
+#: crates/onyxcast-ui/src/raid_history.rs:415
+msgid "yesterday"
+msgstr "gestern"
+
+#: crates/onyxcast-ui/src/raid_history.rs:416
+msgid "{n} day ago"
+msgid_plural "{n} days ago"
+msgstr[0] "vor {n} Tag"
+msgstr[1] "vor {n} Tagen"
+
+#: crates/onyxcast-ui/src/raid_history.rs:417
+msgid "{n} week ago"
+msgid_plural "{n} weeks ago"
+msgstr[0] "vor {n} Woche"
+msgstr[1] "vor {n} Wochen"
+
+#: crates/onyxcast-ui/src/raid_history.rs:418
+msgid "{n} month ago"
+msgid_plural "{n} months ago"
+msgstr[0] "vor {n} Monat"
+msgstr[1] "vor {n} Monaten"
+
+#: crates/onyxcast-ui/src/raid_history.rs:419
+msgid "{n} year ago"
+msgid_plural "{n} years ago"
+msgstr[0] "vor {n} Jahr"
+msgstr[1] "vor {n} Jahren"
 
 #: crates/onyxcast-ui/src/services.rs:289
 msgid "A Twitch Client ID has only letters and digits"
@@ -2541,8 +2579,8 @@ msgstr "Anzeigen bei"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:184
 #: crates/onyxcast-ui/ui/settings.slint:1965
-#: crates/onyxcast-ui/ui/twitch.slint:565
-#: crates/onyxcast-ui/ui/twitch.slint:569
+#: crates/onyxcast-ui/ui/twitch.slint:786
+#: crates/onyxcast-ui/ui/twitch.slint:790
 msgid "Duration"
 msgstr "Dauer"
 
@@ -3022,201 +3060,215 @@ msgstr "Übergangsdauer: eine Dauer von {0} eingeben"
 msgid "Transition length: “{0}” is not a whole number of ms ({1})"
 msgstr "Übergangsdauer: „{0}“ ist keine ganze Zahl in ms ({1})"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:195
+#: crates/onyxcast-ui/src/twitch_actions.rs:215
 msgid "An ad is running"
 msgstr "Es läuft gerade Werbung"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:198
+#: crates/onyxcast-ui/src/twitch_actions.rs:218
 msgid "Another ad can run in {0}"
 msgstr "Die nächste Werbung ist in {0} möglich"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:202
+#: crates/onyxcast-ui/src/twitch_actions.rs:222
 msgid "No snooze is left"
 msgstr "Kein Verschieben mehr übrig"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:205
-#: crates/onyxcast-ui/src/twitch_actions.rs:358
+#: crates/onyxcast-ui/src/twitch_actions.rs:225
+#: crates/onyxcast-ui/src/twitch_actions.rs:378
 msgid "No ad is scheduled"
 msgstr "Es ist keine Werbung geplant"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:208
+#: crates/onyxcast-ui/src/twitch_actions.rs:228
 msgid "A raid is already waiting"
 msgstr "Es wartet schon ein Raid"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:210
+#: crates/onyxcast-ui/src/twitch_actions.rs:230
 msgid "A poll is running"
 msgstr "Es läuft schon eine Umfrage"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:212
+#: crates/onyxcast-ui/src/twitch_actions.rs:232
 msgid "A prediction is running"
 msgstr "Es läuft schon eine Vorhersage"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:225
+#: crates/onyxcast-ui/src/twitch_actions.rs:245
 msgid "Waiting for Twitch"
 msgstr "Warte auf Twitch"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:287
+#: crates/onyxcast-ui/src/twitch_actions.rs:307
 msgid "Some actions need a permission your Twitch login doesn't have yet."
 msgstr "Einige Aktionen brauchen eine Berechtigung, die deine Twitch-Anmeldung noch nicht hat."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:292
+#: crates/onyxcast-ui/src/twitch_actions.rs:312
 msgid "Ads, polls and predictions are for Twitch affiliates and partners."
 msgstr "Werbung, Umfragen und Vorhersagen gibt es für Twitch-Affiliates und -Partner."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:296
+#: crates/onyxcast-ui/src/twitch_actions.rs:316
 msgid "Markers, clips and ads work while you are live."
 msgstr "Markierungen, Clips und Werbung gehen, während du live bist."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:306
+#: crates/onyxcast-ui/src/twitch_actions.rs:326
 msgid "Twitch is making the clip…"
 msgstr "Twitch erstellt den Clip…"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:307
+#: crates/onyxcast-ui/src/twitch_actions.rs:327
 msgid "No clip: {0}"
 msgstr "Kein Clip: {0}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:311
+#: crates/onyxcast-ui/src/twitch_actions.rs:331
 msgid "Raid to {0} starts in {1}"
 msgstr "Raid zu {0} startet in {1}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:349
+#: crates/onyxcast-ui/src/twitch_actions.rs:369
 msgid "Ad running, {0} left"
 msgstr "Werbung läuft, noch {0}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:351
+#: crates/onyxcast-ui/src/twitch_actions.rs:371
 msgid "Next ad in {0} ({1} s)"
 msgstr "Nächste Werbung in {0} ({1} s)"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:353
+#: crates/onyxcast-ui/src/twitch_actions.rs:373
 msgid "{n} snooze left"
 msgid_plural "{n} snoozes left"
 msgstr[0] "{n}-mal verschiebbar"
 msgstr[1] "{n}-mal verschiebbar"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:356
+#: crates/onyxcast-ui/src/twitch_actions.rs:376
 msgid "The next ad is due"
 msgstr "Die nächste Werbung ist fällig"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:379
+#: crates/onyxcast-ui/src/twitch_actions.rs:399
 msgid "{0} left"
 msgstr "noch {0}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:380
+#: crates/onyxcast-ui/src/twitch_actions.rs:400
 msgid "time is up"
 msgstr "Zeit abgelaufen"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:381
+#: crates/onyxcast-ui/src/twitch_actions.rs:401
 msgid "running"
 msgstr "läuft"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:383
+#: crates/onyxcast-ui/src/twitch_actions.rs:403
 msgid "locked, waiting for the result"
 msgstr "gesperrt, wartet auf das Ergebnis"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:384
+#: crates/onyxcast-ui/src/twitch_actions.rs:404
 msgid "ended"
 msgstr "beendet"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:385
+#: crates/onyxcast-ui/src/twitch_actions.rs:405
 msgid "cancelled, points refunded"
 msgstr "abgebrochen, Punkte erstattet"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:438
+#: crates/onyxcast-ui/src/twitch_actions.rs:452
 msgid "{0} min"
 msgstr "{0} min"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:498
+#: crates/onyxcast-ui/src/twitch_actions.rs:512
 msgid "Link copied"
 msgstr "Link kopiert"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:727
+#: crates/onyxcast-ui/src/twitch_actions.rs:774
 msgid "Stream marker set at {0}"
 msgstr "Stream-Markierung bei {0} gesetzt"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:730
+#: crates/onyxcast-ui/src/twitch_actions.rs:777
 msgid "Clip ready: {0}"
 msgstr "Clip fertig: {0}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:739
+#: crates/onyxcast-ui/src/twitch_actions.rs:786
 msgid "A {0} s ad is running"
 msgstr "Eine Werbung von {0} s läuft"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:749
+#: crates/onyxcast-ui/src/twitch_actions.rs:796
 msgid "The raid to {0} starts soon"
 msgstr "Der Raid zu {0} startet gleich"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:754
+#: crates/onyxcast-ui/src/twitch_actions.rs:801
 msgid "The next ad comes 5 minutes later"
 msgstr "Die nächste Werbung kommt 5 Minuten später"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:757
+#: crates/onyxcast-ui/src/twitch_actions.rs:804
 msgid "Raid cancelled"
 msgstr "Raid abgebrochen"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:818
+#: crates/onyxcast-ui/src/twitch_actions.rs:890
 msgid "Run an Ad"
 msgstr "Werbung starten"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:819
+#: crates/onyxcast-ui/src/twitch_actions.rs:891
 msgid "Run an ad of {0} seconds now? Your viewers see it at once."
 msgstr "Jetzt {0} Sekunden Werbung starten? Deine Zuschauer sehen sie sofort."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:823
+#: crates/onyxcast-ui/src/twitch_actions.rs:895
 msgid "Run ad"
 msgstr "Werbung starten"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:844
+#: crates/onyxcast-ui/src/twitch_actions.rs:916
 msgid "End Poll"
 msgstr "Umfrage beenden"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:845
+#: crates/onyxcast-ui/src/twitch_actions.rs:917
 msgid "End the poll “{0}” now? Its votes so far are the result."
 msgstr "Die Umfrage „{0}“ jetzt beenden? Die bisherigen Stimmen sind das Ergebnis."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:849
+#: crates/onyxcast-ui/src/twitch_actions.rs:921
 msgid "End poll"
 msgstr "Umfrage beenden"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:866
+#: crates/onyxcast-ui/src/twitch_actions.rs:938
 msgid "Cancel Prediction"
 msgstr "Vorhersage abbrechen"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:867
+#: crates/onyxcast-ui/src/twitch_actions.rs:939
 msgid "Cancel the prediction “{0}”? Viewers get their channel points back."
 msgstr "Die Vorhersage „{0}“ abbrechen? Die Zuschauer bekommen ihre Kanalpunkte zurück."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:871
+#: crates/onyxcast-ui/src/twitch_actions.rs:943
 msgid "Cancel prediction"
 msgstr "Vorhersage abbrechen"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1038
+#: crates/onyxcast-ui/src/twitch_actions.rs:1152
+#: crates/onyxcast-ui/src/twitch_actions.rs:1169
 msgid "{n} viewer"
 msgid_plural "{n} viewers"
 msgstr[0] "{n} Zuschauer"
 msgstr[1] "{n} Zuschauer"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1040
+#: crates/onyxcast-ui/src/twitch_actions.rs:1171
 msgid "no category"
 msgstr "keine Kategorie"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1044
+#: crates/onyxcast-ui/src/twitch_actions.rs:1175
 msgid "Live: {0} · {1}"
 msgstr "Live: {0} · {1}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1046
+#: crates/onyxcast-ui/src/twitch_actions.rs:1177
 msgid "Not live now"
 msgstr "Gerade nicht live"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1106
-#: crates/onyxcast-ui/ui/twitch.slint:429
+#: crates/onyxcast-ui/src/twitch_actions.rs:1247
+msgid "Clear Raid History"
+msgstr "Raid-Verlauf leeren"
+
+#: crates/onyxcast-ui/src/twitch_actions.rs:1248
+msgid "Forget every channel you raided so far? This can't be undone."
+msgstr "Alle Kanäle vergessen, die du bisher geraidet hast? Das lässt sich nicht rückgängig machen."
+
+#: crates/onyxcast-ui/src/twitch_actions.rs:1249
+#: crates/onyxcast-ui/ui/twitch.slint:727
+msgid "Clear history"
+msgstr "Verlauf leeren"
+
+#: crates/onyxcast-ui/src/twitch_actions.rs:1276
+#: crates/onyxcast-ui/ui/twitch.slint:569
 msgid "Raid a Channel"
 msgstr "Kanal raiden"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1107
+#: crates/onyxcast-ui/src/twitch_actions.rs:1277
 msgid "Raid {0}? Your viewers are sent there in {1} seconds; until then you can cancel it."
 msgstr "{0} raiden? Deine Zuschauer werden in {1} Sekunden dorthin geschickt; bis dahin kannst du abbrechen."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1112
+#: crates/onyxcast-ui/src/twitch_actions.rs:1282
 msgid "Raid"
 msgstr "Raiden"
 
@@ -3254,7 +3306,7 @@ msgstr "Keine Quelle passt zu „{}“."
 #: crates/onyxcast-ui/ui/panels.slint:373
 #: crates/onyxcast-ui/ui/panels.slint:584
 #: crates/onyxcast-ui/ui/settings.slint:1859
-#: crates/onyxcast-ui/ui/twitch.slint:610
+#: crates/onyxcast-ui/ui/twitch.slint:831
 msgid "Cancel"
 msgstr "Abbrechen"
 
@@ -3592,6 +3644,7 @@ msgstr "Aufnehmen"
 
 #: crates/onyxcast-ui/ui/main.slint:1176
 #: crates/onyxcast-ui/ui/panels.slint:492
+#: crates/onyxcast-ui/ui/twitch.slint:464
 msgid "LIVE"
 msgstr "LIVE"
 
@@ -4854,7 +4907,7 @@ msgid "Bits"
 msgstr "Bits"
 
 #: crates/onyxcast-ui/ui/settings.slint:2070
-#: crates/onyxcast-ui/ui/twitch.slint:527
+#: crates/onyxcast-ui/ui/twitch.slint:748
 msgid "Title"
 msgstr "Titel"
 
@@ -5066,72 +5119,92 @@ msgstr "Auflösen…"
 msgid "Cancel prediction and refund the points…"
 msgstr "Vorhersage abbrechen und Punkte erstatten…"
 
-#: crates/onyxcast-ui/ui/twitch.slint:429
+#: crates/onyxcast-ui/ui/twitch.slint:417
+msgid "{0}, live, {1}"
+msgstr "{0}, live, {1}"
+
+#: crates/onyxcast-ui/ui/twitch.slint:482
+msgid "Remove {} from the raid history"
+msgstr "{} aus dem Raid-Verlauf entfernen"
+
+#: crates/onyxcast-ui/ui/twitch.slint:569
 msgid "New Poll"
 msgstr "Neue Umfrage"
 
-#: crates/onyxcast-ui/ui/twitch.slint:429
+#: crates/onyxcast-ui/ui/twitch.slint:569
 msgid "New Prediction"
 msgstr "Neue Vorhersage"
 
-#: crates/onyxcast-ui/ui/twitch.slint:429
+#: crates/onyxcast-ui/ui/twitch.slint:569
 msgid "Resolve Prediction"
 msgstr "Vorhersage auflösen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:486
+#: crates/onyxcast-ui/ui/twitch.slint:649
 msgid "Channel name"
 msgstr "Kanalname"
 
-#: crates/onyxcast-ui/ui/twitch.slint:497
+#: crates/onyxcast-ui/ui/twitch.slint:665
 msgid "Look up"
 msgstr "Suchen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:527
+#: crates/onyxcast-ui/ui/twitch.slint:691
+msgid "Channels you raid will be listed here."
+msgstr "Hier stehen später die Kanäle, die du raidest."
+
+#: crates/onyxcast-ui/ui/twitch.slint:696
+msgid "Recently raided"
+msgstr "Zuletzt geraidet"
+
+#: crates/onyxcast-ui/ui/twitch.slint:710
+msgid "Most raided"
+msgstr "Am häufigsten geraidet"
+
+#: crates/onyxcast-ui/ui/twitch.slint:748
 msgid "Question"
 msgstr "Frage"
 
-#: crates/onyxcast-ui/ui/twitch.slint:536
+#: crates/onyxcast-ui/ui/twitch.slint:757
 msgid "Choice {}"
 msgstr "Antwort {}"
 
-#: crates/onyxcast-ui/ui/twitch.slint:536
+#: crates/onyxcast-ui/ui/twitch.slint:757
 msgid "Outcome {}"
 msgstr "Ergebnis {}"
 
-#: crates/onyxcast-ui/ui/twitch.slint:547
+#: crates/onyxcast-ui/ui/twitch.slint:768
 msgid "Add a choice"
 msgstr "Antwort hinzufügen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:547
+#: crates/onyxcast-ui/ui/twitch.slint:768
 msgid "Add an outcome"
 msgstr "Ergebnis hinzufügen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:556
+#: crates/onyxcast-ui/ui/twitch.slint:777
 msgid "Remove the last choice"
 msgstr "Letzte Antwort entfernen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:556
+#: crates/onyxcast-ui/ui/twitch.slint:777
 msgid "Remove the last outcome"
 msgstr "Letztes Ergebnis entfernen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:565
-#: crates/onyxcast-ui/ui/twitch.slint:569
+#: crates/onyxcast-ui/ui/twitch.slint:786
+#: crates/onyxcast-ui/ui/twitch.slint:790
 msgid "Time to predict"
 msgstr "Zeit zum Vorhersagen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:587
+#: crates/onyxcast-ui/ui/twitch.slint:808
 msgid "Which outcome came true? Its viewers share the points; this can't be undone."
 msgstr "Welches Ergebnis ist eingetreten? Wer darauf gesetzt hat, teilt sich die Punkte; das lässt sich nicht rückgängig machen."
 
-#: crates/onyxcast-ui/ui/twitch.slint:616
+#: crates/onyxcast-ui/ui/twitch.slint:837
 msgid "Raid…"
 msgstr "Raiden…"
 
-#: crates/onyxcast-ui/ui/twitch.slint:616
+#: crates/onyxcast-ui/ui/twitch.slint:837
 msgid "Resolve"
 msgstr "Auflösen"
 
-#: crates/onyxcast-ui/ui/twitch.slint:616
+#: crates/onyxcast-ui/ui/twitch.slint:837
 msgid "Start"
 msgstr "Starten"
 

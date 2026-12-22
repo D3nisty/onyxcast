@@ -52,10 +52,10 @@ pub use onyxcast_obs::{
     PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_if_app_in_front,
     activate_instead, client_origin, cursor_position, delete_secret, enforce_min_size,
     font_families, foreground_window, is_foreground, is_minimized, is_on_a_monitor,
-    is_process_running, is_visible, load_secret, local_clock, make_popup, monitor_scale, monitors,
-    own_foreground_window, restored_rect, set_dark_title_bar, set_owner, set_window_enabled,
-    show_again, started_without_activation, store_secret, user_ui_language, utc_offset_minutes,
-    window_at, window_placement, work_area, z_depth,
+    is_process_running, is_visible, load_secret, local_clock, local_time, make_popup,
+    monitor_scale, monitors, own_foreground_window, restored_rect, set_dark_title_bar, set_owner,
+    set_window_enabled, show_again, started_without_activation, store_secret, user_ui_language,
+    utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,

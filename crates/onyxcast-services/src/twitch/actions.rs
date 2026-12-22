@@ -17,6 +17,8 @@ use crate::net::encode;
 pub const AD_LENGTHS: [u32; 6] = [30, 60, 90, 120, 150, 180];
 /// How long a raid waits before Twitch starts it, in seconds.
 pub const RAID_COUNTDOWN: i64 = 90;
+/// The most channels "Get Streams" takes in one request.
+const MAX_STREAMS: usize = 100;
 /// The longest marker description, in characters.
 const MARKER_DESCRIPTION: usize = 140;
 /// Reading the ad schedule, and hearing of ad breaks.
@@ -98,6 +100,8 @@ impl TwitchAction {
 /// What the login may do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TwitchAccess {
+    /// The logged-in user's id.
+    pub user_id: String,
     pub(crate) scopes: Vec<String>,
     /// The channel is an affiliate or partner.
     pub partner: bool,
@@ -179,6 +183,14 @@ pub enum TwitchRequest {
     Snooze,
     /// Looks up a channel by its name.
     FindRaid(String),
+    /// Looks up a channel raided before by its id: it may have a new name
+    /// (and someone else the old one, `login`).
+    FindRaidAgain {
+        id: String,
+        login: String,
+    },
+    /// Reads which of these channels (by id, 100 at most) are live.
+    LiveChannels(Vec<String>),
     Raid(RaidTarget),
     CancelRaid,
     StartPoll(NewPoll),
@@ -197,12 +209,12 @@ impl TwitchRequest {
     /// The user's action behind it; `None` for reading the state.
     pub fn action(&self) -> Option<TwitchAction> {
         Some(match self {
-            Self::Refresh | Self::RefreshAds => return None,
+            Self::Refresh | Self::RefreshAds | Self::LiveChannels(_) => return None,
             Self::Marker(_) => TwitchAction::Marker,
             Self::Clip => TwitchAction::Clip,
             Self::AdBreak(_) => TwitchAction::AdBreak,
             Self::Snooze => TwitchAction::Snooze,
-            Self::FindRaid(_) => TwitchAction::FindRaid,
+            Self::FindRaid(_) | Self::FindRaidAgain { .. } => TwitchAction::FindRaid,
             Self::Raid(_) => TwitchAction::Raid,
             Self::CancelRaid => TwitchAction::CancelRaid,
             Self::StartPoll(_) | Self::EndPoll(_) => TwitchAction::Poll,
@@ -375,6 +387,13 @@ pub enum TwitchUpdate {
     /// The latest poll or prediction, running or over.
     Poll(PollInfo),
     Prediction(PollInfo),
+    /// A raid from this channel started, wherever it was asked for.
+    Raided(RaidTarget),
+    /// Whether [`Self::Raided`] is reported from now on. Before a `false`
+    /// one may have been missed.
+    RaidEvents(bool),
+    /// The live ones of the channels asked for, by id, with their viewers.
+    LiveChannels(Vec<(String, u32)>),
     /// An action the user asked for is through.
     Done(TwitchAction, Result<TwitchDone, ActionError>),
 }
@@ -499,9 +518,11 @@ pub(crate) struct ClipWait {
 impl Session {
     /// What this login may do.
     pub(crate) fn access(&self) -> TwitchAccess {
+        let user = self.user();
         TwitchAccess {
             scopes: self.scopes(),
-            partner: self.user().is_some_and(|u| u.partner),
+            partner: user.as_ref().is_some_and(|u| u.partner),
+            user_id: user.map(|u| u.id).unwrap_or_default(),
         }
     }
 
@@ -576,7 +597,25 @@ impl Session {
                 self.refresh_ads(news);
             }
             TwitchRequest::FindRaid(name) => {
-                return self.find_raid(name).map(TwitchDone::RaidTarget);
+                let login = channel_login(name).ok_or_else(|| {
+                    ActionError::Other(tr!("“{0}” is not a channel name", name.trim()))
+                })?;
+                let query = format!("login={login}");
+                return self.find_raid(&query, &login).map(TwitchDone::RaidTarget);
+            }
+            TwitchRequest::FindRaidAgain { id, login } => {
+                let query = format!("id={}", encode(id));
+                return self.find_raid(&query, login).map(TwitchDone::RaidTarget);
+            }
+            // Without ids Twitch would list anyone's streams.
+            TwitchRequest::LiveChannels(ids) if ids.is_empty() => {}
+            TwitchRequest::LiveChannels(ids) => {
+                let users: Vec<String> = (ids.iter().take(MAX_STREAMS))
+                    .map(|id| format!("user_id={}", encode(id)))
+                    .collect();
+                let path = format!("/streams?{}", users.join("&"));
+                let reply = self.call(A::FindRaid, "GET", &path, None)?;
+                news(TwitchUpdate::LiveChannels(live_channels(&reply["data"])));
             }
             TwitchRequest::Raid(target) => {
                 let to = encode(&target.id);
@@ -721,11 +760,11 @@ impl Session {
         }
     }
 
-    fn find_raid(&self, name: &str) -> Result<RaidTarget, ActionError> {
+    /// The channel `query` (`login=…` or `id=…`) finds; `login` is the
+    /// name the user knows it by.
+    fn find_raid(&self, query: &str, login: &str) -> Result<RaidTarget, ActionError> {
         let action = TwitchAction::FindRaid;
-        let login = channel_login(name)
-            .ok_or_else(|| ActionError::Other(tr!("“{0}” is not a channel name", name.trim())))?;
-        let users = self.call(action, "GET", &format!("/users?login={login}"), None)?;
+        let users = self.call(action, "GET", &format!("/users?{query}"), None)?;
         let user = &users["data"][0];
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let id = text(&user["id"]);
@@ -824,6 +863,17 @@ fn channel_login(text: &str) -> Option<String> {
     };
     let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     (plain && !name.is_empty() && name.len() <= 25).then(|| name.to_lowercase())
+}
+
+/// The live channels in Helix' answer, by user id, with their viewers.
+fn live_channels(streams: &Value) -> Vec<(String, u32)> {
+    (streams.as_array().into_iter().flatten())
+        .filter(|s| s["type"] == "live")
+        .filter_map(|s| {
+            let viewers = u32::try_from(count(&s["viewer_count"])).unwrap_or(u32::MAX);
+            Some((s["user_id"].as_str()?.to_owned(), viewers))
+        })
+        .collect()
 }
 
 fn count(value: &Value) -> u64 {
@@ -1310,6 +1360,53 @@ mod tests {
         assert_eq!(asked.len(), 1);
     }
 
+    /// By id, so a renamed channel is found; the old name is for the error.
+    #[test]
+    fn a_channel_raided_before_is_found_by_id() {
+        let again = TwitchRequest::FindRaidAgain {
+            id: "7".into(),
+            login: "ada".into(),
+        };
+        assert_eq!(again.action(), Some(TwitchAction::FindRaid));
+        let user = json!({ "data": [{ "id": "7", "login": "ada_l", "display_name": "Ada_L" }] });
+        let (asked, result, _) = run(&again, vec![(200, user), (200, json!({ "data": [] }))]);
+        assert_eq!(
+            asked,
+            ["GET /helix/users?id=7", "GET /helix/streams?user_id=7"]
+        );
+        let Ok(TwitchDone::RaidTarget(found)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!((found.login.as_str(), found.live), ("ada_l", None));
+        let (_, result, _) = run(&again, vec![(200, json!({ "data": [] }))]);
+        assert!(result.unwrap_err().to_string().contains("ada"));
+    }
+
+    #[test]
+    fn live_channels_come_in_one_request() {
+        let ask = |ids: &[&str]| {
+            TwitchRequest::LiveChannels(ids.iter().map(|id| (*id).to_owned()).collect())
+        };
+        assert_eq!(ask(&["7"]).action(), None);
+        let answer = json!({ "data": [
+            { "user_id": "8", "type": "live", "viewer_count": 31 },
+            { "user_id": "9", "type": "" }
+        ] });
+        let (asked, result, news) = run(&ask(&["7", "8", "9"]), vec![(200, answer)]);
+        assert_eq!(asked, ["GET /helix/streams?user_id=7&user_id=8&user_id=9"]);
+        assert_eq!(result, Ok(TwitchDone::Done));
+        assert_eq!(news, [TwitchUpdate::LiveChannels(vec![("8".into(), 31)])]);
+        let (asked, _, news) = run(&ask(&[]), Vec::new());
+        assert!(asked.is_empty() && news.is_empty());
+        // A failure brings no news.
+        let (_, result, news) = run(&ask(&["7"]), vec![(500, Value::Null)]);
+        assert!(result.is_err() && news.is_empty());
+        let many: Vec<String> = (0..150).map(|n| n.to_string()).collect();
+        let request = TwitchRequest::LiveChannels(many);
+        let (asked, _, _) = run(&request, vec![(200, json!({ "data": [] }))]);
+        assert_eq!(asked[0].matches("user_id=").count(), 100);
+    }
+
     #[test]
     fn channel_names() {
         for text in [
@@ -1552,6 +1649,7 @@ mod tests {
     #[test]
     fn each_action_is_blocked_on_its_own() {
         let access = |scopes: &str, partner| TwitchAccess {
+            user_id: "42".into(),
             scopes: scopes.split_whitespace().map(str::to_owned).collect(),
             partner,
         };

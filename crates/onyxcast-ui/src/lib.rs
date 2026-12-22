@@ -39,6 +39,7 @@ mod plugins;
 mod pngtuber;
 mod projectors;
 mod properties;
+mod raid_history;
 mod services;
 mod settings_window;
 mod theming;

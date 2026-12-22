@@ -1,11 +1,12 @@
 //! Twitch EventSub over WebSocket: chat messages and channel events.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::actions::{self, PollStatus, TwitchAction, TwitchUpdate};
+use super::actions::{self, PollStatus, RaidTarget, TwitchAction, TwitchUpdate};
 use super::api::{ApiError, Session, User};
 use super::catalog::{Catalog, SharedCatalog};
 use crate::net::{self, Backoff, Read, StopFlag};
@@ -20,10 +21,11 @@ pub(crate) fn run(
     stop: &StopFlag,
 ) {
     let mut backoff = Backoff::new();
+    let mut raids = OutgoingRaids::default();
     let mut url = session.endpoints.eventsub.clone();
     loop {
         let started = Instant::now();
-        match connection(session, user, catalog, events, stop, &url) {
+        match connection(session, user, catalog, events, stop, &url, &mut raids) {
             Ended::Stopped => return,
             Ended::Unauthorized => {
                 events(ServiceEvent::Connection(
@@ -35,12 +37,16 @@ pub(crate) fn run(
                 return;
             }
             Ended::Reconnect(new_url) => {
+                // A raid that starts before the new connection stands may
+                // go unseen.
+                events(ServiceEvent::Twitch(TwitchUpdate::RaidEvents(false)));
                 url = new_url;
                 continue;
             }
             Ended::Lost(reason) => {
                 log::info!("Twitch EventSub lost: {reason}");
                 url.clone_from(&session.endpoints.eventsub);
+                events(ServiceEvent::Twitch(TwitchUpdate::RaidEvents(false)));
                 if started.elapsed() > Duration::from_secs(60) {
                     backoff.reset();
                 }
@@ -71,6 +77,7 @@ fn connection(
     events: &EventSink,
     stop: &StopFlag,
     url: &str,
+    raids: &mut OutgoingRaids,
 ) -> Ended {
     let resumed = url != session.endpoints.eventsub;
     let mut socket = match net::connect(url) {
@@ -111,7 +118,10 @@ fn connection(
                         Err(ApiError::Unauthorized) => return Ended::Unauthorized,
                         Err(ApiError::Other(e)) => return Ended::Lost(e),
                     }
+                    raids.subscribed = subscribe_outgoing_raids(session, user, id);
                 }
+                let watched = TwitchUpdate::RaidEvents(raids.subscribed);
+                events(ServiceEvent::Twitch(watched));
                 events(ServiceEvent::Connection(
                     Service::Twitch,
                     Connection::Connected {
@@ -128,6 +138,16 @@ fn connection(
                 let kind = message["metadata"]["subscription_type"]
                     .as_str()
                     .unwrap_or_default();
+                if is_outgoing_raid(kind, &payload["event"], user) {
+                    let id = message["metadata"]["message_id"].as_str();
+                    if raids.is_new(id.unwrap_or_default())
+                        && let Some(target) = raid_target(&payload["event"])
+                    {
+                        log::info!("Twitch: raided a channel");
+                        events(ServiceEvent::Twitch(TwitchUpdate::Raided(target)));
+                    }
+                    continue;
+                }
                 let parsed = match catalog.read() {
                     Ok(catalog) => parse(kind, &payload["event"], &catalog),
                     Err(_) => parse(kind, &payload["event"], &Catalog::default()),
@@ -145,10 +165,73 @@ fn connection(
             Some("revocation") => {
                 let kind = payload["subscription"]["type"].as_str().unwrap_or_default();
                 log::warn!("Twitch revoked the {kind} subscription");
+                let from = &payload["subscription"]["condition"]["from_broadcaster_user_id"];
+                if kind == RAID && *from == user.id.as_str() {
+                    raids.subscribed = false;
+                    events(ServiceEvent::Twitch(TwitchUpdate::RaidEvents(false)));
+                }
             }
             _ => {}
         }
     }
+}
+
+/// A raid, from or to this channel.
+const RAID: &str = "channel.raid";
+
+/// What is kept about raids from this channel, across reconnects.
+#[derive(Default)]
+struct OutgoingRaids {
+    subscribed: bool,
+    /// The latest messages' ids: Twitch delivers at least once, and a
+    /// message sent again keeps its id.
+    seen: VecDeque<String>,
+}
+
+impl OutgoingRaids {
+    const KEPT: usize = 32;
+
+    fn is_new(&mut self, message: &str) -> bool {
+        if self.seen.iter().any(|id| id == message) {
+            return false;
+        }
+        if !message.is_empty() {
+            self.seen.push_back(message.to_owned());
+            if self.seen.len() > Self::KEPT {
+                self.seen.pop_front();
+            }
+        }
+        true
+    }
+}
+
+/// Raids from this channel, wherever they were asked for; needs no scope.
+/// Never a reason to lose chat and events.
+fn subscribe_outgoing_raids(session: &Session, user: &User, session_id: &str) -> bool {
+    let condition = json!({ "from_broadcaster_user_id": user.id });
+    match session.subscribe(session_id, RAID, "1", condition) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("Twitch: no events for raids from this channel: {e}");
+            false
+        }
+    }
+}
+
+fn is_outgoing_raid(kind: &str, e: &Value, user: &User) -> bool {
+    kind == RAID && e["from_broadcaster_user_id"] == user.id.as_str()
+}
+
+/// The channel a raid went to.
+fn raid_target(e: &Value) -> Option<RaidTarget> {
+    let text = |key: &str| e[key].as_str().unwrap_or_default().to_owned();
+    let target = RaidTarget {
+        id: text("to_broadcaster_user_id"),
+        login: text("to_broadcaster_user_login"),
+        display_name: text("to_broadcaster_user_name"),
+        live: None,
+    };
+    (!target.id.is_empty()).then_some(target)
 }
 
 /// Subscribes to everything Onyxcast shows. Events the channel can't have
@@ -170,11 +253,7 @@ fn subscribe_all(session: &Session, user: &User, session_id: &str) -> Result<(),
         ("channel.subscription.message", "1", me.clone()),
         ("channel.subscription.gift", "1", me.clone()),
         ("channel.cheer", "1", me),
-        (
-            "channel.raid",
-            "1",
-            json!({ "to_broadcaster_user_id": user.id }),
-        ),
+        (RAID, "1", json!({ "to_broadcaster_user_id": user.id })),
     ];
     for (kind, version, condition) in subscriptions {
         match session.subscribe(session_id, kind, version, condition) {
@@ -284,7 +363,7 @@ fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
             name("user_name").filter(|_| !anonymous),
             text(&e["message"]),
         ),
-        "channel.raid" => activity(
+        RAID => activity(
             ActivityKind::Raid {
                 viewers: count(&e["viewers"]),
             },
@@ -496,10 +575,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_raid_from_this_channel_is_no_visitor() {
+        let me = User {
+            id: "42".into(),
+            login: "me".into(),
+            display_name: "Me".into(),
+            partner: false,
+        };
+        let raid = |from: &str, to: &str| {
+            json!({ "from_broadcaster_user_id": from, "from_broadcaster_user_name": "F",
+                "to_broadcaster_user_id": to, "to_broadcaster_user_login": "grace",
+                "to_broadcaster_user_name": "Grace", "viewers": 3 })
+        };
+        assert!(is_outgoing_raid(RAID, &raid("42", "7"), &me));
+        assert!(!is_outgoing_raid(RAID, &raid("7", "42"), &me));
+        assert!(!is_outgoing_raid("channel.follow", &raid("42", "7"), &me));
+        let target = raid_target(&raid("42", "7")).unwrap();
+        assert_eq!((target.id.as_str(), target.login.as_str()), ("7", "grace"));
+        assert_eq!(target.display_name, "Grace");
+        assert!(raid_target(&json!({})).is_none());
+    }
+
+    #[test]
+    fn a_message_sent_twice_counts_once() {
+        let mut raids = OutgoingRaids::default();
+        assert!(raids.is_new("a"));
+        assert!(!raids.is_new("a"));
+        assert!(raids.is_new("b"));
+        assert!(!raids.is_new("a"));
+        // Without an id nothing can be told apart.
+        assert!(raids.is_new("") && raids.is_new(""));
+        for n in 0..100 {
+            assert!(raids.is_new(&n.to_string()));
+        }
+        assert_eq!(raids.seen.len(), OutgoingRaids::KEPT);
+    }
+
     /// A login from before the quick actions asks for nothing it can't have.
     #[test]
     fn subscribes_to_what_the_login_allows() {
         let access = |scopes: &[&str], partner| actions::TwitchAccess {
+            user_id: "42".into(),
             scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
             partner,
         };

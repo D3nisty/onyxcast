@@ -16,9 +16,28 @@
 //   ?clip=ok|fail    whether new clips get done
 //   ?fail=PATH:STATUS the next request to a path fails, e.g. /polls:429
 //   ?drop=1          cuts the EventSub connection
+//   ?raid_after=SECONDS  how long the next raids count down (90 at first).
+//                    Onyxcast still shows 90 s; the event ends that
+//   ?raid=LOGIN      a raid started on Twitch's site: the event comes at once
+//   ?raid_cancel=1   the waiting raid is cancelled on Twitch's site
+//   ?raid_twice=0|1  the event of each raid comes twice, as the same message
+//   ?raid_events=0|1 whether outgoing raids can be subscribed to (from the
+//                    next connection on, see ?drop)
+//   ?rename=LOGIN:NEW  a channel gets a new name, but keeps its id
 // GET /mock/log lists the requests that came in.
 //
-// Channels to raid: grace (live), linus (offline); any other is unknown.
+// A raid's countdown ends with the EventSub event channel.raid, for whoever
+// subscribed to it with from_broadcaster_user_id; a cancelled one sends
+// nothing. Without the event (raid_events=0) Onyxcast counts a raid itself,
+// two minutes after it was asked for.
+//
+// Channels to raid: grace, ada, margaret, hopper_jp (a name in another
+// script) and a_very_long_channel_name1 are live; linus, dennis, barbara and
+// katherine are offline; any other is unknown.
+//
+// To fill the raid dialog's lists quickly:
+//   for (const c of ["ada", "ada", "linus", "grace", "dennis", "barbara", "margaret"])
+//     await fetch(`http://127.0.0.1:8099/mock/set?raid=${c}`);
 
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -49,9 +68,22 @@ const NEW_SCOPES = [
 ];
 
 const ME = { id: "1000", login: "mock_streamer", display_name: "Mock_Streamer" };
+// By login, with the viewers of those that are live.
 const CHANNELS = {
-  grace: { id: "2000", login: "grace", display_name: "Grace", live: true },
-  linus: { id: "3000", login: "linus", display_name: "Linus", live: false },
+  grace: { id: "2000", login: "grace", display_name: "Grace", viewers: 1234 },
+  linus: { id: "3000", login: "linus", display_name: "Linus" },
+  ada: { id: "2001", login: "ada", display_name: "Ada", viewers: 87 },
+  margaret: { id: "2002", login: "margaret", display_name: "Margaret", viewers: 1 },
+  hopper_jp: { id: "2003", login: "hopper_jp", display_name: "ホッパー", viewers: 25310 },
+  a_very_long_channel_name1: {
+    id: "2004",
+    login: "a_very_long_channel_name1",
+    display_name: "A_Very_Long_Channel_Name1",
+    viewers: 312,
+  },
+  dennis: { id: "3001", login: "dennis", display_name: "Dennis" },
+  barbara: { id: "3002", login: "barbara", display_name: "Barbara" },
+  katherine: { id: "3003", login: "katherine", display_name: "Katherine" },
 };
 const CATEGORIES = [
   { id: "509658", name: "Just Chatting" },
@@ -72,6 +104,9 @@ const state = {
   clip: "ok",
   clips: new Map(),
   raid: null,
+  raidAfter: 90,
+  raidTwice: false,
+  raidEvents: true,
   poll: null,
   prediction: null,
   fail: null,
@@ -120,11 +155,13 @@ function envelope(type, payload, more = {}) {
   return { metadata: { ...metadata, ...more }, payload };
 }
 
-function notify(kind, event) {
+// `times`: Twitch may deliver a message more than once, with the same id.
+function notify(kind, event, wanted = kind, times = 1) {
   const more = { subscription_type: kind, subscription_version: "1" };
+  const message = envelope("notification", { subscription: { type: kind }, event }, more);
   for (const socket of sockets) {
-    if (!socket.kinds.has(kind)) continue;
-    send(socket, envelope("notification", { subscription: { type: kind }, event }, more));
+    if (!socket.kinds.has(wanted)) continue;
+    for (let i = 0; i < times; i++) send(socket, message);
   }
 }
 
@@ -289,6 +326,39 @@ function changePrediction(body) {
   return p;
 }
 
+// --- Raids ----------------------------------------------------------------------
+
+// Raids from this channel are a subscription of their own.
+const RAIDS_OUT = "channel.raid from";
+
+function raided(channel) {
+  const event = {
+    from_broadcaster_user_id: ME.id,
+    from_broadcaster_user_login: ME.login,
+    from_broadcaster_user_name: ME.display_name,
+    to_broadcaster_user_id: channel.id,
+    to_broadcaster_user_login: channel.login,
+    to_broadcaster_user_name: channel.display_name,
+    viewers: 42,
+  };
+  notify("channel.raid", event, RAIDS_OUT, state.raidTwice ? 2 : 1);
+}
+
+function startRaid(channel) {
+  const timer = setTimeout(() => {
+    state.raid = null;
+    raided(channel);
+  }, state.raidAfter * 1000);
+  state.raid = { to: channel.id, timer };
+}
+
+function cancelRaid() {
+  if (!state.raid) return false;
+  clearTimeout(state.raid.timer);
+  state.raid = null;
+  return true;
+}
+
 // --- Ads ------------------------------------------------------------------------
 
 function runAd(length, automatic) {
@@ -312,6 +382,11 @@ adTimer.unref();
 
 const page = (data) => ({ data, pagination: {} });
 
+// How Helix shows a channel to raid.
+function user({ id, login, display_name }) {
+  return { id, login, display_name, broadcaster_type: "" };
+}
+
 function stream(channel, title, category, viewers) {
   return {
     id: `s${channel.id}`,
@@ -329,10 +404,11 @@ function stream(channel, title, category, viewers) {
 
 const helix = {
   "GET /users": (query) => {
-    const login = query.get("login");
-    if (login) {
-      const found = login === ME.login ? ME : CHANNELS[login];
-      return page(found ? [{ ...found, broadcaster_type: "" }] : []);
+    const [login, id] = [query.get("login"), query.get("id")];
+    if (login || id) {
+      const known = [ME, ...Object.values(CHANNELS)];
+      const found = known.find((c) => (login ? c.login === login : c.id === id));
+      return page(found ? [user(found)] : []);
     }
     return page([{ ...ME, broadcaster_type: state.partner ? "affiliate" : "" }]);
   },
@@ -361,10 +437,13 @@ const helix = {
     return page([{ message_id: event.message_id, is_sent: true }]);
   },
   "GET /streams": (query) => {
-    const id = query.get("user_id");
-    if (id === ME.id) return page(state.live ? [stream(ME, state.title, state.category, 42)] : []);
-    const channel = Object.values(CHANNELS).find((c) => c.id === id && c.live);
-    return page(channel ? [stream(channel, "Compilers", CATEGORIES[1], 1234)] : []);
+    const ids = query.getAll("user_id");
+    if (ids.length > 100) throw new Refused(400, "Too many user_id parameters");
+    const live = Object.values(CHANNELS)
+      .filter((c) => c.viewers && ids.includes(c.id))
+      .map((c) => stream(c, "Compilers", CATEGORIES[1], c.viewers));
+    if (state.live && ids.includes(ME.id)) live.push(stream(ME, state.title, state.category, 42));
+    return page(live);
   },
   "POST /streams/markers": (_, body) => {
     needScope("channel:manage:broadcast");
@@ -430,16 +509,16 @@ const helix = {
   "POST /raids": (query) => {
     needScope("channel:manage:raids");
     const to = query.get("to_broadcaster_id");
-    if (state.raid && state.raid.at > Date.now()) throw new Refused(409, "Already raiding");
+    if (state.raid) throw new Refused(409, "Already raiding");
     if (to === ME.id) throw new Refused(400, "A channel cannot raid itself");
-    if (!Object.values(CHANNELS).some((c) => c.id === to)) throw new Refused(404, "Unknown channel");
-    state.raid = { to, at: Date.now() + 90_000 };
+    const channel = Object.values(CHANNELS).find((c) => c.id === to);
+    if (!channel) throw new Refused(404, "Unknown channel");
+    startRaid(channel);
     return page([{ created_at: iso(Date.now()), is_mature: false }]);
   },
   "DELETE /raids": () => {
     needScope("channel:manage:raids");
-    if (!state.raid || state.raid.at <= Date.now()) throw new Refused(404, "No pending raid");
-    state.raid = null;
+    if (!cancelRaid()) throw new Refused(404, "No pending raid");
   },
   "GET /polls": () => {
     needScope("channel:manage:polls");
@@ -472,7 +551,12 @@ const helix = {
   "POST /eventsub/subscriptions": (_, body) => {
     const socket = [...sockets].find((s) => s.id === body.transport?.session_id);
     if (!socket) throw new Refused(400, "Unknown session");
-    socket.kinds.add(body.type);
+    const outgoing = body.type === "channel.raid" && body.condition?.from_broadcaster_user_id;
+    if (outgoing && body.condition.to_broadcaster_user_id) {
+      throw new Refused(400, "Specify either from_broadcaster_user_id or to_broadcaster_user_id");
+    }
+    if (outgoing && !state.raidEvents) throw new Refused(403, "No outgoing raids");
+    socket.kinds.add(outgoing ? RAIDS_OUT : body.type);
     return [202, page([{ id: randomUUID(), status: "enabled", type: body.type }])];
   },
 };
@@ -537,9 +621,29 @@ function set(query) {
   if (query.has("snoozes")) state.snoozes = Number(query.get("snoozes"));
   if (query.has("clip")) state.clip = query.get("clip");
   if (query.has("fail")) state.fail = query.get("fail");
+  if (query.has("raid_after")) {
+    // Not at once: Twitch answers the request before the raid can start.
+    state.raidAfter = Math.max(1, Number(query.get("raid_after")) || 90);
+  }
+  if (query.has("raid_twice")) state.raidTwice = on("raid_twice");
+  if (query.has("raid_events")) state.raidEvents = on("raid_events");
+  if (query.has("raid_cancel")) cancelRaid();
+  if (query.has("raid")) {
+    const channel = CHANNELS[query.get("raid")];
+    if (!channel) throw new Refused(404, "Unknown channel");
+    cancelRaid();
+    raided(channel);
+  }
+  if (query.has("rename")) {
+    const [from, to] = query.get("rename").split(":");
+    const channel = CHANNELS[from];
+    if (!channel || !to) throw new Refused(404, "Unknown channel");
+    delete CHANNELS[from];
+    CHANNELS[to.toLowerCase()] = { ...channel, login: to.toLowerCase(), display_name: to };
+  }
   if (query.has("drop")) for (const socket of sockets) socket.destroy();
-  const { live, partner, old, nextAd, snoozes, clip, fail } = state;
-  return { live, partner, old, nextAd, snoozes, clip, fail };
+  const { live, partner, old, nextAd, snoozes, clip, fail, raidAfter, raidTwice, raidEvents } = state;
+  return { live, partner, old, nextAd, snoozes, clip, fail, raidAfter, raidTwice, raidEvents };
 }
 
 function planned(path) {

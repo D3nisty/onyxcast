@@ -259,6 +259,16 @@ export struct TwitchChoice {
     winner: bool,
 }
 
+// A channel that was raided before (the raid dialog's lists).
+export struct RaidRow {
+    // The Twitch user id.
+    id: string,
+    name: string,
+    // How often and when last, and how many viewers it has if it is live.
+    detail: string,
+    live: bool,
+}
+
 export struct TabItem {
     panel: PanelRef,
     title: string,
