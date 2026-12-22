@@ -1,0 +1,22 @@
+[package]
+name = "onyxcast-remote"
+description = "Onyxcast remote control: a server for clients that speak the obs-websocket 5 protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Base64 for the login and screenshots; tungstenite brings it anyway.
+data-encoding = "2.11"
+# Screenshots as PNG and JPEG; the emotes use it too.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+log = "0.4.35"
+# SHA-256 and random numbers for the login; the Twitch connection has it too.
+ring = "0.17"
+serde_json = { version = "1", features = ["preserve_order"] }
+tungstenite = "0.30"
+
+[lints]
+workspace = true

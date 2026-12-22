@@ -3595,6 +3595,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "onyxcast-remote"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "image",
+ "log",
+ "ring",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
 name = "onyxcast-services"
 version = "0.1.0"
 dependencies = [
