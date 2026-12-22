@@ -56,7 +56,7 @@ fn run(service: Service, token: &str, events: &EventSink, stop: &StopFlag) {
         let end = match service {
             Service::Streamlabs => streamlabs(token, events, stop),
             Service::StreamElements => streamelements(token, events, stop),
-            Service::Twitch => return,
+            Service::Twitch | Service::YouTube | Service::Kick => return,
         };
         match end {
             End::Stopped => return,

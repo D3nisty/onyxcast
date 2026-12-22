@@ -64,11 +64,11 @@ impl SecretStore for Credentials {
 }
 
 /// Where the services keep their secrets: the Credential Manager. A debug
-/// build testing against the mock Twitch server keeps made-up ones in memory
-/// instead and never touches the real ones.
+/// build testing against a mock server keeps made-up ones in memory instead
+/// and never touches the real ones.
 fn secret_store() -> Arc<dyn SecretStore> {
     #[cfg(debug_assertions)]
-    if let Some(mock) = onyxcast_services::twitch_mock_secrets() {
+    if let Some(mock) = onyxcast_services::mock_secrets() {
         return mock;
     }
     Arc::new(Credentials)
@@ -78,7 +78,9 @@ fn secret_store() -> Arc<dyn SecretStore> {
 pub(crate) struct Services {
     twitch: RefCell<Option<Twitch>>,
     tips: RefCell<Option<Tips>>,
-    secrets: Arc<dyn SecretStore>,
+    pub secrets: Arc<dyn SecretStore>,
+    /// YouTube and Kick, and which chats the panel shows.
+    pub platforms: crate::platforms::State,
     pub chat: Rc<VecModel<ChatLine>>,
     pub activity: Rc<VecModel<ActivityLine>>,
     pub categories: Rc<VecModel<CategoryRow>>,
@@ -88,7 +90,8 @@ pub(crate) struct Services {
     pub images: Arc<ImageStore>,
     /// The chat on stream.
     feed: Arc<ChatFeed>,
-    /// What each `chat` row was made from, to remake it once its pictures load.
+    /// Every message kept, also those the filter hides from `chat`: a row is
+    /// made again from it once its pictures load or its platform shows.
     chat_sources: RefCell<VecDeque<ChatSource>>,
     /// Pictures as Slint images, by URL; the least recently used go once
     /// they pass the memory budget.
@@ -104,7 +107,10 @@ pub(crate) struct Services {
 
 /// A chat row's message.
 struct ChatSource {
+    service: Service,
     message: Arc<OverlayMessage>,
+    /// It has a row in `chat`.
+    shown: bool,
     /// Badges without a picture, as text.
     labels: Vec<&'static str>,
     /// A picture was still loading when the row was made.
@@ -155,6 +161,7 @@ impl Services {
             twitch: RefCell::new(None),
             tips: RefCell::new(None),
             secrets: secret_store(),
+            platforms: crate::platforms::State::default(),
             chat: Rc::new(VecModel::default()),
             activity: Rc::new(VecModel::default()),
             categories: Rc::new(VecModel::default()),
@@ -174,6 +181,11 @@ impl Services {
     pub(crate) fn stop(&self) {
         drop(self.twitch.borrow_mut().take());
         drop(self.tips.borrow_mut().take());
+        self.platforms.stop();
+    }
+
+    pub(crate) fn twitch_state(&self) -> Connection {
+        self.state.borrow().twitch.clone()
     }
 
     pub(crate) fn with_twitch(&self, f: impl FnOnce(&Twitch)) {
@@ -184,7 +196,7 @@ impl Services {
 }
 
 /// Delivers service events on the UI thread.
-fn sink() -> EventSink {
+pub(crate) fn sink() -> EventSink {
     Arc::new(|event| {
         // Fails only once the event loop has quit; then nobody is listening.
         let _ = slint::invoke_from_event_loop(move || {
@@ -195,13 +207,14 @@ fn sink() -> EventSink {
     })
 }
 
-/// Connects Twitch (with the Client ID from the settings) and the tip
-/// services whose tokens are stored.
+/// Connects Twitch (with the Client ID from the settings), YouTube and Kick,
+/// and the tip services whose tokens are stored.
 pub(crate) fn start(shell: &Shell) {
     onyxcast_services::init_tls();
     restart_twitch(shell);
     let tips = Tips::start(shell.services.secrets.clone(), sink());
     *shell.services.tips.borrow_mut() = Some(tips);
+    crate::platforms::start(shell);
 }
 
 /// (Re)starts Twitch, e.g. after the Client ID changed.
@@ -222,6 +235,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
         fill_tips(app, &state);
     });
     drop(state);
+    crate::platforms::refresh(shell);
     crate::twitch_actions::refresh_texts(shell);
 }
 
@@ -239,7 +253,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     }
     crate::emotes::bind_app(shell, app);
     crate::twitch_actions::bind_app(shell, app);
-    app.on_send_chat(|text| crate::defer(move |shell| send_chat(shell, &text)));
+    crate::platforms::bind_app(shell, app);
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
     app.on_load_channel(|| crate::defer(|shell| shell.services.with_twitch(Twitch::load_channel)));
     app.on_search_categories(|query| {
@@ -254,21 +268,20 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     });
 }
 
-fn send_chat(shell: &Shell, text: &str) {
-    shell.services.with_twitch(|t| t.send_chat(text));
-}
-
-/// A plugin's `send_chat`. At most one message per [`PLUGIN_CHAT_GAP`]
-/// from all plugins together, so a script answering chat (its own
+/// A plugin's `send_chat` or `send_chat_to`. At most one message per
+/// [`PLUGIN_CHAT_GAP`] from all plugins together, so a script answering chat (its own
 /// messages included) cannot flood the channel.
-pub(crate) fn plugin_chat(shell: &Shell, plugin: &str, text: &str) {
+pub(crate) fn plugin_chat(shell: &Shell, plugin: &str, platform: &str, text: &str) {
+    let Some(service) = crate::platforms::named(platform) else {
+        return;
+    };
     let last = &shell.services.last_plugin_chat;
     if last.get().is_some_and(|at| at.elapsed() < PLUGIN_CHAT_GAP) {
         log::warn!("plugin {plugin}: chat message dropped (sending too often)");
         return;
     }
     last.set(Some(Instant::now()));
-    send_chat(shell, text);
+    crate::platforms::send(shell, service, text);
 }
 
 // --- Accounts (settings window) -----------------------------------------------
@@ -322,15 +335,22 @@ pub(crate) fn open_activation_page(shell: &Shell) {
     } else {
         TWITCH_ACTIVATE.to_owned()
     };
+    if !open_browser(&uri) {
+        shell.notice(tr!("Could not open the browser; go to twitch.tv/activate"));
+    }
+}
+
+/// Opens a page in the default browser. The caller checks the address.
+pub(crate) fn open_browser(uri: &str) -> bool {
     // The URL protocol handler opens the default browser. explorer.exe
     // mishandles URLs with a query (`?device-code=…`) and opens Documents.
     let opened = std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", &uri])
+        .args(["url.dll,FileProtocolHandler", uri])
         .spawn();
-    if let Err(err) = opened {
+    if let Err(err) = &opened {
         log::warn!("cannot open the browser: {err}");
-        shell.notice(tr!("Could not open the browser; go to twitch.tv/activate"));
     }
+    opened.is_ok()
 }
 
 /// Whether a token is stored for a tip service ("streamlabs" or "streamelements").
@@ -369,6 +389,10 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             if let Connection::Failed { reason } = &connection {
                 shell.notice(&said(service, reason));
             }
+            if service.is_foreign() {
+                crate::platforms::connection_changed(shell, service, connection);
+                return crate::settings_window::accounts_changed(shell);
+            }
             let mut state = services.state.borrow_mut();
             match service {
                 Service::Twitch => {
@@ -394,43 +418,53 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 }
                 Service::Streamlabs => state.streamlabs = connection,
                 Service::StreamElements => state.streamelements = connection,
+                Service::YouTube | Service::Kick => {}
             }
             if service != Service::Twitch {
                 shell.each_app(|app| fill_tips(app, &state));
             }
             drop(state);
+            crate::platforms::refresh(shell);
             crate::settings_window::accounts_changed(shell);
         }
         ServiceEvent::Chat(message) => {
             crate::plugins::event(
                 shell,
                 HostEvent::Chat {
+                    platform: message.service.id().to_owned(),
                     user: message.user.clone(),
                     text: message.text.clone(),
                 },
             );
             let overlay = Arc::new(overlay_message(&services.images, &message));
-            services.feed.push(overlay.clone());
+            // Twitch forbids other platforms' chat on its stream.
+            if !message.service.is_foreign() {
+                services.feed.push(overlay.clone());
+            }
             let mut source = ChatSource {
+                service: message.service,
                 message: overlay,
+                shown: services.platforms.shows(message.service),
                 labels: (message.badges.iter())
                     .filter(|b| b.image.is_none())
                     .filter_map(|b| badge_label(&b.name))
                     .collect(),
                 waiting: false,
             };
-            services.chat.push(chat_line(shell, &mut source));
+            if source.shown {
+                services.chat.push(chat_line(shell, &mut source));
+            }
             let mut sources = services.chat_sources.borrow_mut();
             sources.push_back(source);
-            if services.chat.row_count() > MAX_CHAT {
+            if sources.len() > MAX_CHAT && sources.pop_front().is_some_and(|s| s.shown) {
                 services.chat.remove(0);
-                sources.pop_front();
             }
         }
         ServiceEvent::Activity(activity) => {
             crate::plugins::event(
                 shell,
                 HostEvent::Activity {
+                    platform: activity.service.id().to_owned(),
                     kind: activity.kind.name().to_owned(),
                     user: activity.user.clone().unwrap_or_default(),
                     summary: activity.summary(),
@@ -461,6 +495,9 @@ fn apply(shell: &Shell, event: ServiceEvent) {
         ),
         ServiceEvent::Emotes(lists) => crate::emotes::set_lists(shell, lists),
         ServiceEvent::Twitch(update) => crate::twitch_actions::apply(shell, update),
+        ServiceEvent::ChatLink(service, link) => {
+            crate::platforms::link_changed(shell, service, link);
+        }
         ServiceEvent::Problem(service, text) => {
             shell.notice(&said(service, &text));
         }
@@ -484,7 +521,14 @@ pub(crate) fn status_text(service: Service, connection: &Connection) -> String {
     let name = service.label();
     match connection {
         Connection::Off if service == Service::Twitch => tr!("Twitch is not connected").into(),
+        Connection::Off if service.is_foreign() => tr!("{0} is not connected", name),
         Connection::Off => tr!("{0}: no token", name),
+        Connection::Authorizing { code, .. } if code.is_empty() => {
+            tr!("{0}: approve the login in the browser", name)
+        }
+        Connection::Authorizing { code, .. } if service == Service::YouTube => {
+            tr!("Enter the code {0} at google.com/device", code)
+        }
         Connection::Authorizing { code, .. } => {
             tr!("Enter the code {0} at twitch.tv/activate", code)
         }
@@ -594,6 +638,7 @@ fn chat_line(shell: &Shell, source: &mut ChatSource) -> ChatLine {
     source.waiting = waiting;
     let color = message.color.map(|[r, g, b]| readable(r, g, b));
     ChatLine {
+        platform: source.service.id().into(),
         user: message.user.as_str().into(),
         color: color.unwrap_or_default(),
         has_color: color.is_some(),
@@ -706,7 +751,7 @@ fn schedule_refresh(shell: &Shell) {
 fn refresh_chat(shell: &Shell) {
     let services = &shell.services;
     let mut sources = services.chat_sources.borrow_mut();
-    for (row, source) in sources.iter_mut().enumerate() {
+    for (row, source) in sources.iter_mut().filter(|s| s.shown).enumerate() {
         if source.waiting {
             let line = chat_line(shell, source);
             services.chat.set_row_data(row, line);
@@ -716,6 +761,20 @@ fn refresh_chat(shell: &Shell) {
     crate::emotes::refresh(shell);
 }
 
+/// Makes the rows again after the filter changed.
+pub(crate) fn filter_chat(shell: &Shell) {
+    let services = &shell.services;
+    let mut sources = services.chat_sources.borrow_mut();
+    let mut rows = Vec::new();
+    for source in sources.iter_mut() {
+        source.shown = services.platforms.shows(source.service);
+        if source.shown {
+            rows.push(chat_line(shell, source));
+        }
+    }
+    services.chat.set_vec(rows);
+}
+
 /// Short labels for the badges worth showing.
 fn badge_label(badge: &str) -> Option<&'static str> {
     Some(match badge {
@@ -723,6 +782,7 @@ fn badge_label(badge: &str) -> Option<&'static str> {
         "moderator" => "MOD",
         "vip" => "VIP",
         "subscriber" | "founder" => "SUB",
+        "member" => "MEMBER",
         _ => return None,
     })
 }

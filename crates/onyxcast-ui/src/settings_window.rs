@@ -21,11 +21,12 @@ use onyxcast_core::{
     obs_audio_devices, obs_collections, services_file, store_stream_key, with_builtin_services,
 };
 use onyxcast_i18n::{tr, trn};
+use onyxcast_services::Service;
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::docking::{place_near_main, show, toggle_mini};
-use crate::services;
 use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_window};
+use crate::{platforms, services};
 
 mod destinations;
 mod search;
@@ -699,6 +700,21 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     window.on_twitch_connect(|| defer(services::twitch_connect));
     window.on_twitch_disconnect(|| defer(services::twitch_disconnect));
     window.on_open_activation(|| defer(services::open_activation_page));
+    window.on_apply_platform(|platform, id, secret| {
+        defer(move |shell| {
+            let Some(service) = platforms::named(&platform) else {
+                return;
+            };
+            let (message, error) = platforms::set_client(shell, service, &id, &secret);
+            with_window(shell, |w| {
+                if !error {
+                    fill_platforms(shell, w);
+                }
+                say(w, &message, error);
+            });
+        });
+    });
+    window.on_choose_kick_receive(|on| defer(move |shell| platforms::set_receive(shell, on)));
     window.on_set_tip_token(|service, token| {
         defer(move |shell| {
             services::set_tip_token(shell, &service, &token);
@@ -1025,6 +1041,8 @@ pub(crate) fn accounts_changed(shell: &Shell) {
 
 /// Token fields start empty; the stored ones only show as stored.
 fn fill_accounts(shell: &Shell, w: &SettingsWindow) {
+    fill_platforms(shell, w);
+    w.set_kick_receive(shell.settings.borrow().kick.receive);
     w.set_twitch_client_id(services::client_id(shell).into());
     w.set_streamlabs_token("".into());
     w.set_streamelements_token("".into());
@@ -1032,6 +1050,14 @@ fn fill_accounts(shell: &Shell, w: &SettingsWindow) {
     w.set_streamelements_stored(services::has_tip_token(shell, "streamelements"));
     let viewers = crate::twitch_actions::auto_shoutout(shell);
     w.set_auto_shoutout(viewers.to_string().into());
+}
+
+/// The YouTube and Kick apps; the secrets only show as stored.
+fn fill_platforms(shell: &Shell, w: &SettingsWindow) {
+    w.set_youtube_client_id(platforms::client_id(shell, Service::YouTube).into());
+    w.set_youtube_client_secret("".into());
+    w.set_kick_client_id(platforms::client_id(shell, Service::Kick).into());
+    w.set_kick_client_secret("".into());
 }
 
 fn position_name(position: OverlayPosition) -> &'static str {

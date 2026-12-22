@@ -21,6 +21,7 @@ import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
 import { ColorPicker } from "color_picker.slint";
 import { DestinationList } from "destinations.slint";
+import { PlatformAccount } from "platforms.slint";
 
 // A colour of the theme being edited.
 export struct ThemeColorRow {
@@ -460,6 +461,14 @@ export component SettingsWindow inherits Window {
     callback twitch-connect();
     callback twitch-disconnect();
     callback open-activation();
+    // The user's own YouTube and Kick apps; the secret fields stay empty.
+    in-out property <string> youtube-client-id;
+    in-out property <string> youtube-client-secret;
+    in-out property <string> kick-client-id;
+    in-out property <string> kick-client-secret;
+    in-out property <bool> kick-receive;
+    callback apply-platform(/* platform */ string, /* id */ string, /* secret */ string);
+    callback choose-kick-receive(bool);
     // "streamlabs" or "streamelements"; an empty token removes the stored one.
     callback set-tip-token(string, string);
 
@@ -752,6 +761,12 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "auto-shoutout" {
             return { top: auto-shoutout-row.y, height: auto-shoutout-hint.y + auto-shoutout-hint.height - auto-shoutout-row.y };
+        }
+        if anchor == "youtube" {
+            return { top: youtube-rows.y, height: youtube-rows.height };
+        }
+        if anchor == "kick" {
+            return { top: kick-rows.y, height: kick-rows.height };
         }
         if anchor == "streamlabs" {
             return { top: streamlabs-row.y, height: streamlabs-hint.y + streamlabs-hint.height - streamlabs-row.y };
@@ -1926,7 +1941,7 @@ export component SettingsWindow inherits Window {
                         text: @tr("ACCOUNTS");
                     }
                     Hint {
-                        text: @tr("Chat, activity and the stream title come from Twitch. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.");
+                        text: @tr("Twitch: chat, activity and the stream title. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.");
                     }
                     client-id-row := FormRow {
                         label: @tr("Twitch Client ID");
@@ -1981,6 +1996,41 @@ export component SettingsWindow inherits Window {
                     auto-shoutout-hint := Hint {
                         text: @tr("Automatic shoutout after raids: a channel that raids you with at least this many viewers gets a Twitch shoutout at once. Twitch takes one every 2 minutes, so others wait their turn, for 10 minutes at most.");
                     }
+                    Gap { }
+                    youtube-rows := PlatformAccount {
+                        platform: "youtube";
+                        account: App.youtube-account;
+                        client-id <=> root.youtube-client-id;
+                        client-secret <=> root.youtube-client-secret;
+                        page-text: @tr("Open google.com/device");
+                        guide: @tr("YouTube: make a project at console.cloud.google.com, turn on “YouTube Data API v3” there, set up the consent screen and publish it (while it is in “Testing”, Google ends the login after 7 days; later it warns of an unverified app, which is your own), and make an OAuth client of the type “TVs and Limited Input devices”. Paste its client ID and secret here. Google calls the permission “Manage your YouTube account”; Onyxcast only reads your live chat and sends what you type. YouTube's Terms of Service apply. The chat is read while you stream, because Google limits the requests per day. Disconnect deletes the login and the secret.");
+                        apply(id, secret) => {
+                            root.apply-platform("youtube", id, secret);
+                        }
+                    }
+                    Gap { }
+                    kick-rows := PlatformAccount {
+                        platform: "kick";
+                        account: App.kick-account;
+                        client-id <=> root.kick-client-id;
+                        client-secret <=> root.kick-client-secret;
+                        page-text: @tr("Open the Kick login");
+                        guide: @tr("Kick: make an app on kick.com under Settings → Developer (Kick wants two-factor login for that) with the redirect URL http://localhost:41990/kick/callback, and paste its Client ID and secret here. Then you can write in your Kick chat. Disconnect deletes the login and the secret.");
+                        apply(id, secret) => {
+                            root.apply-platform("kick", id, secret);
+                        }
+                        Toggle {
+                            text: @tr("Read the Kick chat through my own tunnel");
+                            checked <=> root.kick-receive;
+                            toggled => {
+                                root.choose-kick-receive(self.checked);
+                            }
+                        }
+                        Hint {
+                            text: @tr("Kick sends chat and events only to a public web address. If you run a tunnel (such as Cloudflare Tunnel or ngrok) to http://127.0.0.1:41990, turn on webhooks in your Kick app and enter the tunnel's address with /kick/webhook at the end. Onyxcast checks Kick's signature on everything that comes in.");
+                        }
+                    }
+                    Gap { }
                     streamlabs-row := FormRow {
                         label: @tr("Streamlabs token");
                         TextField {

@@ -182,13 +182,38 @@ export struct ChatToken {
 }
 
 // A chat message (docs/concept.md §5.6). `has-color`: the user chose a
-// name colour.
+// name colour. `platform`: "twitch", "youtube" or "kick".
 export struct ChatLine {
+    platform: string,
     user: string,
     color: color,
     has-color: bool,
     badges: [ChatToken],
     words: [ChatToken],
+}
+
+// A chat platform that is set up. `shown`: its messages are in the Chat
+// panel. `target`: a typed message goes there.
+export struct ChatPlatform {
+    id: string,
+    name: string,
+    shown: bool,
+    target: bool,
+}
+
+// A YouTube or Kick account in the settings. `chat`: a line about its
+// chat. `waiting`: it connects, or waits for the login; `page`: that is
+// approved on a page. `stored`: the client secret is. `opens`, `closes`:
+// the chat can be opened or closed by hand.
+export struct ChatAccount {
+    status: string,
+    chat: string,
+    connected: bool,
+    waiting: bool,
+    page: bool,
+    stored: bool,
+    opens: bool,
+    closes: bool,
 }
 
 // An emote in the picker: its code and, once loaded, its picture
@@ -217,7 +242,9 @@ export struct EmoteInsert {
 }
 
 // One entry of the activity feed. `kind`: "follow", "subscription",
-// "resubscription", "gift", "cheer", "raid" or "tip".
+// "resubscription", "gift", "cheer", "raid" or "tip"; from YouTube
+// "superchat", "membership", "membership_milestone" or "membership_gift";
+// from Kick "kicks".
 export struct ActivityLine {
     kind: string,
     summary: string,
@@ -463,6 +490,19 @@ export global App {
     in property <string> streamelements-status;
     // Oldest first.
     in property <[ChatLine]> chat;
+    // The chats that are set up, and what there is to say about them.
+    in property <[ChatPlatform]> chat-platforms;
+    in property <string> chat-notes: @tr("Twitch is not connected");
+    in property <bool> chat-needs-settings: true;
+    // Where a typed message goes, and whether it can now.
+    in property <string> chat-target: "twitch";
+    in property <string> chat-target-name: "Twitch";
+    in property <bool> chat-can-send;
+    // The target's chat waits to be opened by hand (YouTube).
+    in property <bool> chat-can-open;
+    in property <string> activity-status;
+    in property <ChatAccount> youtube-account;
+    in property <ChatAccount> kick-account;
     // Milliseconds, counting while animated emotes are in the chat.
     in property <int> chat-ms;
     // The Chat panel's text size (Settings → Appearance); 0px follows the theme.
@@ -644,7 +684,19 @@ export global App {
     callback plugin-slider(int, string, float);
     callback plugin-input(int, string, string);
     // Platform services.
-    callback send-chat(string);
+    // Sends a message to one platform; false: it wasn't taken, so the text
+    // stays in the input.
+    callback send-chat(/* platform */ string, /* text */ string) -> bool;
+    // Which platform messages go to, and whose are shown.
+    callback chat-choose(string);
+    callback chat-show(string, bool);
+    // Opens YouTube's chat without a stream, or closes it.
+    callback youtube-chat(bool);
+    // The YouTube and Kick accounts, by platform: log in, open the login's
+    // page, log out (or cancel).
+    callback account-connect(string);
+    callback account-page(string);
+    callback account-disconnect(string);
     // The emote picker: shows a tab (0 Twitch, 1 7TV, 2 Recent) filtered
     // by a channel (an index into `emote-groups`, -1 all) and a search;
     // opened (refreshes stale lists); a cell came into view (index, code:

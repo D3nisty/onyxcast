@@ -3611,9 +3611,11 @@ dependencies = [
 name = "onyxcast-services"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
  "image",
  "log",
  "onyxcast-i18n",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
