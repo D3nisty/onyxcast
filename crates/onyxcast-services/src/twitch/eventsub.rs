@@ -21,7 +21,7 @@ pub(crate) fn run(
     stop: &StopFlag,
 ) {
     let mut backoff = Backoff::new();
-    let mut raids = OutgoingRaids::default();
+    let mut raids = Raids::default();
     let mut url = session.endpoints.eventsub.clone();
     loop {
         let started = Instant::now();
@@ -77,7 +77,7 @@ fn connection(
     events: &EventSink,
     stop: &StopFlag,
     url: &str,
-    raids: &mut OutgoingRaids,
+    raids: &mut Raids,
 ) -> Ended {
     let resumed = url != session.endpoints.eventsub;
     let mut socket = match net::connect(url) {
@@ -138,11 +138,13 @@ fn connection(
                 let kind = message["metadata"]["subscription_type"]
                     .as_str()
                     .unwrap_or_default();
+                // A raid counts, and gets a shoutout, only once.
+                let id = message["metadata"]["message_id"].as_str();
+                if kind == RAID && !raids.is_new(id.unwrap_or_default()) {
+                    continue;
+                }
                 if is_outgoing_raid(kind, &payload["event"], user) {
-                    let id = message["metadata"]["message_id"].as_str();
-                    if raids.is_new(id.unwrap_or_default())
-                        && let Some(target) = raid_target(&payload["event"])
-                    {
+                    if let Some(target) = raid_channel(&payload["event"], "to") {
                         log::info!("Twitch: raided a channel");
                         events(ServiceEvent::Twitch(TwitchUpdate::Raided(target)));
                     }
@@ -154,8 +156,12 @@ fn connection(
                 };
                 match parsed {
                     Some(Parsed::Chat(chat)) => events(ServiceEvent::Chat(chat)),
-                    Some(Parsed::Activity(activity)) => {
+                    Some(Parsed::Activity(mut activity)) => {
                         log::info!("Twitch: {}", activity.kind.name());
+                        let sent = &message["metadata"]["message_timestamp"];
+                        if let Some(at) = late(sent, activity.at) {
+                            activity.at = at;
+                        }
                         events(ServiceEvent::Activity(activity));
                     }
                     Some(Parsed::Update(update)) => events(ServiceEvent::Twitch(update)),
@@ -179,16 +185,20 @@ fn connection(
 /// A raid, from or to this channel.
 const RAID: &str = "channel.raid";
 
-/// What is kept about raids from this channel, across reconnects.
+/// A shoutout from this channel, wherever it was sent.
+const SHOUTOUT: &str = "channel.shoutout.create";
+
+/// What is kept about raids across reconnects.
 #[derive(Default)]
-struct OutgoingRaids {
+struct Raids {
+    /// To those from this channel.
     subscribed: bool,
     /// The latest messages' ids: Twitch delivers at least once, and a
     /// message sent again keeps its id.
     seen: VecDeque<String>,
 }
 
-impl OutgoingRaids {
+impl Raids {
     const KEPT: usize = 32;
 
     fn is_new(&mut self, message: &str) -> bool {
@@ -222,16 +232,28 @@ fn is_outgoing_raid(kind: &str, e: &Value, user: &User) -> bool {
     kind == RAID && e["from_broadcaster_user_id"] == user.id.as_str()
 }
 
-/// The channel a raid went to.
-fn raid_target(e: &Value) -> Option<RaidTarget> {
-    let text = |key: &str| e[key].as_str().unwrap_or_default().to_owned();
-    let target = RaidTarget {
-        id: text("to_broadcaster_user_id"),
-        login: text("to_broadcaster_user_login"),
-        display_name: text("to_broadcaster_user_name"),
+/// The channel a raid went `"to"` or came `"from"`.
+fn raid_channel(e: &Value, side: &str) -> Option<RaidTarget> {
+    let text = |key: &str| {
+        let value = &e[format!("{side}_broadcaster_user_{key}")];
+        value.as_str().unwrap_or_default().to_owned()
+    };
+    let channel = RaidTarget {
+        id: text("id"),
+        login: text("login"),
+        display_name: text("name"),
         live: None,
     };
-    (!target.id.is_empty()).then_some(target)
+    (!channel.id.is_empty()).then_some(channel)
+}
+
+/// When a message was sent, if that is long ago: Twitch delivered it late.
+/// Else the time it came counts, as this PC's clock may be a little off.
+fn late(sent: &Value, now: SystemTime) -> Option<SystemTime> {
+    let sent = u64::try_from(actions::moment(sent)?).ok()?;
+    let sent = SystemTime::UNIX_EPOCH + Duration::from_secs(sent);
+    let age = now.duration_since(sent).ok()?;
+    (age > Duration::from_secs(600)).then_some(sent)
 }
 
 /// Subscribes to everything Onyxcast shows. Events the channel can't have
@@ -264,7 +286,10 @@ fn subscribe_all(session: &Session, user: &User, session_id: &str) -> Result<(),
     }
     // For the quick actions. Never a reason to lose chat and events.
     for kind in action_events(&session.access()) {
-        let condition = json!({ "broadcaster_user_id": user.id });
+        let mut condition = json!({ "broadcaster_user_id": user.id });
+        if kind == SHOUTOUT {
+            condition["moderator_user_id"] = json!(user.id);
+        }
         if let Err(e) = session.subscribe(session_id, kind, "1", condition) {
             log::warn!("Twitch: no {kind} events: {e}");
         }
@@ -294,6 +319,9 @@ fn action_events(access: &actions::TwitchAccess) -> Vec<&'static str> {
     if access.sees_ads() {
         kinds.push("channel.ad_break.begin");
     }
+    if access.allows(TwitchAction::Shoutout) {
+        kinds.push(SHOUTOUT);
+    }
     kinds
 }
 
@@ -307,12 +335,14 @@ fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let name = |key: &str| e[key].as_str().map(str::to_owned);
     let anonymous = e["is_anonymous"] == true;
+    let raider = (kind == RAID).then(|| raid_channel(e, "from")).flatten();
     let activity = |kind: ActivityKind, user: Option<String>, message: String| {
         Some(Parsed::Activity(Activity {
             service: Service::Twitch,
             kind,
             user,
             message,
+            channel: raider.clone(),
             at: SystemTime::now(),
         }))
     };
@@ -376,6 +406,21 @@ fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
             started_at: actions::moment(&e["started_at"]),
             seconds: count(&e["duration_seconds"]),
         })),
+        SHOUTOUT => {
+            let id = text(&e["to_broadcaster_user_id"]);
+            // How long, not when: this PC's clock may be off.
+            let pause = |key: &str| {
+                let start = actions::moment(&e["started_at"])?;
+                Some((actions::moment(&e[key])? - start).max(0))
+            };
+            (!id.is_empty()).then(|| {
+                Parsed::Update(TwitchUpdate::ShoutoutSent {
+                    id,
+                    next: pause("cooldown_ends_at"),
+                    same: pause("target_cooldown_ends_at"),
+                })
+            })
+        }
         "channel.poll.begin" | "channel.poll.progress" | "channel.poll.end" => {
             let status = if kind.ends_with("end") {
                 PollStatus::Ended
@@ -591,15 +636,64 @@ mod tests {
         assert!(is_outgoing_raid(RAID, &raid("42", "7"), &me));
         assert!(!is_outgoing_raid(RAID, &raid("7", "42"), &me));
         assert!(!is_outgoing_raid("channel.follow", &raid("42", "7"), &me));
-        let target = raid_target(&raid("42", "7")).unwrap();
+        let target = raid_channel(&raid("42", "7"), "to").unwrap();
         assert_eq!((target.id.as_str(), target.login.as_str()), ("7", "grace"));
         assert_eq!(target.display_name, "Grace");
-        assert!(raid_target(&json!({})).is_none());
+        assert!(raid_channel(&json!({}), "to").is_none());
+        // One to this channel says who came.
+        let mut event = raid("7", "42");
+        event["from_broadcaster_user_login"] = json!("f");
+        let raider = activity(RAID, event).channel.unwrap();
+        assert_eq!((raider.id.as_str(), raider.login.as_str()), ("7", "f"));
+        assert_eq!(raider.display_name, "F");
+        assert_eq!(
+            activity("channel.follow", json!({ "user_name": "Ada" })).channel,
+            None
+        );
+    }
+
+    /// Twitch may deliver a message again much later: it keeps its time.
+    #[test]
+    fn late_messages_keep_their_time() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_573_899_072);
+        let sent = |text: &str| late(&json!(text), now);
+        assert_eq!(sent("2019-11-16T10:11:12.5Z"), None);
+        assert_eq!(sent("2019-11-16T10:05:00Z"), None);
+        // This PC's clock is behind.
+        assert_eq!(sent("2019-11-16T10:30:00Z"), None);
+        assert_eq!(
+            sent("2019-11-16T09:11:12Z"),
+            Some(now - Duration::from_secs(3600))
+        );
+        assert_eq!(late(&Value::Null, now), None);
+    }
+
+    #[test]
+    fn parses_shoutouts() {
+        let event = json!({
+            "broadcaster_user_id": "42", "to_broadcaster_user_id": "7",
+            "to_broadcaster_user_login": "ada", "to_broadcaster_user_name": "Ada",
+            "started_at": "2019-11-16T10:11:12.5Z",
+            "cooldown_ends_at": "2019-11-16T10:13:12.5Z",
+            "target_cooldown_ends_at": "2019-11-16T11:11:12.5Z"
+        });
+        let Some(Parsed::Update(update)) = parse(SHOUTOUT, &event, &Catalog::default()) else {
+            panic!("no update");
+        };
+        assert_eq!(
+            update,
+            TwitchUpdate::ShoutoutSent {
+                id: "7".into(),
+                next: Some(120),
+                same: Some(3600),
+            }
+        );
+        assert!(parse(SHOUTOUT, &json!({}), &Catalog::default()).is_none());
     }
 
     #[test]
     fn a_message_sent_twice_counts_once() {
-        let mut raids = OutgoingRaids::default();
+        let mut raids = Raids::default();
         assert!(raids.is_new("a"));
         assert!(!raids.is_new("a"));
         assert!(raids.is_new("b"));
@@ -609,7 +703,7 @@ mod tests {
         for n in 0..100 {
             assert!(raids.is_new(&n.to_string()));
         }
-        assert_eq!(raids.seen.len(), OutgoingRaids::KEPT);
+        assert_eq!(raids.seen.len(), Raids::KEPT);
     }
 
     /// A login from before the quick actions asks for nothing it can't have.
@@ -628,5 +722,7 @@ mod tests {
         ];
         assert_eq!(action_events(&access(&all, true)).len(), 10);
         assert_eq!(action_events(&access(&all, false)).len(), 2);
+        let shoutouts = access(&["moderator:manage:shoutouts"], false);
+        assert!(action_events(&shoutouts).contains(&SHOUTOUT));
     }
 }

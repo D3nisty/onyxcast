@@ -52,6 +52,7 @@ pub(crate) fn test(shell: &Shell, settings: &AlertSettings) {
         kind: ActivityKind::Follow,
         user: Some("Onyxcast".into()),
         message: tr!("This is a test alert").into(),
+        channel: None,
         at: std::time::SystemTime::now(),
     };
     let alert = view(settings, &sample, settings.sound_file());
@@ -287,6 +288,7 @@ mod tests {
             kind: tip(),
             user: Some("Ada".into()),
             message: "Great\nstream!".into(),
+            channel: None,
             at: std::time::SystemTime::now(),
         };
         let alert = view(&settings, &activity, None);

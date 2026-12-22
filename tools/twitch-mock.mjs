@@ -24,6 +24,15 @@
 //   ?raid_events=0|1 whether outgoing raids can be subscribed to (from the
 //                    next connection on, see ?drop)
 //   ?rename=LOGIN:NEW  a channel gets a new name, but keeps its id
+//   ?shoutout_every=SECONDS  the pause between two shoutouts (120 at first)
+//   ?shoutout_same=SECONDS   and for the same channel (3600 at first); both
+//                    from the next shoutout on. The event says how long
+//                    each is, so Onyxcast counts with them
+//   ?shoutout=LOGIN  a shoutout sent on Twitch's site: the event comes at once
+//   ?viewers=N       your viewers; shoutouts need at least one (42 at first)
+// GET or POST /mock/raid?from=LOGIN&viewers=N plays a raid to your channel,
+// from one of the channels below. With &twice=1 the event comes twice, as the
+// same message; with &late=SECONDS it was sent that long ago.
 // GET /mock/log lists the requests that came in.
 //
 // A raid's countdown ends with the EventSub event channel.raid, for whoever
@@ -31,9 +40,15 @@
 // nothing. Without the event (raid_events=0) Onyxcast counts a raid itself,
 // two minutes after it was asked for.
 //
-// Channels to raid: grace, ada, margaret, hopper_jp (a name in another
+// Channels to raid and to give a shoutout: grace, ada, margaret, hopper_jp (a name in another
 // script) and a_very_long_channel_name1 are live; linus, dennis, barbara and
 // katherine are offline; any other is unknown.
+//
+// Shoutouts: POST /chat/shoutouts keeps both pauses and answers as Twitch does
+// (429 for each, 400 while offline or without viewers, or for yourself). To see
+// two automatic ones take turns (Settings → Accounts → Shoutout after raids on):
+//   /mock/set?shoutout_every=20, then /mock/raid?from=grace&viewers=12 and
+//   /mock/raid?from=ada&viewers=30.
 //
 // To fill the raid dialog's lists quickly:
 //   for (const c of ["ada", "ada", "linus", "grace", "dennis", "barbara", "margaret"])
@@ -65,6 +80,7 @@ const NEW_SCOPES = [
   "channel:manage:raids",
   "channel:manage:polls",
   "channel:manage:predictions",
+  "moderator:manage:shoutouts",
 ];
 
 const ME = { id: "1000", login: "mock_streamer", display_name: "Mock_Streamer" };
@@ -107,6 +123,12 @@ const state = {
   raidAfter: 90,
   raidTwice: false,
   raidEvents: true,
+  viewers: 42,
+  shoutoutEvery: 120,
+  shoutoutSame: 3600,
+  // When the next shoutout can be sent, and when one to each channel (by id).
+  shoutoutAt: 0,
+  shoutoutAgain: new Map(),
   poll: null,
   prediction: null,
   fail: null,
@@ -156,8 +178,12 @@ function envelope(type, payload, more = {}) {
 }
 
 // `times`: Twitch may deliver a message more than once, with the same id.
-function notify(kind, event, wanted = kind, times = 1) {
-  const more = { subscription_type: kind, subscription_version: "1" };
+function notify(kind, event, wanted = kind, times = 1, sentAt = Date.now()) {
+  const more = {
+    subscription_type: kind,
+    subscription_version: "1",
+    message_timestamp: iso(sentAt),
+  };
   const message = envelope("notification", { subscription: { type: kind }, event }, more);
   for (const socket of sockets) {
     if (!socket.kinds.has(wanted)) continue;
@@ -339,9 +365,27 @@ function raided(channel) {
     to_broadcaster_user_id: channel.id,
     to_broadcaster_user_login: channel.login,
     to_broadcaster_user_name: channel.display_name,
-    viewers: 42,
+    viewers: state.viewers,
   };
   notify("channel.raid", event, RAIDS_OUT, state.raidTwice ? 2 : 1);
+}
+
+// A raid to this channel.
+function visit(query) {
+  const channel = CHANNELS[query.get("from")];
+  if (!channel) throw new Refused(404, "Unknown channel");
+  const event = {
+    from_broadcaster_user_id: channel.id,
+    from_broadcaster_user_login: channel.login,
+    from_broadcaster_user_name: channel.display_name,
+    to_broadcaster_user_id: ME.id,
+    to_broadcaster_user_login: ME.login,
+    to_broadcaster_user_name: ME.display_name,
+    viewers: Number(query.get("viewers") ?? 1),
+  };
+  const sentAt = Date.now() - Number(query.get("late") ?? 0) * 1000;
+  notify("channel.raid", event, "channel.raid", query.get("twice") === "1" ? 2 : 1, sentAt);
+  return { from: channel.login, viewers: event.viewers };
 }
 
 function startRaid(channel) {
@@ -357,6 +401,30 @@ function cancelRaid() {
   clearTimeout(state.raid.timer);
   state.raid = null;
   return true;
+}
+
+// --- Shoutouts --------------------------------------------------------------------
+
+function shoutOut(channel) {
+  const now = Date.now();
+  state.shoutoutAt = now + state.shoutoutEvery * 1000;
+  state.shoutoutAgain.set(channel.id, now + state.shoutoutSame * 1000);
+  const event = {
+    broadcaster_user_id: ME.id,
+    broadcaster_user_login: ME.login,
+    broadcaster_user_name: ME.display_name,
+    moderator_user_id: ME.id,
+    moderator_user_login: ME.login,
+    moderator_user_name: ME.display_name,
+    to_broadcaster_user_id: channel.id,
+    to_broadcaster_user_login: channel.login,
+    to_broadcaster_user_name: channel.display_name,
+    started_at: iso(now),
+    viewer_count: state.viewers,
+    cooldown_ends_at: iso(state.shoutoutAt),
+    target_cooldown_ends_at: iso(state.shoutoutAgain.get(channel.id)),
+  };
+  setTimeout(() => notify("channel.shoutout.create", event), 200);
 }
 
 // --- Ads ------------------------------------------------------------------------
@@ -442,7 +510,7 @@ const helix = {
     const live = Object.values(CHANNELS)
       .filter((c) => c.viewers && ids.includes(c.id))
       .map((c) => stream(c, "Compilers", CATEGORIES[1], c.viewers));
-    if (state.live && ids.includes(ME.id)) live.push(stream(ME, state.title, state.category, 42));
+    if (state.live && ids.includes(ME.id)) live.push(stream(ME, state.title, state.category, state.viewers));
     return page(live);
   },
   "POST /streams/markers": (_, body) => {
@@ -519,6 +587,29 @@ const helix = {
   "DELETE /raids": () => {
     needScope("channel:manage:raids");
     if (!cancelRaid()) throw new Refused(404, "No pending raid");
+  },
+  "POST /chat/shoutouts": (query) => {
+    needScope("moderator:manage:shoutouts");
+    const to = query.get("to_broadcaster_id");
+    if (query.get("from_broadcaster_id") !== ME.id) {
+      throw new Refused(400, "The ID in from_broadcaster_id is not valid.");
+    }
+    if (query.get("moderator_id") !== ME.id) {
+      throw new Refused(401, "The ID in moderator_id must match the user ID in the access token.");
+    }
+    if (to === ME.id) throw new Refused(400, "The broadcaster may not give themselves a Shoutout.");
+    const channel = Object.values(CHANNELS).find((c) => c.id === to);
+    if (!channel) throw new Refused(400, "The ID in to_broadcaster_id is not valid.");
+    if (!state.live || state.viewers < 1) {
+      throw new Refused(400, "The broadcaster is not streaming live or does not have one or more viewers.");
+    }
+    if ((state.shoutoutAgain.get(to) ?? 0) > Date.now()) {
+      throw new Refused(429, "The broadcaster exceeded the number of Shoutouts they may send the same broadcaster within a given window.");
+    }
+    if (state.shoutoutAt > Date.now()) {
+      throw new Refused(429, "The broadcaster exceeded the number of Shoutouts they may send within a given window.");
+    }
+    shoutOut(channel);
   },
   "GET /polls": () => {
     needScope("channel:manage:polls");
@@ -628,6 +719,14 @@ function set(query) {
   if (query.has("raid_twice")) state.raidTwice = on("raid_twice");
   if (query.has("raid_events")) state.raidEvents = on("raid_events");
   if (query.has("raid_cancel")) cancelRaid();
+  if (query.has("viewers")) state.viewers = Number(query.get("viewers"));
+  if (query.has("shoutout_every")) state.shoutoutEvery = Number(query.get("shoutout_every"));
+  if (query.has("shoutout_same")) state.shoutoutSame = Number(query.get("shoutout_same"));
+  if (query.has("shoutout")) {
+    const channel = CHANNELS[query.get("shoutout")];
+    if (!channel) throw new Refused(404, "Unknown channel");
+    shoutOut(channel);
+  }
   if (query.has("raid")) {
     const channel = CHANNELS[query.get("raid")];
     if (!channel) throw new Refused(404, "Unknown channel");
@@ -643,7 +742,10 @@ function set(query) {
   }
   if (query.has("drop")) for (const socket of sockets) socket.destroy();
   const { live, partner, old, nextAd, snoozes, clip, fail, raidAfter, raidTwice, raidEvents } = state;
-  return { live, partner, old, nextAd, snoozes, clip, fail, raidAfter, raidTwice, raidEvents };
+  const { viewers, shoutoutEvery, shoutoutSame } = state;
+  const raids = { raidAfter, raidTwice, raidEvents };
+  const shoutouts = { viewers, shoutoutEvery, shoutoutSame };
+  return { live, partner, old, nextAd, snoozes, clip, fail, ...raids, ...shoutouts };
 }
 
 function planned(path) {
@@ -657,6 +759,7 @@ function planned(path) {
 function answer(method, url, headers, text) {
   const path = url.pathname;
   if (path === "/mock/set") return set(url.searchParams);
+  if (path === "/mock/raid") return visit(url.searchParams);
   if (path === "/mock/log") return log;
   if (path.startsWith("/oauth2/")) return login(path, new URLSearchParams(text));
   if (!path.startsWith("/helix/")) throw new Refused(404, "Not found");

@@ -211,6 +211,10 @@ export struct ActivityLine {
     // Local time, e.g. "21:04".
     time: string,
     service: string,
+    // A raid's channel (empty for anything else): it can get a shoutout.
+    raider: string,
+    raider-login: string,
+    raider-name: string,
 }
 
 export struct CategoryRow {
@@ -225,6 +229,11 @@ export struct TwitchPanelData {
     clip: string,
     raid: string,
     cancel-raid: string,
+    shoutout: string,
+    // How long until Twitch takes the next shoutout (empty: now).
+    shoutout-wait: string,
+    // An automatic shoutout waiting for its turn.
+    shoutout-state: string,
     ad: string,
     snooze: string,
     poll: string,
@@ -259,7 +268,8 @@ export struct TwitchChoice {
     winner: bool,
 }
 
-// A channel that was raided before (the raid dialog's lists).
+// A channel that was raided before, or that raided the user (the lists in
+// the raid and shoutout dialogs).
 export struct RaidRow {
     // The Twitch user id.
     id: string,
@@ -450,6 +460,9 @@ export global App {
     // The ad lengths, and the chosen one (90 s at first).
     in property <[string]> twitch-ad-lengths;
     in-out property <int> twitch-ad-length: 2;
+    // Why the raider last pointed at in the activity list can't get a
+    // shoutout now (empty: it can).
+    in property <string> twitch-shoutout-why;
 
     // The selected source's properties (rows by index) and its name and type.
     in property <[PropRow]> properties;
@@ -617,7 +630,7 @@ export global App {
     callback set-channel(string, string);
     // Twitch actions. Marker (its description) and clip act at once; an ad
     // (index into the lengths), ending a poll and cancelling a prediction
-    // ask first; `twitch-open` opens the dialog "raid", "poll",
+    // ask first; `twitch-open` opens the dialog "raid", "shoutout", "poll",
     // "prediction" or "resolve".
     callback twitch-marker(string);
     // The next marker's description, as typed.
@@ -626,6 +639,10 @@ export global App {
     callback twitch-run-ad(int);
     callback twitch-snooze();
     callback twitch-cancel-raid();
+    // Gives a raider in the activity list (its id) a shoutout, and the mouse
+    // or keyboard came to its button (fills `twitch-shoutout-why`).
+    callback twitch-shoutout(string);
+    callback twitch-shoutout-pointed(string);
     callback twitch-open(string);
     callback twitch-end-poll();
     callback twitch-lock-prediction();

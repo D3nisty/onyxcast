@@ -60,6 +60,8 @@ export global Icons {
     out property <string> view: "\u{E890}";
     out property <string> hide: "\u{ED1A}";
     out property <string> filter: "\u{E71C}";
+    // A shoutout to another channel (Like).
+    out property <string> shoutout: "\u{E8E1}";
     // Studio mode, and sending its preview live.
     out property <string> studio: "\u{E7C4}";
     out property <string> transition: "\u{E72A}";
@@ -141,6 +143,7 @@ export component Button inherits Rectangle {
     // that closes once the focus leaves it), and Tab skips the button.
     in property <bool> takes-focus: true;
     out property <bool> has-focus: focus.has-focus;
+    out property <bool> has-hover: touch.has-hover;
     callback clicked();
 
     property <bool> icon-only: root.icon != "" && !root.show-text;

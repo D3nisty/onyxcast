@@ -42,6 +42,7 @@ mod properties;
 mod raid_history;
 mod services;
 mod settings_window;
+mod shoutouts;
 mod theming;
 mod transition;
 mod twitch_actions;

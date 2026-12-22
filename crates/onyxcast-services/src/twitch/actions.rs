@@ -1,5 +1,5 @@
 //! Twitch quick actions (`docs/concept.md` §5.22): stream markers, clips,
-//! ads, raids, polls and predictions.
+//! ads, raids, shoutouts, polls and predictions.
 //!
 //! The types the UI works with, the Helix requests behind them, what their
 //! answers and errors mean, and the ad countdown. The manager thread runs
@@ -23,7 +23,9 @@ const MAX_STREAMS: usize = 100;
 const MARKER_DESCRIPTION: usize = 140;
 /// Reading the ad schedule, and hearing of ad breaks.
 const READ_ADS: &str = "channel:read:ads";
-/// Seeing and running polls and predictions.
+/// Sending shoutouts and hearing of them, and the same for polls and
+/// predictions.
+const SHOUTOUTS: &str = "moderator:manage:shoutouts";
 const POLLS: &str = "channel:manage:polls";
 const PREDICTIONS: &str = "channel:manage:predictions";
 
@@ -45,6 +47,8 @@ pub enum TwitchAction {
     FindRaid,
     Raid,
     CancelRaid,
+    /// Shows another channel to the viewers in chat.
+    Shoutout,
     Poll,
     Prediction,
 }
@@ -60,6 +64,7 @@ impl TwitchAction {
             Self::Snooze => "channel:manage:ads",
             Self::FindRaid => return None,
             Self::Raid | Self::CancelRaid => "channel:manage:raids",
+            Self::Shoutout => SHOUTOUTS,
             Self::Poll => POLLS,
             Self::Prediction => PREDICTIONS,
         })
@@ -77,7 +82,7 @@ impl TwitchAction {
     pub fn needs_live(self) -> bool {
         matches!(
             self,
-            Self::Marker | Self::Clip | Self::AdBreak | Self::Snooze
+            Self::Marker | Self::Clip | Self::AdBreak | Self::Snooze | Self::Shoutout
         )
     }
 
@@ -91,6 +96,7 @@ impl TwitchAction {
             Self::FindRaid => "raid lookup",
             Self::Raid => "raid",
             Self::CancelRaid => "raid cancel",
+            Self::Shoutout => "shoutout",
             Self::Poll => "poll",
             Self::Prediction => "prediction",
         }
@@ -108,6 +114,15 @@ pub struct TwitchAccess {
 }
 
 impl TwitchAccess {
+    /// The login of `user_id` with these scopes, for tests.
+    pub fn with_scopes(user_id: &str, scopes: &[&str]) -> Self {
+        Self {
+            user_id: user_id.to_owned(),
+            scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
+            partner: false,
+        }
+    }
+
     fn has(&self, scope: &str) -> bool {
         self.scopes.iter().any(|s| s == scope)
     }
@@ -193,6 +208,7 @@ pub enum TwitchRequest {
     LiveChannels(Vec<String>),
     Raid(RaidTarget),
     CancelRaid,
+    Shoutout(RaidTarget),
     StartPoll(NewPoll),
     EndPoll(String),
     StartPrediction(NewPoll),
@@ -217,6 +233,7 @@ impl TwitchRequest {
             Self::FindRaid(_) | Self::FindRaidAgain { .. } => TwitchAction::FindRaid,
             Self::Raid(_) => TwitchAction::Raid,
             Self::CancelRaid => TwitchAction::CancelRaid,
+            Self::Shoutout(_) => TwitchAction::Shoutout,
             Self::StartPoll(_) | Self::EndPoll(_) => TwitchAction::Poll,
             Self::StartPrediction(_)
             | Self::LockPrediction(_)
@@ -304,7 +321,7 @@ impl NewPoll {
     }
 }
 
-/// The channel to raid.
+/// Another channel: one to raid or to give a shoutout, or one that raided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RaidTarget {
     pub id: String,
@@ -394,6 +411,15 @@ pub enum TwitchUpdate {
     RaidEvents(bool),
     /// The live ones of the channels asked for, by id, with their viewers.
     LiveChannels(Vec<(String, u32)>),
+    /// A shoutout was just sent, wherever that was.
+    ShoutoutSent {
+        /// The channel it was for.
+        id: String,
+        /// In how many seconds Twitch takes the next one.
+        next: Option<i64>,
+        /// In how many seconds the same channel can get another one.
+        same: Option<i64>,
+    },
     /// An action the user asked for is through.
     Done(TwitchAction, Result<TwitchDone, ActionError>),
 }
@@ -419,6 +445,7 @@ pub enum TwitchDone {
     RaidTarget(RaidTarget),
     /// Twitch starts the raid after its countdown.
     RaidPending(RaidTarget),
+    Shoutout(RaidTarget),
 }
 
 /// Why an action failed.
@@ -432,6 +459,11 @@ pub enum ActionError {
     NotLive,
     /// Too soon or too often; how many seconds to wait, if Twitch says so.
     Wait(Option<u32>),
+    /// Twitch takes one shoutout every 2 minutes, and one an hour for the
+    /// same channel. It doesn't say how long is left.
+    ShoutoutLimit {
+        same_channel: bool,
+    },
     /// Anything else, for the user.
     Other(String),
 }
@@ -445,7 +477,7 @@ impl ActionError {
             Self::MissingScope => "missing scope",
             Self::NotPartner => "not an affiliate or partner",
             Self::NotLive => "not live",
-            Self::Wait(_) => "too soon",
+            Self::Wait(_) | Self::ShoutoutLimit { .. } => "too soon",
             Self::Other(_) => "refused",
         }
     }
@@ -461,6 +493,12 @@ impl std::fmt::Display for ActionError {
             Self::NotLive => f.write_str(Blocked::NotLive.text()),
             Self::Wait(Some(seconds)) => f.write_str(&tr!("Too soon; try again in {0} s", seconds)),
             Self::Wait(None) => f.write_str(tr!("Too many requests; try again in a moment")),
+            Self::ShoutoutLimit { same_channel: true } => {
+                f.write_str(tr!("This channel had a shoutout within the last hour"))
+            }
+            Self::ShoutoutLimit {
+                same_channel: false,
+            } => f.write_str(tr!("Twitch takes only one shoutout every 2 minutes")),
             Self::Other(message) => f.write_str(message),
         }
     }
@@ -477,7 +515,9 @@ impl From<ApiError> for ActionError {
 
 /// What an error answer to `action` means.
 fn failure(action: TwitchAction, status: u16, body: &Value) -> ActionError {
-    use TwitchAction::{AdBreak, CancelRaid, Clip, Marker, Poll, Prediction, Raid, Snooze};
+    use TwitchAction::{
+        AdBreak, CancelRaid, Clip, Marker, Poll, Prediction, Raid, Shoutout, Snooze,
+    };
     let message = body["message"].as_str().unwrap_or_default().to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| message.contains(w));
     let other = |text: &str| ActionError::Other(text.to_owned());
@@ -486,6 +526,12 @@ fn failure(action: TwitchAction, status: u16, body: &Value) -> ActionError {
         (401, _) => ActionError::LoginExpired,
         (400 | 403, _) if says(&["affiliate", "partner"]) => ActionError::NotPartner,
         (400, AdBreak | Snooze) if says(&["live", "offline"]) => ActionError::NotLive,
+        (400, Shoutout) if says(&["themsel", "yourself"]) => other(own_shoutout()),
+        // One answer for both, so it isn't taken for "not live".
+        (400, Shoutout) if says(&["live", "viewer"]) => {
+            other(tr!("Shoutouts need a live stream with at least one viewer"))
+        }
+        (403, Shoutout) => other(tr!("Twitch does not allow a shoutout to this channel")),
         (403, Poll | Prediction) => ActionError::NotPartner,
         (403, Clip) => other(tr!(
             "Clips are turned off or limited in this channel's settings"
@@ -497,6 +543,9 @@ fn failure(action: TwitchAction, status: u16, body: &Value) -> ActionError {
         (404, CancelRaid) => other(tr!("No raid is waiting")),
         (404, Raid) => other(tr!("Twitch does not find this channel any more")),
         (409, Raid) => other(tr!("Another raid is already waiting")),
+        (429, Shoutout) => ActionError::ShoutoutLimit {
+            same_channel: says(&["same broadcaster"]),
+        },
         (429, Snooze) => other(tr!("No snooze left, or an ad is just starting")),
         (429, _) => {
             let seconds = [&body["data"][0]["retry_after"], &body["retry_after"]]
@@ -506,6 +555,11 @@ fn failure(action: TwitchAction, status: u16, body: &Value) -> ActionError {
         }
         _ => ActionError::Other(super::api::error_message(body, status)),
     }
+}
+
+/// Why the user's own channel gets no shoutout.
+fn own_shoutout() -> &'static str {
+    tr!("You can't give your own channel a shoutout")
 }
 
 /// How often and how long a new clip is asked for.
@@ -626,6 +680,17 @@ impl Session {
             TwitchRequest::CancelRaid => {
                 let path = format!("/raids?broadcaster_id={me}");
                 self.call(A::CancelRaid, "DELETE", &path, None)?;
+            }
+            TwitchRequest::Shoutout(target) => {
+                let to = encode(&target.id);
+                if to == me {
+                    return Err(ActionError::Other(own_shoutout().into()));
+                }
+                let path = format!(
+                    "/chat/shoutouts?from_broadcaster_id={me}&to_broadcaster_id={to}&moderator_id={me}"
+                );
+                self.call(A::Shoutout, "POST", &path, None)?;
+                return Ok(TwitchDone::Shoutout(target.clone()));
             }
             TwitchRequest::StartPoll(poll) => {
                 let body = json!({
@@ -775,9 +840,7 @@ impl Session {
             )));
         }
         if self.user().is_some_and(|me| me.id == id) {
-            return Err(ActionError::Other(
-                tr!("You can't raid your own channel").into(),
-            ));
+            return Err(ActionError::Other(tr!("That's your own channel").into()));
         }
         let path = format!("/streams?user_id={}", encode(&id));
         let streams = self.call(action, "GET", &path, None)?;
@@ -1070,7 +1133,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    const ALL: [TwitchAction; 9] = [
+    const ALL: [TwitchAction; 10] = [
         TwitchAction::Marker,
         TwitchAction::Clip,
         TwitchAction::AdBreak,
@@ -1078,6 +1141,7 @@ mod tests {
         TwitchAction::FindRaid,
         TwitchAction::Raid,
         TwitchAction::CancelRaid,
+        TwitchAction::Shoutout,
         TwitchAction::Poll,
         TwitchAction::Prediction,
     ];
@@ -1408,6 +1472,70 @@ mod tests {
     }
 
     #[test]
+    fn shoutouts_and_their_errors() {
+        let channel = |id: &str| RaidTarget {
+            id: id.into(),
+            login: "ada".into(),
+            display_name: "Ada".into(),
+            live: None,
+        };
+        let request = TwitchRequest::Shoutout(channel("7"));
+        assert_eq!(request.action(), Some(TwitchAction::Shoutout));
+        let (asked, result, news) = run(&request, vec![(204, Value::Null)]);
+        assert_eq!(
+            asked,
+            [
+                "POST /helix/chat/shoutouts?from_broadcaster_id=42&to_broadcaster_id=7&moderator_id=42"
+            ]
+        );
+        assert_eq!(result, Ok(TwitchDone::Shoutout(channel("7"))));
+        assert!(news.is_empty());
+        // One's own channel: not even asked.
+        let (asked, result, _) = run(&TwitchRequest::Shoutout(channel("42")), Vec::new());
+        assert!(asked.is_empty() && result.is_err());
+
+        // Twitch's words for each.
+        let fail = |status, message: &str| {
+            failure(
+                TwitchAction::Shoutout,
+                status,
+                &json!({ "status": status, "message": message }),
+            )
+        };
+        let limit = |same_channel| ActionError::ShoutoutLimit { same_channel };
+        assert_eq!(
+            fail(
+                429,
+                "The broadcaster exceeded the number of Shoutouts they may send within a given window."
+            ),
+            limit(false)
+        );
+        assert_eq!(
+            fail(
+                429,
+                "The broadcaster exceeded the number of Shoutouts they may send the same broadcaster within a given window."
+            ),
+            limit(true)
+        );
+        assert_ne!(limit(true).to_string(), limit(false).to_string());
+        // No viewers is not "offline": markers and clips stay on.
+        let quiet = fail(
+            400,
+            "The broadcaster is not streaming live or does not have one or more viewers.",
+        );
+        assert!(matches!(&quiet, ActionError::Other(text) if text.contains("viewer")));
+        assert_eq!(
+            fail(400, "The broadcaster may not give themselves a Shoutout."),
+            ActionError::Other(own_shoutout().into())
+        );
+        let refused = fail(
+            403,
+            "The broadcaster may not send the specified broadcaster a Shoutout.",
+        );
+        assert!(matches!(&refused, ActionError::Other(text) if !text.contains("403")));
+    }
+
+    #[test]
     fn channel_names() {
         for text in [
             "Ada_99",
@@ -1674,6 +1802,7 @@ mod tests {
             TwitchAction::AdBreak,
             TwitchAction::Snooze,
             TwitchAction::Raid,
+            TwitchAction::Shoutout,
             TwitchAction::Poll,
             TwitchAction::Prediction,
         ] {

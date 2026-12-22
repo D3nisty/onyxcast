@@ -426,6 +426,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> streamelements-token;
     in property <bool> streamelements-stored;
     callback apply-client-id(string);
+    // The viewers a raid needs for an automatic shoutout; "0" is off.
+    in-out property <string> auto-shoutout: "0";
+    callback choose-auto-shoutout(string);
     callback twitch-connect();
     callback twitch-disconnect();
     callback open-activation();
@@ -517,6 +520,9 @@ export component SettingsWindow inherits Window {
 
     changed meter-rate => {
         root.choose-meter-rate(self.meter-rate);
+    }
+    changed auto-shoutout => {
+        root.choose-auto-shoutout(self.auto-shoutout);
     }
 
     public function sync-color-scheme() {
@@ -672,6 +678,9 @@ export component SettingsWindow inherits Window {
         // Accounts & Alerts
         if anchor == "twitch" {
             return { top: client-id-row.y, height: twitch-row.y + twitch-row.height - client-id-row.y };
+        }
+        if anchor == "auto-shoutout" {
+            return { top: auto-shoutout-row.y, height: auto-shoutout-hint.y + auto-shoutout-hint.height - auto-shoutout-row.y };
         }
         if anchor == "streamlabs" {
             return { top: streamlabs-row.y, height: streamlabs-hint.y + streamlabs-hint.height - streamlabs-row.y };
@@ -1861,6 +1870,17 @@ export component SettingsWindow inherits Window {
                                 root.twitch-disconnect();
                             }
                         }
+                    }
+                    auto-shoutout-row := FormRow {
+                        label: @tr("Shoutout after raids");
+                        Choice {
+                            options: ["0", "1", "5", "10", "25"];
+                            labels: [@tr("Off"), "1+", "5+", "10+", "25+"];
+                            value <=> root.auto-shoutout;
+                        }
+                    }
+                    auto-shoutout-hint := Hint {
+                        text: @tr("Automatic shoutout after raids: a channel that raids you with at least this many viewers gets a Twitch shoutout at once. Twitch takes one every 2 minutes, so others wait their turn, for 10 minutes at most.");
                     }
                     streamlabs-row := FormRow {
                         label: @tr("Streamlabs token");

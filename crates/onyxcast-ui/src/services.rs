@@ -15,8 +15,8 @@ use std::time::{Duration, Instant, SystemTime};
 use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
-    Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru, RemoteImage,
-    SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch,
+    Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru, RaidTarget,
+    RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch,
 };
 use slint::{
     Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
@@ -442,6 +442,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             while services.activity.row_count() > MAX_ACTIVITY {
                 services.activity.remove(MAX_ACTIVITY);
             }
+            crate::twitch_actions::raided_by(shell, &activity);
         }
         ServiceEvent::ChannelInfo { title, category } => {
             let mut state = services.state.borrow_mut();
@@ -745,17 +746,34 @@ fn parse_color(text: &str) -> Option<Color> {
 }
 
 fn activity_line(activity: &Activity) -> ActivityLine {
+    let raider = |field: fn(&RaidTarget) -> &String| {
+        (activity.channel.as_ref()).map_or_else(Default::default, |c| field(c).into())
+    };
     ActivityLine {
         kind: activity.kind.name().into(),
         summary: activity.summary().into(),
         message: activity.message.as_str().into(),
         time: clock(activity.at).into(),
         service: activity.service.label().into(),
+        raider: raider(|c| &c.id),
+        raider_login: raider(|c| &c.login),
+        raider_name: raider(|c| &c.display_name),
     }
 }
 
+/// The channel behind a raid in the activity list, by its id.
+pub(crate) fn raider(shell: &Shell, id: &str) -> Option<RaidTarget> {
+    let row = shell.services.activity.iter().find(|a| a.raider == id)?;
+    Some(RaidTarget {
+        id: row.raider.into(),
+        login: row.raider_login.into(),
+        display_name: row.raider_name.into(),
+        live: None,
+    })
+}
+
 /// `"21:04"` in local time.
-fn clock(at: SystemTime) -> String {
+pub(crate) fn clock(at: SystemTime) -> String {
     onyxcast_core::local_clock(at).map_or_else(String::new, |(h, m)| format!("{h:02}:{m:02}"))
 }
 

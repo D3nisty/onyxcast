@@ -1,5 +1,5 @@
 // The Twitch actions panel and its dialog (docs/concept.md §5.22): stream
-// markers, clips, ads, raids, polls and predictions. Rust
+// markers, clips, ads, raids, shoutouts, polls and predictions. Rust
 // (src/twitch_actions.rs) says what can be used and why not, and fills in
 // the texts; nothing here runs by itself.
 
@@ -26,9 +26,12 @@ component Heading inherits Text {
 // can); the tooltip and screen readers say it too.
 component ActionButton inherits Button {
     in property <string> why;
+    // Something else to know, while it can be used.
+    in property <string> note;
+    property <string> more: root.why != "" ? root.why : root.note;
     enabled: root.why == "";
-    tooltip: root.why == "" ? root.text : root.text + " · " + root.why;
-    accessible-description: root.why;
+    tooltip: root.more == "" ? root.text : root.text + " · " + root.more;
+    accessible-description: root.more;
 }
 
 // One choice of a poll or prediction with its share as a bar.
@@ -212,6 +215,15 @@ export component TwitchActionsPanel inherits Panel {
                     }
                 }
                 ActionButton {
+                    icon: Icons.shoutout;
+                    text: @tr("Give a shoutout…");
+                    why: App.twitch-panel.shoutout;
+                    note: App.twitch-panel.shoutout-wait;
+                    clicked => {
+                        App.twitch-open("shoutout");
+                    }
+                }
+                ActionButton {
                     icon: Icons.poll;
                     text: @tr("Start a poll…");
                     why: App.twitch-panel.poll;
@@ -260,6 +272,10 @@ export component TwitchActionsPanel inherits Panel {
                         App.twitch-cancel-raid();
                     }
                 }
+            }
+
+            if App.twitch-panel.shoutout-state != "": Hint {
+                text: App.twitch-panel.shoutout-state;
             }
 
             Heading {
@@ -395,11 +411,12 @@ export component TwitchActionsPanel inherits Panel {
     }
 }
 
-// A channel raided before: a click (or Enter) picks it, the button beside
-// it takes it off the list.
+// A channel raided before, or one that raided: a click (or Enter) picks it.
+// The button beside a `removable` one takes it off the list.
 component RaidedRow inherits HorizontalLayout {
     in property <RaidRow> raided;
     in property <bool> enabled: true;
+    in property <bool> removable: true;
     callback picked();
     callback removed();
     // The keyboard came here: the list scrolls to it.
@@ -475,7 +492,7 @@ component RaidedRow inherits HorizontalLayout {
             }
         }
     }
-    VerticalLayout {
+    if root.removable: VerticalLayout {
         alignment: center;
         Button {
             icon: Icons.remove;
@@ -494,11 +511,12 @@ component RaidedRow inherits HorizontalLayout {
     }
 }
 
-// One of the raid form's lists.
+// One of the raid or shoutout form's lists.
 component RaidedList inherits VerticalLayout {
     in property <string> heading;
     in property <[RaidRow]> rows;
     in property <bool> enabled: true;
+    in property <bool> removable: true;
     callback picked(string);
     callback removed(string);
     // The row that has the keyboard: its top in the window, and its height.
@@ -515,6 +533,7 @@ component RaidedList inherits VerticalLayout {
     for channel in root.rows: RaidedRow {
         raided: channel;
         enabled: root.enabled;
+        removable: root.removable;
         picked => {
             root.picked(channel.id);
         }
@@ -527,16 +546,19 @@ component RaidedList inherits VerticalLayout {
     }
 }
 
-// The dialog for a raid, a new poll or prediction, or a prediction's result.
+// The dialog for a raid, a shoutout, a new poll or prediction, or a
+// prediction's result.
 export component TwitchWindow inherits Window {
-    // "raid", "poll", "prediction" or "resolve".
+    // "raid", "shoutout", "poll", "prediction" or "resolve".
     in property <string> form;
+    // The form is about a channel: it has the name field and the look-up.
+    property <bool> names: root.form == "raid" || root.form == "shoutout";
     // Waiting for Twitch's answer.
     in property <bool> busy;
     // Why it did not work, e.g. a missing title.
     in property <string> problem;
 
-    // Raid: the name typed, and who that is (empty until looked up).
+    // Raid and shoutout: the name typed, and who that is (empty until looked up).
     in-out property <string> channel;
     in property <string> found-name;
     in property <string> found-detail;
@@ -544,6 +566,8 @@ export component TwitchWindow inherits Window {
     // the same list).
     in property <[RaidRow]> recent-raids;
     in property <[RaidRow]> most-raided;
+    // The channels that raided the user last.
+    in property <[RaidRow]> raiders;
     // Poll and prediction.
     in-out property <string> question;
     in-out property <[string]> options;
@@ -566,7 +590,7 @@ export component TwitchWindow inherits Window {
     callback submit();
     callback close-window();
 
-    title: root.form == "raid" ? @tr("Raid a Channel") : root.form == "poll" ? @tr("New Poll") : root.form == "prediction" ? @tr("New Prediction") : @tr("Resolve Prediction");
+    title: root.form == "raid" ? @tr("Raid a Channel") : root.form == "shoutout" ? @tr("Give a Shoutout") : root.form == "poll" ? @tr("New Poll") : root.form == "prediction" ? @tr("New Prediction") : @tr("Resolve Prediction");
     preferred-width: 400px;
     preferred-height: 420px;
     min-width: 260px;
@@ -607,7 +631,7 @@ export component TwitchWindow inherits Window {
     public function focus-first() {
         // Not where the last form was left (QA run 26).
         scroll.content-y = 0px;
-        if root.form == "raid" {
+        if root.names {
             name.focus-input();
         } else if root.form == "resolve" {
             keys.focus();
@@ -641,14 +665,14 @@ export component TwitchWindow inherits Window {
 
                     // Both fields always exist, so Rust can focus them.
                     HorizontalLayout {
-                        visible: root.form == "raid";
-                        height: root.form == "raid" ? Theme.control-height : 0px;
+                        visible: root.names;
+                        height: root.names ? Theme.control-height : 0px;
                         spacing: Theme.space-xs;
                         name := TextField {
                             text <=> root.channel;
                             placeholder: @tr("Channel name");
                             label: self.placeholder;
-                            enabled: root.form == "raid";
+                            enabled: root.names;
                             edited => {
                                 root.channel-edited();
                             }
@@ -663,13 +687,13 @@ export component TwitchWindow inherits Window {
                         }
                         Button {
                             text: @tr("Look up");
-                            enabled: root.form == "raid" && !root.busy && root.channel != "";
+                            enabled: root.names && !root.busy && root.channel != "";
                             clicked => {
                                 root.look-up();
                             }
                         }
                     }
-                    if root.form == "raid" && root.found-name != "": Rectangle {
+                    if root.names && root.found-name != "": Rectangle {
                         border-radius: Theme.radius-md;
                         background: Theme.bg-panel;
                         VerticalLayout {
@@ -737,6 +761,22 @@ export component TwitchWindow inherits Window {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if root.form == "shoutout" && root.found-name == "" && root.raiders.length == 0: Hint {
+                        text: @tr("Channels that raid you will be listed here.");
+                    }
+                    if root.form == "shoutout" && root.found-name == "" && root.raiders.length > 0: RaidedList {
+                        heading: @tr("Recently raided you");
+                        rows: root.raiders;
+                        enabled: !root.busy;
+                        removable: false;
+                        picked(id) => {
+                            root.pick(id);
+                        }
+                        focused(top, size) => {
+                            root.reveal(top, size);
                         }
                     }
 
@@ -834,9 +874,9 @@ export component TwitchWindow inherits Window {
                     }
                 }
                 Button {
-                    text: root.form == "raid" ? @tr("Raid…") : root.form == "resolve" ? @tr("Resolve") : @tr("Start");
+                    text: root.form == "raid" ? @tr("Raid…") : root.form == "shoutout" ? @tr("Send") : root.form == "resolve" ? @tr("Resolve") : @tr("Start");
                     primary: true;
-                    enabled: !root.busy && (root.form == "raid" ? root.found-name != "" : root.form == "resolve" ? root.outcome >= 0 : true);
+                    enabled: !root.busy && (root.names ? root.found-name != "" : root.form == "resolve" ? root.outcome >= 0 : true);
                     clicked => {
                         root.submit();
                     }

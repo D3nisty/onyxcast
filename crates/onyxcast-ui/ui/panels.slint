@@ -2021,7 +2021,12 @@ export component ChatPanel inherits Panel {
 export component ActivityPanel inherits Panel {
     in property <[ActivityLine]> activity;
     in property <string> status;
+    // Why the raider last pointed at can't get a shoutout now.
+    in property <string> shoutout-why;
     callback clear();
+    // A raid's channel, by its id.
+    callback shoutout(string);
+    callback shoutout-pointed(string);
 
     title: @tr("ACTIVITY");
 
@@ -2080,6 +2085,31 @@ export component ActivityPanel inherits Panel {
                                 color: Theme.fg-muted;
                                 font-size: Theme.size-sm;
                                 wrap: word-wrap;
+                            }
+                        }
+                        // It stays on during a pause: a click says how long.
+                        if item.raider != "": VerticalLayout {
+                            alignment: center;
+                            Button {
+                                icon: Icons.shoutout;
+                                text: @tr("Give a shoutout");
+                                full-text: @tr("Give {} a shoutout", item.raider-name);
+                                tooltip: root.shoutout-why == "" ? self.text : self.text + " · " + root.shoutout-why;
+                                accessible-description: root.shoutout-why;
+                                flat: true;
+                                clicked => {
+                                    root.shoutout(item.raider);
+                                }
+                                changed has-hover => {
+                                    if self.has-hover {
+                                        root.shoutout-pointed(item.raider);
+                                    }
+                                }
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.shoutout-pointed(item.raider);
+                                    }
+                                }
                             }
                         }
                     }
@@ -2615,8 +2645,15 @@ export component PanelContent inherits Rectangle {
         chrome: false;
         activity: App.activity;
         status: App.twitch-status;
+        shoutout-why: App.twitch-shoutout-why;
         clear => {
             App.clear-activity();
+        }
+        shoutout(id) => {
+            App.twitch-shoutout(id);
+        }
+        shoutout-pointed(id) => {
+            App.twitch-shoutout-pointed(id);
         }
     }
     if root.panel.kind == PanelKind.stream-info: StreamInfoPanel {

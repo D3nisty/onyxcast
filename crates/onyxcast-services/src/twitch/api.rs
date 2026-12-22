@@ -40,11 +40,12 @@ impl Endpoints {
 /// What Onyxcast asks for: reading and sending chat, follows, subs, bits,
 /// changing the title and category (and stream markers), listing the emotes
 /// the user may send (the emote picker), and the quick actions
-/// (`actions.rs`): clips, ads, raids, polls and predictions.
+/// (`actions.rs`): clips, ads, raids, shoutouts, polls and predictions.
 pub(crate) const SCOPES: &str = "user:read:chat user:write:chat moderator:read:followers \
      channel:read:subscriptions bits:read channel:manage:broadcast user:read:emotes \
      clips:edit channel:edit:commercial channel:read:ads channel:manage:ads \
-     channel:manage:raids channel:manage:polls channel:manage:predictions";
+     channel:manage:raids channel:manage:polls channel:manage:predictions \
+     moderator:manage:shoutouts";
 
 /// Listing every emote the user may use ("Get User Emotes"). Logins from
 /// before the emote picker lack it.
@@ -514,10 +515,10 @@ mod tests {
     #[test]
     fn asks_each_scope_once() {
         let mut scopes: Vec<&str> = SCOPES.split_whitespace().collect();
-        assert_eq!(scopes.len(), 14);
+        assert_eq!(scopes.len(), 15);
         scopes.sort_unstable();
         scopes.dedup();
-        assert_eq!(scopes.len(), 14);
+        assert_eq!(scopes.len(), 15);
     }
 
     #[test]

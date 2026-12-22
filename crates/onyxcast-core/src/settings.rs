@@ -540,6 +540,9 @@ pub struct TwitchSettings {
     pub client_id: String,
     /// The emote picker's Recent tab: codes only, newest first.
     pub recent_emotes: Vec<String>,
+    /// A raid with at least this many viewers gets its channel a shoutout
+    /// by itself; 0 for never.
+    pub auto_shoutout_viewers: u32,
 }
 
 /// System-wide hotkeys (they work while a game has focus). Each is an
@@ -566,6 +569,7 @@ pub struct HotkeySettings {
     pub screenshot: Option<String>,
     pub twitch_marker: Option<String>,
     pub twitch_clip: Option<String>,
+    pub twitch_shoutout: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -593,6 +597,8 @@ pub enum HotkeyAction {
     TwitchMarker,
     /// Creates a clip on Twitch.
     TwitchClip,
+    /// Gives whoever raided last a shoutout.
+    TwitchShoutout,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -627,7 +633,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -646,6 +652,7 @@ impl HotkeyAction {
         Self::Screenshot,
         Self::TwitchMarker,
         Self::TwitchClip,
+        Self::TwitchShoutout,
     ];
 
     pub fn label(self) -> &'static str {
@@ -670,6 +677,7 @@ impl HotkeyAction {
             Self::Screenshot => tr!("Screenshot of the program"),
             Self::TwitchMarker => tr!("Set a Twitch stream marker"),
             Self::TwitchClip => tr!("Create a Twitch clip"),
+            Self::TwitchShoutout => tr!("Shoutout to the last raider"),
         }
     }
 
@@ -706,6 +714,7 @@ impl HotkeySettings {
             HotkeyAction::Screenshot => &self.screenshot,
             HotkeyAction::TwitchMarker => &self.twitch_marker,
             HotkeyAction::TwitchClip => &self.twitch_clip,
+            HotkeyAction::TwitchShoutout => &self.twitch_shoutout,
         }
     }
 
@@ -724,6 +733,7 @@ impl HotkeySettings {
             HotkeyAction::Screenshot => &mut self.screenshot,
             HotkeyAction::TwitchMarker => &mut self.twitch_marker,
             HotkeyAction::TwitchClip => &mut self.twitch_clip,
+            HotkeyAction::TwitchShoutout => &mut self.twitch_shoutout,
         }
     }
 
@@ -1220,6 +1230,7 @@ mod tests {
             "screenshot",
             "twitch_marker",
             "twitch_clip",
+            "twitch_shoutout",
         ] {
             assert!(text.contains(&format!("{key} = \"Ctrl+F")), "{key}: {text}");
         }

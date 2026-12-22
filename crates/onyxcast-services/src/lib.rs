@@ -198,6 +198,8 @@ pub struct Activity {
     pub user: Option<String>,
     /// A message that came with it (resub, cheer or tip), may be empty.
     pub message: String,
+    /// The channel a raid came from.
+    pub channel: Option<RaidTarget>,
     pub at: SystemTime,
 }
 
@@ -399,6 +401,7 @@ mod tests {
             kind,
             user: user.map(Into::into),
             message: String::new(),
+            channel: None,
             at: SystemTime::now(),
         };
         assert_eq!(

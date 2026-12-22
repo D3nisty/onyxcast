@@ -15,8 +15,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use onyxcast_services::{
-    Connection, NewPoll, POLL_LIMITS, PREDICTION_LIMITS, PollInfo, PollStatus, Service,
-    ServiceEvent, Twitch, TwitchDone, TwitchRequest, TwitchUpdate,
+    ActionError, ActivityKind, Connection, NewPoll, POLL_LIMITS, PREDICTION_LIMITS, PollInfo,
+    PollStatus, RaidTarget, Service, ServiceEvent, Twitch, TwitchDone, TwitchRequest, TwitchUpdate,
 };
 
 /// The first event `pick` takes, within half a minute.
@@ -33,12 +33,17 @@ fn wait<T>(rx: &Receiver<ServiceEvent>, pick: impl Fn(ServiceEvent) -> Option<T>
 
 /// Changes what the mock plays: `/mock/set?<query>`.
 fn set(query: &str) {
+    mock(&format!("set?{query}"));
+}
+
+/// Asks the mock for `/mock/<path>`.
+fn mock(path: &str) {
     let base = std::env::var("ONYXCAST_TWITCH_MOCK").unwrap();
     let address = base.trim_end_matches('/').strip_prefix("http://").unwrap();
     let mut stream = TcpStream::connect(address).unwrap();
     write!(
         stream,
-        "GET /mock/set?{query} HTTP/1.1\r\nHost: mock\r\nConnection: close\r\n\r\n"
+        "GET /mock/{path} HTTP/1.1\r\nHost: mock\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
     let mut answer = String::new();
@@ -152,6 +157,53 @@ fn every_action_against_the_mock() {
     });
     live.sort();
     assert_eq!(live, [("2000".into(), 1234), ("2001".into(), 87)]);
+
+    // Raids to this channel come with who raided, each once.
+    let raider = || {
+        wait(&rx, |e| match e {
+            ServiceEvent::Activity(a) => {
+                let ActivityKind::Raid { viewers } = a.kind else {
+                    return None;
+                };
+                let age = a.at.elapsed().unwrap_or_default().as_secs();
+                a.channel.map(|c| (c, viewers, age))
+            }
+            _ => None,
+        })
+    };
+    mock("raid?from=grace&viewers=12&twice=1");
+    let (grace, viewers, age) = raider();
+    assert_eq!((grace.id.as_str(), grace.login.as_str()), ("2000", "grace"));
+    assert_eq!((viewers, age), (12, 0));
+    mock("raid?from=ada&viewers=3&late=3600");
+    let (ada, _, age) = raider();
+    assert_eq!(ada.login, "ada", "grace's second message is dropped");
+    assert!(age >= 3600, "an old one keeps its time");
+
+    // Shoutouts, with both pauses short.
+    let shout = |channel: &RaidTarget| done(TwitchRequest::Shoutout(channel.clone()));
+    let shown = || {
+        wait(&rx, |e| match e {
+            ServiceEvent::Twitch(TwitchUpdate::ShoutoutSent { id, next, same }) => {
+                Some((id, next, same))
+            }
+            _ => None,
+        })
+    };
+    set("shoutout_every=2&shoutout_same=6&viewers=0");
+    assert!(matches!(shout(&grace), Err(ActionError::Other(_))));
+    set("viewers=42");
+    assert_eq!(shout(&grace), Ok(TwitchDone::Shoutout(grace.clone())));
+    assert_eq!(shown(), ("2000".into(), Some(2), Some(6)));
+    let limit = |same_channel| Err(ActionError::ShoutoutLimit { same_channel });
+    assert_eq!(shout(&ada), limit(false));
+    std::thread::sleep(Duration::from_millis(2200));
+    assert_eq!(shout(&grace), limit(true));
+    assert_eq!(shout(&ada), Ok(TwitchDone::Shoutout(ada.clone())));
+    assert_eq!(shown().0, "2001");
+    // Sent on Twitch's site.
+    set("shoutout=linus");
+    assert_eq!(shown().0, "3000");
 
     let choices = ["Yes".to_owned(), "No".to_owned()];
     let new = NewPoll::check(POLL_LIMITS, "Again?", &choices, 60).unwrap();

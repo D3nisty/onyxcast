@@ -682,6 +682,11 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             });
         });
     });
+    window.on_choose_auto_shoutout(|viewers| {
+        if let Ok(viewers) = viewers.parse::<u32>() {
+            defer(move |shell| crate::twitch_actions::set_auto_shoutout(shell, viewers));
+        }
+    });
     window.on_twitch_connect(|| defer(services::twitch_connect));
     window.on_twitch_disconnect(|| defer(services::twitch_disconnect));
     window.on_open_activation(|| defer(services::open_activation_page));
@@ -992,6 +997,8 @@ fn fill_accounts(shell: &Shell, w: &SettingsWindow) {
     w.set_streamelements_token("".into());
     w.set_streamlabs_stored(services::has_tip_token(shell, "streamlabs"));
     w.set_streamelements_stored(services::has_tip_token(shell, "streamelements"));
+    let viewers = crate::twitch_actions::auto_shoutout(shell);
+    w.set_auto_shoutout(viewers.to_string().into());
 }
 
 fn position_name(position: OverlayPosition) -> &'static str {
@@ -1631,6 +1638,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::Screenshot => shell.commands.send(Command::Screenshot),
         HotkeyAction::TwitchMarker => crate::twitch_actions::marker(shell, ""),
         HotkeyAction::TwitchClip => crate::twitch_actions::clip(shell),
+        HotkeyAction::TwitchShoutout => crate::twitch_actions::shoutout_last_raider(shell),
     }
 }
 

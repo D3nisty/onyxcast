@@ -220,6 +220,7 @@ fn streamlabs_tips(data: &Value) -> Vec<Activity> {
                 },
                 user: m["name"].as_str().map(str::to_owned),
                 message: m["message"].as_str().unwrap_or_default().to_owned(),
+                channel: None,
                 at: SystemTime::now(),
             })
         })
@@ -323,6 +324,7 @@ fn astro_message(text: &str) -> Astro {
                 },
                 user: d["user"]["username"].as_str().map(str::to_owned),
                 message: d["message"].as_str().unwrap_or_default().to_owned(),
+                channel: None,
                 at: SystemTime::now(),
             }))
         }

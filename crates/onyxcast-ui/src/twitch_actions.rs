@@ -1,21 +1,21 @@
 //! The Twitch Actions panel and its dialog (`docs/concept.md` §5.22):
-//! stream markers, clips, ads, raids, polls and predictions.
+//! stream markers, clips, ads, raids, shoutouts, polls and predictions.
 //!
 //! Twitch reports polls, predictions, ads and going live by itself
 //! (EventSub). While the panel shows and something counts down, a timer
 //! moves the texts once a second and reads the ad schedule about once a
-//! minute; otherwise nothing runs.
+//! minute; otherwise nothing runs, but for a shoutout that waits for its turn.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::{
-    AD_LENGTHS, ActionError, AdClock, AdPhase, Blocked, Connection, NewPoll, POLL_LIMITS,
-    PREDICTION_LIMITS, PollInfo, PollStatus, RAID_COUNTDOWN, RaidTarget, Service, TwitchAccess,
-    TwitchAction, TwitchDone, TwitchRequest, TwitchUpdate, blocked,
+    AD_LENGTHS, ActionError, Activity, ActivityKind, AdClock, AdPhase, Blocked, Connection,
+    NewPoll, POLL_LIMITS, PREDICTION_LIMITS, PollInfo, PollStatus, RAID_COUNTDOWN, RaidTarget,
+    Service, TwitchAccess, TwitchAction, TwitchDone, TwitchRequest, TwitchUpdate, blocked,
 };
 use slint::{
     CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
@@ -25,6 +25,7 @@ use crate::dock::PanelId;
 use crate::docking::{Host, panel_shown, panel_visible, place_near_main, set_rows};
 use crate::raid_history::{RaidHistory, RaidedChannel, now, summary};
 use crate::services::said;
+use crate::shoutouts::{Raider, Shoutouts, Wait, Waiting, viewers_choice};
 use crate::{
     App, RaidRow, Shell, TwitchChoice, TwitchPanelData, TwitchWindow, confirm, defer, init_window,
 };
@@ -44,6 +45,7 @@ const OLD_RESULT: i64 = 600;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
     Raid,
+    Shoutout,
     Poll,
     Prediction,
     Resolve,
@@ -53,6 +55,7 @@ impl Form {
     fn key(self) -> &'static str {
         match self {
             Self::Raid => "raid",
+            Self::Shoutout => "shoutout",
             Self::Poll => "poll",
             Self::Prediction => "prediction",
             Self::Resolve => "resolve",
@@ -60,9 +63,14 @@ impl Form {
     }
 
     fn from_key(key: &str) -> Option<Self> {
-        [Self::Raid, Self::Poll, Self::Prediction, Self::Resolve]
-            .into_iter()
-            .find(|form| form.key() == key)
+        let all = [
+            Self::Raid,
+            Self::Shoutout,
+            Self::Poll,
+            Self::Prediction,
+            Self::Resolve,
+        ];
+        all.into_iter().find(|form| form.key() == key)
     }
 }
 
@@ -91,6 +99,10 @@ pub(crate) struct State {
     /// The raid form's lists.
     recent: Rc<VecModel<RaidRow>>,
     most: Rc<VecModel<RaidRow>>,
+    /// The shoutout form's list.
+    raiders: Rc<VecModel<RaidRow>>,
+    /// Runs once, when the next automatic shoutout can be sent.
+    shoutout_timer: Timer,
 }
 
 impl State {
@@ -121,11 +133,14 @@ struct Data {
     clip: Clip,
     /// The raid waiting to start, and when it does.
     raid: Option<(RaidTarget, i64)>,
+    shoutouts: Shoutouts,
+    /// The shoutout just sent, if it was an automatic one.
+    automatic: Option<Waiting>,
     poll: Results,
     prediction: Results,
     /// The action the open dialog waits for.
     awaiting: Option<TwitchAction>,
-    /// The name in the raid form wasn't changed since it was looked up.
+    /// The name in the form wasn't changed since it was looked up.
     looked_up: bool,
     found: Option<RaidTarget>,
     /// The live ones of the channels in the raid form's lists, by id, with
@@ -256,7 +271,68 @@ impl Data {
             | TwitchRequest::LockPrediction(_)
             | TwitchRequest::ResolvePrediction { .. }
             | TwitchRequest::CancelPrediction(_) => self.barred(action).unwrap_or_default(),
+            TwitchRequest::Shoutout(channel) => self.no_shoutout(&channel.id, now),
             _ => self.reason(action, now),
+        }
+    }
+
+    /// Why the channel `id` can't get a shoutout now; empty if it can.
+    fn no_shoutout(&self, id: &str, now: i64) -> String {
+        if let Some(reason) = self.barred(TwitchAction::Shoutout) {
+            reason
+        } else if self.is_me(id) {
+            tr!("You can't give your own channel a shoutout").into()
+        } else {
+            let wait = self.shoutouts.wait(id, now);
+            wait.map_or_else(String::new, |w| w.text(clock))
+        }
+    }
+
+    fn is_me(&self, id: &str) -> bool {
+        self.access.as_ref().is_some_and(|a| a.user_id == id)
+    }
+
+    /// A raid came in at `since`. With at least `least` viewers (0: never)
+    /// its channel gets a shoutout as soon as Twitch takes one. True if only
+    /// the login is in the way.
+    fn raided_by(
+        &mut self,
+        channel: &RaidTarget,
+        viewers: u32,
+        least: u32,
+        since: i64,
+        now: i64,
+    ) -> bool {
+        self.shoutouts.raided(channel.clone(), viewers, since);
+        if least == 0 || viewers < least || self.is_me(&channel.id) {
+            return false;
+        }
+        match blocked(TwitchAction::Shoutout, self.access.as_ref(), self.live) {
+            None => {
+                self.shoutouts.enqueue(channel.clone(), since, now);
+                false
+            }
+            Some(why) => why == Blocked::MissingScope,
+        }
+    }
+
+    /// Notes how a shoutout went. True if the user needs no word about it:
+    /// an automatic one that waits again, or that was given already.
+    fn shoutout_done(&mut self, result: &Result<TwitchDone, ActionError>, now: i64) -> bool {
+        let automatic = self.automatic.take();
+        match result {
+            Ok(TwitchDone::Shoutout(channel)) => {
+                self.shoutouts.sent(&channel.id, now);
+                false
+            }
+            Err(ActionError::ShoutoutLimit {
+                same_channel: false,
+            }) => {
+                self.shoutouts.refused(now);
+                automatic.map(|w| self.shoutouts.put_back(w)).is_some()
+            }
+            Err(ActionError::ShoutoutLimit { same_channel: true }) => automatic.is_some(),
+            _ => false,
         }
     }
 
@@ -276,19 +352,22 @@ impl Data {
                 || matches!(self.ads.phase(now), AdPhase::Running { .. })
                 || self.ads.wait(now) > 0
                 || self.raid.is_some()
+                || self.shoutouts.pause(now) > 0
+                || self.shoutouts.next(now).is_some()
                 || [&self.poll, &self.prediction]
                     .iter()
                     .any(|r| (r.info.as_ref()).is_some_and(|p| p.status == PollStatus::Active)))
     }
 
     fn missing_scope(&self) -> bool {
-        const ALL: [TwitchAction; 8] = [
+        const ALL: [TwitchAction; 9] = [
             TwitchAction::Marker,
             TwitchAction::Clip,
             TwitchAction::AdBreak,
             TwitchAction::Snooze,
             TwitchAction::Raid,
             TwitchAction::CancelRaid,
+            TwitchAction::Shoutout,
             TwitchAction::Poll,
             TwitchAction::Prediction,
         ];
@@ -313,7 +392,7 @@ impl Data {
             );
         }
         if self.live == Some(false) {
-            hints.push(tr!("Markers, clips and ads work while you are live.").into());
+            hints.push(tr!("Markers, clips, ads and shoutouts work while you are live.").into());
         }
         hints
     }
@@ -334,6 +413,15 @@ impl Data {
                 clock(at - now)
             )
         });
+        let pause = self.shoutouts.pause(now);
+        let shoutout_wait = (pause > 0).then(|| Wait::Next(pause).text(clock));
+        let shoutout_state = self.shoutouts.next(now).map(|(channel, left)| {
+            tr!(
+                "Automatic shoutout to {0} in {1}",
+                channel.display_name,
+                clock(left)
+            )
+        });
         let title = |r: &Results| r.info.as_ref().map_or("", |p| p.title.as_str()).into();
         let state = |r: &Results| (r.info.as_ref()).map_or_else(String::new, |p| status(p, now));
         TwitchPanelData {
@@ -341,6 +429,9 @@ impl Data {
             clip: reason(TwitchAction::Clip),
             raid: reason(TwitchAction::Raid),
             cancel_raid: barred(TwitchAction::CancelRaid),
+            shoutout: barred(TwitchAction::Shoutout),
+            shoutout_wait: shoutout_wait.unwrap_or_default().into(),
+            shoutout_state: shoutout_state.unwrap_or_default().into(),
             ad: reason(TwitchAction::AdBreak),
             snooze: reason(TwitchAction::Snooze),
             poll: reason(TwitchAction::Poll),
@@ -475,6 +566,20 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.on_twitch_cancel_raid(|| {
         defer(|shell| {
             send(shell, TwitchRequest::CancelRaid);
+        });
+    });
+    app.on_twitch_shoutout(|id| {
+        defer(move |shell| {
+            if let Some(channel) = crate::services::raider(shell, &id) {
+                send(shell, TwitchRequest::Shoutout(channel));
+            }
+        });
+    });
+    // The tooltip says how long to wait, without a timer for it.
+    app.on_twitch_shoutout_pointed(|id| {
+        defer(move |shell| {
+            let why = (shell.services.actions.data.borrow()).no_shoutout(&id, now());
+            shell.each_app(|app| app.set_twitch_shoutout_why(why.as_str().into()));
         });
     });
     app.on_twitch_open(|form| {
@@ -626,6 +731,7 @@ pub(crate) fn stop(shell: &Shell) {
     let state = &shell.services.actions;
     state.timer.stop();
     state.raid_timer.stop();
+    state.shoutout_timer.stop();
     if let Some(window) = state.window.borrow_mut().take() {
         let _ = window.hide();
     }
@@ -647,6 +753,7 @@ pub(crate) fn connection_changed(shell: &Shell, connection: &Connection) {
         Connection::Retrying { .. } => {}
         _ => {
             *shell.services.actions.data.borrow_mut() = Data::default();
+            shell.services.actions.shoutout_timer.stop();
             if let Some(raids) = shell.services.actions.raids.get() {
                 raids.borrow_mut().log_out();
             }
@@ -679,12 +786,20 @@ pub(crate) fn apply(shell: &Shell, update: TwitchUpdate) {
                 raids.borrow_mut().raided(&target, now);
                 schedule_settling(shell);
             }
+            TwitchUpdate::ShoutoutSent { id, next, same } => {
+                data.shoutouts.reported(&id, next, same, now);
+                defer(send_waiting);
+            }
             TwitchUpdate::LiveChannels(live) => data.live_channels = live.into_iter().collect(),
             TwitchUpdate::Live(live) => {
                 if data.live != Some(live) {
                     data.ads.clear();
                 }
                 data.live = Some(live);
+                if !live {
+                    data.shoutouts.drop_waiting();
+                    defer(send_waiting);
+                }
             }
             TwitchUpdate::Ads(schedule) => data.ads.schedule = Some(schedule),
             TwitchUpdate::AdBreak {
@@ -728,10 +843,19 @@ fn done(shell: &Shell, action: TwitchAction, result: Result<TwitchDone, ActionEr
         }
         _ => {}
     }
+    let mut quiet = false;
+    // Whom an automatic shoutout was for.
+    let mut automatic = None;
     let (awaited, notice, error) = {
         let mut data = state.data.borrow_mut();
         let data = &mut *data;
         data.busy.remove(&action);
+        if action == TwitchAction::Shoutout {
+            let waiting = data.automatic.as_ref();
+            automatic = waiting.map(|w| w.channel.display_name.clone());
+            quiet = data.shoutout_done(&result, now());
+            defer(send_waiting);
+        }
         let awaited = data.awaiting.take_if(|a| *a == action).is_some();
         match result {
             Ok(done) => (awaited, success(data, action, done, now()), None),
@@ -760,7 +884,11 @@ fn done(shell: &Shell, action: TwitchAction, result: Result<TwitchDone, ActionEr
     }
     match error {
         Some(error) if awaited && state.form.get().is_some() => problem(shell, &error),
-        Some(error) => shell.notice(&said(Service::Twitch, &error)),
+        Some(_) if quiet => {}
+        Some(error) => {
+            let error = automatic.map_or(error.clone(), |name| no_automatic(&name, &error));
+            shell.notice(&said(Service::Twitch, &error));
+        }
         None if awaited && action != TwitchAction::FindRaid => close(shell),
         None => {}
     }
@@ -797,6 +925,7 @@ fn success(data: &mut Data, action: TwitchAction, done: TwitchDone, now: i64) ->
             data.raid = Some((target, now + RAID_COUNTDOWN));
             Some(notice)
         }
+        TwitchDone::Shoutout(channel) => Some(tr!("Shoutout given to {0}", channel.display_name)),
         TwitchDone::Done => match action {
             TwitchAction::Snooze => Some(tr!("The next ad comes 5 minutes later").into()),
             TwitchAction::CancelRaid => {
@@ -831,6 +960,95 @@ fn schedule_settling(shell: &Shell) {
         .start(TimerMode::SingleShot, Duration::from_secs(wait), || {
             defer(settle_raids);
         });
+}
+
+// --- Shoutouts --------------------------------------------------------------------
+
+/// Someone raided the channel: it may get an automatic shoutout.
+pub(crate) fn raided_by(shell: &Shell, activity: &Activity) {
+    let (ActivityKind::Raid { viewers }, Some(channel)) = (&activity.kind, &activity.channel)
+    else {
+        return;
+    };
+    let least = shell.settings.borrow().twitch.auto_shoutout_viewers;
+    let since = (activity.at.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0);
+    let needs_login = {
+        let mut data = shell.services.actions.data.borrow_mut();
+        data.raided_by(channel, *viewers, least, since, now())
+    };
+    if needs_login {
+        let text = no_automatic(&channel.display_name, Blocked::MissingScope.text());
+        shell.notice(&said(Service::Twitch, &text));
+    }
+    send_waiting(shell);
+    fill_form(shell);
+}
+
+fn no_automatic(name: &str, why: &str) -> String {
+    tr!("No automatic shoutout to {0}: {1}", name, why)
+}
+
+/// Sends the automatic shoutout whose turn it is, or looks again once Twitch
+/// takes the next one. Nothing runs while none waits.
+fn send_waiting(shell: &Shell) {
+    let state = &shell.services.actions;
+    state.shoutout_timer.stop();
+    let (next, wait) = {
+        let mut data = state.data.borrow_mut();
+        // Its answer comes back here.
+        if data.busy.contains(&TwitchAction::Shoutout) {
+            return;
+        }
+        let now = now();
+        let next = data.shoutouts.take_next(now);
+        data.automatic.clone_from(&next);
+        (next, data.shoutouts.next(now).map(|(_, left)| left))
+    };
+    if let Some(waiting) = next {
+        if !send(shell, TwitchRequest::Shoutout(waiting.channel)) {
+            state.data.borrow_mut().automatic = None;
+        }
+        return;
+    }
+    if let Some(wait) = wait {
+        let wait = Duration::from_secs(u64::try_from(wait).unwrap_or(0).max(1));
+        (state.shoutout_timer).start(TimerMode::SingleShot, wait, || defer(send_waiting));
+    }
+    render(shell);
+}
+
+/// The hotkey: a shoutout to whoever raided last.
+pub(crate) fn shoutout_last_raider(shell: &Shell) {
+    let data = shell.services.actions.data.borrow();
+    let last = data.shoutouts.raiders().first().map(|r| r.channel.clone());
+    let connected = data.access.is_some();
+    drop(data);
+    match last {
+        Some(channel) => {
+            send(shell, TwitchRequest::Shoutout(channel));
+        }
+        None if connected => shell.notice(tr!("No channel has raided you since Twitch connected")),
+        None => shell.notice(Blocked::NotConnected.text()),
+    }
+}
+
+/// How many viewers a raid needs for an automatic shoutout; 0 for none.
+pub(crate) fn auto_shoutout(shell: &Shell) -> u32 {
+    viewers_choice(shell.settings.borrow().twitch.auto_shoutout_viewers)
+}
+
+pub(crate) fn set_auto_shoutout(shell: &Shell, viewers: u32) {
+    if auto_shoutout(shell) == viewers {
+        return;
+    }
+    shell.settings.borrow_mut().twitch.auto_shoutout_viewers = viewers;
+    shell.save_settings();
+    if viewers == 0 {
+        (shell.services.actions.data.borrow_mut().shoutouts).drop_waiting();
+        send_waiting(shell);
+    }
 }
 
 // --- Actions --------------------------------------------------------------------
@@ -975,6 +1193,7 @@ fn create(shell: &Shell) -> bool {
     window.on_look_up(|| defer(look_up));
     window.set_recent_raids(ModelRc::from(state.recent.clone()));
     window.set_most_raided(ModelRc::from(state.most.clone()));
+    window.set_raiders(ModelRc::from(state.raiders.clone()));
     window.on_pick_raid(|id| defer(move |shell| pick_raid(shell, &id)));
     window.on_forget_raid(|id| {
         defer(move |shell| {
@@ -1018,6 +1237,8 @@ fn open(shell: &Shell, form: Form) {
         let data = state.data.borrow();
         match form {
             Form::Raid => data.reason(TwitchAction::Raid, now()),
+            // Also during the pause between two: looking someone up takes time.
+            Form::Shoutout => data.barred(TwitchAction::Shoutout).unwrap_or_default(),
             Form::Poll => data.reason(TwitchAction::Poll, now()),
             Form::Prediction => data.reason(TwitchAction::Prediction, now()),
             Form::Resolve => data.barred(TwitchAction::Prediction).unwrap_or_default(),
@@ -1110,7 +1331,7 @@ fn close(shell: &Shell) {
     }
 }
 
-/// Shows whom the raid goes to, and whether the dialog waits for Twitch.
+/// Shows the form's lists, who was found, and whether the dialog waits for Twitch.
 fn fill_form(shell: &Shell) {
     let state = &shell.services.actions;
     if state.form.get().is_none() {
@@ -1122,6 +1343,9 @@ fn fill_form(shell: &Shell) {
         let rows = |channels| raid_rows(channels, &data.live_channels, now());
         set_rows(&state.recent, rows(raids.recent()));
         set_rows(&state.most, rows(raids.most_raided()));
+    }
+    if state.form.get() == Some(Form::Shoutout) {
+        set_rows(&state.raiders, raider_rows(data.shoutouts.raiders()));
     }
     let (name, detail) = data.found.as_ref().map_or_else(Default::default, found);
     if let Some(window) = &*state.window.borrow() {
@@ -1161,7 +1385,24 @@ fn raid_rows(channels: Vec<&RaidedChannel>, live: &HashMap<String, u32>, now: i6
         .collect()
 }
 
-/// The channel to raid: its name, and what it streams.
+/// The rows of the shoutout form's list.
+fn raider_rows(raiders: &[Raider]) -> Vec<RaidRow> {
+    (raiders.iter())
+        .map(|r| {
+            let at = Duration::from_secs(u64::try_from(r.at).unwrap_or(0));
+            let time = crate::services::clock(SystemTime::UNIX_EPOCH + at);
+            let viewers = trn!("{n} viewer", "{n} viewers", r.viewers);
+            RaidRow {
+                id: r.channel.id.as_str().into(),
+                name: channel_name(&r.channel.display_name, &r.channel.login).into(),
+                detail: format!("{time} · {viewers}").into(),
+                live: false,
+            }
+        })
+        .collect()
+}
+
+/// A channel looked up: its name, and what it streams.
 fn found(target: &RaidTarget) -> (String, String) {
     let name = channel_name(&target.display_name, &target.login);
     let detail = match &target.live {
@@ -1212,21 +1453,30 @@ fn look_up(shell: &Shell) {
     }
 }
 
-/// Puts a channel raided before into the name field and looks it up.
+/// Puts a channel from the form's lists into the name field and looks it up.
 fn pick_raid(shell: &Shell, id: &str) {
     let state = &shell.services.actions;
-    let channel = state.raids().borrow().get(id).cloned();
-    let Some(channel) = channel.filter(|_| state.data.borrow().awaiting.is_none()) else {
+    if state.data.borrow().awaiting.is_some() {
+        return;
+    }
+    let login = if state.form.get() == Some(Form::Shoutout) {
+        let data = state.data.borrow();
+        let raider = data.shoutouts.raiders().iter().find(|r| r.channel.id == id);
+        raider.map(|r| r.channel.login.clone())
+    } else {
+        state.raids().borrow().get(id).map(|c| c.login.clone())
+    };
+    let Some(login) = login else {
         return;
     };
     if let Some(window) = &*state.window.borrow() {
-        window.set_channel(channel.login.as_str().into());
+        window.set_channel(login.as_str().into());
     }
-    let (id, login) = (channel.id, channel.login);
+    let id = id.to_owned();
     find(shell, TwitchRequest::FindRaidAgain { id, login });
 }
 
-/// Looks a channel up for the raid form.
+/// Looks a channel up for the raid or shoutout form.
 fn find(shell: &Shell, request: TwitchRequest) {
     let state = &shell.services.actions;
     if state.data.borrow().awaiting.is_some() {
@@ -1282,6 +1532,13 @@ fn submit(shell: &Shell) {
                 confirm::Kind::Acts(tr!("Raid")),
                 move |shell| send_from_form(shell, TwitchRequest::Raid(target)),
             );
+        }
+        // Nothing to ask first: it only shows the channel in chat.
+        Form::Shoutout => {
+            let channel = state.data.borrow().found.clone();
+            if let Some(channel) = channel {
+                send_from_form(shell, TwitchRequest::Shoutout(channel));
+            }
         }
         Form::Poll | Form::Prediction => {
             let entered = state.window.borrow().as_ref().map(|window| {
@@ -1514,6 +1771,120 @@ mod tests {
         assert!(rows[0].live && !rows[1].live);
     }
 
+    fn channel(id: &str) -> RaidTarget {
+        RaidTarget {
+            id: id.into(),
+            login: id.to_lowercase(),
+            display_name: id.into(),
+            live: None,
+        }
+    }
+
+    /// Logged in with everything a shoutout needs.
+    fn live_data() -> Data {
+        Data {
+            access: Some(TwitchAccess::with_scopes(
+                "me",
+                &["moderator:manage:shoutouts"],
+            )),
+            live: Some(true),
+            ..Data::default()
+        }
+    }
+
+    #[test]
+    fn a_shoutout_says_how_long_to_wait() {
+        let mut data = live_data();
+        assert_eq!(data.no_shoutout("Ada", NOW), "");
+        assert!(!data.no_shoutout("me", NOW).is_empty(), "one's own channel");
+        let done = Ok(TwitchDone::Shoutout(channel("Ada")));
+        assert!(!data.shoutout_done(&done, NOW));
+        let request = TwitchRequest::Shoutout(channel("Bo"));
+        assert!(data.refusal(&request, NOW + 20).contains("1:40"));
+        assert!(data.no_shoutout("Ada", NOW + 20).contains("59:40"));
+        // The dialog still opens; its button says how long, too.
+        let panel = data.panel(NOW + 20);
+        assert!(panel.shoutout.is_empty() && panel.shoutout_wait.contains("1:40"));
+        assert!(panel.shoutout_state.is_empty());
+        assert!(data.ticks(NOW + 20) && !data.ticks(NOW + 120));
+        assert_eq!(data.refusal(&request, NOW + 120), "");
+
+        data.live = Some(false);
+        assert_eq!(data.no_shoutout("Bo", NOW + 120), Blocked::NotLive.text());
+        // An older login asks for a new one.
+        data.access = Some(TwitchAccess::default());
+        let why = data.panel(NOW).shoutout;
+        assert_eq!(why, Blocked::MissingScope.text());
+    }
+
+    #[test]
+    fn raids_bring_shoutouts_only_if_wanted() {
+        let waits = |data: &Data| data.shoutouts.next(NOW).map(|(c, _)| c.id.clone());
+        let raid = |data: &mut Data, viewers, least| {
+            data.raided_by(&channel("Ada"), viewers, least, NOW, NOW)
+        };
+        // Off, and too few viewers: the raider is only remembered.
+        for (viewers, least) in [(500, 0), (4, 5)] {
+            let mut data = live_data();
+            assert!(!raid(&mut data, viewers, least));
+            assert_eq!(waits(&data), None);
+            assert_eq!(data.shoutouts.raiders()[0].viewers, viewers);
+        }
+        let mut data = live_data();
+        assert!(!raid(&mut data, 5, 5));
+        assert_eq!(waits(&data).as_deref(), Some("Ada"));
+        // One that was delivered late.
+        let mut data = live_data();
+        data.raided_by(&channel("Ada"), 9, 1, NOW - 3600, NOW);
+        assert_eq!(waits(&data), None);
+        // Not live, and a login that can't: only that one gets a word.
+        let mut data = live_data();
+        data.live = Some(false);
+        assert!(!raid(&mut data, 9, 1));
+        assert_eq!(waits(&data), None);
+        data = Data {
+            access: Some(TwitchAccess::default()),
+            ..Data::default()
+        };
+        assert!(raid(&mut data, 9, 1));
+        assert!(!raid(&mut data, 9, 0));
+        assert_eq!(waits(&data), None);
+    }
+
+    #[test]
+    fn an_automatic_shoutout_waits_its_turn() {
+        let mut data = live_data();
+        data.shoutout_done(&Ok(TwitchDone::Shoutout(channel("Bo"))), NOW);
+        data.raided_by(&channel("Ada"), 9, 1, NOW + 10, NOW + 10);
+        assert!(data.shoutouts.take_next(NOW + 10).is_none());
+        let state = data.panel(NOW + 30).shoutout_state;
+        assert!(state.contains("Ada") && state.contains("1:30"), "{state}");
+        // Twitch still refuses it: it waits again, without a word.
+        let limit = |same_channel| Err(ActionError::ShoutoutLimit { same_channel });
+        data.automatic = data.shoutouts.take_next(NOW + 120);
+        assert!(data.automatic.is_some());
+        assert!(data.shoutout_done(&limit(false), NOW + 120));
+        assert_eq!(data.shoutouts.next(NOW + 121).unwrap().1, 119);
+        // The channel had one already: this one isn't needed.
+        data.automatic = data.shoutouts.take_next(NOW + 240);
+        assert!(data.shoutout_done(&limit(true), NOW + 240));
+        assert!(data.shoutouts.next(NOW + 240).is_none());
+        // One by hand always gets an answer.
+        assert!(!data.shoutout_done(&limit(false), NOW + 300));
+        assert!(!data.shoutout_done(&limit(true), NOW + 300));
+    }
+
+    #[test]
+    fn raiders_are_listed_with_their_viewers() {
+        let mut data = live_data();
+        let mut grace = channel("グレース");
+        grace.login = "grace".into();
+        data.raided_by(&grace, 1, 0, NOW, NOW);
+        let rows = raider_rows(data.shoutouts.raiders());
+        assert_eq!(rows[0].name, "グレース (grace)");
+        assert!(rows[0].detail.ends_with("1 viewer") && !rows[0].live);
+    }
+
     /// A lookup's answer for a name that was changed meanwhile is dropped.
     #[test]
     fn a_stale_lookup_is_dropped() {
@@ -1552,7 +1923,13 @@ mod tests {
 
     #[test]
     fn form_keys() {
-        for form in [Form::Raid, Form::Poll, Form::Prediction, Form::Resolve] {
+        for form in [
+            Form::Raid,
+            Form::Shoutout,
+            Form::Poll,
+            Form::Prediction,
+            Form::Resolve,
+        ] {
             assert_eq!(Form::from_key(form.key()), Some(form));
         }
         assert_eq!(Form::from_key("x"), None);
