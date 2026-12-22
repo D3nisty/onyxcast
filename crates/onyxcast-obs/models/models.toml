@@ -1,0 +1,16 @@
+# The person segmentation models built into Onyxcast for the background
+# removal filter: MediaPipe Selfie Segmentation by Google (Tingbo Hou, Siargey
+# Pisarchyk, Karthik Raveendran), unchanged. Licensed under the Apache License
+# 2.0 (LICENSE in this folder), as its model card says:
+# https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Selfie%20Segmentation.pdf
+#
+# Downloaded once on 2026-12-22 and committed; no build and no running app
+# downloads them. A test in xtask checks the hashes.
+
+["selfie_segmenter.tflite"]
+url = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
+sha256 = "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
+
+["selfie_segmenter_landscape.tflite"]
+url = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/latest/selfie_segmenter_landscape.tflite"
+sha256 = "490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e"

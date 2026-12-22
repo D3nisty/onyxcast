@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
-use onyxcast_i18n::tr;
+use onyxcast_i18n::{tr, trc};
 use onyxcast_obs::{
-    AsSource, AudioActivityWatch, AudioSettings, Context, CpuUsage, Crop, Data, Display, Encoder,
-    NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene, SceneItem, Service,
-    Source, StartupOptions, VideoSettings, VolMeter, outstanding_allocations,
+    AsSource, AudioActivityWatch, AudioSettings, BackgroundTexts, Context, CpuUsage, Crop, Data,
+    Display, Encoder, NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene,
+    SceneItem, Service, Source, StartupOptions, VideoSettings, VolMeter, outstanding_allocations,
 };
 
 use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
@@ -372,6 +372,20 @@ impl<'a> Engine<'a> {
         }
         ctx.register_move_transition(&transitions::move_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
+        ctx.register_background_filter(&BackgroundTexts {
+            name: tr!("Background removal"),
+            mode: tr!("Background"),
+            remove: trc!("background", "Transparent"),
+            blur: trc!("background", "Blurred"),
+            strength: tr!("Blur strength"),
+            threshold: tr!("Cut closer to the person"),
+            softness: tr!("Edge softness"),
+            smoothing: tr!("Smooth out flicker"),
+            rate: tr!("Updates per second"),
+            info: tr!(
+                "Keeps who is in front of the camera and hides what is behind them, without a green screen. Good light helps. More updates per second follow movement better but take more of the processor."
+            ),
+        });
         ctx.register_spout_source(
             tr!("VTube Studio"),
             tr!("Sender"),

@@ -26,6 +26,10 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
 
+# Unoptimised, the background removal needs some tenths of a second per mask.
+[profile.dev.package.onyxcast-obs]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
