@@ -351,6 +351,12 @@ export component SettingsWindow inherits Window {
     in-out property <string> new-collection-name;
     // OBS Studio's collections on this PC, by name.
     in property <[string]> obs-collections;
+    // Twitch: its nearest server is used, and the list can be measured.
+    in-out property <bool> server-auto;
+    in property <bool> servers-measurable;
+    in-out property <bool> servers-measuring;
+    // Below the server list: the address or, on automatic, the server now.
+    in property <string> server-note;
 
     // --- Stream ------------------------------------------------------------------
     in-out property <string> server;
@@ -561,6 +567,8 @@ export component SettingsWindow inherits Window {
     callback add-collection(string);
     callback delete-collection();
     callback import-obs(int);
+    callback open-wizard();
+    callback measure-servers();
     callback clear-key();
     callback hotkey-captured(int, string, bool, bool, bool, bool);
     callback hotkey-cleared(int);
@@ -650,6 +658,9 @@ export component SettingsWindow inherits Window {
     // named, so such options point at a block around them.
     pure function span(anchor: string) -> Span {
         // General
+        if anchor == "wizard" {
+            return { top: wizard-heading.y, height: wizard-row.y + wizard-row.height - wizard-heading.y };
+        }
         if anchor == "profile" {
             return { top: profile-heading.y, height: profile-row.y + profile-row.height - profile-heading.y };
         }
@@ -970,6 +981,23 @@ export component SettingsWindow inherits Window {
                         root.anchor = "";
                     }
 
+                    wizard-heading := Section {
+                        text: @tr("SETUP");
+                    }
+                    Hint {
+                        text: @tr("A few questions and an upload test, then good settings for this PC. Nothing changes before you agree.");
+                    }
+                    wizard-row := HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Setup wizard…");
+                            clicked => {
+                                root.open-wizard();
+                            }
+                        }
+                    }
+
+                    Gap { }
                     profile-heading := Section {
                         text: @tr("PROFILE");
                     }
@@ -1511,12 +1539,24 @@ export component SettingsWindow inherits Window {
                                     root.choose-server(i);
                                 }
                             }
+                            if root.servers-measurable: VerticalLayout {
+                                alignment: start;
+                                Button {
+                                    icon: Icons.reload;
+                                    text: @tr("Measure servers");
+                                    tooltip: @tr("Measure how far away the servers are, nearest first");
+                                    enabled: !root.servers-measuring;
+                                    clicked => {
+                                        root.measure-servers();
+                                    }
+                                }
+                            }
                         }
                         if root.service-index > 0 && !root.own-server: FormRow {
                             label: "";
                             Hint {
                                 horizontal-stretch: 1;
-                                text: root.server;
+                                text: root.server-note;
                                 wrap: no-wrap;
                                 overflow: elide;
                             }

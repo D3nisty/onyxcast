@@ -29,6 +29,7 @@ mod filters;
 mod fonts;
 mod hotkeys;
 mod i18n;
+mod ingests;
 mod interact;
 mod item_transitions;
 mod layouts;
@@ -50,6 +51,7 @@ mod theming;
 mod transition;
 mod twitch_actions;
 mod window_places;
+mod wizard;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -132,6 +134,8 @@ pub(crate) struct Shell {
     transition_window: RefCell<Option<TransitionWindow>>,
     /// The window for a source's own transitions.
     item_transitions: item_transitions::State,
+    /// The setup wizard (`docs/concept.md` §5.28).
+    wizard: wizard::State,
     /// The selected source, as the core last reported it.
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
@@ -243,6 +247,10 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         .map(Settings::load)
         .unwrap_or_default();
     let settings_meter_rate = settings.meter_rate;
+    // Asked before the core and the profiles make their files.
+    settings.wizard_pending |= (settings_path.as_deref())
+        .and_then(std::path::Path::parent)
+        .is_some_and(wizard::is_fresh);
     // Before anything shows text: Slint's and our own, and libobs' plugins'.
     config.locale = i18n::select(i18n::resolve(settings.language)).to_owned();
     let profiles =
@@ -343,6 +351,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         transition_rows: Rc::new(VecModel::default()),
         transition_window: RefCell::new(None),
         item_transitions: item_transitions::State::default(),
+        wizard: wizard::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
@@ -405,6 +414,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     docking::prepare_native(&shell, &shell.main);
     window_places::after_show(&shell);
     docking::start(&shell);
+    ingests::refresh_soon(&shell);
+    wizard::start(&shell, background);
     drop(shell);
     slint::run_event_loop()?;
 
@@ -445,6 +456,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
             let _ = window.hide();
         }
         if let Some(window) = shell.item_transitions.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
+        if let Some(window) = shell.wizard.window.borrow_mut().take() {
             let _ = window.hide();
         }
         if let Some(window) = shell.filters_window.borrow_mut().take() {
@@ -508,6 +522,7 @@ app_window!(
     FiltersWindow,
     TransitionWindow,
     ItemTransitionsWindow,
+    WizardWindow,
     InteractWindow,
     BrowserDockWindow,
     TwitchWindow,
@@ -528,6 +543,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.item_transitions.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.wizard.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.filters_window.borrow() {
@@ -591,6 +609,7 @@ impl Shell {
         services::refresh_texts(self);
         // The settings window's lists and search results.
         settings_window::refresh_texts(self);
+        wizard::refresh_texts(self);
     }
 }
 
@@ -1101,6 +1120,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::AudioDevices { desktop, mic } => {
             settings_window::audio_devices_listed(shell, desktop, mic);
+            wizard::devices_listed(shell);
         }
         Event::Stats(stats) => live::stats_changed(shell, &stats),
         Event::Notice(text) => {
@@ -1127,6 +1147,8 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::FileTransitionAdded(_) => transition::added(shell),
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
+        Event::Pc(pc) => wizard::pc_checked(shell, pc),
+        Event::BandwidthTest(state) => wizard::test_changed(shell, state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),
