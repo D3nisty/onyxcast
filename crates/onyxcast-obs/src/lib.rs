@@ -36,6 +36,8 @@ mod locale;
 mod logging;
 mod meter;
 mod modules;
+mod move_plan;
+mod move_transition;
 mod objects;
 mod process;
 mod projector;
@@ -69,6 +71,7 @@ pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use locale::user_ui_language;
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
+pub use move_transition::{MOVE_TRANSITION, MoveTransitionTexts};
 pub use objects::{
     AsSource, AudioActivityWatch, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats,
     OutputStopped, Rect, Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,

@@ -130,6 +130,32 @@ impl Source {
         }
     }
 
+    /// Moves to `scene`, but only as far as [`Source::transition_hold`]
+    /// says: tests look at a transition's pictures so.
+    #[doc(hidden)]
+    pub fn transition_start_held(&self, scene: &dyn AsSource) -> bool {
+        // SAFETY: both are live; libobs takes its own reference.
+        unsafe {
+            sys::obs_transition_start(
+                self.as_ptr(),
+                sys::OBS_TRANSITION_MODE_MANUAL,
+                1,
+                scene.source_ptr(),
+            )
+        }
+    }
+
+    /// Puts a transition from [`Source::transition_start_held`] at `t`,
+    /// more than 0 and less than 1.
+    #[doc(hidden)]
+    pub fn transition_hold(&self, t: f32) {
+        // SAFETY: the source is live; without torque it goes there at once.
+        unsafe {
+            sys::obs_transition_set_manual_torque(self.as_ptr(), 0.0, 0.0);
+            sys::obs_transition_set_manual_time(self.as_ptr(), t);
+        }
+    }
+
     /// Whether the transition sets its own length (Cut, Stinger).
     pub fn transition_fixed(&self) -> bool {
         // SAFETY: the source is live.
