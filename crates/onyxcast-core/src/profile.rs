@@ -39,6 +39,14 @@ pub struct StreamSettings {
     /// is what the stream goes to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// `server` is the nearest one of the service, measured, and gets
+    /// measured again now and then.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_auto: bool,
+    /// Where the stream goes if `server` can't be reached: the next
+    /// nearest ones, best first. Only used for Twitch's servers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_servers: Vec<String>,
     /// How often to reconnect after the connection drops (0 = never).
     pub reconnect_retries: u32,
     /// Seconds between reconnect attempts.
@@ -59,6 +67,8 @@ impl std::fmt::Debug for StreamSettings {
         f.debug_struct("StreamSettings")
             .field("server", &crate::Redacted(&self.server))
             .field("service", &self.service)
+            .field("server_auto", &self.server_auto)
+            .field("other_servers", &self.other_servers.len())
             .field("reconnect_retries", &self.reconnect_retries)
             .field("reconnect_delay_secs", &self.reconnect_delay_secs)
             .field("delay_secs", &self.delay_secs)
@@ -223,6 +233,8 @@ impl Default for StreamSettings {
         Self {
             server: String::new(),
             service: None,
+            server_auto: false,
+            other_servers: Vec::new(),
             reconnect_retries: 20,
             reconnect_delay_secs: 2,
             delay_secs: 0,

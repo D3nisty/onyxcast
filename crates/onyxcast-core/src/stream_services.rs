@@ -70,6 +70,7 @@ pub struct StreamService {
     /// [`own_server`](Self::own_server).
     pub servers: Vec<ServiceServer>,
     pub recommended: Recommended,
+    pub limits: ServiceLimits,
     /// Set for a platform that gives each streamer their own server (one
     /// of Onyxcast's presets): the settings show a free Server field.
     pub own_server: Option<OwnServer>,
@@ -106,6 +107,67 @@ pub struct Recommended {
     pub keyframe_secs: Option<u32>,
     pub max_video_kbps: Option<u32>,
     pub max_audio_kbps: Option<u32>,
+}
+
+/// What a service takes besides [`Recommended`]; empty means "not known".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceLimits {
+    pub max_fps: Option<u32>,
+    /// The only picture sizes it takes.
+    pub resolutions: Vec<(u32, u32)>,
+    /// Lower maximums for some sizes.
+    pub bitrates: Vec<SizeLimit>,
+}
+
+/// The most video bitrate a service takes at one size and frame rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SizeLimit {
+    pub size: (u32, u32),
+    pub fps: u32,
+    pub max_kbps: u32,
+}
+
+impl ServiceLimits {
+    /// The maximum for this size and frame rate, if the service has one of
+    /// its own for it.
+    pub fn max_kbps(&self, size: (u32, u32), fps: u32) -> Option<u32> {
+        (self.bitrates.iter())
+            .filter(|l| l.size == size && l.fps >= fps)
+            .min_by_key(|l| l.fps)
+            .map(|l| l.max_kbps)
+    }
+
+    fn from_raw(recommended: &serde_json::Map<String, serde_json::Value>) -> Self {
+        use serde_json::Value;
+        let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+        let size = |v: &Value| {
+            let (width, height) = v.as_str()?.split_once('x')?;
+            Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+        };
+        let list = |key: &str| {
+            (recommended.get(key).and_then(Value::as_array))
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        };
+        Self {
+            max_fps: (recommended.get("max fps"))
+                .and_then(number)
+                .filter(|&n| n > 0),
+            resolutions: list("supported resolutions")
+                .iter()
+                .filter_map(size)
+                .collect(),
+            bitrates: (list("bitrate matrix").iter())
+                .filter_map(|v| {
+                    Some(SizeLimit {
+                        size: size(v.get("res")?)?,
+                        fps: number(v.get("fps")?)?,
+                        max_kbps: number(v.get("max bitrate")?)?,
+                    })
+                })
+                .collect(),
+        }
+    }
 }
 
 impl Recommended {
@@ -356,6 +418,7 @@ pub fn with_builtin_services(mut services: Vec<StreamService>) -> Vec<StreamServ
                 name: name.to_owned(),
                 servers: Vec::new(),
                 recommended: Recommended::default(),
+                limits: ServiceLimits::default(),
                 own_server: Some(own),
             });
         }
@@ -430,6 +493,7 @@ fn convert(raw: RawService) -> Option<StreamService> {
             max_video_kbps: number("max video bitrate"),
             max_audio_kbps: number("max audio bitrate"),
         },
+        limits: ServiceLimits::from_raw(&raw.recommended),
         name: raw.name,
         servers,
         own_server: None,
@@ -566,6 +630,32 @@ mod tests {
     }
 
     #[test]
+    fn reads_what_a_service_takes() {
+        let services = parse_stream_services(
+            r#"{ "services": [ { "name": "Strict",
+                "servers": [{ "name": "Main", "url": "rtmp://strict/live" }],
+                "recommended": { "max fps": 60,
+                    "supported resolutions": ["1920x1080", "1280x720", "nonsense"],
+                    "bitrate matrix": [
+                        { "res": "1280x720", "fps": 30, "max bitrate": 4000 },
+                        { "res": "1280x720", "fps": 60, "max bitrate": 6000 },
+                        { "res": "1920x1080", "fps": 30 }
+                    ] } } ] }"#,
+        )
+        .unwrap();
+        let limits = &(services.iter().find(|s| s.name == "Strict").unwrap()).limits;
+        assert_eq!(limits.max_fps, Some(60));
+        assert_eq!(limits.resolutions, [(1920, 1080), (1280, 720)]);
+        assert_eq!(limits.max_kbps((1280, 720), 30), Some(4000));
+        assert_eq!(limits.max_kbps((1280, 720), 50), Some(6000));
+        assert_eq!(limits.max_kbps((1920, 1080), 30), None);
+        assert_eq!(limits.max_kbps((1280, 720), 120), None);
+        // Most services say nothing.
+        let twitch = &parse_stream_services(FIXTURE).unwrap()[0];
+        assert_eq!(twitch.limits, ServiceLimits::default());
+    }
+
+    #[test]
     fn own_presets_fill_in_what_the_file_lacks() {
         // Without a file: just the own presets, Kick and TikTok first.
         let own = with_builtin_services(Vec::new());
@@ -651,6 +741,7 @@ mod tests {
                 })
                 .collect(),
             recommended: Recommended::default(),
+            limits: ServiceLimits::default(),
             own_server: None,
         }
     }

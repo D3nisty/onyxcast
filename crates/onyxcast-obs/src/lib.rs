@@ -53,7 +53,9 @@ mod safe_areas;
 mod screenshot;
 mod source_recording;
 mod spout;
+mod system;
 mod transitions;
+mod upload_test;
 mod virtualcam;
 mod voice_gate;
 mod window;
@@ -96,7 +98,9 @@ pub use screenshot::Screenshot;
 pub use source_recording::SourceRecording;
 pub use spout::{SPOUT_SOURCE, SenderInfo, spout_sender, spout_senders};
 pub use sys::PINNED_VERSION;
+pub use system::{cpu_name, refresh_rate};
 pub use transitions::TransitionType;
+pub use upload_test::{TEST_FLAG, UploadTest, is_test_key};
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use voice_gate::{
     AUTO_MARGIN_DB, GATE_MAX_DB, GATE_MIN_DB, GateLevels, GateMode, VOICE_GATE_FILTER, VoiceGate,
@@ -134,6 +138,8 @@ pub enum Error {
     InvalidJson,
     /// An empty name for a source or scene.
     InvalidName,
+    /// An upload test with a key that viewers could see the stream with.
+    NotATestKey,
     /// A screenshot could not be taken, and why.
     Screenshot(&'static str),
 }
@@ -146,6 +152,7 @@ impl fmt::Display for Error {
             Error::InteriorNul => f.write_str("string contains a NUL byte"),
             Error::InvalidJson => f.write_str("invalid JSON"),
             Error::InvalidName => f.write_str("the name is empty"),
+            Error::NotATestKey => f.write_str("the stream key is not marked for a test"),
             Error::NonUtf8Path => f.write_str("path is not valid UTF-8"),
             Error::VideoReset(code) => {
                 let why = match *code {

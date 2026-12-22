@@ -273,6 +273,7 @@ struct Engine<'a> {
     /// The registration running on its own thread, if any.
     camera_install: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     stream: Option<streaming::Stream>,
+    bandwidth: Option<bandwidth::Run>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
     /// The selected source of the current scene.
@@ -441,6 +442,7 @@ impl<'a> Engine<'a> {
             camera_install: None,
             runtime: runtime.clone(),
             stream: None,
+            bandwidth: None,
             scenes: Vec::new(),
             current: None,
             selected: None,
@@ -828,6 +830,9 @@ impl<'a> Engine<'a> {
                     self.save_collection();
                 }
             }
+            C::StartBandwidthTest(test) => self.start_bandwidth_test(*test),
+            C::CancelBandwidthTest => self.cancel_bandwidth_test(),
+            C::CheckPc => self.emit(Event::Pc(self.pc_info())),
             C::WatchStats(wanted) => {
                 self.stats_wanted = wanted;
                 if wanted {
@@ -846,6 +851,7 @@ impl<'a> Engine<'a> {
             || self.stream.is_some()
             || self.replay_active()
             || self.camera_install.is_some()
+            || self.bandwidth.is_some()
             || self.stats_wanted
             || self.selected.is_some()
     }
@@ -869,6 +875,7 @@ impl<'a> Engine<'a> {
         self.poll_replay();
         self.poll_camera_install();
         self.poll_stream();
+        self.poll_bandwidth_test();
         self.send_stats();
         self.send_selection();
         if self
@@ -981,7 +988,9 @@ impl<'a> Engine<'a> {
     /// no output is running (resetting fails while one is).
     fn apply_video(&mut self) {
         let wanted = video_settings(&self.profile.video);
-        if wanted == self.video {
+        // The upload test's picture hangs on the video; once the test is
+        // gone, this runs again.
+        if wanted == self.video || self.bandwidth.is_some() {
             return;
         }
         if self.recording.is_some()
@@ -2112,6 +2121,7 @@ impl<'a> Engine<'a> {
         if self.recording.is_some() {
             return;
         }
+        self.cancel_bandwidth_test();
         match self.create_recording() {
             Ok(recording) => {
                 log::info!("recording to {}", recording.path.display());
@@ -2284,6 +2294,7 @@ impl<'a> Engine<'a> {
         self.end_replay();
         self.stop_virtual_camera();
         self.end_stream();
+        self.end_bandwidth_test();
         if let Some(recording) = self.recording.take() {
             log::info!("finishing the recording before shutting down");
             if recording.stop_requested.is_none() {
@@ -2555,6 +2566,7 @@ fn file_tracks(tracks: Tracks) -> Vec<usize> {
 }
 
 mod audio_devices;
+mod bandwidth;
 mod browser_docks;
 mod cameras;
 mod editing;

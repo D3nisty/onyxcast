@@ -18,6 +18,7 @@
 
 #![cfg(windows)]
 
+mod bandwidth;
 mod chime;
 mod collections;
 mod destinations;
@@ -26,6 +27,7 @@ pub use engine::{Handle, handle_at};
 mod mixer;
 mod overlay;
 mod profile;
+mod recommend;
 mod settings;
 mod sources;
 mod stream_services;
@@ -36,6 +38,10 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use bandwidth::{
+    BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestError, BandwidthTestState, TWITCH,
+    is_twitch_ingest,
+};
 pub use chime::default_alert_sound;
 pub use collections::{
     Collections, DEFAULT_COLLECTION, ExportReport, ObsAudioDevice, ObsBrowserDock, ObsCollection,
@@ -77,6 +83,7 @@ pub use profile::{
     RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings, VideoEncoder,
     VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
+pub use recommend::{Choice, Facts, Purpose, Recommendation, recommend};
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
@@ -86,8 +93,8 @@ pub use settings::{
 };
 pub use sources::{CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{
-    OwnServer, Recommended, ServiceServer, StreamService, load_stream_services,
-    parse_stream_services, services_file, with_builtin_services,
+    OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
+    load_stream_services, parse_stream_services, services_file, with_builtin_services,
 };
 
 /// Identifies a scene for as long as the core runs.
@@ -528,6 +535,13 @@ pub enum Command {
         name: String,
         value: PropertyValue,
     },
+    /// Measures the upload to a server that hides the test from viewers
+    /// ([`Event::BandwidthTest`]). Refused while streaming, recording or
+    /// with the replay buffer on; starting one of them cancels the test.
+    StartBandwidthTest(Box<BandwidthTest>),
+    CancelBandwidthTest,
+    /// Asks what the PC has; answered with [`Event::Pc`].
+    CheckPc,
     PressItemTransitionButton {
         item: ItemId,
         turn: ItemTurn,
@@ -1035,6 +1049,10 @@ pub enum Event {
         desktop: Vec<ListItem>,
         mic: Vec<ListItem>,
     },
+    /// What the PC has ([`Command::CheckPc`]).
+    Pc(PcInfo),
+    /// The upload test ([`Command::StartBandwidthTest`]) got on or ended.
+    BandwidthTest(BandwidthTestState),
     Stats(Stats),
     /// The scene collection now in use.
     Collection(String),
@@ -1127,6 +1145,24 @@ impl Default for CoreConfig {
             mixer_filters: appdata.map(|d| d.join("Onyxcast").join("mixer-filters.json")),
         }
     }
+}
+
+/// What the setup wizard shows of the PC, and bases its advice on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PcInfo {
+    /// The graphics cards; the first one renders the video.
+    pub graphics: Vec<String>,
+    /// Whether streams and recordings can be encoded with NVENC.
+    pub nvenc: bool,
+    /// The graphics card can also encode HEVC and AV1.
+    pub hevc: bool,
+    pub av1: bool,
+    pub cpu: String,
+    pub cpu_threads: usize,
+    /// The primary monitor's width, height and refresh rate.
+    pub monitor: Option<(u32, u32, Option<u32>)>,
+    /// Free bytes on the drive with the recordings folder.
+    pub free_disk: Option<u64>,
 }
 
 /// The running core thread. Dropping it shuts the core down and waits for
