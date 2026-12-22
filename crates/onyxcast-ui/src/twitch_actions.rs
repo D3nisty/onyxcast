@@ -74,7 +74,8 @@ impl Form {
     }
 }
 
-/// How soon after a marker another one is taken for a double click.
+/// How soon after a marker another one is taken for a double click; also
+/// for a shoutout to the same channel.
 const MARKER_PAUSE: Duration = Duration::from_secs(1);
 
 /// The panel's state, models and dialog.
@@ -85,6 +86,8 @@ pub(crate) struct State {
     form: Cell<Option<Form>>,
     /// When the last marker was sent, and whether it had a description.
     marked: Cell<Option<(Instant, bool)>>,
+    /// When the last shoutout by hand was sent, and to which channel (its id).
+    shouted: RefCell<Option<(Instant, String)>>,
     /// The panel was shown when last looked.
     shown: Cell<bool>,
     timer: Timer,
@@ -571,7 +574,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.on_twitch_shoutout(|id| {
         defer(move |shell| {
             if let Some(channel) = crate::services::raider(shell, &id) {
-                send(shell, TwitchRequest::Shoutout(channel));
+                shout_out(shell, channel);
             }
         });
     });
@@ -1019,6 +1022,21 @@ fn send_waiting(shell: &Shell) {
     render(shell);
 }
 
+/// A shoutout by hand. A second one to the same channel at once is a double
+/// click: its refusal would only hide that the first one worked.
+fn shout_out(shell: &Shell, channel: RaidTarget) {
+    let shouted = &shell.services.actions.shouted;
+    let again = (shouted.borrow().as_ref())
+        .is_some_and(|(at, id)| *id == channel.id && at.elapsed() < MARKER_PAUSE);
+    if again {
+        return;
+    }
+    let id = channel.id.clone();
+    if send(shell, TwitchRequest::Shoutout(channel)) {
+        shouted.replace(Some((Instant::now(), id)));
+    }
+}
+
 /// The hotkey: a shoutout to whoever raided last.
 pub(crate) fn shoutout_last_raider(shell: &Shell) {
     let data = shell.services.actions.data.borrow();
@@ -1026,9 +1044,7 @@ pub(crate) fn shoutout_last_raider(shell: &Shell) {
     let connected = data.access.is_some();
     drop(data);
     match last {
-        Some(channel) => {
-            send(shell, TwitchRequest::Shoutout(channel));
-        }
+        Some(channel) => shout_out(shell, channel),
         None if connected => shell.notice(tr!("No channel has raided you since Twitch connected")),
         None => shell.notice(Blocked::NotConnected.text()),
     }

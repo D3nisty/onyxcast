@@ -79,9 +79,13 @@ pub(crate) fn rescale_others() {
     OTHERS.with_borrow_mut(|o| *o = alive);
 }
 
-/// `rescale_others` once winit has given a just shown window its factor.
+/// `rescale_others` once winit has given a just shown window its factor. A
+/// window shown for the first time can take longer than that, and then
+/// loses the factor given too early: so it looks again a little later.
 pub(crate) fn rescale_others_soon() {
-    Timer::single_shot(Duration::from_millis(60), rescale_others);
+    for wait in [60, 250, 700] {
+        Timer::single_shot(Duration::from_millis(wait), rescale_others);
+    }
 }
 
 /// Makes a window other than the main one follow the interface size (see
@@ -134,18 +138,27 @@ fn rescale(window: &slint::Window, state: &Cell<Zoom>) {
             Some(work) => fit_in(work, (position.x, position.y), frame, wanted),
             None => ((position.x, position.y), wanted),
         };
+        let given = (width.max(1) as u32, height.max(1) as u32);
+        // Before the events: they may call this again.
+        zoom.given = given;
+        zoom.applied = target;
+        state.set(zoom);
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: target,
+        });
+        // A window that already has its size gets no resize from Windows,
+        // and would lay out for the size at the old factor (QA run 28).
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(target),
         });
         if (x, y) != (position.x, position.y) {
             window.set_position(slint::PhysicalPosition::new(x, y));
         }
-        let given = (width.max(1) as u32, height.max(1) as u32);
         window.set_size(slint::PhysicalSize::new(given.0, given.1));
-        zoom.given = given;
+    } else {
+        zoom.applied = target;
+        state.set(zoom);
     }
-    zoom.applied = target;
-    state.set(zoom);
 }
 
 /// Where a window of client size `size` goes in the work area `(left,

@@ -502,9 +502,16 @@ pub(crate) fn status_text(service: Service, connection: &Connection) -> String {
     }
 }
 
-/// `"Twitch: <text>"`, once even if the text already names the service.
+/// `"Twitch: <text>"`, or just the text if it already starts with the
+/// service's name ("Twitch takes the next shoutout …").
 pub(crate) fn said(service: Service, text: &str) -> String {
-    format!("{}: {}", service.label(), without_name(service, text))
+    let name = service.label();
+    let named = (text.strip_prefix(name)).is_some_and(|rest| rest.starts_with([' ', ':']));
+    if named {
+        text.to_owned()
+    } else {
+        format!("{name}: {text}")
+    }
 }
 
 fn without_name(service: Service, text: &str) -> &str {
@@ -826,6 +833,11 @@ mod tests {
             said(Service::Streamlabs, "token refused"),
             "Streamlabs: token refused"
         );
+        assert_eq!(
+            said(Service::Twitch, "Twitch takes the next one later"),
+            "Twitch takes the next one later"
+        );
+        assert_eq!(said(Service::Twitch, "Twitchy"), "Twitch: Twitchy");
         // The log never gets the code.
         assert!(!log_state(&code).contains("ABCD"));
     }

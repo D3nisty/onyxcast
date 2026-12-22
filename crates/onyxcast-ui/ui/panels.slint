@@ -2023,6 +2023,8 @@ export component ActivityPanel inherits Panel {
     in property <string> status;
     // Why the raider last pointed at can't get a shoutout now.
     in property <string> shoutout-why;
+    // The time goes below the text, so the shoutout button keeps its place.
+    property <bool> narrow: root.width < 300px;
     callback clear();
     // A raid's channel, by its id.
     callback shoutout(string);
@@ -2045,7 +2047,8 @@ export component ActivityPanel inherits Panel {
                     HorizontalLayout {
                         padding: Theme.space-sm;
                         spacing: Theme.space-sm;
-                        Rectangle {
+                        // The text needs its room more than the glyph.
+                        if root.width >= 190px: Rectangle {
                             width: Theme.control-height - 4px;
                             height: self.width;
                             border-radius: Theme.radius-sm;
@@ -2066,19 +2069,27 @@ export component ActivityPanel inherits Panel {
                                 spacing: Theme.space-sm;
                                 Text {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     text: item.summary;
                                     color: Theme.fg-primary;
                                     font-size: Theme.size-md;
                                     font-weight: 600;
-                                    overflow: elide;
+                                    // A narrow panel cut off the amounts.
+                                    wrap: word-wrap;
                                     vertical-alignment: center;
                                 }
-                                Text {
+                                if !root.narrow: Text {
                                     text: item.time + " · " + item.service;
                                     color: Theme.fg-muted;
                                     font-size: Theme.size-sm;
                                     vertical-alignment: center;
                                 }
+                            }
+                            if root.narrow: Text {
+                                text: item.time + " · " + item.service;
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-sm;
+                                overflow: elide;
                             }
                             if item.message != "": Text {
                                 text: item.message;
@@ -2105,8 +2116,10 @@ export component ActivityPanel inherits Panel {
                                         root.shoutout-pointed(item.raider);
                                     }
                                 }
+                                // Not after a click: an open tooltip doesn't
+                                // grow with its text.
                                 changed has-focus => {
-                                    if self.has-focus {
+                                    if self.has-focus && !self.has-hover {
                                         root.shoutout-pointed(item.raider);
                                     }
                                 }
