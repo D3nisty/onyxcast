@@ -57,7 +57,7 @@ use onyxcast_obs_sys as sys;
 
 pub use clock::{LocalTime, local_clock, local_time, utc_offset_minutes};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
-pub use credentials::{delete_secret, load_secret, store_secret};
+pub use credentials::{delete_secret, list_secrets, load_secret, store_secret};
 pub use custom::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView};
 pub use data::Data;
 pub use display::{Display, NativeWindow};
