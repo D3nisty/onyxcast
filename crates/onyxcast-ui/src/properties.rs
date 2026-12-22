@@ -744,7 +744,7 @@ fn preview_hover(shell: &Shell, (x, y): (i32, i32), area: (i32, i32)) {
 
 /// The cursor (see `PreviewPanel.cursor`) for the mouse at `point` (canvas
 /// pixels) and a selected source at `rect`.
-fn cursor_for(rect: Rect, point: (f32, f32), pixel: f32) -> &'static str {
+pub(crate) fn cursor_for(rect: Rect, point: (f32, f32), pixel: f32) -> &'static str {
     match handle_at(rect, point, pixel) {
         Some((-1, -1) | (1, 1)) => "nwse",
         Some((1, -1) | (-1, 1)) => "nesw",
@@ -761,7 +761,11 @@ fn cursor_for(rect: Rect, point: (f32, f32), pixel: f32) -> &'static str {
 
 /// A point in the preview area to canvas pixels, and one preview pixel in
 /// canvas pixels. Matches `letterbox` in onyxcast-obs' display.
-fn to_canvas(canvas: (u32, u32), area: (i32, i32), (x, y): (i32, i32)) -> Option<(f32, f32, f32)> {
+pub(crate) fn to_canvas(
+    canvas: (u32, u32),
+    area: (i32, i32),
+    (x, y): (i32, i32),
+) -> Option<(f32, f32, f32)> {
     let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
     let (aw, ah) = (f64::from(area.0), f64::from(area.1));
     if cw <= 0.0 || ch <= 0.0 || aw <= 0.0 || ah <= 0.0 {

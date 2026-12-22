@@ -49,6 +49,7 @@ mod shoutouts;
 mod theming;
 mod transition;
 mod twitch_actions;
+mod vertical_preview;
 mod window_places;
 mod zoom;
 
@@ -138,6 +139,8 @@ pub(crate) struct Shell {
     canvas: Cell<(u32, u32)>,
     /// Where the selected source is on the canvas, for the preview's cursor.
     selection: Cell<Option<onyxcast_core::Rect>>,
+    /// The Vertical preview panel.
+    vertical: vertical_preview::VerticalPreview,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
     /// The status line notice's clock.
@@ -346,6 +349,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
+        vertical: vertical_preview::VerticalPreview::default(),
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
@@ -650,6 +654,8 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_properties_crop(main.get_properties_crop());
     app.set_crop_mode(main.get_crop_mode());
     app.set_keep_aspect(main.get_keep_aspect());
+    app.set_vertical_on(main.get_vertical_on());
+    app.set_vertical_shown(main.get_vertical_shown());
     let theme = shell.theme.borrow();
     style_window(window, &theme.tokens);
 }
@@ -692,6 +698,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     services::bind_app(shell, app);
     browser_docks::bind_app(shell, app, host);
+    vertical_preview::bind_app(app, host);
     properties::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
@@ -991,6 +998,8 @@ fn apply(shell: &Shell, event: Event) {
                         has_video: s.has_video,
                         isolated: s.record_separately,
                         camera: s.visible && s.kind == Some(onyxcast_core::SourceKind::Camera),
+                        has_vertical: s.vertical.is_some(),
+                        vertical: s.vertical == Some(true),
                     })
                     .collect::<Vec<_>>(),
             );
@@ -1006,6 +1015,7 @@ fn apply(shell: &Shell, event: Event) {
             if flipped {
                 docking::update_preview(shell);
             }
+            vertical_preview::selection_changed(shell);
             plugins::event(shell, for_plugins);
         }
         Event::Transforms(items) => {
@@ -1115,6 +1125,7 @@ fn apply(shell: &Shell, event: Event) {
             shell.selected.set(item);
             let id = item.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_selected_source(id));
+            vertical_preview::selection_changed(shell);
             context_menu::selection_changed(shell);
             add_source::selection_changed(shell, item);
         }
@@ -1129,6 +1140,8 @@ fn apply(shell: &Shell, event: Event) {
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
+        Event::Vertical(picture) => vertical_preview::picture_changed(shell, picture),
+        Event::VerticalSelectionRect(rect) => vertical_preview::selection_rect(shell, rect),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),
         Event::ProjectorRenamed { id, target } => projectors::renamed(shell, id, target),
     }

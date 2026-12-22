@@ -17,8 +17,9 @@ use onyxcast_core::{
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
     ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, OverlayPosition, OwnServer, Profile,
     RecordingFormat, RecordingSettings, SplitMode, StreamService, StreamSettings, StreamState,
-    Tracks, VideoEncoder, check_collection_name, check_name, load_stream_key, load_stream_services,
-    obs_audio_devices, obs_collections, services_file, store_stream_key, with_builtin_services,
+    Tracks, VerticalSettings, VideoEncoder, check_collection_name, check_name, load_stream_key,
+    load_stream_services, obs_audio_devices, obs_collections, services_file, store_stream_key,
+    with_builtin_services,
 };
 use onyxcast_i18n::{tr, trn};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
@@ -552,6 +553,8 @@ pub(crate) enum Scroll {
     /// The Audio tab's AUDIO section, with this channel's device row in
     /// view.
     Audio(AudioChannel),
+    /// The Video tab's VERTICAL PICTURE section.
+    Vertical,
 }
 
 /// The row of `channel`'s device picker in the AUDIO section.
@@ -567,6 +570,7 @@ fn scroll(window: &SettingsWindow, to: Scroll) {
         Scroll::Audio(channel) => {
             window.invoke_scroll_to_audio(i32::try_from(audio_row(channel)).unwrap_or(0));
         }
+        Scroll::Vertical => window.invoke_show_option(Tab::Video.index(), "vertical".into()),
     }
 }
 
@@ -1239,6 +1243,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_canvas(format!("{}x{}", v.base_width, v.base_height).into());
     w.set_output(format!("{}x{}", v.output_width, v.output_height).into());
     w.set_fps(v.fps.to_string().into());
+    fill_vertical(w, &p.vertical);
 
     // After the encoder fields, which its hints read.
     destinations::fill(shell, w, &name, &p);
@@ -1339,6 +1344,7 @@ fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
         (v.output_width, v.output_height),
     );
     v.fps = bad.number(&w.get_fps(), tr!("FPS"), v.fps);
+    p.vertical = read_vertical(w, bad);
     p.encoder.video = match w.get_encoder().as_str() {
         "nvenc" => VideoEncoder::Nvenc,
         "x264" => VideoEncoder::X264,
@@ -1357,6 +1363,55 @@ fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
         bad.note(problem);
     }
     p
+}
+
+/// The vertical picture's fields.
+fn fill_vertical(w: &SettingsWindow, v: &VerticalSettings) {
+    w.set_vertical_enabled(v.enabled);
+    w.set_vertical_size(format!("{}x{}", v.width, v.height).into());
+    w.set_vertical_encoder(vertical_encoder_name(v.encoder).into());
+    w.set_vertical_bitrate(v.video_bitrate_kbps.to_string().into());
+    w.set_vertical_record(v.record);
+}
+
+fn read_vertical(w: &SettingsWindow, bad: &mut Problems) -> VerticalSettings {
+    let default = VerticalSettings::default();
+    let (width, height) = bad.take(
+        size(&w.get_vertical_size(), tr!("Vertical size")),
+        (default.width, default.height),
+    );
+    VerticalSettings {
+        enabled: w.get_vertical_enabled(),
+        width,
+        height,
+        video_bitrate_kbps: bad.number(
+            &w.get_vertical_bitrate(),
+            tr!("Vertical bitrate"),
+            default.video_bitrate_kbps,
+        ),
+        encoder: vertical_encoder(&w.get_vertical_encoder()),
+        record: w.get_vertical_record(),
+    }
+}
+
+/// The form's name for the vertical picture's encoder: "main" for the one
+/// under Output.
+fn vertical_encoder_name(encoder: Option<VideoEncoder>) -> &'static str {
+    match encoder {
+        None => "main",
+        Some(VideoEncoder::Auto) => "auto",
+        Some(VideoEncoder::Nvenc) => "nvenc",
+        Some(VideoEncoder::X264) => "x264",
+    }
+}
+
+fn vertical_encoder(name: &str) -> Option<VideoEncoder> {
+    match name {
+        "auto" => Some(VideoEncoder::Auto),
+        "nvenc" => Some(VideoEncoder::Nvenc),
+        "x264" => Some(VideoEncoder::X264),
+        _ => None,
+    }
 }
 
 /// The stream delay fields. Off shows the usual 20 s, ready to switch on.
@@ -1765,6 +1820,19 @@ mod tests {
         // Nothing picked (or nonsense) streams track 1.
         assert_eq!(stream_track(0), 1);
         assert_eq!(stream_track(-1), 1);
+    }
+
+    #[test]
+    fn vertical_encoder_names() {
+        for encoder in [
+            None,
+            Some(VideoEncoder::Auto),
+            Some(VideoEncoder::Nvenc),
+            Some(VideoEncoder::X264),
+        ] {
+            assert_eq!(vertical_encoder(vertical_encoder_name(encoder)), encoder);
+        }
+        assert_eq!(vertical_encoder(""), None);
     }
 
     #[test]

@@ -140,6 +140,11 @@ pub(crate) enum Action {
     RecordSeparately(ItemId, bool),
     /// Places the scene's cameras in a layout.
     ArrangeCameras(CameraLayout),
+    // The vertical picture (`crate::vertical_preview`).
+    VerticalVisible(ItemId, bool),
+    ArrangeVertical(ItemId, Arrange),
+    ResetVertical,
+    VerticalSettings,
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -448,6 +453,69 @@ pub(crate) fn preview_menu(
     entries
 }
 
+/// The vertical preview's menu: what only the vertical picture has of the
+/// selected source, and the picture's own entries. `shown` is whether the
+/// source shows in it; `None` if it can't.
+pub(crate) fn vertical_menu(selected: Option<(ItemId, Option<bool>)>, locked: bool) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if let Some((id, shown)) = selected {
+        entries.push(Entry::new(
+            tr!("Properties"),
+            icon::SETTINGS,
+            Action::SourceProperties(id),
+        ));
+        entries.push(Entry::new(
+            tr!("Filters"),
+            icon::FILTER,
+            Action::SourceFilters(id),
+        ));
+        entries.push(Entry::separator());
+        let on = shown == Some(true);
+        entries.push(
+            Entry::new(
+                tr!("Show in the vertical picture"),
+                icon::VIEW,
+                Action::VerticalVisible(id, !on),
+            )
+            .checked(on)
+            .enabled(shown.is_some()),
+        );
+        let arrange =
+            |text, how| Entry::new(text, "", Action::ArrangeVertical(id, how)).enabled(on);
+        entries.push(Entry::submenu(
+            tr!("Transform"),
+            icon::TRANSFORM,
+            vec![
+                arrange(tr!("Reset transform"), Arrange::Reset),
+                arrange(tr!("Fit to screen"), Arrange::Fit),
+                arrange(tr!("Fill the screen"), Arrange::Fill),
+                arrange(tr!("Stretch to screen"), Arrange::Stretch),
+                arrange(tr!("Centre on screen"), Arrange::Center),
+            ],
+        ));
+        entries.push(Entry::separator());
+    }
+    entries.push(
+        Entry::new(
+            tr!("Lock preview"),
+            icon::LOCK,
+            Action::LockPreview(!locked),
+        )
+        .checked(locked),
+    );
+    entries.push(Entry::new(
+        tr!("Reset the vertical layout"),
+        "",
+        Action::ResetVertical,
+    ));
+    entries.push(Entry::new(
+        tr!("Vertical picture settings"),
+        icon::SETTINGS,
+        Action::VerticalSettings,
+    ));
+    entries
+}
+
 /// A scene's menu; `index` is its place among `count` scenes.
 pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> {
     vec![
@@ -748,6 +816,8 @@ pub(crate) fn place_submenu(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Subject {
     Preview,
+    /// The vertical preview.
+    Vertical,
     Source(ItemId),
     Scene(SceneId),
     Audio(AudioId),
@@ -779,9 +849,9 @@ pub(crate) struct Menus {
     /// Counts openings, so losing activation late closes no newer menu.
     serial: Cell<u64>,
     shown: Cell<bool>,
-    /// A right-click on the preview, waiting for the core to select what is
-    /// under it.
-    pending: Cell<Option<Anchor>>,
+    /// A right-click on a preview (which, and where), waiting for the core
+    /// to select what is under it.
+    pending: Cell<Option<(Subject, Anchor)>>,
     pending_timer: Timer,
     rename_window: RefCell<Option<RenameWindow>>,
     rename_target: Cell<Option<RenameTarget>>,
@@ -882,7 +952,14 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     app.on_preview_menu(move |x, y, width, height, wx, wy| {
         defer(move |shell| {
             if let Some(anchor) = click_anchor(shell, host, (wx, wy)) {
-                preview_clicked(shell, (x, y), (width, height), anchor);
+                preview_clicked(shell, Subject::Preview, (x, y), (width, height), anchor);
+            }
+        });
+    });
+    app.on_vertical_menu(move |x, y, width, height, wx, wy| {
+        defer(move |shell| {
+            if let Some(anchor) = click_anchor(shell, host, (wx, wy)) {
+                preview_clicked(shell, Subject::Vertical, (x, y), (width, height), anchor);
             }
         });
     });
@@ -909,16 +986,20 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     });
 }
 
-/// A right-click on the preview: selects what is under it, as OBS does,
-/// then opens the menu once the core has answered.
-fn preview_clicked(shell: &Shell, point: (i32, i32), area: (i32, i32), at: Anchor) {
+/// A right-click on a preview (`on`): selects what is under it, as OBS
+/// does, then opens the menu once the core has answered.
+fn preview_clicked(shell: &Shell, on: Subject, point: (i32, i32), area: (i32, i32), at: Anchor) {
     if !shell.engine_ready.get() {
-        open(shell, Subject::Preview, at);
+        open(shell, on, at);
         return;
     }
-    crate::properties::select_at(shell, point, area);
+    if on == Subject::Vertical {
+        crate::vertical_preview::select_at(shell, point, area);
+    } else {
+        crate::properties::select_at(shell, point, area);
+    }
     let menus = &shell.menus;
-    menus.pending.set(Some(at));
+    menus.pending.set(Some((on, at)));
     menus
         .pending_timer
         .start(TimerMode::SingleShot, SELECT_WAIT, || {
@@ -930,8 +1011,8 @@ fn preview_clicked(shell: &Shell, point: (i32, i32), area: (i32, i32), at: Ancho
 
 fn open_pending(shell: &Shell) {
     shell.menus.pending_timer.stop();
-    if let Some(at) = shell.menus.pending.take() {
-        open(shell, Subject::Preview, at);
+    if let Some((on, at)) = shell.menus.pending.take() {
+        open(shell, on, at);
     }
 }
 
@@ -942,10 +1023,10 @@ pub(crate) fn selection_changed(shell: &Shell) {
     if menus.pending.get().is_some() {
         open_pending(shell);
     } else if menus.shown.get()
-        && menus.subject.get() == Some(Subject::Preview)
+        && let Some(on @ (Subject::Preview | Subject::Vertical)) = menus.subject.get()
         && let Some(anchor) = menus.anchor.get()
     {
-        open(shell, Subject::Preview, anchor);
+        open(shell, on, anchor);
     }
 }
 
@@ -1022,6 +1103,14 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                     ),
                 ),
                 preview_projectors(studio, &monitor_labels()),
+            )
+        }
+        Subject::Vertical => {
+            let selected = shell.selected.get();
+            let app = shell.main.global::<App>();
+            vertical_menu(
+                selected.map(|id| (id, crate::vertical_preview::shows(shell, id))),
+                app.get_lock_preview(),
             )
         }
         Subject::Source(id) => with_projectors(
@@ -1674,6 +1763,12 @@ fn run(shell: &Shell, action: Action) {
         Action::RemoveSource(id) => send(Command::RemoveSource(id)),
         Action::MoveSource(id, order) => send(Command::MoveSource(id, order)),
         Action::ArrangeSource(id, arrange) => send(Command::ArrangeSource(id, arrange)),
+        Action::VerticalVisible(id, on) => send(Command::SetVerticalVisible(id, on)),
+        Action::ArrangeVertical(id, arrange) => send(Command::ArrangeVertical(id, arrange)),
+        Action::ResetVertical => crate::vertical_preview::ask_reset(shell),
+        Action::VerticalSettings => {
+            crate::settings_window::open_at(shell, crate::settings_window::Scroll::Vertical);
+        }
         Action::StudioMode(on) => crate::set_studio_mode(shell, on),
         Action::SafeAreas(on) => crate::set_safe_areas(shell, on),
         Action::Screenshot => shell.commands.send(Command::Screenshot),
@@ -1993,6 +2088,36 @@ mod tests {
         assert_eq!(locked[2].checked, Some(true));
         assert_eq!(locked[2].action, Some(Action::LockPreview(false)));
         assert_eq!(entries[4].action, Some(Action::Screenshot));
+    }
+
+    #[test]
+    fn vertical_menu_changes_only_the_vertical_picture() {
+        let entries = vertical_menu(None, false);
+        assert_eq!(
+            labels(&entries),
+            [
+                "Lock preview",
+                "Reset the vertical layout",
+                "Vertical picture settings"
+            ]
+        );
+        let entries = vertical_menu(Some((7, Some(true))), false);
+        let show = find(&entries, "Show in the vertical picture");
+        assert_eq!(show.checked, Some(true));
+        assert_eq!(show.action, Some(Action::VerticalVisible(7, false)));
+        let transform = find(&entries, "Transform");
+        assert!(transform.selectable());
+        assert_eq!(
+            find(&transform.submenu, "Fill the screen").action,
+            Some(Action::ArrangeVertical(7, Arrange::Fill))
+        );
+        // Hidden there: nothing to place, but it can be shown.
+        let entries = vertical_menu(Some((7, Some(false))), false);
+        assert!(!find(&entries, "Transform").selectable());
+        assert!(find(&entries, "Show in the vertical picture").selectable());
+        // Sound only.
+        let entries = vertical_menu(Some((7, None)), false);
+        assert!(!find(&entries, "Show in the vertical picture").selectable());
     }
 
     #[test]

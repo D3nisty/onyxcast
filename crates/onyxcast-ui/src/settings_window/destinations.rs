@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use onyxcast_core::{
-    Destination, EncoderSettings, MAX_DESTINATIONS, Profile, StreamService, clean_destination_name,
-    delete_other_destination_keys, load_destination_key, store_destination_key, unsuitable,
-    upload_warning,
+    Destination, EncoderSettings, MAX_DESTINATIONS, Picture, Profile, StreamService,
+    VerticalSettings, clean_destination_name, delete_other_destination_keys, load_destination_key,
+    store_destination_key, unsuitable, upload_warning,
 };
 use onyxcast_i18n::tr;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -83,6 +83,22 @@ pub(super) fn connect(window: &SettingsWindow) {
     d.on_choose_server(|i| {
         defer(move |shell| with_window(shell, |w| choose_server(shell, w, i)));
     });
+    d.on_choose_picture(|vertical| {
+        defer(move |shell| {
+            with_window(shell, |w| {
+                DRAFTS.with_borrow_mut(|drafts| {
+                    if let Some(draft) = drafts.open() {
+                        draft.destination.picture = if vertical {
+                            Picture::Vertical
+                        } else {
+                            Picture::Horizontal
+                        };
+                    }
+                });
+                refresh(shell, w);
+            });
+        });
+    });
     d.on_clear_key(|| defer(|shell| with_window(shell, |w| clear_key(shell, w))));
 }
 
@@ -110,12 +126,13 @@ pub(super) fn fill(shell: &Shell, w: &SettingsWindow, profile_name: &str, profil
 /// the main service or "Show all services" changed.
 pub(super) fn refresh(shell: &Shell, w: &SettingsWindow) {
     let all = shell.settings.borrow().settings_window.all_services;
-    let encoder = form_encoder(w);
-    DRAFTS.with_borrow_mut(|drafts| show_form(&w.global::<Destinations>(), drafts, all, &encoder));
+    let profile = form_profile(w);
+    let d = w.global::<Destinations>();
+    DRAFTS.with_borrow_mut(|drafts| show_form(&d, drafts, all, &profile));
     refresh_rows(w);
 }
 
-fn show_form(d: &Destinations<'_>, drafts: &mut Drafts, all: bool, encoder: &EncoderSettings) {
+fn show_form(d: &Destinations<'_>, drafts: &mut Drafts, all: bool, profile: &Profile) {
     d.set_open(drafts.open.map_or(-1, |i| i as i32));
     let Some(draft) = drafts.open() else {
         return;
@@ -140,7 +157,9 @@ fn show_form(d: &Destinations<'_>, drafts: &mut Drafts, all: bool, encoder: &Enc
     d.set_own_server(own.is_some());
     let help = own.map(|own| tr!("Server and stream key: {0}", own.where_to_find()));
     d.set_server_help(help.unwrap_or_default().into());
-    let warning = chosen.and_then(|s| unsuitable(s.label(), &s.recommended, encoder));
+    d.set_vertical(destination.picture == Picture::Vertical);
+    let encoder = profile.encoder_for(destination.picture);
+    let warning = chosen.and_then(|s| unsuitable(s.label(), &s.recommended, &encoder));
     d.set_unsuitable(warning.unwrap_or_default().into());
     d.set_name(destination.name.as_str().into());
     let unnamed = Destination {
@@ -157,18 +176,19 @@ fn show_form(d: &Destinations<'_>, drafts: &mut Drafts, all: bool, encoder: &Enc
 /// The rows and what is said below them.
 fn refresh_rows(w: &SettingsWindow) {
     let d = w.global::<Destinations>();
-    let (rows, enabled, on_twitch) = DRAFTS.with_borrow(|drafts| {
+    let mut profile = form_profile(w);
+    let (rows, on_twitch) = DRAFTS.with_borrow(|drafts| {
+        profile.destinations = drafts.list.iter().map(|d| d.destination.clone()).collect();
         let on = || drafts.list.iter().filter(|d| d.destination.enabled);
         (
             drafts.list.iter().map(row).collect::<Vec<_>>(),
-            on().count(),
             on().any(|d| is_twitch(d.destination.service.as_deref(), &d.destination.server)),
         )
     });
+    d.set_vertical_off(!profile.vertical.enabled);
     d.set_can_add(rows.len() < MAX_DESTINATIONS);
     ROWS.with(|model| crate::docking::set_rows(model, rows));
-    let warning = upload_warning(&form_encoder(w), 1 + enabled);
-    d.set_upload(warning.unwrap_or_default().into());
+    d.set_upload(upload_warning(&profile).unwrap_or_default().into());
     let main = chosen_service(w).map(|s| s.name.as_str());
     d.set_twitch(on_twitch || is_twitch(main, &w.get_server()));
 }
@@ -187,13 +207,16 @@ fn row(draft: &Draft) -> DestinationRow {
     } else {
         ""
     };
+    let mut about = Vec::new();
+    if service_name != label {
+        about.push(service_name);
+    }
+    if destination.picture == Picture::Vertical {
+        about.push(tr!("Vertical picture"));
+    }
     DestinationRow {
         label: label.into(),
-        service: if service_name == label {
-            Default::default()
-        } else {
-            service_name.into()
-        },
+        service: about.join(" · ").into(),
         enabled: destination.enabled,
         missing: missing.into(),
     }
@@ -203,16 +226,25 @@ fn is_twitch(service: Option<&str>, server: &str) -> bool {
     service == Some("Twitch") || server.to_ascii_lowercase().contains("twitch.tv")
 }
 
-/// The form's encoder settings as far as they can be read: for hints only,
-/// Save names what is wrong with them.
-fn form_encoder(w: &SettingsWindow) -> EncoderSettings {
-    let default = EncoderSettings::default();
+/// A profile with the form's encoder and vertical settings as far as they
+/// can be read: for hints only, Save names what is wrong with them.
+fn form_profile(w: &SettingsWindow) -> Profile {
+    let default = Profile::default();
     let read = |text: slint::SharedString, or: u32| text.trim().parse().unwrap_or(or);
-    EncoderSettings {
-        video_bitrate_kbps: read(w.get_video_bitrate(), default.video_bitrate_kbps),
-        audio_bitrate_kbps: read(w.get_audio_bitrate(), default.audio_bitrate_kbps),
-        keyframe_secs: read(w.get_keyframe(), default.keyframe_secs),
-        ..default
+    let (encoder, vertical) = (default.encoder, default.vertical);
+    Profile {
+        encoder: EncoderSettings {
+            video_bitrate_kbps: read(w.get_video_bitrate(), encoder.video_bitrate_kbps),
+            audio_bitrate_kbps: read(w.get_audio_bitrate(), encoder.audio_bitrate_kbps),
+            keyframe_secs: read(w.get_keyframe(), encoder.keyframe_secs),
+            ..encoder
+        },
+        vertical: VerticalSettings {
+            enabled: w.get_vertical_enabled(),
+            video_bitrate_kbps: read(w.get_vertical_bitrate(), vertical.video_bitrate_kbps),
+            ..vertical
+        },
+        ..Profile::default()
     }
 }
 
@@ -417,6 +449,8 @@ mod tests {
         assert_eq!(row(&d).missing, "");
         d.destination.name = "Studio".into();
         assert_eq!(row(&d).service, "Custom server");
+        d.destination.picture = Picture::Vertical;
+        assert_eq!(row(&d).service, "Custom server · Vertical picture");
         // A platform always does; a typed one counts before it is saved.
         let mut d = draft(Some("Kick"), "rtmps://x/app");
         assert_eq!(row(&d).missing, "No stream key yet");

@@ -20,7 +20,7 @@ import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
 import { ColorPicker } from "color_picker.slint";
-import { DestinationList } from "destinations.slint";
+import { DestinationList, Destinations } from "destinations.slint";
 
 // A colour of the theme being edited.
 export struct ThemeColorRow {
@@ -417,6 +417,13 @@ export component SettingsWindow inherits Window {
     in-out property <string> canvas;
     in-out property <string> output;
     in-out property <string> fps;
+    // The second, vertical picture.
+    in-out property <bool> vertical-enabled;
+    in-out property <string> vertical-size;
+    // "main" for the horizontal picture's encoder, else as `encoder`.
+    in-out property <string> vertical-encoder: "main";
+    in-out property <string> vertical-bitrate;
+    in-out property <bool> vertical-record;
 
     // --- Hotkeys -----------------------------------------------------------------
     in property <[HotkeyRow]> hotkeys;
@@ -730,6 +737,18 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "fps" {
             return { top: fps-row.y, height: fps-row.height };
+        }
+        if anchor == "vertical" {
+            return { top: vertical-heading.y, height: vertical-row.y + vertical-row.height - vertical-heading.y };
+        }
+        if anchor == "vertical-size" {
+            return { top: vertical-size-row.y, height: vertical-size-row.height };
+        }
+        if anchor == "vertical-encoder" {
+            return { top: vertical-encoder-row.y, height: vertical-bitrate-row.y + vertical-bitrate-row.height - vertical-encoder-row.y };
+        }
+        if anchor == "vertical-record" {
+            return { top: vertical-record-row.y, height: vertical-record-row.height };
         }
         // Audio
         if anchor == "audio" {
@@ -1841,6 +1860,64 @@ export component SettingsWindow inherits Window {
                     }
                     Hint {
                         text: @tr("Video changes apply when nothing is streaming or recording.");
+                    }
+
+                    Gap { }
+                    vertical-heading := Section {
+                        text: @tr("VERTICAL PICTURE");
+                    }
+                    Hint {
+                        text: @tr("A second, upright picture for TikTok, Shorts or Reels at the same time as the normal one. Its sources are those of the scenes, with a place and size of their own: arrange them in the Vertical preview panel.");
+                    }
+                    vertical-row := FormRow {
+                        label: @tr("Vertical picture");
+                        Toggle {
+                            text: @tr("On");
+                            hint: @tr("Vertical picture");
+                            checked <=> root.vertical-enabled;
+                            // The destinations' notes depend on it.
+                            toggled => {
+                                Destinations.edited();
+                            }
+                        }
+                    }
+                    vertical-size-row := FormRow {
+                        label: @tr("Vertical size");
+                        TextField {
+                            label: @tr("Vertical size");
+                            placeholder: "1080x1920";
+                            text <=> root.vertical-size;
+                        }
+                    }
+                    vertical-encoder-row := FormRow {
+                        label: @tr("Vertical encoder");
+                        Choice {
+                            options: ["main", "auto", "nvenc", "x264"];
+                            labels: [@tr("As main"), @tr("Auto"), root.nvenc-available ? @tr("NVENC") : @tr("NVENC (n/a)"), @tr("x264 (CPU)")];
+                            value <=> root.vertical-encoder;
+                        }
+                    }
+                    vertical-bitrate-row := FormRow {
+                        label: @tr("Vertical bitrate");
+                        TextField {
+                            label: @tr("Vertical bitrate");
+                            text <=> root.vertical-bitrate;
+                        }
+                        Text {
+                            text: @tr("kb/s video");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    vertical-record-row := FormRow {
+                        label: @tr("Vertical recording");
+                        Toggle {
+                            text: @tr("Record it too, to a file of its own");
+                            checked <=> root.vertical-record;
+                        }
+                    }
+                    Hint {
+                        text: @tr("Under Stream, each further destination can get the vertical picture instead of the horizontal one. Both have the same frame rate and sound. While it is on, the PC draws a second picture; it is only encoded while it is streamed or recorded.");
                     }
                 }
 
