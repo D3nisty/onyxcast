@@ -118,8 +118,8 @@ msgid "Recording {0} separately failed: {1}"
 msgstr "Einzelaufnahme von {0} fehlgeschlagen: {1}"
 
 #: crates/onyxcast-core/src/engine/monitoring.rs:128
-msgid "{0} can't be monitored: its sound would loop. Choose one device for it and another for monitoring (Settings → Audio), neither of them “Default”."
-msgstr "{0} lässt sich nicht mithören: Der Ton würde sich endlos wiederholen. Wähle dafür ein Gerät und zum Mithören ein anderes (Einstellungen → Audio), beide nicht „Standard“."
+msgid "{0} can't be monitored (echo): in Settings → Audio, pick two different devices, not “Default”"
+msgstr "{0} kann nicht mitgehört werden (Echo): Wähle in Einstellungen → Audio zwei verschiedene Geräte, nicht „Standard“"
 
 #: crates/onyxcast-core/src/engine/monitoring.rs:155
 msgid "The monitoring device is not available; monitored sound plays on the default device until it is back"
@@ -4043,138 +4043,138 @@ msgstr "Spuren für {}"
 msgid "Input sensitivity of {}"
 msgstr "Eingangsempfindlichkeit von {}"
 
-#: crates/onyxcast-ui/ui/panels.slint:1347
+#: crates/onyxcast-ui/ui/panels.slint:1349
 #: crates/onyxcast-ui/ui/widgets.slint:381
 msgid "Tracks"
 msgstr "Spuren"
 
-#: crates/onyxcast-ui/ui/panels.slint:1353
+#: crates/onyxcast-ui/ui/panels.slint:1355
 msgid "Tracks of {}"
 msgstr "Spuren von {}"
 
-#: crates/onyxcast-ui/ui/panels.slint:1370
+#: crates/onyxcast-ui/ui/panels.slint:1372
 msgid "Show {n} hidden"
 msgid_plural "Show {n} hidden"
 msgstr[0] "{n} ausgeblendeten Kanal anzeigen"
 msgstr[1] "{n} ausgeblendete Kanäle anzeigen"
 
-#: crates/onyxcast-ui/ui/panels.slint:1371
+#: crates/onyxcast-ui/ui/panels.slint:1373
 msgid "Bring the hidden mixer channels back"
 msgstr "Die ausgeblendeten Mixerkanäle wieder anzeigen"
 
-#: crates/onyxcast-ui/ui/panels.slint:1383
+#: crates/onyxcast-ui/ui/panels.slint:1385
 msgid "STATS"
 msgstr "STATISTIKEN"
 
-#: crates/onyxcast-ui/ui/panels.slint:1514
+#: crates/onyxcast-ui/ui/panels.slint:1516
 msgid "All channels"
 msgstr "Alle Kanäle"
 
-#: crates/onyxcast-ui/ui/panels.slint:1514
+#: crates/onyxcast-ui/ui/panels.slint:1516
 msgid "Global emotes"
 msgstr "Globale Emotes"
 
-#: crates/onyxcast-ui/ui/panels.slint:1705
+#: crates/onyxcast-ui/ui/panels.slint:1707
 msgid "Recent"
 msgstr "Zuletzt"
 
-#: crates/onyxcast-ui/ui/panels.slint:1719
-#: crates/onyxcast-ui/ui/panels.slint:2003
+#: crates/onyxcast-ui/ui/panels.slint:1721
+#: crates/onyxcast-ui/ui/panels.slint:2005
 msgid "Close emotes"
 msgstr "Emotes schließen"
 
-#: crates/onyxcast-ui/ui/panels.slint:1720
+#: crates/onyxcast-ui/ui/panels.slint:1722
 msgid "Close emotes (Esc)"
 msgstr "Emotes schließen (Esc)"
 
-#: crates/onyxcast-ui/ui/panels.slint:1729
+#: crates/onyxcast-ui/ui/panels.slint:1731
 msgid "Search emotes"
 msgstr "Emotes suchen"
 
-#: crates/onyxcast-ui/ui/panels.slint:1747
+#: crates/onyxcast-ui/ui/panels.slint:1749
 #: crates/onyxcast-ui/ui/settings.slint:1846
 #: crates/onyxcast-ui/ui/twitch.slint:164
 msgid "Open twitch.tv/activate"
 msgstr "twitch.tv/activate öffnen"
 
-#: crates/onyxcast-ui/ui/panels.slint:1760
+#: crates/onyxcast-ui/ui/panels.slint:1762
 msgid "Log in to Twitch again to use your subscription emotes"
 msgstr "Für Abo-Emotes erneut bei Twitch anmelden"
 
-#: crates/onyxcast-ui/ui/panels.slint:1763
+#: crates/onyxcast-ui/ui/panels.slint:1765
 #: crates/onyxcast-ui/ui/twitch.slint:155
 msgid "Log in again"
 msgstr "Erneut anmelden"
 
-#: crates/onyxcast-ui/ui/panels.slint:1806
-#: crates/onyxcast-ui/ui/panels.slint:2002
-#: crates/onyxcast-ui/ui/panels.slint:2003
+#: crates/onyxcast-ui/ui/panels.slint:1808
+#: crates/onyxcast-ui/ui/panels.slint:2004
+#: crates/onyxcast-ui/ui/panels.slint:2005
 msgid "Emotes"
 msgstr "Emotes"
 
-#: crates/onyxcast-ui/ui/panels.slint:1904
+#: crates/onyxcast-ui/ui/panels.slint:1906
 msgid "CHAT"
 msgstr "CHAT"
 
-#: crates/onyxcast-ui/ui/panels.slint:1919
-#: crates/onyxcast-ui/ui/panels.slint:2138
+#: crates/onyxcast-ui/ui/panels.slint:1921
+#: crates/onyxcast-ui/ui/panels.slint:2140
 #: crates/onyxcast-ui/ui/twitch.slint:147
 msgid "{} · Settings → Accounts"
 msgstr "{} · Einstellungen → Konten"
 
-#: crates/onyxcast-ui/ui/panels.slint:1988
+#: crates/onyxcast-ui/ui/panels.slint:1990
 msgid "Send a message"
 msgstr "Nachricht senden"
 
-#: crates/onyxcast-ui/ui/panels.slint:1988
+#: crates/onyxcast-ui/ui/panels.slint:1990
 msgid "Connect Twitch to chat"
 msgstr "Zum Chatten Twitch verbinden"
 
-#: crates/onyxcast-ui/ui/panels.slint:2024
+#: crates/onyxcast-ui/ui/panels.slint:2026
 msgid "ACTIVITY"
 msgstr "AKTIVITÄT"
 
-#: crates/onyxcast-ui/ui/panels.slint:2027
+#: crates/onyxcast-ui/ui/panels.slint:2029
 msgid "Nothing yet. {}."
 msgstr "Noch nichts. {}."
 
-#: crates/onyxcast-ui/ui/panels.slint:2091
+#: crates/onyxcast-ui/ui/panels.slint:2093
 msgid "Clear"
 msgstr "Leeren"
 
-#: crates/onyxcast-ui/ui/panels.slint:2116
+#: crates/onyxcast-ui/ui/panels.slint:2118
 msgid "STREAM INFO"
 msgstr "STREAM-INFO"
 
-#: crates/onyxcast-ui/ui/panels.slint:2141
+#: crates/onyxcast-ui/ui/panels.slint:2143
 msgid "Stream title"
 msgstr "Streamtitel"
 
-#: crates/onyxcast-ui/ui/panels.slint:2145
+#: crates/onyxcast-ui/ui/panels.slint:2147
 msgid "Category: none"
 msgstr "Kategorie: keine"
 
-#: crates/onyxcast-ui/ui/panels.slint:2145
+#: crates/onyxcast-ui/ui/panels.slint:2147
 msgid "Category: {}"
 msgstr "Kategorie: {}"
 
-#: crates/onyxcast-ui/ui/panels.slint:2153
+#: crates/onyxcast-ui/ui/panels.slint:2155
 msgid "Search categories"
 msgstr "Kategorien suchen"
 
-#: crates/onyxcast-ui/ui/panels.slint:2161
+#: crates/onyxcast-ui/ui/panels.slint:2163
 msgid "Search"
 msgstr "Suchen"
 
-#: crates/onyxcast-ui/ui/panels.slint:2185
+#: crates/onyxcast-ui/ui/panels.slint:2187
 msgid "Update"
 msgstr "Aktualisieren"
 
-#: crates/onyxcast-ui/ui/panels.slint:2194
+#: crates/onyxcast-ui/ui/panels.slint:2196
 msgid "Reload"
 msgstr "Neu laden"
 
-#: crates/onyxcast-ui/ui/panels.slint:2351
+#: crates/onyxcast-ui/ui/panels.slint:2353
 msgid "No address yet"
 msgstr "Noch keine Adresse"
 

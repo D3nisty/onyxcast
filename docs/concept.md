@@ -555,7 +555,7 @@ $env:ONYXCAST_TWITCH_MOCK = "http://127.0.0.1:8099"; cargo run
 - **No "Monitor only":** libobs 33 has only on and off (`obs_source_set_monitoring_enabled`; the old `obs_source_set_monitoring_type` turns every type but "none" into on). Turning off all of a channel's tracks does the same, and the monitored sound doesn't depend on them. It isn't offered as a third choice because it wouldn't keep its promise with both devices on "Default": the stream would still hear the channel through Desktop Audio. The hint in the settings describes the way with tracks and two devices.
 - **Limits:** libobs opens the default device once, so after Windows switches to another default output monitored sound stays on the old one until that goes away or monitoring starts anew. If Windows changes the device behind "Default", libobs may also keep taking a monitoring device for the one Desktop Audio records, or not notice that it now is.
 
-Tested: the rules, the fallback, the settings and old files (unit tests), and with libobs, without a sound, choosing, saving, muting, loading and the echo check (`cargo test -p onyxcast-core --test monitoring -- --ignored`). Not checked by ear or in the running app yet.
+Tested: the rules, the fallback, the settings and old files (unit tests), and with libobs, without a sound, choosing, saving, muting, loading and the echo check (`cargo test -p onyxcast-core --test monitoring -- --ignored`). In the running app: QA run 25. Not checked by ear yet.
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.

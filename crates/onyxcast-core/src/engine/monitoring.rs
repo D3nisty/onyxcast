@@ -126,7 +126,7 @@ impl Engine<'_> {
         if tell {
             for name in held {
                 self.notice(tr!(
-                    "{0} can't be monitored: its sound would loop. Choose one device for it and another for monitoring (Settings → Audio), neither of them “Default”.",
+                    "{0} can't be monitored (echo): in Settings → Audio, pick two different devices, not “Default”",
                     name
                 ));
             }

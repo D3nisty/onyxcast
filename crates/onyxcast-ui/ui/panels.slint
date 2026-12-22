@@ -1336,6 +1336,8 @@ export component MixerPanel inherits Panel {
                             root.set-gate(channel.id, mode, position);
                         }
                         listen(on) => {
+                            // Its hint makes the row taller (QA run 25).
+                            channel-box.reveal = on;
                             root.set-listen(channel.id, on);
                         }
                     }
