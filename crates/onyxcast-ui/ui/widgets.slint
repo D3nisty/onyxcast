@@ -21,6 +21,8 @@ export global Icons {
     out property <string> mic: "\u{E720}";
     // A crossed-out mic (MicOff2; in Segoe Fluent Icons and MDL2 Assets).
     out property <string> mic-off: "\u{F781}";
+    // Hearing yourself (Headphone).
+    out property <string> headphones: "\u{E7F6}";
     out property <string> close: "\u{E711}";
     out property <string> check: "\u{E73E}";
     // Pop a panel out into its own window, and put it back.
@@ -415,10 +417,17 @@ export component GateRow inherits VerticalLayout {
     // The threshold in use (the automatic one, or the manual one).
     in property <float> threshold;
     in property <bool> open;
+    // "Hear yourself": the mic, after its filters and the gate, plays on
+    // the monitoring device, as Discord's "Let's Check".
+    in property <bool> listening;
+    // Muted, the mic isn't heard on the monitoring device either.
+    in property <bool> muted;
     // What the row belongs to, for screen readers, e.g. "Mic/Aux".
     in property <string> channel-name;
     // A mode and the manual threshold's position.
     callback changed(/* mode */ int, /* position */ float);
+    // "Hear yourself" switched on or off.
+    callback listen(/* on */ bool);
 
     property <int> threshold-db: Math.round(root.threshold * 60 - 60);
     spacing: Theme.space-xs;
@@ -464,6 +473,17 @@ export component GateRow inherits VerticalLayout {
             checked: root.mode == i;
             clicked => {
                 root.changed(i, root.threshold);
+            }
+        }
+        // A mode button, not one to hold: on until clicked again.
+        Button {
+            text: @tr("Hear yourself");
+            tooltip: @tr("Hear yourself");
+            icon: Icons.headphones;
+            toggle: true;
+            checked: root.listening;
+            clicked => {
+                root.listen(!root.listening);
             }
         }
     }
@@ -523,6 +543,13 @@ export component GateRow inherits VerticalLayout {
                 }
             }
         }
+    }
+    // Wraps in a narrow mixer.
+    if root.listening: Text {
+        text: root.muted ? @tr("The mic is muted: unmute it to hear yourself.") : @tr("Use headphones, or you will hear an echo.");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
     }
 }
 

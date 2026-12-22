@@ -128,6 +128,7 @@ const ENCODER: &str = tr_noop!("Encoder");
 const RECORDING: &str = tr_noop!("Recording");
 const VIDEO: &str = tr_noop!("Video");
 const AUDIO: &str = tr_noop!("Audio");
+const MONITORING: &str = tr_noop!("Monitoring");
 const METERS: &str = tr_noop!("Mixer meters");
 const ACCOUNTS: &str = tr_noop!("Accounts");
 const ALERTS: &str = tr_noop!("Alerts");
@@ -171,6 +172,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Video, VIDEO, tr_noop!("FPS"), "fps", &["frame rate", "framerate", "frames per second", "60", "30"]),
     // Audio
     entry(Tab::Audio, AUDIO, tr_noop!("Audio devices"), "audio-devices", &["desktop audio", "mic", "microphone", "aux", "input", "output", "speakers", "headset", "device", "sound"]),
+    entry(Tab::Audio, MONITORING, tr_noop!("Monitoring device"), "monitoring", &["audio monitoring", "monitor", "hear", "Hear yourself", "listen", "headphones", "headset", "speakers", "output", "echo"]),
     entry(Tab::Audio, METERS, tr_noop!("Mixer meters"), "meters", &["meter", "vu", "levels", "update rate", "cpu"]),
     // Accounts & Alerts
     entry(Tab::Accounts, ACCOUNTS, "Twitch", "twitch", &["login", "log in", "connect", "client id", "chat", "account", "title"]),
@@ -367,6 +369,8 @@ mod tests {
         // A keyword or synonym.
         assert!(labels("nvenc").contains(&"Video encoder".to_owned()));
         assert!(labels("microphone").contains(&"Audio devices".to_owned()));
+        assert!(labels("headphones").contains(&"Monitoring device".to_owned()));
+        assert_eq!(labels("monitoring device")[0], "Monitoring device");
         assert!(labels("linkedin").contains(&"Service".to_owned()));
         // A section finds its options.
         let recording = labels("recording");
@@ -408,7 +412,9 @@ mod tests {
         );
         assert_eq!(german("language")[0].label, "Sprache");
         // Texts of the page among the keywords: found translated (N26).
-        assert_eq!(german("mithören")[0].anchor, "alert-monitor");
+        let hear = german("mithören");
+        assert_eq!(hear[0].label, "Mithörgerät");
+        assert!(hear.iter().any(|hit| hit.anchor == "alert-monitor"));
         assert_eq!(german("gong")[0].anchor, "alert-sound");
         assert_eq!(german("farbe")[0].anchor, "theme");
         assert_eq!(german("schrift")[0].anchor, "theme");

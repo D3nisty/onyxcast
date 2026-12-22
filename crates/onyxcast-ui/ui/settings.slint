@@ -408,6 +408,11 @@ export component SettingsWindow inherits Window {
     in property <[AudioDeviceRow]> audio-devices;
     // The channel's key (e.g. "mic2") and the chosen row.
     callback choose-audio-device(string, int);
+    // Where monitored channels, alert sounds and "Hear yourself" play:
+    // "Default", then the output devices.
+    in property <[string]> monitoring-devices;
+    in property <int> monitoring-device;
+    callback choose-monitoring-device(int);
 
     // --- Mixer meters (apply at once) ---------------------------------------------
     // Updates a second: "0" (off), "10", "20" or "30".
@@ -657,6 +662,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "audio-devices" {
             return { top: audio-heading.y, height: audio-rows.y + audio-rows.height - audio-heading.y };
+        }
+        if anchor == "monitoring" {
+            return { top: monitoring-heading.y, height: monitoring-row.y + monitoring-row.height - monitoring-heading.y };
         }
         if anchor == "meters" {
             return { top: meters-heading.y, height: meters-choice.y + meters-choice.height - meters-heading.y };
@@ -1757,6 +1765,26 @@ export component SettingsWindow inherits Window {
                                 chosen(i) => {
                                     root.choose-audio-device(channel.key, i);
                                 }
+                            }
+                        }
+                    }
+
+                    Gap { }
+                    monitoring-heading := Section {
+                        text: @tr("MONITORING");
+                    }
+                    Hint {
+                        text: @tr("Where you hear mixer channels with audio monitoring on (in their right-click menu), alert sounds and “Hear yourself”. If Desktop Audio records this device too, the stream hears them through it. To hear a channel without streaming it, choose two different devices and turn off the channel's tracks.");
+                    }
+                    monitoring-row := PickerRow {
+                        label: @tr("Monitoring device");
+                        DropDown {
+                            horizontal-stretch: 1;
+                            label: @tr("Monitoring device");
+                            options: root.monitoring-devices;
+                            current: root.monitoring-device;
+                            chosen(i) => {
+                                root.choose-monitoring-device(i);
                             }
                         }
                     }

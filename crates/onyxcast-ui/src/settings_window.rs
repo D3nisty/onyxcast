@@ -419,12 +419,24 @@ fn channel_slot(channel: AudioChannel) -> usize {
     usize::from(!channel.is_desktop())
 }
 
-/// A device picker's rows: "Default", "Disabled", the devices, and the
-/// saved device if it is gone (unplugged, say). Labels, values and the row
-/// of `current`.
+/// A channel's device picker: [`output_choices`] with "Disabled" after
+/// "Default".
 fn device_choices(devices: &[ListItem], current: &str) -> (Vec<String>, Vec<String>, usize) {
-    let mut labels = vec![tr!("Default").to_owned(), tr!("Disabled").to_owned()];
-    let mut values = vec![AUDIO_DEFAULT.to_owned(), AUDIO_DISABLED.to_owned()];
+    let disabled = ListItem {
+        label: tr!("Disabled").into(),
+        value: AUDIO_DISABLED.into(),
+    };
+    let devices: Vec<ListItem> = std::iter::once(disabled)
+        .chain(devices.iter().cloned())
+        .collect();
+    output_choices(&devices, current)
+}
+
+/// A device picker's rows: "Default", the devices, and the saved device if
+/// it is gone (unplugged, say). Labels, values and the row of `current`.
+fn output_choices(devices: &[ListItem], current: &str) -> (Vec<String>, Vec<String>, usize) {
+    let mut labels = vec![tr!("Default").to_owned()];
+    let mut values = vec![AUDIO_DEFAULT.to_owned()];
     for device in devices {
         labels.push(device.label.clone());
         values.push(device.value.clone());
@@ -437,7 +449,8 @@ fn device_choices(devices: &[ListItem], current: &str) -> (Vec<String>, Vec<Stri
     (labels, values, index)
 }
 
-/// Fills every channel's picker from the last list and the settings.
+/// Fills every channel's picker and the monitoring device's from the last
+/// list and the settings.
 fn fill_audio(shell: &Shell, w: &SettingsWindow) {
     let audio = shell.settings.borrow().audio.clone();
     let rows: Vec<AudioDeviceRow> = AUDIO_DEVICES.with_borrow(|lists| {
@@ -456,6 +469,35 @@ fn fill_audio(shell: &Shell, w: &SettingsWindow) {
             .collect()
     });
     w.set_audio_devices(ModelRc::from(Rc::new(VecModel::from(rows))));
+    let (labels, _, index) = monitoring_choices(&audio.monitoring_device);
+    let labels: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
+    w.set_monitoring_devices(ModelRc::from(Rc::new(VecModel::from(labels))));
+    w.set_monitoring_device(i32::try_from(index).unwrap_or(0));
+}
+
+/// The monitoring device picker's rows: the outputs desktop audio lists.
+fn monitoring_choices(current: &str) -> (Vec<String>, Vec<String>, usize) {
+    let current = if current.is_empty() {
+        AUDIO_DEFAULT
+    } else {
+        current
+    };
+    let outputs = channel_slot(AudioChannel::Desktop);
+    AUDIO_DEVICES.with_borrow(|lists| output_choices(&lists[outputs], current))
+}
+
+/// Applies a picked monitoring device at once and remembers it.
+fn choose_monitoring_device(shell: &Shell, row: usize) {
+    let current = shell.settings.borrow().audio.monitoring_device.clone();
+    let (_, values, _) = monitoring_choices(&current);
+    let Some(device) = values.get(row).filter(|d| **d != current) else {
+        return;
+    };
+    log::info!("monitoring device chosen: {device}");
+    (shell.settings.borrow_mut().audio.monitoring_device).clone_from(device);
+    shell.save_settings();
+    (shell.commands).send(Command::SetMonitoringDevice(device.clone()));
+    with_window(shell, |w| fill_audio(shell, w));
 }
 
 /// The core listed the devices.
@@ -610,6 +652,11 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             return;
         };
         defer(move |shell| choose_audio_device(shell, channel, row));
+    });
+    window.on_choose_monitoring_device(|row| {
+        if let Ok(row) = usize::try_from(row) {
+            defer(move |shell| choose_monitoring_device(shell, row));
+        }
     });
     window.on_choose_meter_rate(|rate| {
         let Ok(rate) = rate.parse::<u32>() else {
@@ -1644,6 +1691,15 @@ mod tests {
         let (labels, values, index) = device_choices(&[], &headset.value);
         assert_eq!(labels, ["Default", "Disabled", "Unavailable device"]);
         assert_eq!((values[index].as_str(), index), (headset.value.as_str(), 2));
+        // The monitoring device can't be disabled; gone, it stays chosen too.
+        let (labels, _, index) = output_choices(&devices, &headset.value);
+        assert_eq!(
+            (labels.as_slice(), index),
+            (&["Default".to_owned(), "Headset".to_owned()][..], 1)
+        );
+        let (labels, values, index) = output_choices(&[], &headset.value);
+        assert_eq!(labels, ["Default", "Unavailable device"]);
+        assert_eq!((values[index].as_str(), index), (headset.value.as_str(), 1));
     }
 
     #[test]

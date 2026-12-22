@@ -769,6 +769,10 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
             ));
         }
     });
+    app.on_set_audio_listen({
+        let commands = commands.clone();
+        move |audio, on| commands.send(Command::SetAudioListen(id(audio), on))
+    });
     app.on_open_settings(|| defer(settings_window::open));
     app.on_next_theme(|| {
         defer(|shell| {

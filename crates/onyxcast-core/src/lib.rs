@@ -338,6 +338,21 @@ pub enum Command {
     SetAudioTracks(AudioId, Tracks),
     /// A mic's voice activation ("input sensitivity").
     SetAudioGate(AudioId, Gate),
+    /// Monitors a mixer entry: it also plays on the monitoring device, so
+    /// the streamer hears it. A scene's source keeps it in the collection.
+    /// Muted it is silent there too; a channel that would echo keeps the
+    /// choice but stays silent ([`AudioInfo::echo`], with a notice).
+    SetAudioMonitor(AudioId, bool),
+    /// Where monitored sound, alert sounds and "Hear yourself" play, at
+    /// once: [`AUDIO_DEFAULT`] or an output device's id. While that device
+    /// is gone the default one is used, with a notice.
+    SetMonitoringDevice(String),
+    /// "Hear yourself" while setting a mic's input sensitivity: plays the
+    /// mic, after its filters, on the monitoring device too (the stream
+    /// and recording are unchanged). One mic at a time; never saved. It
+    /// stops when the mic is removed or hidden, the scene collection
+    /// changes and on shutdown; [`AudioInfo::listening`] tells.
+    SetAudioListen(AudioId, bool),
     /// Hides a mixer entry (OBS's "Hide") or shows it again. A hidden
     /// one keeps working. A scene's source keeps it in the collection.
     SetAudioHidden(AudioId, bool),

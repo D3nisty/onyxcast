@@ -258,6 +258,10 @@ pub struct AudioSettings {
     pub mic2_device: String,
     pub mic3_device: String,
     pub mic4_device: String,
+    /// Where monitored channels, alert sounds and "Hear yourself" play for
+    /// the streamer: [`AUDIO_DEFAULT`] or an output device's id. Kept while
+    /// that device is gone (the default one is used meanwhile).
+    pub monitoring_device: String,
     /// Saved as `[audio.desktop]`, `[audio.mic]`, `[audio.mic2]`, …
     #[serde(flatten)]
     pub state: BTreeMap<AudioChannel, AudioState>,
@@ -272,6 +276,7 @@ impl Default for AudioSettings {
             mic2_device: AUDIO_DISABLED.into(),
             mic3_device: AUDIO_DISABLED.into(),
             mic4_device: AUDIO_DISABLED.into(),
+            monitoring_device: AUDIO_DEFAULT.into(),
             state: BTreeMap::new(),
         }
     }
@@ -989,6 +994,8 @@ mod tests {
             .audio
             .set_device(AudioChannel::Desktop, "{0.0.0.00000000}.{abc}");
         settings.audio.set_device(AudioChannel::Mic, AUDIO_DISABLED);
+        assert_eq!(settings.audio.monitoring_device, AUDIO_DEFAULT);
+        settings.audio.monitoring_device = "{0.0.0.00000000}.{headset}".into();
         settings.audio.state.insert(
             AudioChannel::Desktop,
             AudioState {
@@ -1016,6 +1023,9 @@ mod tests {
         assert_eq!(loaded.audio.device(AudioChannel::Desktop), AUDIO_DEFAULT);
         assert_eq!(loaded.audio.device(AudioChannel::Mic), AUDIO_DEFAULT);
         assert!(loaded.audio.state(AudioChannel::Mic).muted);
+        // Nor did they know monitoring.
+        assert!(!loaded.audio.state(AudioChannel::Mic).monitor);
+        assert_eq!(loaded.audio.monitoring_device, AUDIO_DEFAULT);
         // Only one device set: the other keeps its default.
         std::fs::write(&path, "[audio]\nmic_device = \"disabled\"\n").unwrap();
         let loaded = Settings::load(&path);

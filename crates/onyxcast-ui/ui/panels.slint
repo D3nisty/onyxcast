@@ -1158,6 +1158,8 @@ export component MixerPanel inherits Panel {
     // A mic's voice activation: its id, the mode (0 off, 1 automatic,
     // 2 manual) and the manual threshold's meter position.
     callback set-gate(int, int, float);
+    // "Hear yourself" on a mic: its id and on or off.
+    callback set-listen(int, bool);
     callback set-fader(int, float);
     callback show-filters(int);
     // A channel's audio tracks: its id and the new mask (bit 0: track 1).
@@ -1208,6 +1210,40 @@ export component MixerPanel inherits Panel {
                             font-size: Theme.size-md;
                             vertical-alignment: center;
                             overflow: elide;
+                        }
+                        // Audio monitoring is on (the channel's menu turns
+                        // it off); a warning while it would echo.
+                        if channel.monitor: Rectangle {
+                            property <string> tip: channel.echo ? @tr("Not monitored: its sound would loop. Choose other devices in Settings → Audio.") : channel.muted ? @tr("Audio monitoring is on, but the channel is muted") : @tr("Audio monitoring is on: you hear it too");
+                            width: Theme.size-md + 4px;
+                            accessible-role: image;
+                            accessible-label: self.tip;
+                            Text {
+                                text: channel.echo ? Icons.warning : Icons.headphones;
+                                font-family: Theme.family-icon;
+                                font-size: Theme.size-md;
+                                color: channel.echo ? Theme.live : channel.muted ? Theme.fg-muted : Theme.accent;
+                                accessible-role: none;
+                            }
+                            Tooltip {
+                                Rectangle {
+                                    background: Theme.bg-raised;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: Theme.hairline;
+                                    border-color: Theme.border;
+                                    VerticalLayout {
+                                        padding: Theme.space-xs + 2px;
+                                        Text {
+                                            text: tip;
+                                            color: Theme.fg-primary;
+                                            font-family: Theme.family-ui;
+                                            font-size: Theme.size-sm;
+                                            max-width: 280px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Text {
                             text: channel.muted ? @tr("muted") : channel.fader-label;
@@ -1271,21 +1307,36 @@ export component MixerPanel inherits Panel {
                             toggle: true;
                             // Whether the row is open (QA run 24c: lit while the
                             // gate was on, it no longer told).
-                            checked: show-gate;
+                            checked: show-gate || channel.listening;
                             clicked => {
-                                channel-box.reveal = !show-gate;
-                                show-gate = !show-gate;
+                                if show-gate || channel.listening {
+                                    // Closing the row stops "Hear yourself".
+                                    show-gate = false;
+                                    if channel.listening {
+                                        root.set-listen(channel.id, false);
+                                    }
+                                } else {
+                                    channel-box.reveal = true;
+                                    show-gate = true;
+                                }
                             }
                         }
                     }
-                    if show-gate && channel.gate-mode >= 0: GateRow {
+                    // Open while listening too, so a mixer made anew (moved
+                    // to another dock) still shows how to stop.
+                    if (show-gate || channel.listening) && channel.gate-mode >= 0: GateRow {
                         channel-name: channel.name;
                         mode: channel.gate-mode;
                         level: root.gate-levels[row * 3];
                         threshold: root.gate-levels[row * 3 + 1];
                         open: root.gate-levels[row * 3 + 2] > 0.5;
+                        listening: channel.listening;
+                        muted: channel.muted;
                         changed(mode, position) => {
                             root.set-gate(channel.id, mode, position);
+                        }
+                        listen(on) => {
+                            root.set-listen(channel.id, on);
                         }
                     }
                     // Like OBS's Advanced Audio Properties: the tracks it is mixed
@@ -2509,6 +2560,9 @@ export component PanelContent inherits Rectangle {
         gate-levels: App.gate-levels;
         set-gate(id, mode, position) => {
             App.set-audio-gate(id, mode, position);
+        }
+        set-listen(id, on) => {
+            App.set-audio-listen(id, on);
         }
         set-muted(id, muted) => {
             App.set-audio-muted(id, muted);

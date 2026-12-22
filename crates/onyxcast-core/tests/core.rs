@@ -691,6 +691,7 @@ fn audio_devices(core: &Core, rx: &mpsc::Receiver<Event>, mic: u64) {
         muted: true,
         fader: 0.5,
         tracks: Tracks::FIRST.with(1, false).with(2, true),
+        monitor: false,
         hidden: false,
         gate: onyxcast_core::Gate::default(),
     };

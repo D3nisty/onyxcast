@@ -175,6 +175,9 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
                 (Some(_), GateMode::Auto) => 1,
                 (Some(_), GateMode::Manual) => 2,
             },
+            listening: a.listening,
+            monitor: a.state.monitor,
+            echo: a.echo,
         })
         .collect();
     // Keep meter state for entries that stay.
@@ -272,6 +275,16 @@ pub(crate) fn panels_changed(shell: &Shell) {
     }
     crate::services::update_animation(shell);
     crate::twitch_actions::panels_changed(shell);
+    // "Hear yourself" stops with the mixer it was switched on in: closed
+    // or in mini mode, its row and the way to stop are gone (§5.20).
+    if !crate::docking::panel_shown(shell, PanelId::Mixer) || crate::docking::mini_active(shell) {
+        let listening = (live.audio_info.borrow().iter())
+            .find(|a| a.listening)
+            .map(|a| a.id);
+        if let Some(id) = listening {
+            shell.commands.send(Command::SetAudioListen(id, false));
+        }
+    }
     // The mixer panel and mini mode share one timer and one levels model.
     let meters_open = (crate::docking::panel_shown(shell, PanelId::Mixer)
         || crate::docking::mini_active(shell))
@@ -596,6 +609,8 @@ mod tests {
             state: Default::default(),
             meter: None,
             gate: None,
+            listening: false,
+            echo: false,
         }
     }
 

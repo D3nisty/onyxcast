@@ -216,6 +216,20 @@ impl Source {
         })
     }
 
+    /// A string setting (or its default); empty when unset.
+    pub fn setting_string(&self, key: &str) -> String {
+        let key = crate::data::cstring(key);
+        // SAFETY: the source is live; obs_source_get_settings returns a new
+        // reference, which the Data wrapper releases after the read.
+        let raw = unsafe { sys::obs_source_get_settings(self.as_ptr()) };
+        NonNull::new(raw).map_or_else(String::new, |raw| {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call; the
+            // string is copied before data goes.
+            unsafe { owned_str(sys::obs_data_get_string(data.as_ptr(), key.as_ptr())) }
+        })
+    }
+
     /// Applies new settings (merged into the current ones).
     pub fn update(&self, settings: &Data) {
         // SAFETY: source and settings are live; libobs copies the settings.
@@ -256,6 +270,11 @@ impl Source {
     /// streamer hears it. Its sound goes to the output either way. libobs
     /// 33 has only on and off: OBS's old "monitor only" type is gone
     /// (`obs_source_set_monitoring_type` is deprecated and maps to this).
+    ///
+    /// The monitored sound comes after the source's filters and follows its
+    /// volume, but **not its mute**: libobs 33.0.3 ignores that flag
+    /// (`on_audio_playback` in `wasapi-output.c`), so the caller turns
+    /// monitoring off while a source is muted.
     pub fn set_monitoring(&self, enabled: bool) {
         // SAFETY: the source is live.
         unsafe { sys::obs_source_set_monitoring_enabled(self.as_ptr(), enabled) };
