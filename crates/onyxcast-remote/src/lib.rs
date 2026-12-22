@@ -1,6 +1,6 @@
 //! Remote control for clients that speak the obs-websocket 5 protocol
 //! (Companion, Touch Portal, Streamer.bot, Stream Deck plugins, phone
-//! remotes): `docs/concept.md` §5.24. Written from the public protocol
+//! remotes): `docs/concept.md` §5.25. Written from the public protocol
 //! documentation (`docs/generated/protocol.md` of obsproject/obs-websocket).
 //!
 //! The app isn't known here. It gives the server an [`App`]: a [`State`]

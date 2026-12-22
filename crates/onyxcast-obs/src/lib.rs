@@ -20,6 +20,7 @@
 
 #![cfg(windows)]
 
+mod background;
 mod clock;
 mod collection;
 mod context;
@@ -32,10 +33,13 @@ mod fonts;
 mod hotkeys;
 mod instance;
 mod interact;
+mod item_transitions;
 mod locale;
 mod logging;
 mod meter;
 mod modules;
+mod move_plan;
+mod move_transition;
 mod objects;
 mod process;
 mod projector;
@@ -56,9 +60,10 @@ use std::fmt;
 
 use onyxcast_obs_sys as sys;
 
+pub use background::{BACKGROUND_FILTER, BackgroundTexts};
 pub use clock::{LocalTime, local_clock, local_time, utc_offset_minutes};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
-pub use credentials::{delete_secret, load_secret, store_secret};
+pub use credentials::{delete_secret, list_secrets, load_secret, store_secret};
 pub use custom::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView};
 pub use data::Data;
 pub use display::{Display, NativeWindow};
@@ -67,9 +72,11 @@ pub use fonts::font_families;
 pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instance_name};
 pub use interact::{KeyEvent, Modifiers, MouseButton};
+pub use item_transitions::ItemTurn;
 pub use locale::user_ui_language;
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
+pub use move_transition::{MOVE_TRANSITION, MoveTransitionTexts};
 pub use objects::{
     AsSource, AudioActivityWatch, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats,
     OutputStopped, Rect, Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,

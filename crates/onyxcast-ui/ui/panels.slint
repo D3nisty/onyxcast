@@ -8,6 +8,7 @@ import { Button, Chip, GateRow, Icons, ListFrame, ListRow, MeterBar, Panel, Slid
 import { Choice, SyncedField } from "properties.slint";
 import { TwitchActionsPanel } from "twitch.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
+import { DestinationLine } from "destinations.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -1012,6 +1013,26 @@ export component ControlsPanel inherits Panel {
                         root.start-streaming();
                     }
                 }
+            }
+            // Several destinations: right below the button, so they are in
+            // view without scrolling.
+            if root.streaming: VerticalLayout {
+                spacing: Theme.space-xs;
+                for destination in App.destinations: DestinationLine {
+                    destination: destination;
+                }
+            }
+            if !root.streaming && App.stream-targets != "": Text {
+                text: @tr("Goes to {}", App.stream-targets);
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+            if !root.streaming && App.upload-warning != "": Text {
+                text: App.upload-warning;
+                color: Theme.rec;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
             }
             // Record, with Pause (a mode button) and Split next to it.
             HorizontalLayout {

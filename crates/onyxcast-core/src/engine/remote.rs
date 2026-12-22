@@ -1,4 +1,4 @@
-//! Remote control's side of the engine (`docs/concept.md` §5.24): what
+//! Remote control's side of the engine (`docs/concept.md` §5.25): what
 //! clients see of it, and their actions, run through the same functions as
 //! the UI's commands.
 //!
@@ -21,7 +21,7 @@ use onyxcast_remote::{
 };
 use serde_json::{Value, json};
 
-use super::{Engine, ItemEntry, Recording, SceneEntry, audio_devices, monitoring};
+use super::{Engine, ItemEntry, Recording, SceneEntry, audio_devices, monitoring, streaming};
 use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
 use crate::{AudioState, FilterOwner, ItemId, SceneId, SourceKind, StreamState, Tracks, profile};
 
@@ -170,7 +170,8 @@ impl Engine<'_> {
     // --- What clients see ---------------------------------------------------------
 
     fn remote_state(&self, before: &State) -> State {
-        let stream = match self.stream.as_ref().map(|s| &s.state) {
+        // Of all destinations together: active while any of them runs.
+        let stream = match self.stream.as_ref().map(streaming::Stream::state) {
             None | Some(StreamState::Idle) => StreamPhase::Idle,
             Some(StreamState::Connecting) => StreamPhase::Connecting,
             Some(StreamState::Live { .. }) => StreamPhase::Live,
@@ -284,8 +285,7 @@ impl Engine<'_> {
         let (output_skipped, output_total) = self.ctx.output_frames();
         let folder = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
         let cpu = (self.remote.watch.as_mut()).and_then(|w| w.cpu.as_mut());
-        let output = |output: &onyxcast_obs::Output, duration: Duration| {
-            let stats = output.stats();
+        let output = |stats: onyxcast_obs::OutputStats, duration: Duration| {
             let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
             OutputStats {
                 duration,
@@ -305,13 +305,12 @@ impl Engine<'_> {
             render_total: render.total_frames,
             output_skipped,
             output_total,
-            stream: self.stream.as_ref().map_or_else(Default::default, |s| {
-                let live = s.live_since.map_or(Duration::ZERO, |since| since.elapsed());
-                output(&s.output, live)
-            }),
+            stream: (self.stream.as_ref())
+                .and_then(|s| Some(output(s.remote_stats()?, s.live_for())))
+                .unwrap_or_default(),
             record: self.recording.as_ref().map_or_else(Default::default, |r| {
                 let until = r.paused_at.unwrap_or_else(Instant::now);
-                output(&r.output, until.saturating_duration_since(r.since))
+                output(r.output.stats(), until.saturating_duration_since(r.since))
             }),
         };
         if let Some(watch) = &mut self.remote.watch {

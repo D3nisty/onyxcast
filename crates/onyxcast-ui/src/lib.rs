@@ -20,6 +20,7 @@ mod browser_docks;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
+mod destinations;
 mod dock;
 mod docking;
 mod draw;
@@ -29,6 +30,7 @@ mod fonts;
 mod hotkeys;
 mod i18n;
 mod interact;
+mod item_transitions;
 mod layouts;
 mod levels;
 mod library;
@@ -128,6 +130,8 @@ pub(crate) struct Shell {
     transition: RefCell<Option<onyxcast_core::TransitionState>>,
     transition_rows: Rc<VecModel<PropRow>>,
     transition_window: RefCell<Option<TransitionWindow>>,
+    /// The window for a source's own transitions.
+    item_transitions: item_transitions::State,
     /// The selected source, as the core last reported it.
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
@@ -338,6 +342,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         transition: RefCell::new(None),
         transition_rows: Rc::new(VecModel::default()),
         transition_window: RefCell::new(None),
+        item_transitions: item_transitions::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
@@ -359,6 +364,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     apply_theme(&shell, theme);
     watch_themes(&shell);
     shell.each_app(|app| app.set_profile_name(profile_name.as_str().into()));
+    destinations::plan_changed(&shell);
     plugins::profiles_changed(&shell);
     if let Some(problem) = profile_problem {
         shell.notice(&problem);
@@ -438,6 +444,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.transition_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.item_transitions.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.filters_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -498,6 +507,7 @@ app_window!(
     AddSourceWindow,
     FiltersWindow,
     TransitionWindow,
+    ItemTransitionsWindow,
     InteractWindow,
     BrowserDockWindow,
     TwitchWindow,
@@ -515,6 +525,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.transition_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.item_transitions.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.filters_window.borrow() {
@@ -573,6 +586,7 @@ impl Shell {
         transition::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
+        destinations::plan_changed(self);
         // The connections' status lines.
         services::refresh_texts(self);
         // The settings window's lists and search results.
@@ -626,6 +640,9 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_stream_state(main.get_stream_state());
     app.set_stream_time(main.get_stream_time());
     app.set_stream_health(main.get_stream_health());
+    app.set_stream_targets(main.get_stream_targets());
+    app.set_stream_platform(main.get_stream_platform());
+    app.set_upload_warning(main.get_upload_warning());
     app.set_profile_name(main.get_profile_name());
     app.set_selected_source(main.get_selected_source());
     app.set_properties_type(main.get_properties_type());
@@ -646,6 +663,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.set_levels(ModelRc::from(shell.live.levels.clone()));
     app.set_gate_levels(ModelRc::from(shell.live.gate_levels.clone()));
     app.set_stats(ModelRc::from(shell.live.stats.clone()));
+    app.set_destinations(ModelRc::from(shell.live.destinations.rows.clone()));
     app.on_scene_name({
         let scenes = shell.scenes.clone();
         move |id| (scenes.iter().find(|s| s.id == id)).map_or_else(Default::default, |s| s.name)
@@ -747,6 +765,14 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_start_streaming(send0(Command::StartStreaming));
     app.on_stop_streaming(send0(Command::StopStreaming));
+    app.on_start_destination({
+        let commands = commands.clone();
+        move |id| commands.send(Command::StartDestination(id.into()))
+    });
+    app.on_stop_destination({
+        let commands = commands.clone();
+        move |id| commands.send(Command::StopDestination(id.into()))
+    });
     app.on_set_audio_muted({
         let commands = commands.clone();
         move |audio, muted| commands.send(Command::SetAudioMuted(id(audio), muted))
@@ -1049,6 +1075,7 @@ fn apply(shell: &Shell, event: Event) {
             plugins::event(shell, plugins::stream_state(&state));
             live::stream_changed(shell, state);
         }
+        Event::Destinations(list) => destinations::changed(shell, list),
         Event::Mixer(entries) => {
             // Remember mute and faders for the next start.
             let changed = {
@@ -1098,6 +1125,7 @@ fn apply(shell: &Shell, event: Event) {
             transition::show(shell, state);
             hotkeys::transition_changed(shell);
         }
+        Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),

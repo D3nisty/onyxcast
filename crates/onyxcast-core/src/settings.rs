@@ -83,7 +83,7 @@ pub struct Settings {
     pub twitch: TwitchSettings,
     pub alerts: AlertSettings,
     pub goal: GoalSettings,
-    /// Remote control (`docs/concept.md` §5.24). Its password is in the
+    /// Remote control (`docs/concept.md` §5.25). Its password is in the
     /// Windows Credential Manager, never here.
     #[serde(skip_serializing_if = "RemoteSettings::is_default")]
     pub remote: RemoteSettings,

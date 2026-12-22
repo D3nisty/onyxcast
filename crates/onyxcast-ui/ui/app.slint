@@ -156,6 +156,20 @@ export struct StatLine {
     warn: bool,
 }
 
+// A destination of the running stream (docs/concept.md §5.24). `state`:
+// "off", "connecting", "live", "reconnecting", "stopping" or "failed".
+export struct DestinationStatus {
+    id: string,
+    name: string,
+    state: string,
+    // The state in words with its counters, or why it failed.
+    detail: string,
+    // It is started: its button stops it.
+    running: bool,
+    // It dropped, failed or drops many frames.
+    warn: bool,
+}
+
 // A word, emote or badge of a chat message. `frames`: the picture (several
 // for an animation, `frame-ms` apart); empty for text. `aspect`: width /
 // height. `badge`: a badge shown as text (e.g. "MOD").
@@ -382,6 +396,17 @@ export global App {
     in property <string> stream-time: "00:00:00";
     // Short stream health for status lines, e.g. "6012 kb/s · 0 dropped".
     in property <string> stream-health;
+    // The running stream's destinations; empty with only the main one.
+    in property <[DestinationStatus]> destinations;
+    callback start-destination(string);
+    callback stop-destination(string);
+    // Before going live to several: their names, and a sentence if that
+    // needs a lot of upload. Empty with only the main one.
+    in property <string> stream-targets;
+    // Where the stream goes, in short: "YouTube", "Twitch +2"; empty for
+    // Twitch alone or as long as no server is set.
+    in property <string> stream-platform;
+    in property <string> upload-warning;
     in property <[AudioRow]> audio;
     // How many mixer channels are hidden (they keep working).
     in property <int> hidden-audio;

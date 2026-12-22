@@ -1,4 +1,4 @@
-//! Remote control (`docs/concept.md` §5.24): runs the server that Stream
+//! Remote control (`docs/concept.md` §5.25): runs the server that Stream
 //! Decks and other programs for OBS talk to, and its settings page.
 //!
 //! The server (`onyxcast-remote`) lives on its own worker thread, since

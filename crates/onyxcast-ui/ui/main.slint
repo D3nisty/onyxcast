@@ -16,12 +16,14 @@ import { FilterChoiceRow, FilterRow, FiltersWindow } from "filters.slint";
 import { InteractWindow } from "interact.slint";
 import { BrowserDockWindow } from "browser_dock.slint";
 import { TransitionWindow } from "transition.slint";
+import { ItemTransitionsWindow } from "item_transitions.slint";
 import { ContextMenu, MenuRow, RenameWindow } from "context_menu.slint";
 import { ConfirmWindow } from "confirm.slint";
 import { TwitchWindow } from "twitch.slint";
 import { UiLanguage } from "language.slint";
+import { DestinationRow, Destinations } from "destinations.slint";
 
-export { Theme, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, RaidRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow, TwitchChoice, TwitchPanelData, TwitchWindow, UiLanguage }
+export { Theme, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, DestinationRow, Destinations, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, ItemTransitionsWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, RaidRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow, TwitchChoice, TwitchPanelData, TwitchWindow, UiLanguage }
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {
@@ -832,13 +834,13 @@ export component MainWindow inherits Window {
                             width: 10px;
                             height: 10px;
                             border-radius: 5px;
-                            background: root.live ? Theme.live : App.twitch-connected ? Theme.fg-muted : transparent;
+                            background: root.live ? Theme.live : App.stream-platform != "" || App.twitch-connected ? Theme.fg-muted : transparent;
                             border-width: 2px;
                             border-color: root.live ? Theme.live : Theme.fg-muted;
                         }
                     }
                     Text {
-                        text: App.twitch-connected ? "Twitch" : @tr("Twitch (not connected)");
+                        text: App.stream-platform != "" ? App.stream-platform : App.twitch-connected ? "Twitch" : @tr("Twitch (not connected)");
                         color: root.live ? Theme.fg-primary : Theme.fg-muted;
                         font-size: Theme.size-sm;
                         vertical-alignment: center;

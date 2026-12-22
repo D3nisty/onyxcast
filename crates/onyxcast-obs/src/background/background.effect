@@ -1,0 +1,139 @@
+// The GPU side of the background removal filter (mod.rs beside this file).
+// Pictures have premultiplied alpha.
+
+uniform float4x4 ViewProj;
+// The picture to draw, in the colours libobs blends in (linear light).
+uniform texture2d image;
+// The full-size picture with its colours as stored, as the mask was made
+// for them.
+uniform texture2d guide;
+// The mask as a function of the colour (mask.rs, `Fitting`).
+uniform texture2d mask;
+// The blurred background; its alpha says how much background went into it.
+uniform texture2d behind;
+// One texel of what is read, or the way from one blur sample to the next.
+uniform float2 texel;
+// Where the edge starts and ends in the mask.
+uniform float2 edge;
+
+sampler_state linearClamp {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv = v_in.uv;
+	return v_out;
+}
+
+// How much of the person is at `uv`.
+float person(float2 uv)
+{
+	float4 fit = mask.Sample(linearClamp, uv);
+	float3 colour = guide.Sample(linearClamp, uv).rgb;
+	return smoothstep(edge.x, edge.y, dot(fit.rgb, colour) + fit.a);
+}
+
+// Makes the picture as small as the model wants it. Each sample averages
+// 2x2 pixels already, so 4x4 of them cover 8x8.
+float4 PSShrink(VertData v_in) : TARGET
+{
+	float3 sum = float3(0.0, 0.0, 0.0);
+	for (int y = 0; y < 4; y++) {
+		for (int x = 0; x < 4; x++) {
+			float2 at = v_in.uv + (float2(x, y) - 1.5) * texel;
+			sum += guide.SampleLevel(linearClamp, at, 0.0).rgb;
+		}
+	}
+	return float4(sum / 16.0, 1.0);
+}
+
+// Only the background, so the blur doesn't smear the person into it.
+float4 PSBehind(VertData v_in) : TARGET
+{
+	float3 colour = image.Sample(linearClamp, v_in.uv).rgb;
+	float share = 1.0 - person(v_in.uv) * 0.999;
+	return float4(colour * share, share);
+}
+
+// One direction of a Gaussian blur: 33 samples, 6 of them its sigma.
+float4 PSBlur(VertData v_in) : TARGET
+{
+	float4 sum = behind.SampleLevel(linearClamp, v_in.uv, 0.0);
+	float total = 1.0;
+	for (int i = 1; i <= 16; i++) {
+		float weight = exp(-float(i * i) / 72.0);
+		float2 way = texel * float(i);
+		sum += behind.SampleLevel(linearClamp, v_in.uv + way, 0.0) * weight;
+		sum += behind.SampleLevel(linearClamp, v_in.uv - way, 0.0) * weight;
+		total += 2.0 * weight;
+	}
+	return sum / total;
+}
+
+float4 PSRemove(VertData v_in) : TARGET
+{
+	return image.Sample(linearClamp, v_in.uv) * person(v_in.uv);
+}
+
+float4 PSReplace(VertData v_in) : TARGET
+{
+	float4 front = image.Sample(linearClamp, v_in.uv);
+	float4 back = behind.Sample(linearClamp, v_in.uv);
+	back.rgb /= max(back.a, 0.0001);
+	return float4(lerp(back.rgb, front.rgb, person(v_in.uv)), front.a);
+}
+
+technique Shrink
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSShrink(v_in);
+	}
+}
+
+technique Behind
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBehind(v_in);
+	}
+}
+
+technique Blur
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSBlur(v_in);
+	}
+}
+
+technique Remove
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSRemove(v_in);
+	}
+}
+
+technique Replace
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSReplace(v_in);
+	}
+}

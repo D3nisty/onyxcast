@@ -1110,6 +1110,23 @@ pub struct Output {
     stop_sender: *mut mpsc::Sender<i64>,
     /// The "file_changed" connection, once [`Output::watch_files`] made it.
     files: Option<FileWatch>,
+    /// The thread of [`Output::force_stop_in_background`].
+    stopper: Option<std::thread::JoinHandle<()>>,
+}
+
+/// A reference to an output that a thread holds while it stops it.
+struct HeldOutput(NonNull<sys::obs_output_t>);
+
+// SAFETY: libobs' output functions may be called from any thread (its own
+// outputs do), and the reference keeps the output alive.
+unsafe impl Send for HeldOutput {}
+
+impl Drop for HeldOutput {
+    fn drop(&mut self) {
+        // SAFETY: we own this reference; Output's Drop waits for the thread
+        // that holds it, so the core is still running.
+        unsafe { sys::obs_output_release(self.0.as_ptr()) };
+    }
 }
 
 /// Receives the next file's path from each "file_changed" signal.
@@ -1141,6 +1158,7 @@ impl Output {
             stopped: rx,
             stop_sender,
             files: None,
+            stopper: None,
         })
     }
 
@@ -1320,6 +1338,38 @@ impl Output {
         unsafe { sys::obs_output_force_stop(self.as_ptr()) };
     }
 
+    /// [`Output::force_stop`] on a thread of its own. libobs waits there
+    /// for a connection attempt that is under way, which an unreachable
+    /// server can hold up for many seconds; the "stop" signal comes once
+    /// it is over.
+    pub fn force_stop_in_background(&mut self) {
+        if self.stopper.is_some() {
+            return;
+        }
+        // SAFETY: the output is live; the new reference goes to HeldOutput.
+        let Some(raw) = NonNull::new(unsafe { sys::obs_output_get_ref(self.as_ptr()) }) else {
+            return;
+        };
+        let held = HeldOutput(raw);
+        let spawned = std::thread::Builder::new()
+            .name("output-stop".into())
+            .spawn(move || {
+                let held = held;
+                // SAFETY: held keeps the output alive during the call.
+                unsafe { sys::obs_output_force_stop(held.0.as_ptr()) };
+            });
+        match spawned {
+            Ok(thread) => self.stopper = Some(thread),
+            Err(_) => self.force_stop(),
+        }
+    }
+
+    /// Whether [`Output::force_stop_in_background`] is still at it.
+    /// Dropping the output waits for it.
+    pub fn is_stopping_in_background(&self) -> bool {
+        self.stopper.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
     pub fn is_active(&self) -> bool {
         // SAFETY: the output is live.
         unsafe { sys::obs_output_active(self.as_ptr()) }
@@ -1412,6 +1462,9 @@ impl Output {
 
 impl Drop for Output {
     fn drop(&mut self) {
+        if let Some(thread) = self.stopper.take() {
+            let _ = thread.join();
+        }
         let raw = self.as_ptr();
         let sender = self.stop_sender;
         let file_sender = self.files.as_ref().map(|f| f.sender);

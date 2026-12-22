@@ -20,6 +20,7 @@ import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
 import { ColorPicker } from "color_picker.slint";
+import { DestinationList } from "destinations.slint";
 
 // A colour of the theme being edited.
 export struct ThemeColorRow {
@@ -685,6 +686,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "delay" {
             return { top: delay-block.y, height: delay-block.height };
+        }
+        if anchor == "destinations" {
+            return { top: destinations-heading.y, height: destination-list.y + destination-list.height - destinations-heading.y };
         }
         // Output
         if anchor == "encoder" {
@@ -1617,6 +1621,21 @@ export component SettingsWindow inherits Window {
                         }
                         if root.delay-enabled: Hint {
                             text: @tr("Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent.");
+                        }
+                    }
+
+                    Gap { }
+                    destinations-heading := Section {
+                        text: @tr("FURTHER DESTINATIONS");
+                    }
+                    // As wide as the page shows, not as its widest row: in a
+                    // narrow window the row buttons stay in view.
+                    destination-list := Rectangle {
+                        height: destinations.preferred-height;
+                        destinations := DestinationList {
+                            x: 0px;
+                            width: min(parent.width, stream.width - 2 * Theme.space-lg);
+                            height: self.preferred-height;
                         }
                     }
                 }

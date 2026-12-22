@@ -122,3 +122,21 @@ fn system_tool(name: &str) -> PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     PathBuf::from(root).join("System32").join(name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The models in the repository are the ones `models.toml` names.
+    #[test]
+    fn the_models_are_the_recorded_ones() {
+        let dir = crate::workspace_root().join("crates/onyxcast-obs/models");
+        let list = fs::read_to_string(dir.join("models.toml")).unwrap();
+        let models: std::collections::BTreeMap<String, crate::Artifact> =
+            toml::from_str(&list).unwrap();
+        assert_eq!(models.len(), 2);
+        for (name, model) in models {
+            assert_eq!(sha256_of(&dir.join(&name)).unwrap(), model.sha256, "{name}");
+        }
+    }
+}

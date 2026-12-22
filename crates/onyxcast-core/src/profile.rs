@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
+use crate::destinations::{self, Destination};
 use crate::{TRACK_COUNT, Tracks};
 
 pub const PROFILE_SCHEMA: u32 = 1;
@@ -19,6 +20,9 @@ pub const DEFAULT_PROFILE: &str = "Default";
 pub struct Profile {
     pub schema: u32,
     pub stream: StreamSettings,
+    /// Where else the stream goes, with the same encoder.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub destinations: Vec<Destination>,
     pub encoder: EncoderSettings,
     pub recording: RecordingSettings,
     pub video: VideoProfile,
@@ -206,6 +210,7 @@ impl Default for Profile {
         Self {
             schema: PROFILE_SCHEMA,
             stream: StreamSettings::default(),
+            destinations: Vec::new(),
             encoder: EncoderSettings::default(),
             recording: RecordingSettings::default(),
             video: VideoProfile::default(),
@@ -342,6 +347,9 @@ impl Profile {
             s.delay_secs <= MAX_STREAM_DELAY_SECS,
             tr!("Stream delay must be 0–{0} s", MAX_STREAM_DELAY_SECS),
         );
+        for problem in self.destinations.iter().filter_map(Destination::problem) {
+            check(false, problem);
+        }
         let e = &self.encoder;
         check(
             (100..=100_000).contains(&e.video_bitrate_kbps),
@@ -454,6 +462,7 @@ impl Profiles {
                 Ok(mut profile) => {
                     profile.schema = PROFILE_SCHEMA;
                     profile.stream.delay_secs = profile.stream.delay();
+                    destinations::normalize(&mut profile.destinations);
                     if profile.recording.tracks.is_empty() {
                         profile.recording.tracks = Tracks::FIRST;
                     }
@@ -491,7 +500,7 @@ impl Profiles {
         std::fs::rename(&temp, path)
     }
 
-    /// Deletes a profile's folder and its stream key. The default profile
+    /// Deletes a profile's folder and its stream keys. The default profile
     /// can't be deleted.
     pub fn delete(&self, name: &str) -> std::io::Result<()> {
         if name == DEFAULT_PROFILE {
@@ -504,6 +513,7 @@ impl Profiles {
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;
         }
+        destinations::delete_other_destination_keys(name, &[])?;
         delete_stream_key(name)
     }
 
@@ -533,7 +543,7 @@ pub(crate) fn is_plain_name(name: &str) -> bool {
         && !name.starts_with('.')
 }
 
-fn key_target(profile: &str) -> String {
+pub(crate) fn key_target(profile: &str) -> String {
     format!("Onyxcast/stream-key/{profile}")
 }
 
@@ -669,6 +679,43 @@ mod tests {
         assert_eq!(problems[4], "FPS must be 1–240");
         assert_eq!(p.validate(), Err(problems.join("; ")));
         assert!(Profile::default().problems().is_empty());
+    }
+
+    #[test]
+    fn destinations() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-dest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = Profiles::new(&dir);
+        let mut p = Profile {
+            destinations: vec![
+                Destination {
+                    name: "YouTube".into(),
+                    service: Some("YouTube - RTMPS".into()),
+                    server: "rtmps://a.rtmps.youtube.com:443/live2".into(),
+                    ..Destination::new()
+                },
+                Destination {
+                    enabled: false,
+                    ..Destination::new()
+                },
+            ],
+            ..Profile::default()
+        };
+        profiles.save("Multi", &p).unwrap();
+        let file = dir.join("Multi").join("profile.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("key ="), "{text}");
+        assert_eq!(profiles.load("Multi"), (p.clone(), None));
+        // Without any, the file has no trace of them; old files have none.
+        profiles.save("Multi", &Profile::default()).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("destinations"), "{text}");
+        std::fs::write(&file, "[encoder]\nvideo_bitrate_kbps = 3000\n").unwrap();
+        assert!(profiles.load("Multi").0.destinations.is_empty());
+        // One that is on needs a server.
+        p.destinations[1].enabled = true;
+        assert_eq!(p.problems().len(), 1, "{:?}", p.problems());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

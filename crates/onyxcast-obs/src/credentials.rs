@@ -8,8 +8,8 @@ use std::io;
 
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME, GetLastError};
 use windows_sys::Win32::Security::Credentials::{
-    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
-    CredWriteW,
+    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredEnumerateW,
+    CredFree, CredReadW, CredWriteW,
 };
 
 fn wide(s: &str) -> Vec<u16> {
@@ -92,9 +92,58 @@ pub fn delete_secret(target: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The targets of the secrets stored under names that start with `prefix`
+/// (which must not have a `*`), not the secrets themselves.
+pub fn list_secrets(prefix: &str) -> io::Result<Vec<String>> {
+    let filter = wide(&format!("{prefix}*"));
+    let mut count = 0u32;
+    let mut found: *mut *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY: filter is NUL-terminated; count and found receive a buffer we
+    // free with CredFree below.
+    if unsafe { CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut found) } == 0 {
+        // SAFETY: no preconditions.
+        return match unsafe { GetLastError() } {
+            ERROR_NOT_FOUND => Ok(Vec::new()),
+            _ => Err(io::Error::last_os_error()),
+        };
+    }
+    // SAFETY: CredEnumerateW succeeded: found has count pointers to valid
+    // credentials with NUL-terminated names, copied before freeing.
+    let targets = unsafe {
+        let targets = std::slice::from_raw_parts(found, count as usize)
+            .iter()
+            .filter(|c| (***c).Type == CRED_TYPE_GENERIC && !(***c).TargetName.is_null())
+            .map(|c| {
+                let name = (**c).TargetName;
+                let len = (0..).take_while(|&i| *name.add(i) != 0).count();
+                String::from_utf16_lossy(std::slice::from_raw_parts(name, len))
+            })
+            .collect();
+        CredFree(found.cast());
+        targets
+    };
+    Ok(targets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_by_prefix() {
+        let prefix = format!("Onyxcast/test-list/{}/", std::process::id());
+        assert_eq!(list_secrets(&prefix).unwrap(), Vec::<String>::new());
+        for id in ["a", "b"] {
+            store_secret(&format!("{prefix}{id}"), "x").unwrap();
+        }
+        let mut found = list_secrets(&prefix).unwrap();
+        found.sort();
+        assert_eq!(found, [format!("{prefix}a"), format!("{prefix}b")]);
+        for target in found {
+            delete_secret(&target).unwrap();
+        }
+        assert!(list_secrets(&prefix).unwrap().is_empty());
+    }
 
     #[test]
     fn store_load_delete() {

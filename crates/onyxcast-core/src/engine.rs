@@ -6,17 +6,17 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
-use onyxcast_i18n::tr;
+use onyxcast_i18n::{tr, trc};
 use onyxcast_obs::{
-    AsSource, AudioActivityWatch, AudioSettings, Context, CpuUsage, Crop, Data, Display, Encoder,
-    NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene, SceneItem, Service,
-    Source, StartupOptions, VideoSettings, VolMeter, outstanding_allocations,
+    AsSource, AudioActivityWatch, AudioSettings, BackgroundTexts, Context, CpuUsage, Crop, Data,
+    Display, Encoder, NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene,
+    SceneItem, Source, StartupOptions, VideoSettings, VolMeter, outstanding_allocations,
 };
 
 use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
 use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
-use crate::profile::{self, Profile, StreamProtocol, VideoEncoder, VideoProfile};
+use crate::profile::{self, Profile, VideoEncoder, VideoProfile};
 use crate::{
     AUDIO_DISABLED, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event,
     GATE_MAX_DB, GATE_MIN_DB, Gate, GateMeter, ItemId, ItemTransform, Message, Meter, MouseAction,
@@ -184,19 +184,6 @@ struct Recording {
     audio: Vec<Encoder>,
 }
 
-struct Stream {
-    output: Output,
-    /// The stream delay it started with; stopping sends the delayed rest
-    /// first, so it takes this much longer.
-    delay: Duration,
-    state: StreamState,
-    live_since: Option<Instant>,
-    stop_requested: Option<Instant>,
-    _service: Service,
-    _video: Encoder,
-    _audio: Encoder,
-}
-
 /// A source in the mixer: a global one (desktop audio, mic) or an audio
 /// source of the current scene. Field order: the meter goes first.
 struct AudioEntry {
@@ -285,7 +272,7 @@ struct Engine<'a> {
     virtual_camera: Option<Output>,
     /// The registration running on its own thread, if any.
     camera_install: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
-    stream: Option<Stream>,
+    stream: Option<streaming::Stream>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
     /// The selected source of the current scene.
@@ -310,6 +297,8 @@ struct Engine<'a> {
     /// Whose filters the UI shows, and which filter.
     filters: Option<crate::FilterOwner>,
     filter_shown: Option<String>,
+    /// Whose own transitions the UI shows.
+    item_transitions: Option<ItemId>,
     /// Where the mixer channels' filters are saved.
     mixer_filters: Option<PathBuf>,
     /// The scene transitions (named; several of a type are fine), the
@@ -375,7 +364,22 @@ impl<'a> Engine<'a> {
         for kind in &config.frame_sources {
             ctx.register_frame_source(kind);
         }
+        ctx.register_move_transition(&transitions::move_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
+        ctx.register_background_filter(&BackgroundTexts {
+            name: tr!("Background removal"),
+            mode: tr!("Background"),
+            remove: trc!("background", "Transparent"),
+            blur: trc!("background", "Blurred"),
+            strength: tr!("Blur strength"),
+            threshold: tr!("Cut closer to the person"),
+            softness: tr!("Edge softness"),
+            smoothing: tr!("Smooth out flicker"),
+            rate: tr!("Updates per second"),
+            info: tr!(
+                "Keeps who is in front of the camera and hides what is behind them, without a green screen. Good light helps. More updates per second follow movement better but take more of the processor."
+            ),
+        });
         ctx.register_spout_source(
             tr!("VTube Studio"),
             tr!("Sender"),
@@ -448,6 +452,7 @@ impl<'a> Engine<'a> {
             unreachable_games: std::collections::HashSet::new(),
             last_game_check: None,
             filters: None,
+            item_transitions: None,
             filter_shown: None,
             mixer_filters: config.mixer_filters.clone(),
             transitions: Vec::new(),
@@ -546,7 +551,10 @@ impl<'a> Engine<'a> {
                 self.publish_mixer();
                 self.publish_sources();
                 self.publish_properties();
+                self.ctx
+                    .set_move_transition_texts(&transitions::move_texts());
                 self.publish_transition();
+                self.publish_item_transitions();
             }
             C::StudioTransition => self.studio_transition(),
             C::ShowInteract(item) => self.show_interact(item),
@@ -669,6 +677,23 @@ impl<'a> Engine<'a> {
             C::SetTransitionDuration(ms) => self.set_transition_duration(ms),
             C::SetTransitionProperty { name, value } => self.set_transition_property(&name, &value),
             C::PressTransitionButton(name) => self.press_transition_button(&name),
+            C::ShowItemTransitions(item) => self.show_item_transitions(item),
+            C::SetItemTransition { item, turn, kind } => {
+                self.set_item_transition(item, turn, kind.as_deref());
+            }
+            C::SetItemTransitionDuration { item, turn, ms } => {
+                self.set_item_transition_duration(item, turn, ms);
+            }
+            C::SetItemTransitionProperty {
+                item,
+                turn,
+                name,
+                value,
+            } => self.set_item_transition_property(item, turn, &name, &value),
+            C::PressItemTransitionButton { item, turn, name } => {
+                self.press_item_transition_button(item, turn, &name);
+            }
+            C::PasteItemTransitions { from, to } => self.paste_item_transitions(from, to),
             C::RenameScene(id, name) => self.rename_scene(id, &name),
             C::RenameSource(id, name) => self.rename_source(id, &name),
             C::AddSource(kind) => self.add_source(kind),
@@ -693,6 +718,8 @@ impl<'a> Engine<'a> {
             C::ApplyProfile { name, profile } => self.apply_profile(name, *profile),
             C::StartStreaming => self.start_stream(),
             C::StopStreaming => self.stop_stream(),
+            C::StartDestination(id) => self.start_destination(&id),
+            C::StopDestination(id) => self.stop_destination(&id),
             C::SetAudioMuted(id, muted) => self.set_audio(id, |s| s.muted = muted),
             C::SetAudioFader(id, fader) => self.set_audio(id, |s| s.fader = fader.clamp(0.0, 1.0)),
             C::SetAudioDevice(channel, device) => self.set_audio_device(channel, &device),
@@ -935,6 +962,7 @@ impl<'a> Engine<'a> {
         }
         self.profile_name = name;
         self.profile = profile;
+        self.sync_stream_profile();
         self.emit(Event::Encoder(
             encoder_label(self.video_encoder_id()).into(),
         ));
@@ -1225,6 +1253,7 @@ impl<'a> Engine<'a> {
         }
         self.item_renamed(&old, &name);
         self.publish_sources();
+        self.publish_item_transitions();
         self.save_collection();
     }
 
@@ -1368,6 +1397,7 @@ impl<'a> Engine<'a> {
         self.sync_scene_audio();
         self.check_game_capture();
         self.check_filter_owner();
+        self.check_item_transitions();
         let items = self
             .current_scene()
             .map(|scene| {
@@ -2212,206 +2242,6 @@ impl<'a> Engine<'a> {
         self.apply_video();
     }
 
-    // --- Streaming ----------------------------------------------------------
-
-    fn start_stream(&mut self) {
-        if self.stream.is_some() {
-            return;
-        }
-        match self.create_stream() {
-            Ok(stream) => {
-                self.stream = Some(stream);
-                self.emit(Event::Stream(StreamState::Connecting));
-            }
-            Err(err) => self.notice(tr!("Streaming failed to start: {0}", err)),
-        }
-    }
-
-    fn create_stream(&self) -> Result<Stream, String> {
-        let settings = &self.profile.stream;
-        let server = settings.server.trim();
-        // Checked before anything is created: no server, no stream.
-        let protocol = settings.protocol()?;
-        let key = profile::load_stream_key(&self.profile_name)
-            .map_err(|e| tr!("cannot read the stream key: {0}", e))?
-            .unwrap_or_default();
-        let enc = &self.profile.encoder;
-        let encoder_id = self.video_encoder_id();
-        // WebRTC has no B-frames.
-        let b_frames = if protocol == StreamProtocol::Whip {
-            0
-        } else {
-            2
-        };
-        let mut video_settings = Data::new()
-            .set_string("rate_control", "CBR")
-            .set_int("bitrate", i64::from(enc.video_bitrate_kbps))
-            .set_int("keyint_sec", i64::from(enc.keyframe_secs))
-            .set_int("bf", b_frames);
-        video_settings = if encoder_id == NVENC {
-            video_settings.set_string("preset", "p5")
-        } else {
-            let opts = if b_frames == 0 { "bframes=0" } else { "" };
-            video_settings
-                .set_string("preset", "veryfast")
-                .set_string("x264opts", opts)
-        };
-        let err = |e: onyxcast_obs::Error| e.to_string();
-        let video = self
-            .ctx
-            .create_video_encoder(encoder_id, "Stream Video", &video_settings)
-            .map_err(err)?;
-        let audio_id = if protocol == StreamProtocol::Whip {
-            "ffmpeg_opus"
-        } else {
-            "ffmpeg_aac"
-        };
-        let audio = self
-            .ctx
-            .create_audio_encoder(
-                audio_id,
-                "Stream Audio",
-                &Data::new().set_int("bitrate", i64::from(enc.audio_bitrate_kbps)),
-                // A stream carries one track: the profile's stream track.
-                settings.mixer(),
-            )
-            .map_err(err)?;
-        let (service_id, output_id, service_settings) = match protocol {
-            StreamProtocol::Rtmp => (
-                "rtmp_custom",
-                "rtmp_output",
-                Data::new()
-                    .set_string("server", server)
-                    .set_string("key", &key),
-            ),
-            StreamProtocol::MpegTs => (
-                "rtmp_custom",
-                "ffmpeg_mpegts_muxer",
-                Data::new()
-                    .set_string("server", server)
-                    .set_string("key", &key),
-            ),
-            StreamProtocol::Whip => (
-                "whip_custom",
-                "whip_output",
-                Data::new()
-                    .set_string("server", server)
-                    .set_string("bearer_token", &key),
-            ),
-        };
-        drop(key);
-        let service = self
-            .ctx
-            .create_service(service_id, "Stream Service", &service_settings)
-            .map_err(err)?;
-        drop(service_settings);
-        let output = self
-            .ctx
-            .create_output(output_id, "Stream", &Data::new())
-            .map_err(err)?;
-        output.set_video_encoder(&video);
-        output.set_audio_encoder(&audio, 0);
-        output.set_service(&service);
-        output.set_reconnect(settings.reconnect_retries, settings.reconnect_delay_secs);
-        let delay = settings.delay();
-        output.set_delay(delay, settings.delay_preserve);
-        if delay > 0 {
-            log::info!("stream delay: {delay} s");
-        }
-        output.start().map_err(|e| match e {
-            onyxcast_obs::Error::OutputStart(msg) => stop_reason(-4, msg.as_deref()),
-            other => other.to_string(),
-        })?;
-        log::info!(
-            "streaming over {} with {}",
-            protocol.label(),
-            encoder_label(encoder_id)
-        );
-        Ok(Stream {
-            output,
-            delay: Duration::from_secs(u64::from(delay)),
-            state: StreamState::Connecting,
-            live_since: None,
-            stop_requested: None,
-            _service: service,
-            _video: video,
-            _audio: audio,
-        })
-    }
-
-    fn stop_stream(&mut self) {
-        let Some(stream) = &mut self.stream else {
-            return;
-        };
-        if stream.stop_requested.is_none() {
-            stream.stop_requested = Some(Instant::now());
-            let sent = stream.output.stats().total_bytes;
-            if stops_at_once(stream.live_since.is_some(), sent) {
-                // Nothing went out, so there is no delayed part to send.
-                log::info!("stream cancelled before it went live");
-                stream.output.force_stop();
-                stream.delay = Duration::ZERO;
-            } else {
-                stream.output.stop();
-            }
-            stream.state = StreamState::Stopping;
-            let delay = stream.delay.as_secs();
-            self.emit(Event::Stream(StreamState::Stopping));
-            if delay > 0 {
-                self.notice(tr!(
-                    "The stream ends in {0} s, once the delayed part is sent",
-                    delay
-                ));
-            }
-        }
-    }
-
-    /// Follows the stream's state: connecting, live, reconnecting, ended.
-    fn poll_stream(&mut self) {
-        let Some(stream) = &mut self.stream else {
-            return;
-        };
-        let stop = stream.output.try_stopped();
-        let timed_out = stream
-            .stop_requested
-            .is_some_and(|t| t.elapsed() > STOP_TIMEOUT + stream.delay);
-        if stop.is_some() || timed_out {
-            let requested = stream.stop_requested.is_some();
-            self.stream = None;
-            match stop {
-                Some(stop) if stop.is_success() || requested => {
-                    self.notice(tr!("Stream ended"));
-                }
-                Some(stop) => self.notice(tr!(
-                    "Stream stopped: {0}",
-                    stop_reason(stop.code, stop.last_error.as_deref())
-                )),
-                None => self.notice(tr!("Stream ended (the output did not stop in time)")),
-            }
-            self.emit(Event::Stream(StreamState::Idle));
-            self.apply_video();
-            return;
-        }
-        if stream.stop_requested.is_some() {
-            return;
-        }
-        let stats = stream.output.stats();
-        let state = if stats.reconnecting {
-            StreamState::Reconnecting
-        } else if stats.total_bytes > 0 && stream.output.is_active() {
-            StreamState::Live {
-                since: *stream.live_since.get_or_insert_with(Instant::now),
-            }
-        } else {
-            StreamState::Connecting
-        };
-        if state != stream.state {
-            log::info!("stream: {state:?}");
-            stream.state = state.clone();
-            self.emit(Event::Stream(state));
-        }
-    }
-
     // --- Stats --------------------------------------------------------------
 
     fn send_stats(&mut self) {
@@ -2424,13 +2254,15 @@ impl<'a> Engine<'a> {
         }
         self.last_stats = Some(Instant::now());
         let render = self.ctx.render_stats();
+        let (stream, destinations) = self.stream_stats();
         let stats = Stats {
             fps: render.active_fps,
             frame_time_ms: render.average_frame_time_ns as f64 / 1e6,
             total_frames: render.total_frames,
             lagged_frames: render.lagged_frames,
             cpu_percent: self.cpu.as_mut().map_or(0.0, CpuUsage::query),
-            stream: self.stream.as_ref().map(|s| s.output.stats()),
+            stream,
+            destinations,
             recording: self.recording.as_ref().map(|r| r.output.stats()),
         };
         self.emit(Event::Stats(stats));
@@ -2443,18 +2275,7 @@ impl<'a> Engine<'a> {
         self.save_collection();
         self.end_replay();
         self.stop_virtual_camera();
-        if let Some(stream) = self.stream.take() {
-            log::info!("ending the stream before shutting down");
-            if !stream.delay.is_zero() {
-                // Don't keep the app open for the delayed rest.
-                stream.output.force_stop();
-            } else if stream.stop_requested.is_none() {
-                stream.output.stop();
-            }
-            if stream.output.wait_stopped(STOP_TIMEOUT).is_none() {
-                log::warn!("stream did not stop within {STOP_TIMEOUT:?}");
-            }
-        }
+        self.end_stream();
         if let Some(recording) = self.recording.take() {
             log::info!("finishing the recording before shutting down");
             if recording.stop_requested.is_none() {
@@ -2659,14 +2480,6 @@ fn encoder_label(id: &str) -> &'static str {
     }
 }
 
-/// Whether a stop request ends the stream at once (`obs_output_force_stop`)
-/// rather than after its delay: a stream that never went live and sent no
-/// bytes has no held-back part to send, so cancelling it while it connects
-/// shouldn't wait out the delay.
-fn stops_at_once(went_live: bool, sent_bytes: u64) -> bool {
-    !went_live && sent_bytes == 0
-}
-
 /// A user-facing reason for an output's `OBS_OUTPUT_*` stop code.
 fn stop_reason(code: i64, last_error: Option<&str>) -> String {
     let reason = match code {
@@ -2740,6 +2553,7 @@ mod editing;
 mod filters;
 mod interact;
 mod isolated;
+mod item_transitions;
 mod monitoring;
 mod projectors;
 mod recording;
@@ -2747,6 +2561,7 @@ mod remote;
 pub(crate) use remote::Call as RemoteCall;
 mod replay;
 mod screenshot;
+mod streaming;
 mod studio;
 mod transitions;
 mod virtualcam;
@@ -2755,7 +2570,7 @@ mod virtualcam;
 mod tests {
     use super::{
         Crop, Drag, Order, Rect, Tracks, cropped, delay_changed, dragged, file_tracks, game_exe,
-        in_mixer, list_position, stop_reason, stops_at_once, unique_name,
+        in_mixer, list_position, stop_reason, unique_name,
     };
 
     #[test]
@@ -2899,15 +2714,5 @@ mod tests {
             "could not connect to the server (check the address and your connection) (timed out)"
         );
         assert_eq!(stop_reason(-99, Some("")), "an error occurred");
-    }
-
-    #[test]
-    fn a_stream_that_never_went_live_stops_at_once() {
-        // Cancelled while connecting: nothing to send, force stop.
-        assert!(stops_at_once(false, 0));
-        // Live, or bytes already out: send the delayed rest first.
-        assert!(!stops_at_once(true, 0));
-        assert!(!stops_at_once(true, 4096));
-        assert!(!stops_at_once(false, 4096));
     }
 }

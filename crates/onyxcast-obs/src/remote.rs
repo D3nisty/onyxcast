@@ -1,4 +1,4 @@
-//! What remote control (`docs/concept.md` §5.24) asks of libobs and nothing
+//! What remote control (`docs/concept.md` §5.25) asks of libobs and nothing
 //! else in the app does: UUIDs, types and their defaults, the playback of
 //! media sources, and a few counters.
 

@@ -88,7 +88,7 @@ const MAX_LENGTH_MS: u32 = 20_000;
 /// Reads the length field: a whole number of ms, with or without the
 /// " ms" it shows ("300", "300 ms", "300ms"). Anything else, or a length
 /// out of range, gives the notice to show instead.
-fn parse_length(text: &str) -> Result<u32, String> {
+pub(crate) fn parse_length(text: &str) -> Result<u32, String> {
     let text = text.trim();
     let digits = (text.get(text.len().saturating_sub(2)..))
         .filter(|unit| unit.eq_ignore_ascii_case("ms"))
@@ -110,7 +110,11 @@ fn parse_length(text: &str) -> Result<u32, String> {
 
 /// Shows what the core sent in every window.
 pub(crate) fn show(shell: &Shell, state: TransitionState) {
-    let rows: Vec<PropRow> = state.properties.iter().map(properties::row).collect();
+    let rows: Vec<PropRow> = state
+        .properties
+        .iter()
+        .map(properties::transition_row)
+        .collect();
     let same_shape = {
         let old = shell.transition.borrow();
         old.as_ref().map(|t| &t.current_name) == Some(&state.current_name)

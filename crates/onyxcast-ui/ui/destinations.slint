@@ -1,0 +1,336 @@
+// Streaming to several destinations (docs/concept.md §5.24): the list in
+// Settings → Stream (src/settings_window/destinations.rs) and a running
+// destination's line in the Controls panel (src/destinations.rs).
+
+import { Theme } from "theme.slint";
+import { Button, FormRow, Icons, TextField, Toggle } from "widgets.slint";
+import { Choice as DropDown } from "properties.slint";
+import { App, DestinationStatus } from "app.slint";
+
+// A further destination in the settings' list.
+export struct DestinationRow {
+    // Its name, or its service's.
+    label: string,
+    // Its service, where the label doesn't say it already.
+    service: string,
+    enabled: bool,
+    // What is still missing, e.g. "No stream key yet"; or empty.
+    missing: string,
+}
+
+// The settings window's list and the form of the row that is open. A
+// global, so the window passes nothing through.
+export global Destinations {
+    in property <[DestinationRow]> rows;
+    in property <bool> can-add: true;
+    // The row whose form is open; -1 for none.
+    in property <int> open: -1;
+
+    // The open form.
+    in-out property <string> name;
+    // What it is called while the name is empty.
+    in property <string> default-name;
+    // "Custom…" and then the services, as in the main destination's list.
+    in property <[string]> services;
+    in property <int> service-index;
+    in property <[string]> servers;
+    in property <int> server-index: -1;
+    // A free Server field instead of the service's list.
+    in property <bool> own-server;
+    in-out property <string> server;
+    // Where the platform shows the server and key; or empty.
+    in property <string> server-help;
+    // A new key; empty keeps the stored one.
+    in-out property <string> key;
+    in property <bool> key-stored;
+    // The shared encoder settings go beyond the service's limits; or empty.
+    in property <string> unsuitable;
+
+    // What all of them together need of the connection; or empty.
+    in property <string> upload;
+    // One of the destinations is Twitch: its rules for simulcasts matter.
+    in property <bool> twitch;
+
+    callback add();
+    callback remove(int);
+    callback set-enabled(int, bool);
+    // Opens a row's form, or closes it.
+    callback show(int);
+    // The name, server or key of the open form was typed in.
+    callback edited();
+    callback choose-service(int);
+    callback choose-server(int);
+    callback clear-key();
+}
+
+component Note inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// The fields of the open destination.
+component DestinationForm inherits Rectangle {
+    background: Theme.bg-panel;
+    border-radius: Theme.radius-md;
+    border-width: Theme.hairline;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+        FormRow {
+            label: @tr("Name");
+            label-width: 120px;
+            TextField {
+                label: @tr("Name");
+                placeholder: Destinations.default-name;
+                text <=> Destinations.name;
+                edited => {
+                    Destinations.edited();
+                }
+            }
+        }
+        // The label stays at the top while the list opens below the box.
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            VerticalLayout {
+                width: 120px;
+                alignment: start;
+                Text {
+                    height: Theme.control-height;
+                    text: @tr("Service");
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-md;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            DropDown {
+                horizontal-stretch: 1;
+                label: @tr("Service");
+                options: Destinations.services;
+                current: Destinations.service-index;
+                chosen(i) => {
+                    Destinations.choose-service(i);
+                }
+            }
+        }
+        if Destinations.service-index > 0 && !Destinations.own-server: HorizontalLayout {
+            spacing: Theme.space-sm;
+            VerticalLayout {
+                width: 120px;
+                alignment: start;
+                Text {
+                    height: Theme.control-height;
+                    text: @tr("Server");
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-md;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            DropDown {
+                horizontal-stretch: 1;
+                label: @tr("Server");
+                options: Destinations.servers;
+                current: Destinations.server-index;
+                chosen(i) => {
+                    Destinations.choose-server(i);
+                }
+            }
+        }
+        if Destinations.service-index <= 0 || Destinations.own-server: FormRow {
+            label: @tr("Server");
+            label-width: 120px;
+            TextField {
+                label: @tr("Server");
+                placeholder: Destinations.own-server ? @tr("rtmps://… from your dashboard") : @tr("rtmp://…, srt://…, rist://… or a WHIP https://… URL");
+                text <=> Destinations.server;
+                edited => {
+                    Destinations.edited();
+                }
+            }
+        }
+        if Destinations.server-help != "": Note {
+            text: Destinations.server-help;
+        }
+        FormRow {
+            label: @tr("Stream key / token");
+            label-width: 120px;
+            wrap-label: true;
+            TextField {
+                label: @tr("Stream key / token");
+                password: true;
+                placeholder: Destinations.key-stored ? @tr("•••••••• (stored; type to replace)") : @tr("Not set");
+                text <=> Destinations.key;
+                edited => {
+                    Destinations.edited();
+                }
+            }
+            if Destinations.key-stored: Button {
+                text: @tr("Remove");
+                clicked => {
+                    Destinations.clear-key();
+                }
+            }
+        }
+        if Destinations.unsuitable != "": Note {
+            text: Destinations.unsuitable;
+            color: Theme.rec;
+        }
+    }
+}
+
+// The list with its hints and "Add destination".
+export component DestinationList inherits VerticalLayout {
+    spacing: Theme.space-sm;
+
+    Note {
+        text: @tr("“Go live” also streams to these. All get the same video and audio from one encoder: each needs its own upload, but no more of your PC.");
+    }
+
+    for row[i] in Destinations.rows: VerticalLayout {
+        property <bool> is-open: Destinations.open == i;
+        spacing: Theme.space-xs;
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            Toggle {
+                hint: @tr("Stream to {}", row.label);
+                // Two-way: a click would end a plain binding, and the box
+                // would then keep its tick when its row shows another one.
+                checked <=> row.enabled;
+                toggled => {
+                    Destinations.set-enabled(i, self.checked);
+                }
+            }
+            Text {
+                min-width: 0px;
+                text: row.label;
+                color: row.enabled ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-md;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: row.service;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button {
+                text: @tr("Edit {}", row.label);
+                tooltip: @tr("Edit");
+                icon: Icons.edit;
+                toggle: true;
+                checked: is-open;
+                clicked => {
+                    Destinations.show(i);
+                }
+            }
+            Button {
+                text: @tr("Remove {}", row.label);
+                tooltip: @tr("Remove");
+                icon: Icons.remove;
+                clicked => {
+                    Destinations.remove(i);
+                }
+            }
+        }
+        if row.missing != "": Note {
+            text: row.missing;
+            color: Theme.rec;
+        }
+        if is-open: DestinationForm { }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Add destination");
+            icon: Icons.add;
+            show-text: true;
+            enabled: Destinations.can-add;
+            clicked => {
+                Destinations.add();
+            }
+        }
+    }
+    if Destinations.upload != "": Note {
+        text: Destinations.upload;
+        color: Theme.rec;
+    }
+    if Destinations.twitch && Destinations.rows.length > 0: Note {
+        text: @tr("Twitch allows this as long as its viewers get at least the same quality, aren't sent to your other streams and don't see other platforms' chats in the stream.");
+    }
+}
+
+// A destination of the running stream: its state, and a button that
+// starts or stops only this one.
+export component DestinationLine inherits HorizontalLayout {
+    in property <DestinationStatus> destination;
+
+    spacing: Theme.space-xs;
+    accessible-role: groupbox;
+    accessible-label: root.destination.name;
+
+    VerticalLayout {
+        alignment: start;
+        // As high as the name's line.
+        Rectangle {
+            width: 8px;
+            height: name.preferred-height;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                // Filled in the live colour only while live; a ring when it
+                // doesn't run.
+                background: root.destination.state == "live" ? Theme.live : root.destination.running ? Theme.rec : transparent;
+                border-width: root.destination.running ? 0px : 2px;
+                border-color: root.destination.state == "failed" ? Theme.rec : Theme.fg-muted;
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        name := Text {
+            min-width: 0px;
+            text: root.destination.name;
+            color: root.destination.state == "off" ? Theme.fg-muted : Theme.fg-primary;
+            font-size: Theme.size-sm;
+            font-weight: 600;
+            overflow: elide;
+        }
+        // Wraps in a narrow panel, so the reason of a failure stays whole.
+        Text {
+            text: root.destination.detail;
+            color: root.destination.warn ? Theme.rec : Theme.fg-muted;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        Button {
+            text: root.destination.running ? @tr("Stop {}", root.destination.name) : @tr("Start {}", root.destination.name);
+            // The same before and after the click: it may be open then.
+            tooltip: @tr("Start or stop only this destination");
+            icon: root.destination.running ? Icons.stop : Icons.play;
+            flat: true;
+            enabled: root.destination.state != "stopping" && App.stream-state != "stopping";
+            clicked => {
+                if root.destination.running {
+                    App.stop-destination(root.destination.id);
+                } else {
+                    App.start-destination(root.destination.id);
+                }
+            }
+        }
+    }
+}

@@ -7,7 +7,7 @@
 //! `quick_transitions`).
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{AsSource, Scene, Source};
+use onyxcast_obs::{AsSource, MoveTransitionTexts, Scene, Source};
 
 use super::{Engine, MAX_NAME_CHARS, unique_name};
 use crate::collections::SavedTransitions;
@@ -20,7 +20,7 @@ use crate::{
 const DEFAULT_TRANSITION: &str = "fade_transition";
 pub(super) const DEFAULT_DURATION_MS: u32 = 300;
 /// Longer than this is surely a typo.
-const MAX_DURATION_MS: u32 = 20_000;
+pub(super) const MAX_DURATION_MS: u32 = 20_000;
 
 impl Engine<'_> {
     fn canvas_size(&self) -> (u32, u32) {
@@ -379,6 +379,23 @@ impl Engine<'_> {
             fixed: current.is_some_and(Source::transition_fixed),
             properties,
         }));
+    }
+}
+
+/// The Move transition's texts in the UI language.
+pub(super) fn move_texts() -> MoveTransitionTexts<'static> {
+    MoveTransitionTexts {
+        name: tr!("Move"),
+        easing: tr!("Movement"),
+        ease_in_out: tr!("Gentle start and end"),
+        ease_out: tr!("Gentle end"),
+        ease_in: tr!("Gentle start"),
+        linear: tr!("Even"),
+        overshoot: tr!("A little too far, then back"),
+        leave: tr!("Sources that go"),
+        enter: tr!("Sources that come"),
+        fade: tr!("Fade"),
+        slide: tr!("Slide over the nearest edge"),
     }
 }
 

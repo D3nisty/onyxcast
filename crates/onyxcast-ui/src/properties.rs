@@ -9,8 +9,8 @@
 use std::path::Path;
 
 use onyxcast_core::{
-    Arrange, Command, Crop, ItemId, ListFormat, MouseAction, Order, Property, PropertyKind,
-    PropertyValue, Rect, SourceProperties, handle_at,
+    Arrange, Command, Crop, ItemId, ItemTurn, ListFormat, MouseAction, Order, Property,
+    PropertyKind, PropertyValue, Rect, SourceProperties, handle_at,
 };
 use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -109,6 +109,17 @@ fn crop_from(row: &CropRow) -> Crop {
         right: side(row.right),
         bottom: side(row.bottom),
     }
+}
+
+/// The row of a transition's property. OBS's transitions set no default for
+/// some lists (Slide's direction) and then use the first entry, so that one
+/// is shown instead of nothing.
+pub(crate) fn transition_row(p: &Property) -> PropRow {
+    let mut row = row(p);
+    if row.kind == "list" && !row.editable && row.option < 0 && row.text.is_empty() {
+        row.option = 0;
+    }
+    row
 }
 
 /// The panel row for a property.
@@ -300,6 +311,8 @@ pub(crate) enum Rows {
     Filter,
     /// The Transition window: the current scene transition.
     Transition,
+    /// The window for a source's own transitions: the shown one.
+    ItemTransition,
 }
 
 /// What a settings row belongs to.
@@ -310,6 +323,8 @@ enum Target {
     Filter(String),
     /// The current scene transition.
     Transition,
+    /// A source's own transition.
+    ItemTransition(ItemId, ItemTurn),
 }
 
 /// The property behind row `index` of `rows`, and what it belongs to.
@@ -326,6 +341,10 @@ fn property(shell: &Shell, rows: Rows, index: i32) -> Option<(Target, Property)>
             Target::Transition,
             crate::transition::property(shell, index)?,
         )),
+        Rows::ItemTransition => {
+            let (item, turn, p) = crate::item_transitions::property(shell, index)?;
+            Some((Target::ItemTransition(item, turn), p))
+        }
         Rows::Filter => {
             let (filter, p) = crate::filters::property(shell, index)?;
             Some((Target::Filter(filter), p))
@@ -346,6 +365,12 @@ fn set(shell: &Shell, target: &Target, p: &Property, value: PropertyValue) {
             value,
         },
         Target::Transition => Command::SetTransitionProperty {
+            name: p.name.clone(),
+            value,
+        },
+        Target::ItemTransition(item, turn) => Command::SetItemTransitionProperty {
+            item: *item,
+            turn: *turn,
             name: p.name.clone(),
             value,
         },
@@ -418,6 +443,11 @@ pub(crate) fn prop_button(rows: Rows, index: i32) {
                 name: p.name,
             },
             Target::Transition => Command::PressTransitionButton(p.name),
+            Target::ItemTransition(item, turn) => Command::PressItemTransitionButton {
+                item,
+                turn,
+                name: p.name,
+            },
         });
     }
 }
@@ -758,6 +788,32 @@ mod tests {
         assert_eq!(number(&int, 12.0), Some(PropertyValue::Int(10)));
         assert_eq!(number(&int, 500.0), Some(PropertyValue::Int(100)));
         assert_eq!(number(&int, -3.0), Some(PropertyValue::Int(0)));
+    }
+
+    #[test]
+    fn an_unset_transition_list_shows_its_first_entry() {
+        let item = |value: &str| onyxcast_core::ListItem {
+            label: value.to_uppercase(),
+            value: value.into(),
+        };
+        let mut list = Property {
+            name: "direction".into(),
+            label: "Direction".into(),
+            description: String::new(),
+            kind: PropertyKind::List {
+                items: vec![item("left"), item("right")],
+                editable: false,
+                format: ListFormat::String,
+            },
+            enabled: true,
+            value: PropertyValue::Text(String::new()),
+        };
+        assert_eq!(row(&list).option, -1);
+        assert_eq!(transition_row(&list).option, 0);
+        list.value = PropertyValue::Text("right".into());
+        assert_eq!(transition_row(&list).option, 1);
+        list.value = PropertyValue::Text("gone".into());
+        assert_eq!(transition_row(&list).option, -1);
     }
 
     #[test]

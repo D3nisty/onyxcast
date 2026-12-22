@@ -20,6 +20,7 @@
 
 mod chime;
 mod collections;
+mod destinations;
 mod engine;
 pub use engine::{Handle, handle_at};
 mod mixer;
@@ -41,6 +42,11 @@ pub use collections::{
     check_collection_name, export_obs_browser_docks, has_scheme, obs_audio_devices,
     obs_browser_docks, obs_collections,
 };
+pub use destinations::{
+    Destination, DestinationInfo, DestinationState, DestinationStats, MAIN_DESTINATION,
+    MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,
+    main_destination_name, store_destination_key, unsuitable, upload_warning,
+};
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
     GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, TRACK_COUNT, Tracks,
@@ -59,8 +65,8 @@ pub use onyxcast_obs::{
     utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{
-    BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
-    Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
+    BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn, ListFormat,
+    ListItem, Order, Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
 };
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 use onyxcast_remote::{Action, Failure, Reply, Sink, status};
@@ -325,9 +331,16 @@ pub enum Command {
         name: String,
         profile: Box<Profile>,
     },
-    /// Starts streaming with the current profile and its stored stream key.
+    /// Starts streaming with the current profile and its stored stream
+    /// keys: to the main destination and the further ones that are on.
     StartStreaming,
+    /// Stops every destination.
     StopStreaming,
+    /// Starts one destination of the running stream, by its id
+    /// ([`MAIN_DESTINATION`] or [`Destination::id`]); the others go on.
+    StartDestination(String),
+    /// Stops one; stopping the last ends the stream.
+    StopDestination(String),
     SetAudioMuted(AudioId, bool),
     /// Fader position, 0.0–1.0 (see [`fader_to_db`]).
     SetAudioFader(AudioId, f32),
@@ -487,6 +500,40 @@ pub enum Command {
         value: PropertyValue,
     },
     PressTransitionButton(String),
+    /// Shows a source's own transitions ([`Event::ItemTransitions`]), or
+    /// stops (`None`).
+    ShowItemTransitions(Option<ItemId>),
+    /// Gives a source a transition of this type for when it is shown or
+    /// hidden, or none.
+    SetItemTransition {
+        item: ItemId,
+        turn: ItemTurn,
+        kind: Option<String>,
+    },
+    /// How long it takes, in milliseconds.
+    SetItemTransitionDuration {
+        item: ItemId,
+        turn: ItemTurn,
+        ms: u32,
+    },
+    /// Changes one of its settings.
+    SetItemTransitionProperty {
+        item: ItemId,
+        turn: ItemTurn,
+        name: String,
+        value: PropertyValue,
+    },
+    PressItemTransitionButton {
+        item: ItemId,
+        turn: ItemTurn,
+        name: String,
+    },
+    /// Gives the source `to` copies of both transitions of `from` (in any
+    /// scene), as they are now.
+    PasteItemTransitions {
+        from: ItemId,
+        to: ItemId,
+    },
 }
 
 /// What the mouse did in the preview.
@@ -568,6 +615,30 @@ pub struct SourceFilters {
 pub struct TransitionChoice {
     pub id: String,
     pub name: String,
+}
+
+/// The transitions of one source ([`Event::ItemTransitions`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemTransitions {
+    pub item: ItemId,
+    pub source_name: String,
+    /// The types it can have.
+    pub choices: Vec<TransitionChoice>,
+    /// Run when the source is shown.
+    pub show: TurnTransition,
+    /// Run when it is hidden.
+    pub hide: TurnTransition,
+}
+
+/// One of a source's own transitions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnTransition {
+    /// Its type; `None`: the source appears or goes at once.
+    pub kind: Option<TransitionChoice>,
+    pub duration_ms: u32,
+    /// It sets its own length (Cut, Stinger).
+    pub fixed: bool,
+    pub properties: Vec<Property>,
 }
 
 /// One of the collection's transitions: its unique name and type id.
@@ -824,6 +895,15 @@ impl Command {
                 "SetTransitionProperty {{ name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
             ),
+            Self::SetItemTransitionProperty {
+                item,
+                turn,
+                name,
+                value,
+            } => format!(
+                "SetItemTransitionProperty {{ item: {item}, turn: {turn:?}, name: {name:?}, value: {:?} }}",
+                LoggedValue(value)
+            ),
             other => format!("{other:?}"),
         }
     }
@@ -858,7 +938,8 @@ pub enum ReplayState {
     Stopping,
 }
 
-/// The stream output's state.
+/// The stream's state. With several destinations the best one of theirs:
+/// it is live as long as one is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamState {
     Idle,
@@ -885,7 +966,11 @@ pub struct Stats {
     pub lagged_frames: u32,
     /// This process' CPU use, in percent of all cores.
     pub cpu_percent: f64,
+    /// The main destination's, or while only others run the first of them.
     pub stream: Option<OutputStats>,
+    /// Every running destination, the main one first; empty while the
+    /// stream has only that one.
+    pub destinations: Vec<DestinationStats>,
     pub recording: Option<OutputStats>,
 }
 
@@ -925,6 +1010,9 @@ pub enum Event {
     /// is gone or none was asked for.
     Interact(Option<InteractInfo>),
     Stream(StreamState),
+    /// The running stream's destinations changed, the main one first;
+    /// empty when no stream runs or the profile has only that one.
+    Destinations(Vec<DestinationInfo>),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
     /// The devices desktop audio channels and the mic/aux channels can
@@ -947,6 +1035,9 @@ pub enum Event {
     Filters(Option<SourceFilters>),
     /// The scene transition, at start and when it changes.
     Transition(TransitionState),
+    /// The transitions asked for with [`Command::ShowItemTransitions`],
+    /// sent again when they change; `None` when their source is gone.
+    ItemTransitions(Option<ItemTransitions>),
     /// The canvas size in pixels, at start and when it changes.
     Canvas {
         width: u32,
@@ -1055,7 +1146,7 @@ impl CommandSender {
         }
     }
 
-    /// Remote control's connection to the core (`docs/concept.md` §5.24):
+    /// Remote control's connection to the core (`docs/concept.md` §5.25):
     /// `sink` gets the state now and whenever it changed, on the core
     /// thread, until [`Self::unwatch`] with the same `id`. Blocks for a
     /// moment, so not for the UI thread; the same goes for [`Self::act`].
@@ -1191,6 +1282,10 @@ mod tests {
         let mut profile = Profile::default();
         profile.stream.server = format!("srt://ingest.example:9000?passphrase={SECRET}");
         profile.stream.service = Some("Custom".into());
+        profile.destinations.push(Destination {
+            server: profile.stream.server.clone(),
+            ..Destination::new()
+        });
         let commands = [
             Command::AttachBrowserDock {
                 id: "dock".into(),
@@ -1224,6 +1319,12 @@ mod tests {
                 value: PropertyValue::Text(url.clone()),
             },
             Command::SetTransitionProperty {
+                name: "path".into(),
+                value: PropertyValue::Text(url.clone()),
+            },
+            Command::SetItemTransitionProperty {
+                item: 1,
+                turn: ItemTurn::Show,
                 name: "path".into(),
                 value: PropertyValue::Text(url.clone()),
             },
