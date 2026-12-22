@@ -20,6 +20,7 @@
 
 mod chime;
 mod collections;
+mod destinations;
 mod engine;
 pub use engine::{Handle, handle_at};
 mod mixer;
@@ -40,6 +41,11 @@ pub use collections::{
     Collections, DEFAULT_COLLECTION, ExportReport, ObsAudioDevice, ObsBrowserDock, ObsCollection,
     check_collection_name, export_obs_browser_docks, has_scheme, obs_audio_devices,
     obs_browser_docks, obs_collections,
+};
+pub use destinations::{
+    Destination, DestinationInfo, DestinationState, DestinationStats, MAIN_DESTINATION,
+    MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,
+    main_destination_name, store_destination_key, unsuitable, upload_warning,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
@@ -323,9 +329,16 @@ pub enum Command {
         name: String,
         profile: Box<Profile>,
     },
-    /// Starts streaming with the current profile and its stored stream key.
+    /// Starts streaming with the current profile and its stored stream
+    /// keys: to the main destination and the further ones that are on.
     StartStreaming,
+    /// Stops every destination.
     StopStreaming,
+    /// Starts one destination of the running stream, by its id
+    /// ([`MAIN_DESTINATION`] or [`Destination::id`]); the others go on.
+    StartDestination(String),
+    /// Stops one; stopping the last ends the stream.
+    StopDestination(String),
     SetAudioMuted(AudioId, bool),
     /// Fader position, 0.0–1.0 (see [`fader_to_db`]).
     SetAudioFader(AudioId, f32),
@@ -923,7 +936,8 @@ pub enum ReplayState {
     Stopping,
 }
 
-/// The stream output's state.
+/// The stream's state. With several destinations the best one of theirs:
+/// it is live as long as one is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamState {
     Idle,
@@ -950,7 +964,11 @@ pub struct Stats {
     pub lagged_frames: u32,
     /// This process' CPU use, in percent of all cores.
     pub cpu_percent: f64,
+    /// The main destination's, or while only others run the first of them.
     pub stream: Option<OutputStats>,
+    /// Every running destination, the main one first; empty while the
+    /// stream has only that one.
+    pub destinations: Vec<DestinationStats>,
     pub recording: Option<OutputStats>,
 }
 
@@ -990,6 +1008,9 @@ pub enum Event {
     /// is gone or none was asked for.
     Interact(Option<InteractInfo>),
     Stream(StreamState),
+    /// The running stream's destinations changed, the main one first;
+    /// empty when no stream runs or the profile has only that one.
+    Destinations(Vec<DestinationInfo>),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
     /// The devices desktop audio channels and the mic/aux channels can
@@ -1219,6 +1240,10 @@ mod tests {
         let mut profile = Profile::default();
         profile.stream.server = format!("srt://ingest.example:9000?passphrase={SECRET}");
         profile.stream.service = Some("Custom".into());
+        profile.destinations.push(Destination {
+            server: profile.stream.server.clone(),
+            ..Destination::new()
+        });
         let commands = [
             Command::AttachBrowserDock {
                 id: "dock".into(),
