@@ -472,22 +472,7 @@ const PAUSED: &str = "OBS_WEBSOCKET_OUTPUT_PAUSED";
 const RESUMED: &str = "OBS_WEBSOCKET_OUTPUT_RESUMED";
 
 fn outputs(out: &mut Events, old: &State, new: &State) {
-    if old.stream != new.stream {
-        let state = match new.stream {
-            StreamPhase::Idle => STOPPED,
-            StreamPhase::Connecting => STARTING,
-            StreamPhase::Live if old.stream == StreamPhase::Reconnecting => RECONNECTED,
-            StreamPhase::Live => STARTED,
-            StreamPhase::Reconnecting => RECONNECTING,
-            StreamPhase::Stopping => STOPPING,
-        };
-        let active = !matches!(new.stream, StreamPhase::Idle | StreamPhase::Connecting);
-        out.push(
-            intent::OUTPUTS,
-            "StreamStateChanged",
-            json!({"outputActive": active, "outputState": state}),
-        );
-    }
+    stream(out, old.stream, new.stream);
     if old.record.phase != new.record.phase {
         let mut states = Vec::new();
         match (old.record.phase, new.record.phase) {
@@ -535,6 +520,36 @@ fn outputs(out: &mut Events, old: &State, new: &State) {
                 }),
             );
         }
+    }
+}
+
+/// The protocol has one stream; ours may have several destinations, and its
+/// phase is the best of theirs.
+fn stream(out: &mut Events, old: StreamPhase, new: StreamPhase) {
+    use StreamPhase::{Connecting, Idle, Live, Reconnecting, Stopping};
+    if old == new {
+        return;
+    }
+    let states: &[&str] = match (old, new) {
+        (_, Idle) => &[STOPPED],
+        (Idle, Connecting) => &[STARTING],
+        // The one that was live has ended and another still connects: that
+        // isn't a new stream.
+        (_, Connecting | Reconnecting) => &[RECONNECTING],
+        (Reconnecting, Live) => &[RECONNECTED],
+        (Idle, Live) => &[STARTING, STARTED],
+        (_, Live) => &[STARTED],
+        (_, Stopping) => &[STOPPING],
+    };
+    for state in states {
+        out.push(
+            intent::OUTPUTS,
+            "StreamStateChanged",
+            json!({
+                "outputActive": !matches!(*state, STOPPED | STARTING),
+                "outputState": state,
+            }),
+        );
     }
 }
 

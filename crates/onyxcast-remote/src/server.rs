@@ -45,6 +45,9 @@ pub struct Limits {
     pub waiting: usize,
     /// The largest message a client may send, in bytes.
     pub message: usize,
+    /// How much a batch may answer, roughly in bytes: a small message can
+    /// ask for thousands of screenshots.
+    pub batch: usize,
     /// How much may wait for a client that doesn't read, in bytes.
     pub outbox: usize,
     /// How long a client has to log in.
@@ -65,6 +68,7 @@ impl Default for Limits {
             clients: 16,
             waiting: 6,
             message: 1 << 20,
+            batch: 64 << 20,
             outbox: 16 << 20,
             login: Duration::from_secs(10),
             ping: Duration::from_secs(30),
@@ -77,6 +81,10 @@ impl Default for Limits {
 
 /// Wrong passwords are forgotten after this long without one.
 const FORGET_AFTER: Duration = Duration::from_secs(600);
+
+/// The largest message before the login, in bytes. A megabyte of brackets
+/// becomes many of memory, so not for strangers.
+const MAX_LOGIN: usize = 16 * 1024;
 
 /// How long a write to a client may take.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -366,7 +374,10 @@ impl Shared {
         {
             let mut watch = lock(&self.watch);
             watch.clients -= 1;
-            if watch.clients == 0 && std::mem::take(&mut watch.on) {
+            if watch.clients == 0 {
+                // Also if it isn't on: an app too busy to answer in time
+                // may have begun since.
+                watch.on = false;
                 self.app.unwatch();
                 *lock(&self.state) = None;
             }
@@ -583,11 +594,12 @@ fn serve(shared: &Arc<Shared>, stream: TcpStream, ip: IpAddr, waiting: Waiting) 
         silence: limits.silence,
         client: None,
     };
+    let longest = Some(limits.message.min(MAX_LOGIN));
     let config = WebSocketConfig::default()
         .read_buffer_size(8 * 1024)
         .write_buffer_size(0)
-        .max_message_size(Some(limits.message))
-        .max_frame_size(Some(limits.message));
+        .max_message_size(longest)
+        .max_frame_size(longest);
     let mut msgpack = false;
     let accepted = tungstenite::accept_hdr_with_config(
         link,
@@ -713,6 +725,10 @@ impl Talk<'_> {
                 self.joined = true;
                 self.waiting = None;
                 socket.get_mut().deadline = None;
+                socket.set_config(|config| {
+                    config.max_message_size = Some(shared.limits.message);
+                    config.max_frame_size = Some(shared.limits.message);
+                });
                 lock(&shared.failures).remove(&self.ip);
                 log::info!("remote control: client {} connected", self.ip);
                 shared.join(client);
@@ -764,6 +780,10 @@ impl Host for Desk<'_> {
 
     fn wait(&self, time: Duration) -> bool {
         self.client.outbox.wait(time)
+    }
+
+    fn batch_limit(&self) -> usize {
+        self.shared.limits.batch
     }
 
     fn messages(&self) -> (u64, u64) {

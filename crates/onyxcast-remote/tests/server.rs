@@ -1005,3 +1005,105 @@ fn a_port_taken_on_ipv6_counts_too() {
     let result = Server::start(config, Fake::new());
     assert!(matches!(result, Err(StartError::PortTaken)));
 }
+
+#[test]
+fn strangers_may_only_send_little() {
+    let app = Fake::new();
+    let server = start(&app);
+    let large = json!({"op": 1, "d": {"rpcVersion": 1, "x": "x".repeat(40_000)}});
+    let mut client = Client::connect(&server);
+    let _ = client.read();
+    client.send(&large);
+    assert_eq!(client.closed(), 1009);
+    // After the login that is fine.
+    let mut client = Client::login(&server);
+    client.send(&json!({"op": 6, "d": {
+        "requestType": "GetVersion", "requestId": "1", "x": "x".repeat(40_000),
+    }}));
+    assert_eq!(client.wait_for(7)["requestStatus"]["code"], 100);
+}
+
+#[test]
+fn a_batch_that_asks_for_too_much_ends_early() {
+    let app = Fake::new();
+    let server = start_with(
+        &app,
+        Limits {
+            batch: 100_000,
+            ..limits()
+        },
+    );
+    let mut client = Client::login(&server);
+    let requests = vec![json!({"requestType": "GetVersion"}); 1000];
+    client.send(&json!({"op": 8, "d": {"requestId": "b", "requests": requests}}));
+    let answer = client.wait_for(9);
+    let results = answer["results"].as_array().unwrap();
+    assert!((2..100).contains(&results.len()), "{}", results.len());
+    assert_eq!(results[0]["requestStatus"]["code"], 100);
+    let last = &results.last().unwrap()["requestStatus"];
+    assert_eq!(
+        (&last["result"], &last["code"]),
+        (&json!(false), &json!(702))
+    );
+    client.get("GetVersion", json!({}));
+}
+
+#[test]
+fn many_requests_at_once_are_all_answered() {
+    let app = Fake::new();
+    let server = start(&app);
+    std::thread::scope(|scope| {
+        for number in 0..4 {
+            let server = &server;
+            scope.spawn(move || {
+                let mut client = Client::login(server);
+                for round in 0..300 {
+                    let on = (number + round) % 2 == 0;
+                    let data = json!({"inputName": "Clip", "inputMuted": on});
+                    let request = json!({"requestType": "SetInputMute", "requestId": round.to_string(), "requestData": data});
+                    client.send(&json!({"op": 6, "d": request}));
+                }
+                for round in 0..300 {
+                    let answer = client.wait_for(7);
+                    assert_eq!(answer["requestId"], round.to_string());
+                    assert_eq!(answer["requestStatus"]["code"], 100);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn the_stream_is_on_while_any_destination_runs() {
+    let app = Fake::new();
+    let server = start(&app);
+    let mut client = Client::login(&server);
+    let phase = |phase| app.change(|s| s.stream = phase);
+    assert_eq!(client.code("StopStream", json!({})), 501);
+    client.get("GetStreamStatus", json!({}));
+    app.acted();
+    client.code("StartStream", json!({}));
+    assert_eq!(app.acted(), [Action::SetStreaming(true)]);
+
+    let mut heard = |new, active: bool, state: &str| {
+        phase(new);
+        let event = client.event();
+        assert_eq!(event["eventType"], "StreamStateChanged");
+        let data = &event["eventData"];
+        let state = format!("OBS_WEBSOCKET_OUTPUT_{state}");
+        assert_eq!(data["outputActive"], active, "{new:?}");
+        assert_eq!(data["outputState"], state, "{new:?}");
+        let status = client.get("GetStreamStatus", json!({}));
+        assert_eq!(status["outputActive"], new != StreamPhase::Idle);
+    };
+    heard(StreamPhase::Connecting, false, "STARTING");
+    heard(StreamPhase::Live, true, "STARTED");
+    // The live destination ended, another one is still connecting.
+    heard(StreamPhase::Connecting, true, "RECONNECTING");
+    heard(StreamPhase::Live, true, "STARTED");
+    heard(StreamPhase::Reconnecting, true, "RECONNECTING");
+    heard(StreamPhase::Live, true, "RECONNECTED");
+    assert_eq!(client.code("StartStream", json!({})), 500);
+    client.get("ToggleStream", json!({}));
+    assert_eq!(app.acted().last(), Some(&Action::SetStreaming(false)));
+}

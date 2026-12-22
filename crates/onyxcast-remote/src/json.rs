@@ -26,6 +26,18 @@ pub(crate) fn scenes(state: &State) -> Value {
     .collect()
 }
 
+/// About how many bytes a value takes in memory, or as a message if that
+/// is more.
+pub(crate) fn weight(value: &Value) -> usize {
+    const EACH: usize = std::mem::size_of::<Value>();
+    EACH + match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
+        Value::String(text) => text.len(),
+        Value::Array(list) => list.iter().map(weight).sum(),
+        Value::Object(map) => (map.iter()).map(|(k, v)| EACH + k.len() + weight(v)).sum(),
+    }
+}
+
 pub(crate) fn transform(t: &Transform) -> Value {
     // What the item takes up, as OBS's Edit Transform shows it.
     let (width, height) = if t.bounds == crate::model::BOUNDS[0] || t.bounds.is_empty() {

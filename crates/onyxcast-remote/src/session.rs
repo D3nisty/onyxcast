@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::auth;
 use crate::events::intent;
 use crate::fields::Fields;
+use crate::json;
 use crate::model::{App, Failure, State, status};
 use crate::requests::{self, Call, WEBSOCKET_VERSION};
 
@@ -69,6 +70,8 @@ pub(crate) trait Host {
     fn broadcast(&self, data: Value);
     /// Waits; false if the connection ended meanwhile.
     fn wait(&self, time: Duration) -> bool;
+    /// How much a batch may answer; see [`json::weight`].
+    fn batch_limit(&self) -> usize;
     /// Messages in and out so far.
     fn messages(&self) -> (u64, u64);
 }
@@ -352,6 +355,18 @@ fn sleep(
     Ok(())
 }
 
+/// The last answer of a batch that has asked for too much.
+fn too_much(request: &Value) -> Value {
+    json!({
+        "requestType": request["requestType"],
+        "requestStatus": {
+            "result": false,
+            "code": status::REQUEST_PROCESSING_FAILED,
+            "comment": "The batch's answer is too large; it ends here.",
+        },
+    })
+}
+
 fn batch(data: &Value, host: &dyn Host) -> Result<Value, Close> {
     let id = &data["requestId"];
     let requests = &data["requests"];
@@ -392,8 +407,15 @@ fn batch(data: &Value, host: &dyn Host) -> Result<Value, Close> {
         );
     }
     let mut results = Vec::with_capacity(requests.len());
+    let mut room = host.batch_limit();
     for request in requests {
         let (response, worked) = respond(request, host, Some(execution));
+        let weight = json::weight(&response);
+        if weight > room {
+            results.push(too_much(request));
+            break;
+        }
+        room -= weight;
         results.push(response);
         // The client has gone: whatever is left isn't wanted any more.
         if (halt && !worked) || !host.wait(Duration::ZERO) {
