@@ -11,7 +11,9 @@ use onyxcast_i18n::tr;
 use onyxcast_obs::{Data, Encoder, Output, Service};
 
 use super::{Engine, NVENC, STOP_TIMEOUT, encoder_label, stop_reason};
-use crate::destinations::{Destination, load_destination_key, upload_warning};
+use crate::destinations::{
+    Destination, load_destination_key, main_destination_name, upload_warning,
+};
 use crate::profile::{self, StreamProtocol, StreamSettings};
 use crate::{
     DestinationInfo, DestinationState, DestinationStats, Event, MAIN_DESTINATION, StreamState,
@@ -160,7 +162,7 @@ impl Stream {
         self.settings = settings.clone();
         self.destinations = destinations.to_vec();
         let mut old = std::mem::take(&mut self.targets);
-        let names = std::iter::once((MAIN_DESTINATION, main_name(settings)))
+        let names = std::iter::once((MAIN_DESTINATION, main_destination_name(settings)))
             .chain(destinations.iter().map(|d| (&*d.id, d.label().to_owned())));
         for (id, name) in names {
             let target = match old.iter().position(|t| t.id == id) {
@@ -178,14 +180,6 @@ impl Stream {
                 self.targets.push(gone);
             }
         }
-    }
-}
-
-/// The main destination's name next to others: its service.
-fn main_name(settings: &StreamSettings) -> String {
-    match &settings.service {
-        Some(service) => crate::stream_services::service_label(service).to_owned(),
-        None => tr!("Main stream").to_owned(),
     }
 }
 
@@ -715,13 +709,5 @@ mod tests {
             overall(&[D::Stopping, D::Stopping]),
             Some(StreamState::Stopping)
         );
-    }
-
-    #[test]
-    fn the_main_destination_is_named_after_its_service() {
-        let mut settings = StreamSettings::default();
-        assert_eq!(main_name(&settings), "Main stream");
-        settings.service = Some("Twitch".into());
-        assert_eq!(main_name(&settings), "Twitch");
     }
 }

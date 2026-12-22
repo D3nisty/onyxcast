@@ -44,8 +44,8 @@ pub use collections::{
 };
 pub use destinations::{
     Destination, DestinationInfo, DestinationState, DestinationStats, MAIN_DESTINATION,
-    MAX_DESTINATIONS, clean_name, delete_other_destination_keys, load_destination_key,
-    store_destination_key, unsuitable, upload_warning,
+    MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,
+    main_destination_name, store_destination_key, unsuitable, upload_warning,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,

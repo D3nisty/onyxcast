@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::profile::{Profile, StreamProtocol, key_target};
 use crate::stream_services::{Recommended, service_label};
-use crate::{EncoderSettings, OutputStats};
+use crate::{EncoderSettings, OutputStats, StreamSettings};
 
 /// The main destination's id in [`DestinationInfo`] and the commands (a
 /// profile's own ids are never this short).
@@ -103,6 +103,14 @@ impl Destination {
     }
 }
 
+/// The main destination's name next to others: its service.
+pub fn main_destination_name(settings: &StreamSettings) -> String {
+    match &settings.service {
+        Some(service) => service_label(service).to_owned(),
+        None => tr!("Main stream").to_owned(),
+    }
+}
+
 /// Whether `id` can name a key: what [`random_id`] makes.
 fn is_valid_id(id: &str) -> bool {
     id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())
@@ -129,12 +137,12 @@ pub(crate) fn normalize(destinations: &mut Vec<Destination>) {
         if !is_valid_id(&destinations[i].id) || taken(&destinations[i].id) {
             destinations[i].id = random_id();
         }
-        destinations[i].name = clean_name(&destinations[i].name);
+        destinations[i].name = clean_destination_name(&destinations[i].name);
     }
 }
 
 /// `name` without surrounding spaces and not longer than the UI shows.
-pub fn clean_name(name: &str) -> String {
+pub fn clean_destination_name(name: &str) -> String {
     let name: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
     name.trim_end().to_owned()
 }
@@ -281,6 +289,10 @@ mod tests {
         assert_eq!(d.label(), "Custom server");
         d.service = Some("Twitter".into());
         assert_eq!(d.label(), "X (Twitter)");
+        let mut main = StreamSettings::default();
+        assert_eq!(main_destination_name(&main), "Main stream");
+        main.service = Some("Twitch".into());
+        assert_eq!(main_destination_name(&main), "Twitch");
     }
 
     #[test]

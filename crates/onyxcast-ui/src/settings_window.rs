@@ -27,6 +27,7 @@ use crate::docking::{place_near_main, show, toggle_mini};
 use crate::services;
 use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_window};
 
+mod destinations;
 mod search;
 mod themes;
 use search::{Hit, Tab};
@@ -53,6 +54,7 @@ fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
     *shell.profile_name.borrow_mut() = name.to_owned();
     *shell.profile.borrow_mut() = profile;
     shell.each_app(|app| app.set_profile_name(name.into()));
+    crate::destinations::plan_changed(shell);
     // Covers adding and deleting profiles too: both switch.
     crate::plugins::profiles_changed(shell);
 }
@@ -271,6 +273,7 @@ fn show_all_services(shell: &Shell, all: bool) {
     with_window(shell, |w| {
         let chosen = chosen_service(w).map(|s| s.name.clone());
         fill_services(w, chosen.as_deref(), all);
+        destinations::refresh(shell, w);
     });
 }
 
@@ -340,13 +343,7 @@ fn choose_service(w: &SettingsWindow, choice: i32) {
 /// common ingest), or for an empty field to fill in.
 fn choose_own_server(w: &SettingsWindow, service: &StreamService, own: OwnServer) {
     let current = w.get_server();
-    // Another preset's server, or another own preset's suggestion (Kick's
-    // when switching from Kick to TikTok).
-    let preset_server = (stream_services().iter()).any(|s| {
-        s.server_index(&current).is_some()
-            || s.own_server.and_then(|o| o.suggestion) == Some(current.trim())
-    });
-    if current.trim().is_empty() || preset_server {
+    if current.trim().is_empty() || is_preset_server(&current) {
         w.set_server(own.suggestion.unwrap_or_default().into());
     }
     let message = match own.suggestion {
@@ -364,6 +361,15 @@ fn choose_own_server(w: &SettingsWindow, service: &StreamService, own: OwnServer
         ),
     };
     say(w, &message, false);
+}
+
+/// Whether `server` is a preset's server, or an own preset's suggestion
+/// (Kick's when switching from Kick to TikTok).
+fn is_preset_server(server: &str) -> bool {
+    (stream_services().iter()).any(|s| {
+        s.server_index(server).is_some()
+            || s.own_server.and_then(|o| o.suggestion) == Some(server.trim())
+    })
 }
 
 fn choose_server(w: &SettingsWindow, index: i32) {
@@ -614,6 +620,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     style_window(&window, &shell.theme.borrow().tokens);
     crate::zoom::follow(&window);
     themes::connect(&window);
+    destinations::connect(&window);
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
     window.on_choose_profile(|name| {
@@ -760,12 +767,24 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         });
     });
     window.on_choose_service(|index| {
-        defer(move |shell| with_window(shell, |w| choose_service(w, index)));
+        defer(move |shell| {
+            with_window(shell, |w| {
+                choose_service(w, index);
+                destinations::refresh(shell, w);
+            });
+        });
     });
     window.on_choose_server(|index| {
         defer(move |shell| with_window(shell, |w| choose_server(w, index)));
     });
-    window.on_apply_recommended(|| defer(|shell| with_window(shell, apply_recommended)));
+    window.on_apply_recommended(|| {
+        defer(|shell| {
+            with_window(shell, |w| {
+                apply_recommended(w);
+                destinations::refresh(shell, w);
+            });
+        });
+    });
     window.on_add_profile(|name| defer(move |shell| add_profile(shell, name.trim())));
     window.on_delete_profile(|| defer(delete_profile));
     window.on_clear_key(|| {
@@ -809,7 +828,11 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
         let Some(tab) = Tab::from_index(index) else {
             return;
         };
-        defer(move |shell| remember_tab(shell, tab));
+        defer(move |shell| {
+            remember_tab(shell, tab);
+            // Their hints depend on the encoder settings of another tab.
+            with_window(shell, |w| destinations::refresh(shell, w));
+        });
     });
     window.on_search_edited(|text| {
         if let Some(shell) = current_shell() {
@@ -950,6 +973,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     let search = shell.settings_window.borrow().as_ref().map(|w| {
         let chosen = chosen_service(w).map(|s| s.name.clone());
         fill_services(w, chosen.as_deref(), w.get_all_services());
+        destinations::refresh(shell, w);
         fill_audio(shell, w);
         crate::hotkeys::refresh_texts(shell, w);
         w.get_search()
@@ -1206,6 +1230,8 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_output(format!("{}x{}", v.output_width, v.output_height).into());
     w.set_fps(v.fps.to_string().into());
 
+    // After the encoder fields, which its hints read.
+    destinations::fill(shell, w, &name, &p);
     crate::hotkeys::fill(shell, w);
 }
 
@@ -1276,6 +1302,7 @@ fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
         s.reconnect_delay_secs,
     );
     read_delay(w, s, bad);
+    p.destinations = destinations::read(bad);
     let e = &mut p.encoder;
     e.video_bitrate_kbps = bad.number(
         &w.get_video_bitrate(),
@@ -1435,6 +1462,8 @@ fn save(shell: &Shell) {
         w.set_key("".into());
         w.set_key_stored(true);
     }
+    // Before the core hears of them: it may start one at once.
+    let keys = destinations::store_keys(shell, w, &name);
     apply_profile(shell, &name, profile);
 
     // Hotkeys: saved now, registered when the window closes.
@@ -1455,7 +1484,10 @@ fn save(shell: &Shell) {
     } else {
         tr!("Saved profile “{0}”.", name)
     };
-    say(w, &message, false);
+    match keys {
+        Ok(()) => say(w, &message, false),
+        Err(why) => say(w, &why, true),
+    }
 }
 
 fn add_profile(shell: &Shell, name: &str) {

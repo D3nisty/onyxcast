@@ -64,6 +64,7 @@ pub(crate) struct Live {
     /// The stream's byte count at the last stats event, for its bitrate.
     last_stream_bytes: Cell<Option<(u64, Instant)>>,
     last_recording_bytes: Cell<Option<(u64, Instant)>>,
+    pub(crate) destinations: crate::destinations::Destinations,
 
     pub(crate) stream: RefCell<StreamState>,
     stream_timer: Timer,
@@ -85,6 +86,7 @@ impl Live {
             stats_watched: Cell::new(false),
             last_stream_bytes: Cell::new(None),
             last_recording_bytes: Cell::new(None),
+            destinations: Default::default(),
             stream: RefCell::new(StreamState::Idle),
             stream_timer: Timer::default(),
         }
@@ -446,12 +448,12 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
 
     let health = stats.stream.as_ref().map(|s| {
         let rate = stream_kbps.map_or(String::new(), |k| format!("{k:.0} kb/s · "));
-        let dropped = tr!(
-            "{0} dropped ({1})",
-            s.dropped_frames,
-            percent(s.dropped_frames, s.total_frames)
-        );
-        format!("{}{rate}{dropped}", delay_label(s.delay_secs))
+        let all = crate::destinations::stats_changed(shell, &stats.destinations);
+        let all = all.unwrap_or_else(|| {
+            let dropped = dropped_label(s.dropped_frames, s.total_frames);
+            format!("{rate}{dropped}")
+        });
+        format!("{}{all}", delay_label(s.delay_secs))
     });
     let health = health.unwrap_or_default();
     shell.each_app(|app| app.set_stream_health(health.as_str().into()));
@@ -485,11 +487,13 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
             stats.cpu_percent > 50.0,
         ),
     ];
-    if let Some(s) = &stats.stream {
-        lines.extend(output_lines(tr!("Stream"), s, stream_kbps));
+    if !stats.destinations.is_empty() {
+        lines.extend(crate::destinations::stat_lines(shell, &stats.destinations));
+    } else if let Some(s) = &stats.stream {
+        lines.extend(output_lines(tr!("Stream"), s, stream_kbps, false));
     }
     if let Some(s) = &stats.recording {
-        lines.extend(output_lines(tr!("Recording"), s, recording_kbps));
+        lines.extend(output_lines(tr!("Recording"), s, recording_kbps, false));
     }
     if stats.stream.is_none() && stats.recording.is_none() {
         lines.push(line(tr!("Outputs"), tr!("idle").into(), false));
@@ -497,7 +501,14 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
     crate::docking::set_rows(&live.stats, lines);
 }
 
-fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine> {
+/// `brief`: one of several destinations, so without what they share or
+/// what matters less.
+pub(crate) fn output_lines(
+    name: &str,
+    s: &OutputStats,
+    kbps: Option<f64>,
+    brief: bool,
+) -> Vec<StatLine> {
     let mut lines = vec![
         line(
             &tr!("{0} bitrate", name),
@@ -511,7 +522,7 @@ fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine>
                 s.dropped_frames,
                 percent(s.dropped_frames, s.total_frames)
             ),
-            share(s.dropped_frames, s.total_frames) > 0.005,
+            drops_many(s),
         ),
     ];
     if s.congestion > 0.0 || s.reconnecting {
@@ -524,6 +535,9 @@ fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine>
             },
             s.reconnecting || s.congestion > 0.5,
         ));
+    }
+    if brief {
+        return lines;
     }
     lines.push(line(
         &tr!("{0} data", name),
@@ -538,6 +552,16 @@ fn output_lines(name: &str, s: &OutputStats, kbps: Option<f64>) -> Vec<StatLine>
         ));
     }
     lines
+}
+
+/// "3 dropped (0.1 %)".
+pub(crate) fn dropped_label(dropped: u64, total: u64) -> String {
+    tr!("{0} dropped ({1})", dropped, percent(dropped, total))
+}
+
+/// Whether viewers can notice how many frames it drops.
+pub(crate) fn drops_many(s: &OutputStats) -> bool {
+    share(s.dropped_frames, s.total_frames) > 0.005
 }
 
 /// `"Delay 20 s · "` while the stream is delayed, so the streamer knows
@@ -559,7 +583,11 @@ fn line(label: &str, value: String, warn: bool) -> StatLine {
 }
 
 /// kbit/s since the last call, or `None` for the first.
-fn bitrate(last: &Cell<Option<(u64, Instant)>>, bytes: u64, now: Instant) -> Option<f64> {
+pub(crate) fn bitrate(
+    last: &Cell<Option<(u64, Instant)>>,
+    bytes: u64,
+    now: Instant,
+) -> Option<f64> {
     let previous = last.replace(Some((bytes, now)));
     let (then_bytes, then) = previous?;
     let secs = (now - then).as_secs_f64();
