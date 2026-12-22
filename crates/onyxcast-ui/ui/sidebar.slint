@@ -536,6 +536,8 @@ export component Sidebar inherits Rectangle {
         ListView {
             vertical-stretch: 1;
             for entry in root.panels: VerticalLayout {
+                // The scroll bar's strip, so it covers no buttons (QA N21).
+                padding-right: 12px;
                 if entry.header: CategoryRow {
                     name: entry.title;
                     can-delete: root.categories.length > 1;

@@ -15,6 +15,8 @@ export component ConfirmWindow inherits Window {
     in property <string> message;
     // The action's button, e.g. "Delete".
     in property <string> action: @tr("Delete");
+    // Whether the action deletes something: its button shows a trash icon.
+    in property <bool> deletes: true;
     callback confirmed();
     callback cancelled();
 
@@ -72,7 +74,7 @@ export component ConfirmWindow inherits Window {
                 spacing: Theme.space-xs;
                 alignment: end;
                 Button {
-                    icon: Icons.remove;
+                    icon: root.deletes ? Icons.remove : "";
                     text: root.action;
                     show-text: true;
                     primary: true;

@@ -804,7 +804,7 @@ pub(crate) fn ask_delete(shell: &Shell, slot: usize) {
         shell,
         tr!("Delete Browser Dock"),
         &delete_question(&dock.title),
-        tr!("Delete"),
+        crate::confirm::Kind::Deletes(tr!("Delete")),
         move |shell| {
             if settings_of(shell, slot).is_some_and(|d| d.id == id) {
                 delete_slot(shell, slot);

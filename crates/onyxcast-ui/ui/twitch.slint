@@ -140,6 +140,8 @@ export component TwitchActionsPanel inherits Panel {
         content-height: content.preferred-height;
         content := VerticalLayout {
             width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
             spacing: Theme.space-sm;
             alignment: start;
 
@@ -175,9 +177,10 @@ export component TwitchActionsPanel inherits Panel {
                     placeholder: @tr("Marker description (optional)");
                     label: self.placeholder;
                     enabled: App.twitch-panel.marker == "";
+                    // Rust empties it once the marker is set.
+                    text <=> App.twitch-marker-note;
                     accepted(text) => {
                         App.twitch-marker(text);
-                        self.text = "";
                     }
                 }
                 ActionButton {
@@ -186,7 +189,6 @@ export component TwitchActionsPanel inherits Panel {
                     why: App.twitch-panel.marker;
                     clicked => {
                         App.twitch-marker(note.text);
-                        note.text = "";
                     }
                 }
             }
@@ -440,6 +442,8 @@ export component TwitchWindow inherits Window {
     // Puts the cursor where typing starts; Rust calls it once the window is
     // shown.
     public function focus-first() {
+        // Not where the last form was left (QA run 26).
+        scroll.content-y = 0px;
         if root.form == "raid" {
             name.focus-input();
         } else if root.form == "resolve" {
@@ -468,6 +472,7 @@ export component TwitchWindow inherits Window {
                 content-height: content.preferred-height;
                 content := VerticalLayout {
                     width: scroll.visible-width;
+                    padding-right: 12px;
                     spacing: Theme.space-sm;
                     alignment: start;
 
@@ -539,7 +544,7 @@ export component TwitchWindow inherits Window {
                             alignment: start;
                             Button {
                                 icon: Icons.add;
-                                text: @tr("Add a choice");
+                                text: root.form == "poll" ? @tr("Add a choice") : @tr("Add an outcome");
                                 tooltip: self.text;
                                 enabled: root.options.length < root.max-options;
                                 clicked => {
@@ -548,7 +553,7 @@ export component TwitchWindow inherits Window {
                             }
                             Button {
                                 icon: Icons.remove;
-                                text: @tr("Remove the last choice");
+                                text: root.form == "poll" ? @tr("Remove the last choice") : @tr("Remove the last outcome");
                                 tooltip: self.text;
                                 enabled: root.options.length > 2;
                                 clicked => {

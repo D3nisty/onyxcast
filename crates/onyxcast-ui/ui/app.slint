@@ -610,6 +610,8 @@ export global App {
     // ask first; `twitch-open` opens the dialog "raid", "poll",
     // "prediction" or "resolve".
     callback twitch-marker(string);
+    // The next marker's description, as typed.
+    in-out property <string> twitch-marker-note;
     callback twitch-clip();
     callback twitch-run-ad(int);
     callback twitch-snooze();

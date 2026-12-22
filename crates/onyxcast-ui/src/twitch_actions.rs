@@ -9,7 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::{
@@ -63,12 +63,17 @@ impl Form {
     }
 }
 
+/// How soon after a marker another one is taken for a double click.
+const MARKER_PAUSE: Duration = Duration::from_secs(1);
+
 /// The panel's state, models and dialog.
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) window: RefCell<Option<TwitchWindow>>,
     data: RefCell<Data>,
     form: Cell<Option<Form>>,
+    /// When the last marker was sent, and whether it had a description.
+    marked: Cell<Option<(Instant, bool)>>,
     /// The panel was shown when last looked.
     shown: Cell<bool>,
     timer: Timer,
@@ -695,6 +700,14 @@ fn done(shell: &Shell, action: TwitchAction, result: Result<TwitchDone, ActionEr
             }
         }
     };
+    // The description is used up; one refused stays for another try. A
+    // marker without one (a hotkey) leaves what is being typed.
+    if action == TwitchAction::Marker
+        && error.is_none()
+        && state.marked.get().is_some_and(|(_, described)| described)
+    {
+        shell.each_app(|app| app.set_twitch_marker_note("".into()));
+    }
     if let Some(notice) = notice {
         shell.notice(&notice);
     }
@@ -776,9 +789,18 @@ fn send(shell: &Shell, request: TwitchRequest) -> bool {
     true
 }
 
-/// Sets a stream marker, also by hotkey.
+/// Sets a stream marker, also by hotkey. A second one at once is a double
+/// click: Twitch may have answered the first already.
 pub(crate) fn marker(shell: &Shell, description: &str) {
-    send(shell, TwitchRequest::Marker(description.trim().to_owned()));
+    let marked = &shell.services.actions.marked;
+    if (marked.get()).is_some_and(|(at, _)| at.elapsed() < MARKER_PAUSE) {
+        return;
+    }
+    let description = description.trim().to_owned();
+    let described = !description.is_empty();
+    if send(shell, TwitchRequest::Marker(description)) {
+        marked.set(Some((Instant::now(), described)));
+    }
 }
 
 /// Creates a clip, also by hotkey.
@@ -798,7 +820,7 @@ fn ask_ad(shell: &Shell, index: i32) {
             "Run an ad of {0} seconds now? Your viewers see it at once.",
             seconds
         ),
-        tr!("Run ad"),
+        confirm::Kind::Acts(tr!("Run ad")),
         move |shell| {
             send(shell, TwitchRequest::AdBreak(seconds));
         },
@@ -824,7 +846,7 @@ fn ask_end_poll(shell: &Shell) {
             "End the poll “{0}” now? Its votes so far are the result.",
             title
         ),
-        tr!("End poll"),
+        confirm::Kind::Acts(tr!("End poll")),
         move |shell| {
             send(shell, TwitchRequest::EndPoll(id));
         },
@@ -846,7 +868,7 @@ fn ask_cancel_prediction(shell: &Shell) {
             "Cancel the prediction “{0}”? Viewers get their channel points back.",
             title
         ),
-        tr!("Cancel prediction"),
+        confirm::Kind::Acts(tr!("Cancel prediction")),
         move |shell| {
             send(shell, TwitchRequest::CancelPrediction(id));
         },
@@ -1087,7 +1109,7 @@ fn submit(shell: &Shell) {
                     name,
                     RAID_COUNTDOWN
                 ),
-                tr!("Raid"),
+                confirm::Kind::Acts(tr!("Raid")),
                 move |shell| send_from_form(shell, TwitchRequest::Raid(target)),
             );
         }

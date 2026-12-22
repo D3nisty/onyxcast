@@ -372,7 +372,13 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             let mut state = services.state.borrow_mut();
             match service {
                 Service::Twitch => {
-                    if !matches!(connection, Connection::Connected { .. }) {
+                    // A lost connection comes back without them (QA run 26).
+                    if matches!(
+                        connection,
+                        Connection::Off
+                            | Connection::Authorizing { .. }
+                            | Connection::Failed { .. }
+                    ) {
                         state.title.clear();
                         state.category.clear();
                         state.category_id.clear();

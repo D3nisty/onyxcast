@@ -23,6 +23,13 @@ use crate::{ConfirmWindow, Shell, defer, native_handle, style_window};
 /// What runs when the user confirms.
 type Action = Box<dyn FnOnce(&Shell)>;
 
+/// The action's button, by its text.
+pub(crate) enum Kind<'a> {
+    /// Something is deleted: with a trash icon.
+    Deletes(&'a str),
+    Acts(&'a str),
+}
+
 #[derive(Default)]
 pub(crate) struct Confirm {
     pub(crate) window: RefCell<Option<ConfirmWindow>>,
@@ -42,7 +49,7 @@ pub(crate) fn ask(
     shell: &Shell,
     heading: &str,
     message: &str,
-    action: &str,
+    action: Kind,
     then: impl FnOnce(&Shell) + 'static,
 ) {
     let confirm = &shell.confirm;
@@ -76,7 +83,12 @@ pub(crate) fn ask(
     };
     window.set_heading(heading.into());
     window.set_message(message.into());
-    window.set_action(action.into());
+    let (text, deletes) = match action {
+        Kind::Deletes(text) => (text, true),
+        Kind::Acts(text) => (text, false),
+    };
+    window.set_action(text.into());
+    window.set_deletes(deletes);
     centre_on(shell, window, parent);
     // Created owned (by the main window, which lives as long as the app),
     // so winit gives it no taskbar button (QA N15); `make_dialog` then

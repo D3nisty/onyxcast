@@ -398,7 +398,7 @@ fn ask_delete(shell: &Shell) {
         shell,
         tr!("Delete Theme"),
         &tr!("Delete the theme “{0}”? This can't be undone.", name),
-        tr!("Delete"),
+        crate::confirm::Kind::Deletes(tr!("Delete")),
         move |shell| {
             if shell.theme.borrow().info.id != id {
                 return;
