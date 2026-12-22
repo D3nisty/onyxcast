@@ -89,6 +89,8 @@ pub(crate) fn run(
         let _ = wake.try_send(Message::AudioActivity);
     });
 
+    // The first event, and the first look if it is on.
+    engine.run_switcher();
     loop {
         let msg = if let Some(interval) = engine.poll_interval() {
             match rx.recv_timeout(interval) {
@@ -119,6 +121,7 @@ pub(crate) fn run(
             Some(Message::Shutdown) => break,
             None => {}
         }
+        engine.run_switcher();
         engine.show_remote(false);
     }
     drop(audio_watch);
@@ -315,6 +318,8 @@ struct Engine<'a> {
     quick_transitions: Vec<crate::QuickTransition>,
     cpu: Option<CpuUsage>,
     remote: remote::Remote,
+    /// The collection's automatic scene switching.
+    switching: switching::Switching,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
     overlay: Option<Overlay>,
@@ -467,6 +472,7 @@ impl<'a> Engine<'a> {
             quick_transitions: Vec::new(),
             cpu: CpuUsage::start(),
             remote: remote::Remote::default(),
+            switching: Default::default(),
             overlay,
             ctx,
         };
@@ -686,6 +692,7 @@ impl<'a> Engine<'a> {
             C::SetTransitionProperty { name, value } => self.set_transition_property(&name, &value),
             C::PressTransitionButton(name) => self.press_transition_button(&name),
             C::ShowItemTransitions(item) => self.show_item_transitions(item),
+            C::Switcher(change) => self.change_switcher(change),
             C::SetItemTransition { item, turn, kind } => {
                 self.set_item_transition(item, turn, kind.as_deref());
             }
@@ -858,7 +865,9 @@ impl<'a> Engine<'a> {
         } else {
             self.monitoring.check_every()
         };
-        own.into_iter().chain(self.remote.look_in()).min()
+        (own.into_iter().chain(self.remote.look_in()))
+            .chain(self.switching.look_in())
+            .min()
     }
 
     fn poll(&mut self) {
@@ -1152,6 +1161,11 @@ impl<'a> Engine<'a> {
             self.show_scene(&entry.scene, false);
             self.program = Some(id);
         }
+        self.make_current(id);
+    }
+
+    /// `id` is the scene being edited now; showing it is the caller's part.
+    fn make_current(&mut self, id: SceneId) {
         self.current = Some(id);
         self.update_preview_source();
         self.publish_scenes();
@@ -1195,6 +1209,7 @@ impl<'a> Engine<'a> {
             }
         }
         self.projectors_renamed(old, new);
+        self.switcher_renamed(old, new);
     }
 
     fn rename_scene(&mut self, id: SceneId, name: &str) {
@@ -1745,6 +1760,7 @@ impl<'a> Engine<'a> {
         self.scenes.clear();
         self.ctx.wait_for_destroyed();
         self.collection = name;
+        self.switching = switching::Switching::default();
 
         let file = self.collections.as_ref().map(|c| c.file(&self.collection));
         let loaded = match file.as_deref().filter(|f| f.is_file()) {
@@ -1761,6 +1777,7 @@ impl<'a> Engine<'a> {
                         kept.display()
                     ));
                     self.scenes.clear();
+                    self.switching = switching::Switching::default();
                     false
                 }
             },
@@ -1788,6 +1805,7 @@ impl<'a> Engine<'a> {
             return Err(tr!("it has no scenes").into());
         }
         self.load_transitions(&file.transitions);
+        self.switching = switching::Switching::new(file.switcher);
         // The saved order first, then any scene it doesn't list.
         let rank = |scene: &Scene| {
             let name = scene.name();
@@ -1882,6 +1900,7 @@ impl<'a> Engine<'a> {
 
     /// Writes the current collection to its file.
     fn save_collection(&self) {
+        self.switching.collection_changed();
         let Some(collections) = &self.collections else {
             return;
         };
@@ -1910,6 +1929,7 @@ impl<'a> Engine<'a> {
             &order,
             &sources,
             &transitions,
+            self.switching.config(),
         ) {
             log::warn!("could not save {}: {err}", path.display());
         }
@@ -2515,7 +2535,7 @@ fn delay_changed(old: &profile::StreamSettings, new: &profile::StreamSettings) -
 
 /// Where the entry at `index` of a list of `len` goes for `order`, with
 /// `Up` towards the start of the list (the scene list's top).
-fn list_position(len: usize, index: usize, order: Order) -> usize {
+pub(crate) fn list_position(len: usize, index: usize, order: Order) -> usize {
     let last = len.saturating_sub(1);
     match order {
         Order::Up => index.saturating_sub(1),
@@ -2572,6 +2592,7 @@ mod replay;
 mod screenshot;
 mod streaming;
 mod studio;
+mod switching;
 mod transitions;
 mod virtualcam;
 

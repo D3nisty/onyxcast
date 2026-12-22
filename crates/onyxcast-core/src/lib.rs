@@ -29,6 +29,7 @@ mod profile;
 mod settings;
 mod sources;
 mod stream_services;
+mod switcher;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -88,6 +89,11 @@ pub use sources::{CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{
     OwnServer, Recommended, ServiceServer, StreamService, load_stream_services,
     parse_stream_services, services_file, with_builtin_services,
+};
+
+pub use switcher::{
+    Fired, MAX_RULE_SECS, Otherwise, RuleId, RuleProblem, SwitchRule, SwitchWhen, SwitcherChange,
+    SwitcherConfig, SwitcherNames, SwitcherState, rule_problem,
 };
 
 /// Identifies a scene for as long as the core runs.
@@ -508,6 +514,8 @@ pub enum Command {
     /// Shows a source's own transitions ([`Event::ItemTransitions`]), or
     /// stops (`None`).
     ShowItemTransitions(Option<ItemId>),
+    /// Changes the automatic scene switching of the open collection.
+    Switcher(SwitcherChange),
     /// Gives a source a transition of this type for when it is shown or
     /// hidden, or none.
     SetItemTransition {
@@ -912,6 +920,10 @@ impl Command {
                 "SetItemTransitionProperty {{ item: {item}, turn: {turn:?}, name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
             ),
+            // A rule can name what the user has open.
+            Self::Switcher(SwitcherChange::Save(rule)) => {
+                format!("Switcher(Save(rule {}))", rule.id)
+            }
             other => format!("{other:?}"),
         }
     }
@@ -1055,6 +1067,9 @@ pub enum Event {
     /// The transitions asked for with [`Command::ShowItemTransitions`],
     /// sent again when they change; `None` when their source is gone.
     ItemTransitions(Option<ItemTransitions>),
+    /// The automatic scene switching, whenever something about it changes:
+    /// its rules, the names they can use, or which one acted last.
+    Switcher(Box<SwitcherState>),
     /// The canvas size in pixels, at start and when it changes.
     Canvas {
         width: u32,

@@ -30,6 +30,7 @@ mod data;
 mod display;
 mod filters;
 mod fonts;
+mod front;
 mod gif_length;
 mod hotkeys;
 mod image_plan;
@@ -72,6 +73,7 @@ pub use data::Data;
 pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
 pub use fonts::font_families;
+pub use front::{AppWindow, FrontWatch, open_windows};
 pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
@@ -87,7 +89,7 @@ pub use objects::{
     AsSource, AudioActivityWatch, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats,
     OutputStopped, Rect, Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,
 };
-pub use process::{is_process_out_of_reach, is_process_running};
+pub use process::{is_process_out_of_reach, is_process_running, running_programs};
 pub use projector::{ProjectorEvent, ProjectorWindow};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use remote::{MediaCommand, MediaState, free_disk_space, memory_used, source_uuid};
