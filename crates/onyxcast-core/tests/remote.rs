@@ -3,20 +3,27 @@
 //!
 //!     cargo test -p onyxcast-core --test remote -- --ignored
 //!
-//! No sound, camera, window or stream: both audio channels are off.
+//! No sound, camera or window: both audio channels are off. The stream goes
+//! to RTMP servers of this test on 127.0.0.1.
 
 #![cfg(windows)]
+
+#[allow(dead_code)] // the multistream test uses the rest
+mod rtmp;
 
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    AUDIO_DISABLED, AudioSettings, Command, CommandSender, Core, CoreConfig, Event, SourceKind,
+    AUDIO_DISABLED, AudioSettings, Command, CommandSender, Core, CoreConfig, Destination, Event,
+    Profile, SourceKind, VideoEncoder,
 };
 use onyxcast_obs::RuntimePaths;
 use onyxcast_remote::{
-    Action, Failure, ItemKind, MediaState, RecordPhase, Reply, State, TransformPatch, status,
+    Action, Failure, ItemKind, MediaState, RecordPhase, Reply, State, StreamPhase, TransformPatch,
+    status,
 };
+use rtmp::RtmpServer;
 use serde_json::json;
 
 struct Client {
@@ -436,6 +443,63 @@ fn clients_see_and_change_the_app() {
     let no_key = client.refused(Action::SetStreaming(true));
     assert_eq!(no_key.code, status::RESOURCE_ACTION_FAILED);
     println!("go live without a key: {}", no_key.comment);
+
+    // --- One stream to several destinations --------------------------------------------------------
+
+    let mut main = RtmpServer::start();
+    let second = RtmpServer::start();
+    let mut profile = Profile::default();
+    profile.encoder.video = VideoEncoder::X264;
+    profile.encoder.video_bitrate_kbps = 800;
+    profile.encoder.keyframe_secs = 1;
+    profile.stream.server = main.url();
+    profile.stream.reconnect_retries = 0;
+    profile.destinations = vec![Destination {
+        name: "Second".into(),
+        enabled: true,
+        server: second.url(),
+        ..Destination::new()
+    }];
+    core.send(Command::ApplyProfile {
+        name: "onyxcast-remote-test".into(),
+        profile: Box::new(profile),
+    });
+    client.until(|s| s.profile == "onyxcast-remote-test");
+    client.ok(Action::SetStreaming(true));
+    assert_eq!(client.state().stream, StreamPhase::Connecting);
+    client.until(|s| s.stream == StreamPhase::Live);
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait("both get video", &|| {
+        main.video() > 30 && second.video() > 30
+    });
+    let counters = || {
+        // They are read again after a second at most.
+        std::thread::sleep(Duration::from_secs(1));
+        match client.ok(Action::Stats) {
+            Reply::Stats(stats) => stats.stream,
+            other => panic!("no stats: {other:?}"),
+        }
+    };
+    let before = counters();
+    assert!(before.bytes > 0 && before.duration > Duration::ZERO);
+    // The main destination ends; the stream goes on with the other.
+    main.close();
+    let seen = second.video();
+    wait("the second goes on", &|| second.video() > seen + 60);
+    assert_eq!(client.state().stream, StreamPhase::Live);
+    let after = counters();
+    assert!(
+        after.bytes > 0 && after.duration > before.duration,
+        "{after:?}"
+    );
+    client.ok(Action::SetStreaming(false));
+    client.until(|s| s.stream == StreamPhase::Idle);
 
     // --- What the app itself does is seen, and removing ---------------------------------------------
 
