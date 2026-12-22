@@ -15,7 +15,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, FormRow, HotkeyField, ListRow, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, FormRow, HotkeyField, Icons, ListRow, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
@@ -117,6 +117,32 @@ component PickerRow inherits HorizontalLayout {
         }
     }
     @children
+}
+
+// A form row whose label goes above the field in a narrow window, so the
+// field has the whole width.
+component StackingRow inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> stacked;
+    spacing: Theme.space-xs;
+    if root.stacked: Text {
+        text: root.label;
+        color: Theme.fg-muted;
+        font-size: Theme.size-md;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        if !root.stacked: Text {
+            width: 150px;
+            text: root.label;
+            color: Theme.fg-muted;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        @children
+    }
 }
 
 // A tab in the list on the left: its icon, and its name unless `compact`.
@@ -270,8 +296,8 @@ export component SettingsWindow inherits Window {
 
     // --- Tabs ----------------------------------------------------------------------
     // 0 General, 1 Appearance, 2 Stream, 3 Output, 4 Video, 5 Audio,
-    // 6 Accounts & Alerts, 7 Hotkeys (src/settings_window/search.rs, `Tab`,
-    // in the same order).
+    // 6 Accounts & Alerts, 7 Hotkeys, 8 Remote control
+    // (src/settings_window/search.rs, `Tab`, in the same order).
     in-out property <int> tab;
     // Onyxcast's version, shown under About.
     in property <string> version;
@@ -286,10 +312,11 @@ export component SettingsWindow inherits Window {
         @tr("Audio"),
         @tr("Accounts & Alerts"),
         @tr("Hotkeys"),
+        @tr("Remote control"),
     ];
     // Segoe Fluent Icons: Settings, Color, Streaming, Record, Video,
-    // Volume, People, Keyboard.
-    property <[string]> tab-icons: ["\u{E713}", "\u{E790}", "\u{E93E}", "\u{E7C8}", "\u{E714}", "\u{E767}", "\u{E716}", "\u{E765}"];
+    // Volume, People, Keyboard, Remote.
+    property <[string]> tab-icons: ["\u{E713}", "\u{E790}", "\u{E93E}", "\u{E7C8}", "\u{E714}", "\u{E767}", "\u{E716}", "\u{E765}", "\u{E8AF}"];
     // A narrow window lists the tabs by their icons only.
     property <bool> compact: root.width < 620px;
     // Too narrow for the language chips beside their label (QA F53).
@@ -501,6 +528,27 @@ export component SettingsWindow inherits Window {
     in-out property <string> goal-current;
     in-out property <string> goal-position: "bottom";
 
+    // --- Remote control (src/remote.rs; applies at once) ---------------------------
+    in-out property <bool> remote-enabled;
+    callback remote-toggled(bool);
+    // How the server is doing, and whether it couldn't start.
+    in property <string> remote-status;
+    in property <bool> remote-running;
+    in property <bool> remote-failed;
+    callback remote-restart();
+    in-out property <string> remote-port;
+    callback apply-remote-port(string);
+    // "pc" (this PC only) or "network".
+    in-out property <string> remote-access: "pc";
+    callback choose-remote-access(string);
+    // The password only while it is shown.
+    in property <string> remote-password;
+    in property <bool> remote-has-password;
+    in-out property <bool> remote-password-shown;
+    callback remote-show-password(bool);
+    callback remote-copy-password();
+    callback remote-new-password();
+
     // A result or a problem, shown at the bottom.
     in property <string> message;
     in property <bool> message-error;
@@ -524,6 +572,24 @@ export component SettingsWindow inherits Window {
     changed auto-shoutout => {
         root.choose-auto-shoutout(self.auto-shoutout);
     }
+    changed remote-access => {
+        root.choose-remote-access(self.remote-access);
+    }
+
+    // Puts `text` on the clipboard.
+    public function copy-text(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
+    }
+    clipboard := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        single-line: true;
+        accessible-role: none;
+    }
 
     public function sync-color-scheme() {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
@@ -540,6 +606,7 @@ export component SettingsWindow inherits Window {
         audio.to-top();
         accounts.to-top();
         hotkeys-page.to-top();
+        remote-page.to-top();
     }
 
     // Opens the Audio tab at the AUDIO section, its heading at the top, or
@@ -723,6 +790,19 @@ export component SettingsWindow inherits Window {
             // The list then shows just the picked row (and its group's
             // title); the row marks itself.
             return { top: hotkey-list.y, height: hotkey-list.height };
+        }
+        // Remote control
+        if anchor == "remote" {
+            return { top: remote-heading.y, height: remote-status-row.y + remote-status-row.height - remote-heading.y };
+        }
+        if anchor == "remote-port" {
+            return { top: remote-port-row.y, height: remote-port-row.height };
+        }
+        if anchor == "remote-access" {
+            return { top: remote-access-row.y, height: remote-access-hint.y + remote-access-hint.height - remote-access-row.y };
+        }
+        if anchor == "remote-password" {
+            return { top: remote-password-row.y, height: remote-password-hint.y + remote-password-hint.height - remote-password-row.y };
         }
         return { top: 0px, height: 0px };
     }
@@ -2216,6 +2296,142 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                }
+
+                // Remote control --------------------------------------------------------
+                remote-page := Page {
+                    visible: root.search == "" && root.tab == 8;
+                    holding: root.tab == 8 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    remote-heading := Section {
+                        text: @tr("REMOTE CONTROL");
+                    }
+                    Hint {
+                        text: @tr("Lets programs made for OBS control Onyxcast: Companion, Touch Portal, Streamer.bot, phone apps and Stream Deck plugins that use obs-websocket 5. Choose OBS there and enter the address, port and password from here. Everything on this page applies at once.");
+                    }
+                    remote-toggle := Toggle {
+                        text: @tr("Allow remote control");
+                        checked <=> root.remote-enabled;
+                        toggled => {
+                            root.remote-toggled(self.checked);
+                        }
+                    }
+                    // Without a label: a problem is a long text.
+                    remote-status-row := HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        Text {
+                            horizontal-stretch: 1;
+                            min-height: Theme.control-height;
+                            text: root.remote-status;
+                            color: root.remote-failed ? Theme.live : root.remote-running ? Theme.fg-primary : Theme.fg-muted;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if root.remote-failed: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Try again");
+                                clicked => {
+                                    root.remote-restart();
+                                }
+                            }
+                        }
+                    }
+
+                    Gap { }
+                    remote-port-row := FormRow {
+                        label: @tr("Port");
+                        TextField {
+                            label: @tr("Port");
+                            text <=> root.remote-port;
+                            accepted(port) => {
+                                root.apply-remote-port(port);
+                            }
+                        }
+                        Button {
+                            text: @tr("Apply");
+                            clicked => {
+                                root.apply-remote-port(root.remote-port);
+                            }
+                        }
+                    }
+                    remote-access-row := StackingRow {
+                        stacked: root.width < 480px;
+                        label: @tr("Who may connect");
+                        Choice {
+                            options: ["pc", "network"];
+                            labels: [@tr("This PC only"), @tr("Local network")];
+                            value <=> root.remote-access;
+                        }
+                    }
+                    remote-access-hint := Hint {
+                        text: root.remote-access == "network" ? @tr("Other devices in your network can connect with the password. Windows may ask whether Onyxcast may use the network: allow private networks. The connection isn't encrypted, so don't use this in a public network.") : @tr("Only programs on this PC can connect. Choose the local network for a phone or tablet.");
+                    }
+                    remote-password-row := StackingRow {
+                        stacked: root.width < 480px;
+                        label: @tr("Password");
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            height: Theme.control-height;
+                            border-radius: Theme.radius-sm;
+                            border-width: Theme.hairline;
+                            border-color: Theme.border;
+                            background: Theme.bg-app;
+                            accessible-role: text;
+                            accessible-label: @tr("Password");
+                            accessible-value: root.remote-password;
+                            Text {
+                                x: Theme.space-sm;
+                                width: parent.width - 2 * Theme.space-sm;
+                                height: parent.height;
+                                text: !root.remote-has-password ? @tr("Created when you turn remote control on") : root.remote-password-shown ? root.remote-password : "••••••••••••";
+                                color: root.remote-password-shown && root.remote-has-password ? Theme.fg-primary : Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                accessible-role: none;
+                            }
+                        }
+                        Button {
+                            icon: Icons.view;
+                            text: @tr("Show or hide the password");
+                            tooltip: self.text;
+                            toggle: true;
+                            checked: root.remote-password-shown && root.remote-has-password;
+                            enabled: root.remote-has-password;
+                            clicked => {
+                                root.remote-show-password(!root.remote-password-shown);
+                            }
+                        }
+                        Button {
+                            icon: Icons.copy;
+                            text: @tr("Copy the password");
+                            tooltip: self.text;
+                            enabled: root.remote-has-password;
+                            clicked => {
+                                root.remote-copy-password();
+                            }
+                        }
+                        Button {
+                            icon: Icons.reset;
+                            text: @tr("New password…");
+                            tooltip: self.text;
+                            enabled: root.remote-has-password;
+                            clicked => {
+                                root.remote-new-password();
+                            }
+                        }
+                    }
+                    remote-password-hint := Hint {
+                        text: @tr("A password is always needed. It is kept in the Windows Credential Manager, never in a file or log.");
                     }
                 }
 

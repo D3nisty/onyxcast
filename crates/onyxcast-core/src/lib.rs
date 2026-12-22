@@ -47,6 +47,7 @@ pub use mixer::{
     db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_i18n::{Language, LanguageSetting};
+pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,
     PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_if_app_in_front,
@@ -73,8 +74,8 @@ pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
     HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind,
-    ProjectorSettings, ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, UI_SCALE_MAX,
-    UI_SCALE_MIN, WindowSettings, app_dir, default_device,
+    ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
+    UI_SCALE_MAX, UI_SCALE_MIN, WindowSettings, app_dir, default_device,
 };
 pub use sources::{CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{

@@ -45,6 +45,15 @@ pub(crate) fn switch_profile(shell: &Shell, name: &str) {
     shell.save_settings();
 }
 
+/// [`switch_profile`], and the window shows the new one.
+pub(crate) fn choose_profile(shell: &Shell, name: &str) {
+    switch_profile(shell, name);
+    with_window(shell, |w| {
+        fill(shell, w);
+        say(w, &tr!("Profile “{0}” is active", name), false);
+    });
+}
+
 fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
     shell.commands.send(Command::ApplyProfile {
         name: name.to_owned(),
@@ -121,16 +130,10 @@ fn fill_collections(shell: &Shell, w: &SettingsWindow) {
 }
 
 fn add_collection(shell: &Shell, name: &str) {
-    let problem = if let Err(why) = check_collection_name(name) {
-        Some(why)
-    } else if shell.collections.exists(name) || *shell.collection.borrow() == name {
-        Some(tr!("A collection called “{0}” already exists", name))
-    } else {
-        None
-    };
-    with_window(shell, |w| match &problem {
-        Some(why) => say(w, why, true),
-        None => {
+    let result = new_collection(shell, name);
+    with_window(shell, |w| match &result {
+        Err(why) => say(w, why, true),
+        Ok(()) => {
             w.set_new_collection_name("".into());
             say(
                 w,
@@ -139,11 +142,17 @@ fn add_collection(shell: &Shell, name: &str) {
             );
         }
     });
-    if problem.is_none() {
-        shell
-            .commands
-            .send(Command::SwitchCollection(name.to_owned()));
+}
+
+/// Makes a new scene collection and switches to it.
+pub(crate) fn new_collection(shell: &Shell, name: &str) -> Result<(), String> {
+    check_collection_name(name)?;
+    if shell.collections.exists(name) || *shell.collection.borrow() == name {
+        return Err(tr!("A collection called “{0}” already exists", name));
     }
+    let command = Command::SwitchCollection(name.to_owned());
+    shell.commands.send(command);
+    Ok(())
 }
 
 fn import_obs(shell: &Shell, index: i32) {
@@ -616,15 +625,8 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     themes::connect(&window);
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
-    window.on_choose_profile(|name| {
-        defer(move |shell| {
-            switch_profile(shell, &name);
-            with_window(shell, |w| {
-                fill(shell, w);
-                say(w, &tr!("Profile “{0}” is active", name), false);
-            });
-        });
-    });
+    crate::remote::connect(&window);
+    window.on_choose_profile(|name| defer(move |shell| choose_profile(shell, &name)));
     window.on_choose_collection(|name| {
         defer(move |shell| {
             if *shell.collection.borrow() != name.as_str() {
@@ -951,6 +953,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
         let chosen = chosen_service(w).map(|s| s.name.clone());
         fill_services(w, chosen.as_deref(), w.get_all_services());
         fill_audio(shell, w);
+        crate::remote::fill_status(shell, w);
         crate::hotkeys::refresh_texts(shell, w);
         w.get_search()
     });
@@ -959,10 +962,15 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     }
 }
 
-fn with_window(shell: &Shell, f: impl FnOnce(&SettingsWindow)) {
+pub(crate) fn with_window(shell: &Shell, f: impl FnOnce(&SettingsWindow)) {
     if let Some(window) = &*shell.settings_window.borrow() {
         f(window);
     }
+}
+
+/// A result or a problem in the window's status line.
+pub(crate) fn say_in(shell: &Shell, text: &str, error: bool) {
+    with_window(shell, |w| say(w, text, error));
 }
 
 fn say(window: &SettingsWindow, text: &str, error: bool) {
@@ -973,6 +981,7 @@ fn say(window: &SettingsWindow, text: &str, error: bool) {
 fn close(shell: &Shell) {
     with_window(shell, |w| {
         let _ = w.hide();
+        crate::remote::hide_password(w);
         // The next opening shows every hotkey (QA F51).
         crate::hotkeys::clear_filter(shell, w);
     });
@@ -1150,6 +1159,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_accounts(shell, w);
     fill_overlay(shell, w);
     fill_audio(shell, w);
+    crate::remote::fill(shell, w);
     w.set_ui_scale(shell.settings.borrow().ui_scale_percent() as i32);
     w.set_chat_text_size(shell.settings.borrow().chat_text_px().unwrap_or(0) as i32);
     themes::fill(shell, w);

@@ -27,10 +27,11 @@ pub(crate) enum Tab {
     Audio,
     Accounts,
     Hotkeys,
+    Remote,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 8] = [
+    pub(crate) const ALL: [Tab; 9] = [
         Tab::General,
         Tab::Appearance,
         Tab::Stream,
@@ -39,6 +40,7 @@ impl Tab {
         Tab::Audio,
         Tab::Accounts,
         Tab::Hotkeys,
+        Tab::Remote,
     ];
 
     /// Its place in the list, as the window's `tab` property has it.
@@ -63,6 +65,7 @@ impl Tab {
             Tab::Audio => "audio",
             Tab::Accounts => "accounts",
             Tab::Hotkeys => "hotkeys",
+            Tab::Remote => "remote",
         }
     }
 
@@ -84,6 +87,7 @@ impl Tab {
             Tab::Audio => tr_noop!("Audio"),
             Tab::Accounts => tr_noop!("Accounts & Alerts"),
             Tab::Hotkeys => tr_noop!("Hotkeys"),
+            Tab::Remote => tr_noop!("Remote control"),
         }
     }
 }
@@ -134,6 +138,7 @@ const ACCOUNTS: &str = tr_noop!("Accounts");
 const ALERTS: &str = tr_noop!("Alerts");
 const GOAL: &str = tr_noop!("Goal bar");
 const HOTKEYS: &str = tr_noop!("Global hotkeys");
+const REMOTE: &str = tr_noop!("Remote control");
 
 /// Every option that can be found, in the order of the tabs.
 #[rustfmt::skip]
@@ -192,6 +197,11 @@ const ENTRIES: &[Entry] = &[
     // Hotkeys
     entry(Tab::Hotkeys, HOTKEYS, tr_noop!("Global hotkeys"), "hotkeys", &["shortcuts", "keyboard", "keys", "bindings", "key bindings"]),
     entry(Tab::Hotkeys, HOTKEYS, tr_noop!("In studio mode, go live at once"), "hotkeys", &["studio mode", "scene hotkey"]),
+    // Remote control
+    entry(Tab::Remote, REMOTE, tr_noop!("Remote control"), "remote", &["websocket", "obs-websocket", "stream deck", "streamdeck", "companion", "touch portal", "streamer.bot", "phone", "tablet", "api", "fernbedienung", "handy"]),
+    entry(Tab::Remote, REMOTE, tr_noop!("Port"), "remote-port", &["port", "4455", "websocket"]),
+    entry(Tab::Remote, REMOTE, tr_noop!("Who may connect"), "remote-access", &["local network", "lan", "wlan", "wi-fi", "127.0.0.1", "localhost", "ip address", "netzwerk"]),
+    entry(Tab::Remote, REMOTE, tr_noop!("Password"), "remote-password", &["password", "websocket", "secret", "copy", "New password"]),
 ];
 
 /// `text`, an English message id, in `language`: the same lookup as the
@@ -468,7 +478,7 @@ mod tests {
             assert_eq!(Tab::from_index(i as i32), Some(tab));
             assert_eq!(Tab::from_key(tab.key()), tab);
         }
-        assert_eq!(Tab::from_index(8), None);
+        assert_eq!(Tab::from_index(9), None);
         assert_eq!(Tab::from_index(-1), None);
         assert_eq!(Tab::from_key(""), Tab::General);
         assert_eq!(Tab::from_key("gone"), Tab::General);

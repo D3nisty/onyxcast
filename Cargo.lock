@@ -3639,6 +3639,7 @@ dependencies = [
  "onyxcast-core",
  "onyxcast-i18n",
  "onyxcast-plugins",
+ "onyxcast-remote",
  "onyxcast-services",
  "onyxcast-themes",
  "raw-window-handle",

@@ -360,6 +360,22 @@ fn clients_see_and_change_the_app() {
     });
     assert!(matches!(shot, Reply::Picture { height: 108, .. }));
 
+    // The app's own screenshot of the program still works beside it.
+    core.send(Command::Screenshot);
+    client.ok(Action::Sync);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let saved = || {
+        let files = std::fs::read_dir(&dir).unwrap().flatten();
+        files
+            .filter(|f| f.path().extension().is_some_and(|e| e == "png"))
+            .count()
+            == 1
+    };
+    while !saved() {
+        assert!(Instant::now() < deadline, "no screenshot of the program");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
     // --- Transitions and studio mode -----------------------------------------------------------
 
     let fade = client
