@@ -3545,6 +3545,7 @@ dependencies = [
 name = "onyxcast-core"
 version = "0.1.0"
 dependencies = [
+ "image",
  "log",
  "onyxcast-i18n",
  "onyxcast-obs",

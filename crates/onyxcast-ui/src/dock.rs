@@ -197,6 +197,8 @@ pub enum PanelId {
     Transitions,
     /// Markers, clips, ads, raids, polls and predictions (§5.22).
     TwitchActions,
+    /// The second, upright picture (`crate::vertical_preview`).
+    VerticalPreview,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -277,7 +279,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -289,9 +291,10 @@ impl PanelId {
         Self::StreamInfo,
         Self::Transitions,
         Self::TwitchActions,
+        Self::VerticalPreview,
     ];
 
-    const NAMES: [&'static str; 11] = [
+    const NAMES: [&'static str; 12] = [
         "preview",
         "scenes",
         "sources",
@@ -303,6 +306,7 @@ impl PanelId {
         "stream-info",
         "transitions",
         "twitch-actions",
+        "vertical-preview",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -398,6 +402,7 @@ impl PanelId {
             Self::StreamInfo => tr!("Stream Info").into(),
             Self::Transitions => tr!("Transitions").into(),
             Self::TwitchActions => tr!("Twitch Actions").into(),
+            Self::VerticalPreview => tr!("Vertical preview").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -434,7 +439,11 @@ impl PanelId {
     /// The panel library's heading for this panel.
     pub fn category(self) -> &'static str {
         match self {
-            Self::Preview | Self::Scenes | Self::Sources | Self::Transitions => "Production",
+            Self::Preview
+            | Self::Scenes
+            | Self::Sources
+            | Self::Transitions
+            | Self::VerticalPreview => "Production",
             Self::Mixer => "Audio",
             Self::Controls | Self::Stats => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",
@@ -461,6 +470,8 @@ impl PanelId {
     fn reopen_zone(self) -> Zone {
         match self {
             Self::Preview => Zone::Top,
+            // Upright, so beside the others.
+            Self::VerticalPreview => Zone::Right,
             _ => Zone::Bottom,
         }
     }
@@ -855,7 +866,8 @@ impl Layout {
     /// adds it where it fits without squeezing anything (§5.2). `area` is the
     /// main window's dock area; `category` gives a panel's library category.
     ///
-    /// Docked: a reopened preview goes along the top. Any other panel joins
+    /// Docked: a reopened preview goes along the top, the vertical one along
+    /// the right, both to be seen beside the others. Any other panel joins
     /// the largest group with a panel of its category as a tab, else splits
     /// the largest group in two where both halves keep their panels'
     /// [`PanelId::min_size`] (the preview's group only if it is the only
@@ -871,7 +883,7 @@ impl Layout {
         }
         match self.arrange {
             Arrange::Grid => self.show_grid(panel, area, category),
-            Arrange::Docked if panel == PanelId::Preview => {
+            Arrange::Docked if matches!(panel, PanelId::Preview | PanelId::VerticalPreview) => {
                 self.insert(Tabs::new([panel]), Target::Edge(panel.reopen_zone()));
             }
             Arrange::Docked => {
@@ -985,7 +997,8 @@ impl Layout {
         // A box of the same category.
         let kind = category(panel);
         let same = order.iter().copied().find(|&i| {
-            !has_preview(&self.grid[i])
+            panel != PanelId::VerticalPreview
+                && !has_preview(&self.grid[i])
                 && self.grid[i].group.tabs.iter().any(|&p| category(p) == kind)
         });
         if let Some(i) = same {
@@ -3842,6 +3855,23 @@ mod tests {
         let back = Layout::from_toml(&layout.to_toml()).unwrap();
         assert!(back.is_open(TwitchActions));
         assert_eq!(back.floating.len(), 1);
+    }
+
+    #[test]
+    fn vertical_preview_panel_in_layout_files() {
+        assert_eq!(VerticalPreview.key(), "vertical-preview");
+        assert_eq!(PanelId::from_key("vertical-preview"), Some(VerticalPreview));
+        let mut layout = streaming();
+        assert!(!layout.is_open(VerticalPreview), "in no layout by default");
+        layout.open(VerticalPreview);
+        // Beside the others, not a tab over the sources.
+        let Some(GroupRef::Docked(path)) = layout.find(VerticalPreview) else {
+            panic!("not docked");
+        };
+        let group = node_at(layout.root.as_ref().unwrap(), &path);
+        assert!(matches!(group, Some(Node::Tabs(tabs)) if tabs.tabs == [VerticalPreview]));
+        let back = Layout::from_toml(&layout.to_toml()).unwrap();
+        assert!(back.is_open(VerticalPreview));
     }
 
     /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a

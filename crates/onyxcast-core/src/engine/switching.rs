@@ -91,8 +91,10 @@ impl Engine<'_> {
     }
 
     /// Runs before the core sleeps: lets the rules look if there is
-    /// something to see, and does what they say.
-    pub(super) fn run_switcher(&mut self) {
+    /// something to see, and does what they say. Returns whether the scene
+    /// changed.
+    pub(super) fn run_switcher(&mut self) -> bool {
+        let mut switched = false;
         let stale = self.switching.stale.take();
         if stale {
             let names = self.switcher_names();
@@ -104,6 +106,7 @@ impl Engine<'_> {
                 && let Some(go) = self.look()
             {
                 self.follow_rule(&go);
+                switched = true;
                 // Going to another scene saves the collection, which has the
                 // same names as before.
                 self.switching.stale.set(false);
@@ -115,6 +118,7 @@ impl Engine<'_> {
             self.switching.sent = last.cloned();
             self.emit(Event::Switcher(Box::new(self.switching.switcher.state())));
         }
+        switched
     }
 
     fn seen_now(&self) -> Seen {

@@ -1,0 +1,168 @@
+// The Vertical preview panel (docs/concept.md, "The vertical picture"): the
+// second, upright picture, arranged by mouse like the main preview.
+
+import { Theme } from "theme.slint";
+import { Button, Icons } from "widgets.slint";
+import { PreviewArea } from "preview_area.slint";
+import { App } from "app.slint";
+
+component Message inherits Text {
+    color: Theme.fg-muted;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+export component VerticalPanel inherits Rectangle {
+    property <bool> selected: App.engine-ready && App.vertical-on && App.selected-source >= 0;
+
+    border-width: Theme.hairline;
+    border-color: Theme.preview-frame;
+    background: Theme.preview-background;
+
+    // A new instance (e.g. after moving to another window) reports at once.
+    init => {
+        area.geometry-changed();
+    }
+
+    // Icons only: an upright picture's panel is narrow.
+    bar := Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: Theme.control-height + 2 * Theme.space-xs;
+        background: Theme.bg-panel;
+
+        HorizontalLayout {
+            padding: Theme.space-xs;
+            spacing: Theme.space-xs;
+            Button {
+                flat: true;
+                toggle: true;
+                enabled: root.selected;
+                checked: root.selected && App.vertical-shown;
+                icon: Icons.view;
+                text: @tr("Show in the vertical picture");
+                accessible-description: @tr("Show the selected source in the vertical picture; the horizontal one stays as it is");
+                clicked => {
+                    App.set-vertical-visible(App.selected-source, !App.vertical-shown);
+                }
+            }
+            Button {
+                flat: true;
+                enabled: root.selected && App.vertical-shown;
+                icon: Icons.fit;
+                text: @tr("Fit to screen");
+                clicked => {
+                    App.arrange-vertical(App.selected-source, "fit");
+                }
+            }
+            Button {
+                flat: true;
+                enabled: root.selected && App.vertical-shown;
+                icon: Icons.fill;
+                text: @tr("Fill the screen");
+                accessible-description: @tr("Covers the whole picture; what doesn't fit is cut off at the sides");
+                clicked => {
+                    App.arrange-vertical(App.selected-source, "fill");
+                }
+            }
+            // The same mode as the main preview's.
+            Button {
+                flat: !App.crop-mode;
+                toggle: true;
+                enabled: App.vertical-on;
+                checked: App.crop-mode;
+                icon: Icons.crop;
+                text: @tr("Crop");
+                accessible-description: @tr("Dragging a corner or edge cuts that side off");
+                clicked => {
+                    App.crop-mode = !App.crop-mode;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                flat: true;
+                enabled: App.engine-ready && App.vertical-on && !App.scene-empty;
+                icon: Icons.reset;
+                text: @tr("Reset the vertical layout");
+                accessible-description: @tr("Arrange this scene's sources in the vertical picture automatically again");
+                clicked => {
+                    App.reset-vertical();
+                }
+            }
+        }
+    }
+
+    area := PreviewArea {
+        x: 1px;
+        y: bar.y + bar.height;
+        width: root.width - 2px;
+        height: root.height - self.y - 1px;
+        enabled: App.engine-ready && App.vertical-on;
+        crop-mode: App.crop-mode;
+        keep-aspect: App.keep-aspect;
+        cursor: App.vertical-cursor;
+        geometry-changed => {
+            App.vertical-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
+        }
+        mouse(action, x, y, free, crop) => {
+            App.vertical-mouse(action, x, y, self.px-width, self.px-height, free, crop);
+        }
+        hover(x, y) => {
+            App.vertical-hover(x, y, self.px-width, self.px-height);
+        }
+        double-clicked => {
+            if App.selected-source >= 0 {
+                App.show-properties();
+            }
+        }
+        context-menu(x, y, wx, wy) => {
+            App.vertical-menu(x, y, self.px-width, self.px-height, wx, wy);
+        }
+        key(name, shift) => {
+            if App.selected-source < 0 {
+                return false;
+            }
+            App.vertical-key(name, shift);
+            true
+        }
+
+        if !App.engine-ready || !App.vertical-on || App.scene-empty: VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            alignment: center;
+            spacing: Theme.space-md;
+            padding: Theme.space-md;
+            if !App.engine-ready: Message {
+                text: App.engine-error != "" ? @tr("libobs could not start:\n{}", App.engine-error) : @tr("Starting libobs…");
+                color: App.engine-error != "" ? Theme.rec : Theme.fg-muted;
+            }
+            if App.engine-ready && !App.vertical-on: Message {
+                text: @tr("The vertical picture is off");
+                color: Theme.fg-primary;
+                font-size: Theme.size-lg;
+                font-weight: 600;
+            }
+            if App.engine-ready && !App.vertical-on: Message {
+                text: @tr("Stream and record a second, upright picture for TikTok, Shorts or Reels at the same time.");
+            }
+            if App.engine-ready && !App.vertical-on: HorizontalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Settings");
+                    icon: Icons.settings;
+                    show-text: true;
+                    primary: true;
+                    clicked => {
+                        App.open-vertical-settings();
+                    }
+                }
+            }
+            if App.engine-ready && App.vertical-on: Message {
+                text: @tr("This scene is still empty");
+            }
+        }
+    }
+}

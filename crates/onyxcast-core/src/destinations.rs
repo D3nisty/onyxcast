@@ -1,10 +1,10 @@
 //! Further stream destinations next to the main one (`docs/concept.md`
 //! §5.24): the profile's list, their keys and what the UI hears about them.
 //!
-//! Every destination gets the main stream's encoded video and audio, so
-//! the list has no encoder settings. Its keys are not in the profile's
-//! file either: each lives in the Windows Credential Manager under
-//! `Onyxcast/stream-key/<profile>/<destination id>`.
+//! Every destination gets the main stream's encoded video and audio, or
+//! the vertical picture's, so the list has no encoder settings. Its
+//! keys are not in the profile's file either: each lives in the Windows
+//! Credential Manager under `Onyxcast/stream-key/<profile>/<destination id>`.
 
 use std::time::Instant;
 
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::profile::{Profile, StreamProtocol, key_target};
 use crate::stream_services::{Recommended, service_label};
-use crate::{EncoderSettings, OutputStats, StreamSettings};
+use crate::{EncoderSettings, OutputStats, Picture, StreamSettings};
 
 /// The main destination's id in [`DestinationInfo`] and the commands (a
 /// profile's own ids are never this short).
@@ -43,6 +43,9 @@ pub struct Destination {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     pub server: String,
+    /// Which picture it gets; older versions send every one the horizontal.
+    #[serde(skip_serializing_if = "Picture::is_horizontal")]
+    pub picture: Picture,
 }
 
 /// Leaves the server out, which can carry a secret (see
@@ -55,6 +58,7 @@ impl std::fmt::Debug for Destination {
             .field("enabled", &self.enabled)
             .field("service", &self.service)
             .field("server", &crate::Redacted(&self.server))
+            .field("picture", &self.picture)
             .finish()
     }
 }
@@ -67,6 +71,7 @@ impl Default for Destination {
             enabled: true,
             service: None,
             server: String::new(),
+            picture: Picture::Horizontal,
         }
     }
 }
@@ -190,11 +195,16 @@ impl Profile {
     }
 }
 
-/// One sentence about the upload that sending `encoder`'s bitrate to
-/// `targets` places needs, if there are several and it is a lot.
-pub fn upload_warning(encoder: &EncoderSettings, targets: usize) -> Option<String> {
-    let each = u64::from(encoder.video_bitrate_kbps) + u64::from(encoder.audio_bitrate_kbps);
-    let total = each * targets as u64;
+/// One sentence about the upload that "Go live" with `profile` needs, if it
+/// sends to several places and it is a lot.
+pub fn upload_warning(profile: &Profile) -> Option<String> {
+    let kbps = |picture: Picture| {
+        let encoder = profile.encoder_for(picture);
+        u64::from(encoder.video_bitrate_kbps) + u64::from(encoder.audio_bitrate_kbps)
+    };
+    let targets = profile.stream_targets();
+    let further = profile.destinations.iter().filter(|d| d.enabled);
+    let total: u64 = kbps(Picture::Horizontal) + further.map(|d| kbps(d.picture)).sum::<u64>();
     (targets > 1 && total > HIGH_UPLOAD_KBPS).then(|| {
         tr!(
             "Streaming to {0} destinations needs about {1} Mbit/s of upload; a slower connection drops frames.",
@@ -204,8 +214,8 @@ pub fn upload_warning(encoder: &EncoderSettings, targets: usize) -> Option<Strin
     })
 }
 
-/// A sentence if the encoder settings, which every destination shares,
-/// don't suit the service called `label`.
+/// A sentence if the encoder settings of the picture a destination gets
+/// (see [`Profile::encoder_for`]) don't suit the service called `label`.
 pub fn unsuitable(label: &str, limits: &Recommended, encoder: &EncoderSettings) -> Option<String> {
     let hint = limits.hint().filter(|_| limits.is_exceeded_by(encoder))?;
     Some(tr!(
@@ -309,7 +319,7 @@ mod tests {
     #[test]
     fn upload_needs() {
         let mut profile = Profile::default();
-        let warning = |p: &Profile| upload_warning(&p.encoder, p.stream_targets());
+        let warning = upload_warning;
         // 6000 + 160 kbit/s: one destination needs no warning, whatever
         // its bitrate; a second one makes 12.3 Mbit/s.
         assert_eq!(warning(&profile), None);
@@ -327,6 +337,23 @@ mod tests {
         profile.destinations[0].enabled = true;
         profile.encoder.video_bitrate_kbps = 2500;
         assert_eq!(warning(&profile), None);
+        // The vertical picture has a bitrate of its own.
+        profile.destinations[0].picture = Picture::Vertical;
+        profile.vertical.video_bitrate_kbps = 8000;
+        let text = warning(&profile).unwrap();
+        assert!(text.contains("10.8 Mbit/s"), "{text}");
+    }
+
+    #[test]
+    fn the_picture_is_only_saved_when_vertical() {
+        let mut d = destination("TikTok", "rtmp://x/app");
+        let saved = toml::to_string(&d).unwrap();
+        assert!(!saved.contains("picture"), "{saved}");
+        assert_eq!(toml::from_str::<Destination>(&saved).unwrap(), d);
+        d.picture = Picture::Vertical;
+        let saved = toml::to_string(&d).unwrap();
+        assert!(saved.contains("picture = \"vertical\""), "{saved}");
+        assert_eq!(toml::from_str::<Destination>(&saved).unwrap(), d);
     }
 
     #[test]

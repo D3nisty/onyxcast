@@ -424,6 +424,7 @@ pub(crate) fn close_windows(shell: &Shell) {
     dock.save_timer.stop();
     drop(dock.preview.borrow_mut().take());
     crate::browser_docks::drop_views(shell);
+    drop(shell.vertical.view.borrow_mut().take());
     let floats = std::mem::take(&mut *dock.floats.borrow_mut());
     for entry in floats {
         let _ = entry.window.hide();
@@ -647,8 +648,10 @@ fn sync_floats(shell: &Shell) {
         close
     };
     for entry in closing {
-        // Browser docks leave a window before it closes.
+        // Browser docks and the vertical preview leave a window before it
+        // closes.
         crate::browser_docks::move_home(shell, Host::Float(entry.id));
+        crate::vertical_preview::move_home(shell, Host::Float(entry.id));
         let _ = entry.window.hide();
     }
 
@@ -1573,6 +1576,7 @@ pub(crate) fn host_handle(shell: &Shell, host: Host) -> Option<onyxcast_core::Na
 pub(crate) fn update_preview(shell: &Shell) {
     update_preview_view(shell);
     crate::browser_docks::update(shell);
+    crate::vertical_preview::update(shell);
 }
 
 fn update_preview_view(shell: &Shell) {
@@ -1719,6 +1723,7 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::StreamInfo => PanelKind::StreamInfo,
         PanelId::Transitions => PanelKind::Transitions,
         PanelId::TwitchActions => PanelKind::TwitchActions,
+        PanelId::VerticalPreview => PanelKind::VerticalPreview,
         PanelId::Plugin(_) => PanelKind::Plugin,
         PanelId::Browser(_) => PanelKind::Browser,
     };
@@ -1739,6 +1744,7 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::StreamInfo => PanelId::StreamInfo,
         PanelKind::Transitions => PanelId::Transitions,
         PanelKind::TwitchActions => PanelId::TwitchActions,
+        PanelKind::VerticalPreview => PanelId::VerticalPreview,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)

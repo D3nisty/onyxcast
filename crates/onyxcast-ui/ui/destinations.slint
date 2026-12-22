@@ -11,7 +11,7 @@ import { App, DestinationStatus } from "app.slint";
 export struct DestinationRow {
     // Its name, or its service's.
     label: string,
-    // Its service, where the label doesn't say it already.
+    // Its service, where the label doesn't say it already, and picture.
     service: string,
     enabled: bool,
     // What is still missing, e.g. "No stream key yet"; or empty.
@@ -43,8 +43,12 @@ export global Destinations {
     // A new key; empty keeps the stored one.
     in-out property <string> key;
     in property <bool> key-stored;
-    // The shared encoder settings go beyond the service's limits; or empty.
+    // The picture's encoder settings go beyond the service's limits; or
+    // empty.
     in property <string> unsuitable;
+    // It gets the vertical picture, and whether that is switched off.
+    in property <bool> vertical;
+    in property <bool> vertical-off;
 
     // What all of them together need of the connection; or empty.
     in property <string> upload;
@@ -60,6 +64,8 @@ export global Destinations {
     callback edited();
     callback choose-service(int);
     callback choose-server(int);
+    // Whether it gets the vertical picture.
+    callback choose-picture(bool);
     callback clear-key();
 }
 
@@ -175,6 +181,32 @@ component DestinationForm inherits Rectangle {
                 }
             }
         }
+        FormRow {
+            label: @tr("Picture");
+            label-width: 120px;
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+                Button {
+                    text: @tr("Horizontal");
+                    checked: !Destinations.vertical;
+                    clicked => {
+                        Destinations.choose-picture(false);
+                    }
+                }
+                Button {
+                    text: @tr("Vertical");
+                    checked: Destinations.vertical;
+                    clicked => {
+                        Destinations.choose-picture(true);
+                    }
+                }
+            }
+        }
+        if Destinations.vertical && Destinations.vertical-off: Note {
+            text: @tr("The vertical picture is off. Switch it on under Video, or this destination can't start.");
+            color: Theme.rec;
+        }
         if Destinations.unsuitable != "": Note {
             text: Destinations.unsuitable;
             color: Theme.rec;
@@ -187,7 +219,7 @@ export component DestinationList inherits VerticalLayout {
     spacing: Theme.space-sm;
 
     Note {
-        text: @tr("“Go live” also streams to these. All get the same video and audio from one encoder: each needs its own upload, but no more of your PC.");
+        text: @tr("“Go live” also streams to these. Those with the same picture share one encoder: each needs its own upload, but no more of your PC. The main stream is always the horizontal picture.");
     }
 
     for row[i] in Destinations.rows: VerticalLayout {

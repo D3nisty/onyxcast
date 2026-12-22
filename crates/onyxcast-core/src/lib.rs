@@ -32,6 +32,7 @@ mod settings;
 mod sources;
 mod stream_services;
 mod switcher;
+mod vertical;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -104,6 +105,8 @@ pub use switcher::{
     SwitcherConfig, SwitcherNames, SwitcherState, rule_problem,
 };
 
+pub use vertical::{Picture, VerticalSettings};
+
 /// Identifies a scene for as long as the core runs.
 pub type SceneId = u64;
 /// Identifies a source in a scene for as long as the core runs.
@@ -153,6 +156,19 @@ pub enum Command {
     },
     SetProgramEnabled(bool),
     DetachProgram,
+    /// The vertical preview's window (see [`Command::AttachPreview`]). It
+    /// stays empty while the vertical picture is off.
+    AttachVertical {
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    ResizeVertical {
+        width: u32,
+        height: u32,
+    },
+    SetVerticalEnabled(bool),
+    DetachVertical,
     /// Studio mode: selecting a scene only changes the preview, and
     /// [`Command::StudioTransition`] sends it live. Off, what is live stays.
     SetStudioMode(bool),
@@ -306,6 +322,11 @@ pub enum Command {
     },
     RemoveSource(ItemId),
     SetSourceVisible(ItemId, bool),
+    /// Shows or hides a source in the vertical picture only.
+    SetVerticalVisible(ItemId, bool),
+    /// Arranges the vertical version of the current scene anew from the
+    /// horizontal one.
+    ResetVerticalLayout,
     /// Locks or unlocks a source (OBS's padlock): a locked one can be
     /// selected but not moved or resized in the preview. Saved as `locked`.
     SetSourceLocked(ItemId, bool),
@@ -434,7 +455,22 @@ pub enum Command {
         /// Dragging a handle crops instead of resizing (Alt).
         crop: bool,
     },
-    /// Moves a source up or down in its scene's stacking order.
+    /// [`Command::PreviewMouse`] in the vertical preview, in the vertical
+    /// canvas's pixels.
+    VerticalMouse {
+        action: MouseAction,
+        x: f32,
+        y: f32,
+        pixel: f32,
+        free: bool,
+        crop: bool,
+    },
+    /// [`Command::ArrangeSource`] in the vertical picture.
+    ArrangeVertical(ItemId, Arrange),
+    /// [`Command::NudgeSource`] in the vertical picture.
+    NudgeVertical(ItemId, f32, f32),
+    /// Moves a source up or down in its scene's stacking order, in both
+    /// pictures.
     MoveSource(ItemId, Order),
     /// Places a source on the canvas with a preset.
     ArrangeSource(ItemId, Arrange),
@@ -591,6 +627,8 @@ pub enum CameraLayout {
 pub enum Arrange {
     /// As large as fits on the canvas, keeping the aspect ratio, centred.
     Fit,
+    /// Covers the canvas, keeping the aspect ratio: the rest is outside.
+    Fill,
     /// Fills the canvas exactly.
     Stretch,
     /// Centred, same size.
@@ -800,6 +838,17 @@ pub struct SourceInfo {
     pub has_video: bool,
     /// Also recorded to a file of its own ([`Command::SetRecordSeparately`]).
     pub record_separately: bool,
+    /// Whether it shows in the vertical picture; `None` while that is off,
+    /// and for a source without a picture.
+    pub vertical: Option<bool>,
+}
+
+/// The vertical picture while it is on (see [`VerticalSettings`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerticalPicture {
+    /// Its canvas, in pixels.
+    pub width: u32,
+    pub height: u32,
 }
 
 /// The recording output's state.
@@ -1097,6 +1146,11 @@ pub enum Event {
     /// Where the selected source is, in canvas pixels, while it shows in
     /// the preview; sent when it changes (for the mouse cursor there).
     SelectionRect(Option<Rect>),
+    /// The vertical picture was turned on or off or has another size; also
+    /// sent at start.
+    Vertical(Option<VerticalPicture>),
+    /// [`Event::SelectionRect`] in the vertical picture.
+    VerticalSelectionRect(Option<Rect>),
     /// A projector's display is gone, asked for or because its scene or
     /// source was removed (with a notice): its window may go now.
     ProjectorClosed(u64),

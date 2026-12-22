@@ -15,7 +15,7 @@ use onyxcast_obs::{Encoder, SourceRecording};
 
 use super::Engine;
 use super::recording::{free_path, slashed};
-use crate::ItemId;
+use crate::{ItemId, Picture};
 
 /// The source's private flag.
 pub(super) const FLAG: &str = "onyxcast_record_separately";
@@ -126,7 +126,7 @@ impl Engine<'_> {
     ) -> Result<Isolated, String> {
         let name = source.name();
         let path = path_for(main, &name, Path::exists);
-        let (encoder_id, settings) = self.file_video_settings();
+        let (encoder_id, settings) = self.file_video_settings(Picture::Horizontal);
         let output_settings = onyxcast_obs::Data::new().set_string("path", &slashed(&path));
         let recording = self
             .ctx

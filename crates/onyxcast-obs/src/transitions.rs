@@ -187,6 +187,33 @@ impl Source {
         }
     }
 
+    /// A copy of the transition with the same settings, for another canvas
+    /// of `size`; the two run on their own. `None` if its type can't be
+    /// copied.
+    pub fn copy_transition(&self, size: (u32, u32)) -> Option<Source> {
+        // SAFETY: the source is live and keeps its name during the call;
+        // the result is a new reference or null.
+        let copy = Source::from_owned(unsafe {
+            let name = sys::obs_source_get_name(self.as_ptr());
+            sys::obs_source_duplicate(self.as_ptr(), name, true)
+        })?;
+        // libobs hands back the source itself for types that refuse.
+        if copy.as_ptr() == self.as_ptr() {
+            return None;
+        }
+        copy.set_transition_size(size);
+        Some(copy)
+    }
+
+    /// Ends a running transition at once, showing the scene it moves to.
+    /// Transitions on a [`crate::Canvas`] need this once their time is up.
+    pub fn transition_finish(&self) {
+        let target = self.transition_target();
+        self.transition_set(target.as_ref().map(|t| t as &dyn AsSource));
+        // SAFETY: the source is live; this lets its plugin clean up.
+        unsafe { sys::obs_transition_force_stop(self.as_ptr()) };
+    }
+
     /// Whether the transition sets its own length (Cut, Stinger).
     pub fn transition_fixed(&self) -> bool {
         // SAFETY: the source is live.

@@ -521,6 +521,14 @@ impl SceneItem {
         }
     }
 
+    /// Covers all of `width`×`height`, keeping the aspect ratio: what
+    /// doesn't fit is outside.
+    pub fn cover(&self, width: u32, height: u32) {
+        self.fit_to(width, height);
+        // SAFETY: the item is live.
+        unsafe { sys::obs_sceneitem_set_bounds_type(self.as_ptr(), sys::OBS_BOUNDS_SCALE_OUTER) };
+    }
+
     /// The item's source (for a nested scene or a group, that scene's source).
     pub fn source(&self) -> Option<Source> {
         // SAFETY: the item is live; its source is borrowed and we take our

@@ -6,7 +6,9 @@ import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Chip, GateRow, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
+import { PreviewArea } from "preview_area.slint";
 import { TwitchActionsPanel } from "twitch.slint";
+import { VerticalPanel } from "vertical.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
@@ -18,17 +20,12 @@ export component PreviewPanel inherits Rectangle {
     in property <bool> engine-ready;
     in property <string> engine-error;
 
-    // `area` in physical pixels, relative to the window's client area. Being
-    // physical, they also change when only the scale factor changes.
-    out property <int> px-x: round(area.absolute-position.x / 1phx);
-    out property <int> px-y: round(area.absolute-position.y / 1phx);
-    out property <int> px-width: round(area.width / 1phx);
-    out property <int> px-height: round(area.height / 1phx);
-    callback geometry-changed();
-    changed px-x => { root.geometry-changed(); }
-    changed px-y => { root.geometry-changed(); }
-    changed px-width => { root.geometry-changed(); }
-    changed px-height => { root.geometry-changed(); }
+    // `area` in physical pixels, relative to the window's client area.
+    out property <int> px-x: area.px-x;
+    out property <int> px-y: area.px-y;
+    out property <int> px-width: area.px-width;
+    out property <int> px-height: area.px-height;
+    callback geometry-changed <=> area.geometry-changed;
     // Studio mode: `area` shows the scene being edited, `program` what is
     // live, and the transition button between them sends the first live.
     in property <bool> studio;
@@ -78,22 +75,12 @@ export component PreviewPanel inherits Rectangle {
     // The mouse cursor over the area: "move", "nwse", "nesw", "ew", "ns" or "".
     in property <string> cursor;
 
-    // The mouse over the preview: "press", "move" or "release" at x, y in
-    // physical pixels of the area, which is px-width × px-height. `free`
-    // resizes without keeping the aspect ratio and `crop` crops; both are
-    // as they were at the press, for the whole drag.
-    callback mouse(string, int, int, /* free */ bool, /* crop */ bool);
-    // The mouse moved over the area without a button pressed.
-    callback hover(int, int);
-    // A key while the preview has the focus; returns whether it was used.
-    callback key(string, bool) -> bool;
-    // A double click: opens the clicked source's properties.
-    callback double-clicked();
-    // A right-click at x, y (physical pixels of the area), and the same point
-    // in logical pixels of the window: the context menu.
-    callback context-menu(int, int, length, length);
-    property <bool> free;
-    property <bool> crop;
+    // The mouse and keys over the preview: see PreviewArea.
+    callback mouse <=> area.mouse;
+    callback hover <=> area.hover;
+    callback key <=> area.key;
+    callback double-clicked <=> area.double-clicked;
+    callback context-menu <=> area.context-menu;
 
     bar := Rectangle {
         x: 1px;
@@ -247,60 +234,15 @@ export component PreviewPanel inherits Rectangle {
         height: root.studio ? root.view-height : 0px;
     }
 
-    area := Rectangle {
+    area := PreviewArea {
         x: 1px;
         y: root.view-y;
         width: root.view-width;
         height: root.view-height;
-        // The native preview window lets the mouse through to here.
-        touch := TouchArea {
-            enabled: root.engine-ready;
-            mouse-cursor: root.cursor == "move" ? MouseCursor.move : root.cursor == "nwse" ? MouseCursor.nwse-resize : root.cursor == "nesw" ? MouseCursor.nesw-resize : root.cursor == "ew" ? MouseCursor.ew-resize : root.cursor == "ns" ? MouseCursor.ns-resize : MouseCursor.default;
-            pointer-event(event) => {
-                if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
-                    keys.focus();
-                    root.free = root.keep-aspect ? event.modifiers.shift : !event.modifiers.shift;
-                    root.crop = root.crop-mode != event.modifiers.alt;
-                    root.mouse("press", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
-                } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
-                    root.mouse("release", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
-                } else if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && !self.pressed {
-                    keys.focus();
-                    root.context-menu(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                } else if event.kind == PointerEventKind.move && !self.pressed {
-                    root.hover(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
-                }
-            }
-            double-clicked => {
-                root.double-clicked();
-            }
-            moved => {
-                if self.pressed {
-                    root.mouse("move", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), root.free, root.crop);
-                }
-            }
-        }
-        keys := FocusScope {
-            focus-on-click: false;
-            key-pressed(event) => {
-                if event.text == Key.Delete {
-                    return root.key("delete", false) ? accept : reject;
-                }
-                if event.text == Key.LeftArrow {
-                    return root.key("left", event.modifiers.shift) ? accept : reject;
-                }
-                if event.text == Key.RightArrow {
-                    return root.key("right", event.modifiers.shift) ? accept : reject;
-                }
-                if event.text == Key.UpArrow {
-                    return root.key("up", event.modifiers.shift) ? accept : reject;
-                }
-                if event.text == Key.DownArrow {
-                    return root.key("down", event.modifiers.shift) ? accept : reject;
-                }
-                reject
-            }
-        }
+        enabled: root.engine-ready;
+        crop-mode: root.crop-mode;
+        keep-aspect: root.keep-aspect;
+        cursor: root.cursor;
         // An empty scene (outside studio mode): the app hides the native view, and this asks
         // for the first source instead of showing an empty canvas.
         if root.engine-ready && App.scene-empty && !App.studio-mode: VerticalLayout {
@@ -737,6 +679,7 @@ export component SourcesPanel inherits Panel {
     callback add-source();
     callback remove-source(int);
     callback set-source-visible(int, bool);
+    callback set-vertical-visible(int, bool);
     callback set-source-locked(int, bool);
     callback rename-source(int, string);
     callback select-source(int);
@@ -874,6 +817,22 @@ export component SourcesPanel inherits Panel {
                 checked: source.visible;
                 toggled => {
                     root.set-source-visible(source.id, self.checked);
+                }
+            }
+            // The vertical picture shows its own choice of the sources.
+            if source.has-vertical: VerticalLayout {
+                alignment: center;
+                Button {
+                    height: Theme.row-height - 4px;
+                    width: self.height;
+                    flat: true;
+                    toggle: true;
+                    checked: source.vertical;
+                    icon: Icons.vertical;
+                    text: @tr("Show {} in the vertical picture", source.name);
+                    clicked => {
+                        root.set-vertical-visible(source.id, !source.vertical);
+                    }
                 }
             }
             // OBS's padlock: shown quietly while unlocked.
@@ -2631,6 +2590,9 @@ export component PanelContent inherits Rectangle {
         set-source-visible(id, visible) => {
             App.set-source-visible(id, visible);
         }
+        set-vertical-visible(id, visible) => {
+            App.set-vertical-visible(id, visible);
+        }
         set-source-locked(id, locked) => {
             App.set-source-locked(id, locked);
         }
@@ -2779,6 +2741,10 @@ export component PanelContent inherits Rectangle {
         width: parent.width;
         height: parent.height;
         chrome: false;
+    }
+    if root.panel.kind == PanelKind.vertical-preview: VerticalPanel {
+        width: parent.width;
+        height: parent.height;
     }
     if root.panel.kind == PanelKind.browser: BrowserDockPanel {
         width: parent.width;

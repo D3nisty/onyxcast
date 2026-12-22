@@ -133,6 +133,7 @@ const DESTINATIONS: &str = tr_noop!("Further destinations");
 const ENCODER: &str = tr_noop!("Encoder");
 const RECORDING: &str = tr_noop!("Recording");
 const VIDEO: &str = tr_noop!("Video");
+const VERTICAL: &str = tr_noop!("Vertical picture");
 const AUDIO: &str = tr_noop!("Audio");
 const MONITORING: &str = tr_noop!("Monitoring");
 const METERS: &str = tr_noop!("Mixer meters");
@@ -179,6 +180,11 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Video, VIDEO, tr_noop!("Canvas"), "canvas", &["resolution", "base resolution", "canvas size", "1920x1080"]),
     entry(Tab::Video, VIDEO, tr_noop!("Output (scaled)"), "output", &["resolution", "output resolution", "downscale", "scaled", "720p", "1080p"]),
     entry(Tab::Video, VIDEO, tr_noop!("FPS"), "fps", &["frame rate", "framerate", "frames per second", "60", "30"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical picture"), "vertical", &["9:16", "portrait", "upright", "second canvas", "dual output", "tiktok", "shorts", "reels", "instagram", "mobile"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical size"), "vertical-size", &["1080x1920", "720x1280", "resolution", "portrait"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical encoder"), "vertical-encoder", &["nvenc", "x264", "portrait"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical bitrate"), "vertical-encoder", &["kbps", "quality", "portrait"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical recording"), "vertical-record", &["record", "file", "clip", "portrait"]),
     // Audio
     entry(Tab::Audio, AUDIO, tr_noop!("Audio devices"), "audio-devices", &["desktop audio", "mic", "microphone", "aux", "input", "output", "speakers", "headset", "device", "sound"]),
     entry(Tab::Audio, MONITORING, tr_noop!("Monitoring device"), "monitoring", &["audio monitoring", "monitor", "hear", "Hear yourself", "listen", "headphones", "headset", "speakers", "output", "echo"]),

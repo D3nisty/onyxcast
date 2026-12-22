@@ -9,14 +9,20 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{Data, formatted_file_name};
+use onyxcast_obs::{Canvas, Data, Encoder, Output, formatted_file_name};
 
-use super::Engine;
+use super::{Engine, Recording, isolated};
 use crate::profile::RecordingSettings;
-use crate::{Event, RecordingState};
+use crate::{Event, Picture, RecordingState};
 
 /// OBS's file names: `2026-12-19 14-03-27.mkv`.
 const FILE_NAME_FORMAT: &str = "%CCYY-%MM-%DD %hh-%mm-%ss";
+
+/// What the vertical picture's files have in their names after the others'.
+const VERTICAL: &str = "Vertical";
+
+/// How long the end of a recording waits for the vertical file.
+const FINISH: Duration = Duration::from_secs(5);
 
 /// A few frames, whatever the frame rate.
 const PAUSE_AT_LEAST: Duration = Duration::from_millis(200);
@@ -70,7 +76,127 @@ pub(super) fn output_settings(path: &Path, dir: &Path, recording: &RecordingSett
         .set_int("max_size_mb", max_size_mb)
 }
 
+/// The vertical picture's own file, written next to the recording: it is
+/// paused, split and stopped with it and shares its audio encoders.
+pub(super) struct VerticalFile {
+    output: Output,
+    /// The file being written; a split starts the next one.
+    path: PathBuf,
+    /// It ended before the recording did.
+    ended: bool,
+    // Kept until the output is done. The canvas goes after its encoder.
+    _video: Encoder,
+    _canvas: Option<Canvas>,
+}
+
+impl VerticalFile {
+    pub(super) fn stop(&self) {
+        if !self.ended {
+            self.output.stop();
+        }
+    }
+
+    /// Waits a little for the file to be finished, after the recording is.
+    /// Returns it, unless something went wrong.
+    pub(super) fn finish(&mut self) -> Option<PathBuf> {
+        if self.ended {
+            return None;
+        }
+        self.ended = true;
+        let stopped = self.output.try_stopped().or_else(|| {
+            // The recording may have ended by itself.
+            self.output.stop();
+            self.output.wait_stopped(FINISH)
+        });
+        self.follow_files();
+        match stopped {
+            Some(stop) if stop.is_success() => Some(self.path.clone()),
+            Some(stop) => {
+                log::warn!("the vertical recording ended with code {}", stop.code);
+                None
+            }
+            None => {
+                log::warn!("the vertical recording did not finish in time");
+                None
+            }
+        }
+    }
+
+    fn follow_files(&mut self) {
+        while let Some(next) = self.output.next_file() {
+            self.path = PathBuf::from(next.replace('/', "\\"));
+        }
+    }
+}
+
+impl Recording {
+    pub(super) fn has_vertical(&self) -> bool {
+        self.vertical.is_some()
+    }
+}
+
 impl Engine<'_> {
+    /// Starts the vertical picture's file for the recording `main` in
+    /// `dir`, if the profile wants one. Without it the recording goes on.
+    pub(super) fn start_vertical_file(
+        &self,
+        main: &Path,
+        dir: &Path,
+        audio: &[Encoder],
+    ) -> Option<VerticalFile> {
+        if !self.profile.vertical.record {
+            return None;
+        }
+        let canvas = self.vertical.as_ref()?.canvas();
+        let start = || -> Result<VerticalFile, onyxcast_obs::Error> {
+            let path = isolated::path_for(main, VERTICAL, Path::exists);
+            let (id, settings) = self.file_video_settings(Picture::Vertical);
+            let video =
+                (self.ctx).create_canvas_encoder(canvas, id, "Recording Vertical", &settings)?;
+            let settings = output_settings(&path, dir, &self.profile.recording)
+                .set_string("format", &format!("{FILE_NAME_FORMAT} - {VERTICAL}"));
+            let mut output =
+                (self.ctx).create_output("ffmpeg_muxer", "Recording Vertical", &settings)?;
+            output.set_video_encoder(&video);
+            for (index, encoder) in audio.iter().enumerate() {
+                output.set_audio_encoder(encoder, index);
+            }
+            output.watch_files();
+            output.start()?;
+            log::info!("recording the vertical picture to {}", path.display());
+            Ok(VerticalFile {
+                output,
+                path,
+                ended: false,
+                _video: video,
+                _canvas: canvas.new_ref(),
+            })
+        };
+        start()
+            .map_err(|err| self.notice(tr!("The vertical picture is not recorded: {0}", err)))
+            .ok()
+    }
+
+    /// Notices a vertical file that ended early, and its splits.
+    fn poll_vertical_file(&mut self) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        let stopping = recording.stop_requested.is_some();
+        let Some(vertical) = recording.vertical.as_mut().filter(|v| !v.ended) else {
+            return;
+        };
+        vertical.follow_files();
+        if stopping {
+            return;
+        }
+        if let Some(stop) = vertical.output.try_stopped() {
+            vertical.ended = true;
+            let why = super::stop_reason(stop.code, stop.last_error.as_deref());
+            self.notice(tr!("The vertical picture is no longer recorded: {0}", why));
+        }
+    }
+
     /// Tells the UI the recording's file, time and whether it is paused.
     pub(super) fn emit_recording_state(&self) {
         let Some(recording) = &self.recording else {
@@ -120,6 +246,9 @@ impl Engine<'_> {
         for iso in &recording.isolated {
             iso.set_paused(paused);
         }
+        if let Some(vertical) = recording.vertical.as_ref().filter(|v| !v.ended) {
+            vertical.output.set_paused(paused);
+        }
         let now = Instant::now();
         if paused {
             recording.paused_at = Some(now);
@@ -145,6 +274,9 @@ impl Engine<'_> {
         }
         if recording.output.split_file() {
             log::info!("splitting the recording at the next keyframe");
+            if let Some(vertical) = recording.vertical.as_ref().filter(|v| !v.ended) {
+                vertical.output.split_file();
+            }
         } else {
             self.notice(tr!("This recording can't be split"));
         }
@@ -152,6 +284,7 @@ impl Engine<'_> {
 
     /// Follows the files a split started: the one before is finished.
     pub(super) fn poll_recording_files(&mut self) {
+        self.poll_vertical_file();
         let Some(recording) = &mut self.recording else {
             return;
         };

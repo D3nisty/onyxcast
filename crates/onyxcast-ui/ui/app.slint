@@ -26,6 +26,9 @@ export struct SourceRow {
     isolated: bool,
     // A video capture device.
     camera: bool,
+    // There is a vertical picture and it can be in it; and whether it is.
+    has-vertical: bool,
+    vertical: bool,
 }
 
 // One property of the selected source (docs/concept.md §5.2). `kind`:
@@ -84,7 +87,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -544,6 +547,11 @@ export global App {
     in property <CropRow> properties-crop;
     // The preview's mouse cursor (see PreviewPanel.cursor), set on hover.
     in property <string> preview-cursor;
+    // The vertical picture is on, the selected source shows in it, and the
+    // mouse cursor over its preview.
+    in property <bool> vertical-on;
+    in property <bool> vertical-shown;
+    in property <string> vertical-cursor;
     // Preview modes: dragging handles crops; corners keep the aspect ratio.
     in-out property <bool> crop-mode;
     in-out property <bool> keep-aspect: true;
@@ -634,6 +642,18 @@ export global App {
     callback crop-source(int, CropRow);
     // Delete or arrow keys in the preview: "delete", "left", "right", "up", "down".
     callback preview-key(string, /* shift */ bool);
+    // The same for the Vertical preview panel (src/vertical_preview.rs).
+    callback vertical-geometry(int, int, int, int);
+    callback vertical-mouse(string, int, int, int, int, /* free */ bool, /* crop */ bool);
+    callback vertical-hover(int, int, int, int);
+    callback vertical-key(string, /* shift */ bool);
+    callback vertical-menu(int, int, int, int, length, length);
+    callback set-vertical-visible(int, bool);
+    // "fit" or "fill".
+    callback arrange-vertical(int, string);
+    // Asks first, then arranges the scene automatically again.
+    callback reset-vertical();
+    callback open-vertical-settings();
     callback set-source-visible(int, bool);
     // OBS's padlock: a locked source can't be moved or resized in the preview.
     callback set-source-locked(int, bool);

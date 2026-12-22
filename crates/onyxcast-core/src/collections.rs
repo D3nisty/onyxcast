@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::mixer::multiplier_to_fader;
 use crate::profile::is_plain_name;
+use crate::vertical::SavedLayouts;
 use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
 use crate::{Accelerator, QuickTransition, SwitcherConfig};
 
@@ -402,6 +403,8 @@ pub(crate) struct CollectionFile {
     /// The scenes' "Switch to scene" hotkeys, by scene name.
     pub scene_hotkeys: BTreeMap<String, String>,
     pub switcher: SwitcherConfig,
+    /// The scenes' layouts in the vertical picture, if it has any.
+    pub vertical: Option<SavedLayouts>,
 }
 
 /// Where the file keeps the automatic scene switching, in the part OBS
@@ -423,11 +426,13 @@ impl CollectionFile {
             .ok_or(tr!("no sources list"))?
             .clone();
         prefer_wgc(&mut sources);
-        let groups = object
+        let mut groups = object
             .get("groups")
             .filter(|g| g.is_array())
             .cloned()
             .unwrap_or_else(|| json!([]));
+        drop_other_canvases(&mut sources);
+        drop_other_canvases(&mut groups);
         let scene_order = object
             .get("scene_order")
             .and_then(Value::as_array)
@@ -470,6 +475,8 @@ impl CollectionFile {
                 .and_then(|own| own.get(SWITCHER))
                 .map(SwitcherConfig::from_json)
                 .unwrap_or_default(),
+            vertical: (object.get("onyxcast").and_then(|o| o.get("vertical")))
+                .and_then(SavedLayouts::from_json),
         })
     }
 
@@ -485,6 +492,7 @@ impl CollectionFile {
         sources: &str,
         transitions: &SavedTransitions,
         switcher: &SwitcherConfig,
+        vertical: Option<&SavedLayouts>,
     ) -> Result<(), String> {
         let saved: Value = serde_json::from_str(sources).map_err(|e| e.to_string())?;
         let list = |key: &str| saved.get(key).cloned().unwrap_or_else(|| json!([]));
@@ -519,6 +527,9 @@ impl CollectionFile {
         let mut own = json!({ "schema": 1 });
         if *switcher != SwitcherConfig::default() {
             own[SWITCHER] = switcher.to_json();
+        }
+        if let Some(vertical) = vertical {
+            own["vertical"] = vertical.to_json();
         }
         root.insert("onyxcast".into(), own);
         write_atomically(path, &Value::Object(root)).map_err(|e| e.to_string())
@@ -857,6 +868,22 @@ fn write_text_atomically(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// libobs's window capture method for Windows 10 1903 and later (WGC).
 pub(crate) const WINDOW_CAPTURE_WGC: i64 = 2;
+
+/// The main canvas's id, the same in every OBS.
+const MAIN_CANVAS: &str = "6c69626f-6273-4c00-9d88-c5136d61696e";
+
+/// Leaves out the scenes and groups an OBS plugin made on a canvas of its
+/// own (a vertical one, say): libobs would put them on the main canvas,
+/// next to the user's scenes. Their sources stay, and our vertical picture
+/// makes its own layouts.
+fn drop_other_canvases(sources: &mut Value) {
+    if let Some(list) = sources.as_array_mut() {
+        list.retain(|source| {
+            let canvas = source.get("canvas_uuid").and_then(Value::as_str);
+            canvas.is_none_or(|id| id.is_empty() || id == MAIN_CANVAS)
+        });
+    }
+}
 
 /// Window captures left on "Automatic" use Windows Graphics Capture.
 /// Automatic picks BitBlt for most windows, and BitBlt shows a frozen frame
@@ -1220,6 +1247,7 @@ mod tests {
             sources,
             &transitions,
             &switcher,
+            None,
         )
         .unwrap();
         let file = CollectionFile::read(&path).unwrap();
@@ -1326,12 +1354,60 @@ mod tests {
             &with_scene_hotkeys(&sources, &only_chat),
             &file.transitions,
             &file.switcher,
+            None,
         )
         .unwrap();
         let read = CollectionFile::read(&path).unwrap();
         assert_eq!(read.scene_hotkeys, only_chat);
         assert_eq!(read.transitions, file.transitions);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn vertical_layouts_are_kept_next_to_what_obs_reads() {
+        let path = temp_dir("vertical").join("Tall.json");
+        let layouts = SavedLayouts {
+            size: (720, 1280),
+            scenes: Vec::new(),
+        };
+        let write = |vertical| {
+            let transitions = SavedTransitions::default();
+            let sources = r#"{"sources":[],"groups":[]}"#;
+            CollectionFile::write(
+                &path,
+                "Tall",
+                None,
+                None,
+                &[],
+                sources,
+                &transitions,
+                &SwitcherConfig::default(),
+                vertical,
+            )
+            .unwrap();
+            CollectionFile::read(&path).unwrap()
+        };
+        assert_eq!(write(Some(&layouts)).vertical, Some(layouts.clone()));
+        assert_eq!(write(None).vertical, None);
+    }
+
+    #[test]
+    fn scenes_on_other_canvases_are_left_out() {
+        let text = json!({ "sources": [
+            { "id": "scene", "name": "Old" },
+            { "id": "scene", "name": "Main", "canvas_uuid": MAIN_CANVAS },
+            { "id": "scene", "name": "Tall", "canvas_uuid": "11111111-2222-3333-4444-555555555555" },
+            { "id": "image_source", "name": "Logo" },
+        ]});
+        let file = CollectionFile::parse(&text.to_string()).unwrap();
+        for (name, kept) in [
+            ("Old", true),
+            ("Main", true),
+            ("Tall", false),
+            ("Logo", true),
+        ] {
+            assert_eq!(file.sources.contains(name), kept, "{name}");
+        }
     }
 
     #[test]

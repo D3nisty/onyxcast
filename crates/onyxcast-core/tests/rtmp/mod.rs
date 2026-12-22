@@ -3,6 +3,9 @@
 //! video and audio messages and can refuse or drop them. Nothing is kept
 //! or played. Written from Adobe's RTMP 1.0 and AMF0 specifications.
 
+// Every test uses some of it.
+#![allow(dead_code)]
+
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +25,8 @@ pub struct Publisher {
     pub starts_with_keyframe: bool,
     /// Timestamps never went backwards by more than B-frame reordering.
     pub steady: bool,
+    /// The video's width and height, from the H.264 header.
+    pub size: Option<(u32, u32)>,
     /// Still connected.
     pub open: bool,
 }
@@ -306,6 +311,82 @@ fn write_text(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(text.as_bytes());
 }
 
+/// The picture's size from an AVC decoder configuration record (ISO/IEC
+/// 14496-15), which holds a sequence parameter set (H.264, 7.3.2.1.1).
+fn picture_size(record: &[u8]) -> Option<(u32, u32)> {
+    let length = usize::from(u16::from_be_bytes([*record.get(6)?, *record.get(7)?]));
+    // Without the bytes that keep a start code from showing up inside.
+    let mut sps: Vec<u8> = Vec::new();
+    for &byte in record.get(8..8 + length)? {
+        if byte != 3 || !sps.ends_with(&[0, 0]) {
+            sps.push(byte);
+        }
+    }
+    let profile = *sps.get(1)?;
+    let mut at = 32;
+    let mut bit = || {
+        let bit = sps.get(at / 8)? >> (7 - at % 8) & 1;
+        at += 1;
+        Some(u32::from(bit))
+    };
+    let mut number = |bits: u32| (0..bits).try_fold(0, |n, _| Some(n << 1 | bit()?));
+    // Exp-Golomb: as many bits after the first 1 as zeroes before it.
+    let ue = |number: &mut dyn FnMut(u32) -> Option<u32>| {
+        let mut zeroes = 0;
+        while number(1)? == 0 {
+            zeroes += 1;
+        }
+        Some((1 << zeroes) - 1 + number(zeroes)?)
+    };
+    ue(&mut number)?;
+    let mut chroma = 1;
+    if [100, 110, 122, 244].contains(&profile) {
+        chroma = ue(&mut number)?;
+        if chroma == 3 {
+            number(1)?;
+        }
+        ue(&mut number)?;
+        ue(&mut number)?;
+        number(1)?;
+        if number(1)? == 1 {
+            return None;
+        }
+    }
+    ue(&mut number)?;
+    match ue(&mut number)? {
+        0 => {
+            ue(&mut number)?;
+        }
+        1 => return None,
+        _ => {}
+    }
+    ue(&mut number)?;
+    number(1)?;
+    let width = (ue(&mut number)? + 1) * 16;
+    let map = (ue(&mut number)? + 1) * 16;
+    let frames_only = number(1)?;
+    if frames_only == 0 {
+        number(1)?;
+    }
+    number(1)?;
+    let mut crop = [0; 4];
+    if number(1)? == 1 {
+        for side in &mut crop {
+            *side = ue(&mut number)?;
+        }
+    }
+    let (sx, sy) = match chroma {
+        1 => (2, 2),
+        2 => (2, 1),
+        _ => (1, 1),
+    };
+    let (sy, height) = (sy * (2 - frames_only), map * (2 - frames_only));
+    Some((
+        width - sx * (crop[0] + crop[1]),
+        height - sy * (crop[2] + crop[3]),
+    ))
+}
+
 /// A command message: its name, transaction, then null and `last` (a
 /// stream id) or an info object with `level` and `code`.
 fn command(name: &str, transaction: f64, last: Result<f64, (&str, &str)>) -> Vec<u8> {
@@ -399,6 +480,7 @@ fn serve(mut socket: &TcpStream, state: &Mutex<State>, me: usize, refuse: bool) 
                 let publisher = &mut lock(state).publishers[me];
                 if body[1] == 0 {
                     video_header = true;
+                    publisher.size = body.get(5..).and_then(picture_size);
                 } else {
                     if publisher.video == 0 {
                         publisher.starts_with_keyframe = body[0] >> 4 == 1;

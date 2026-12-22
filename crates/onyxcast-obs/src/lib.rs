@@ -21,6 +21,7 @@
 #![cfg(windows)]
 
 mod background;
+mod canvas;
 mod clock;
 mod collection;
 mod context;
@@ -67,6 +68,7 @@ use std::fmt;
 use onyxcast_obs_sys as sys;
 
 pub use background::{BACKGROUND_FILTER, BackgroundTexts};
+pub use canvas::{ActiveSource, Canvas, canvas_size};
 pub use clock::{LocalTime, local_clock, local_time, utc_offset_minutes};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
 pub use credentials::{delete_secret, list_secrets, load_secret, store_secret};
