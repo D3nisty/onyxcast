@@ -45,12 +45,58 @@ pub struct Facts {
     pub canvas: Option<(u32, u32)>,
 }
 
-/// One setting of the advice, for the summary.
+/// A setting the advice covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Advised {
+    Canvas,
+    Picture,
+    Encoder,
+    VideoBitrate,
+    Keyframes,
+    AudioBitrate,
+    RecordingQuality,
+}
+
+impl Advised {
+    /// Its name in the summary.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Canvas => tr!("Canvas"),
+            Self::Picture => tr!("Picture"),
+            Self::Encoder => tr!("Encoder"),
+            Self::VideoBitrate => tr!("Video bitrate"),
+            Self::Keyframes => tr!("Keyframes"),
+            Self::AudioBitrate => tr!("Audio bitrate"),
+            Self::RecordingQuality => tr!("Recording quality"),
+        }
+    }
+
+    /// What it is in `profile`, in words.
+    pub fn value(self, profile: &Profile, nvenc: bool) -> String {
+        let (v, e) = (&profile.video, &profile.encoder);
+        match self {
+            Self::Canvas => format!("{}×{}", v.base_width, v.base_height),
+            Self::Picture => tr!("{0}×{1} at {2} FPS", v.output_width, v.output_height, v.fps),
+            Self::Encoder if uses_nvenc(e.video, nvenc) => "NVENC H.264".into(),
+            Self::Encoder => "x264".into(),
+            Self::VideoBitrate => tr!("{0} kb/s, constant", e.video_bitrate_kbps),
+            Self::Keyframes => tr!("every {0} s", e.keyframe_secs),
+            Self::AudioBitrate => tr!("{0} kb/s", e.audio_bitrate_kbps),
+            Self::RecordingQuality => {
+                tr!("{0} (constant quality)", profile.recording.quality)
+            }
+        }
+    }
+}
+
+fn uses_nvenc(encoder: VideoEncoder, nvenc: bool) -> bool {
+    nvenc && encoder != VideoEncoder::X264
+}
+
+/// One setting of the advice and the reason for it, in one short sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
-    pub what: String,
-    pub value: String,
-    /// One short sentence.
+    pub setting: Advised,
     pub why: String,
 }
 
@@ -58,7 +104,8 @@ pub struct Choice {
 pub struct Recommendation {
     pub purpose: Purpose,
     pub video: VideoProfile,
-    pub encoder: VideoEncoder,
+    /// Whether NVENC encodes, or else x264.
+    pub nvenc: bool,
     /// Only used for a stream, whose bitrate is constant.
     pub video_kbps: u32,
     pub audio_kbps: u32,
@@ -73,7 +120,11 @@ impl Recommendation {
     /// as it was.
     pub fn apply(&self, profile: &mut Profile) {
         profile.video = self.video;
-        profile.encoder.video = self.encoder;
+        // "Automatic" picks the right one; a choice that comes to the same
+        // stays.
+        if uses_nvenc(profile.encoder.video, self.nvenc) != self.nvenc {
+            profile.encoder.video = VideoEncoder::Auto;
+        }
         if self.purpose.streams() {
             profile.encoder.video_bitrate_kbps = self.video_kbps;
             profile.encoder.audio_bitrate_kbps = self.audio_kbps;
@@ -161,13 +212,11 @@ pub fn recommend(facts: &Facts) -> Recommendation {
     let pc = &facts.pc;
     let canvas = facts.canvas.unwrap_or_else(|| canvas_for(pc.monitor));
     let mut choices = Vec::new();
-    let mut choose = |what: &str, value: String, why: String| {
-        choices.push(Choice {
-            what: what.to_owned(),
-            value,
-            why,
-        });
-    };
+    let mut choose = |setting, why| choices.push(Choice { setting, why });
+    if facts.canvas.is_none() {
+        let why = tr!("Your scenes are laid out on it; it suits your monitor.");
+        choose(Advised::Canvas, why.to_owned());
+    }
     let refresh = pc.monitor.and_then(|(_, _, hz)| hz).unwrap_or(60);
     // 59 stands for 59.94.
     let smooth = refresh >= 59;
@@ -191,8 +240,7 @@ pub fn recommend(facts: &Facts) -> Recommendation {
         }
     };
     choose(
-        tr!("Picture"),
-        tr!("{0}×{1} at {2} FPS", size.0, size.1, fps),
+        Advised::Picture,
         match (&stream, facts.purpose) {
             (Some(s), _) => s.why.clone(),
             (None, Purpose::VirtualCamera) => {
@@ -202,11 +250,9 @@ pub fn recommend(facts: &Facts) -> Recommendation {
             (None, _) => tr!("What your processor can encode next to a game.").into(),
         },
     );
-    let encoder = VideoEncoder::Auto;
     if facts.purpose != Purpose::VirtualCamera {
         choose(
-            tr!("Encoder"),
-            if pc.nvenc { "NVENC H.264" } else { "x264" }.into(),
+            Advised::Encoder,
             if pc.nvenc {
                 tr!("Your graphics card has a chip for it, so games keep their speed.")
             } else {
@@ -218,14 +264,9 @@ pub fn recommend(facts: &Facts) -> Recommendation {
     let (video_kbps, audio_kbps) = stream.as_ref().map_or((6000, 160), |s| (s.kbps, s.audio));
     let keyframe_secs = facts.recommended.keyframe_secs.unwrap_or(2).clamp(1, 10);
     if let Some(s) = &stream {
+        choose(Advised::VideoBitrate, s.bitrate_why.clone());
         choose(
-            tr!("Video bitrate"),
-            tr!("{0} kbit/s, constant", s.kbps),
-            s.bitrate_why.clone(),
-        );
-        choose(
-            tr!("Keyframes"),
-            tr!("every {0} s", keyframe_secs),
+            Advised::Keyframes,
             if facts.recommended.keyframe_secs.is_some() {
                 tr!("The service asks for it.")
             } else {
@@ -234,8 +275,7 @@ pub fn recommend(facts: &Facts) -> Recommendation {
             .into(),
         );
         choose(
-            tr!("Audio bitrate"),
-            tr!("{0} kbit/s", s.audio),
+            Advised::AudioBitrate,
             if s.audio >= 160 {
                 tr!("Good for speech, games and music.")
             } else {
@@ -252,8 +292,7 @@ pub fn recommend(facts: &Facts) -> Recommendation {
     };
     if facts.purpose.records() {
         choose(
-            tr!("Recording quality"),
-            tr!("{0} (constant quality)", quality),
+            Advised::RecordingQuality,
             if little_space {
                 tr!("Smaller files, as your recording drive is nearly full.")
             } else if pc.nvenc {
@@ -274,7 +313,7 @@ pub fn recommend(facts: &Facts) -> Recommendation {
             output_height: size.1,
             fps,
         },
-        encoder,
+        nvenc: pc.nvenc,
         video_kbps,
         audio_kbps,
         keyframe_secs,
@@ -490,7 +529,11 @@ mod tests {
     fn without_a_measurement_it_stays_safe() {
         assert_eq!(short(&twitch(None)), (720, 60, 4500, 160));
         let choices = recommend(&twitch(None)).choices;
-        assert_eq!(choices[0].why, "A safe size, as the upload isn't measured.");
+        let picture = choices.iter().find(|c| c.setting == Advised::Picture);
+        assert_eq!(
+            picture.unwrap().why,
+            "A safe size, as the upload isn't measured."
+        );
     }
 
     #[test]
@@ -559,7 +602,9 @@ mod tests {
             facts.pc.cpu_threads = threads;
             let r = recommend(&facts);
             assert_eq!((r.video.output_height, r.video.fps), want, "{threads}");
-            assert!(r.choices.iter().any(|c| c.value == "x264"));
+            let mut profile = Profile::default();
+            r.apply(&mut profile);
+            assert_eq!(Advised::Encoder.value(&profile, r.nvenc), "x264");
         }
     }
 
@@ -609,7 +654,8 @@ mod tests {
         assert_eq!((profile.video.output_width, profile.video.fps), (2560, 60));
         assert_eq!(profile.encoder.video_bitrate_kbps, 3333);
         assert_eq!(profile.recording.quality, 20);
-        assert!(!r.choices.iter().any(|c| c.value.contains("kbit/s")));
+        let covers = |setting| r.choices.iter().any(|c| c.setting == setting);
+        assert!(covers(Advised::RecordingQuality) && !covers(Advised::VideoBitrate));
         // Little space: smaller files.
         facts.pc.free_disk = Some(20_000_000_000);
         assert_eq!(recommend(&facts).quality, 24);
@@ -619,13 +665,31 @@ mod tests {
     }
 
     #[test]
+    fn the_encoder_only_changes_if_another_one_runs() {
+        let after = |before, nvenc| {
+            let mut facts = twitch(None);
+            facts.pc.nvenc = nvenc;
+            let mut profile = Profile::default();
+            profile.encoder.video = before;
+            recommend(&facts).apply(&mut profile);
+            profile.encoder.video
+        };
+        use VideoEncoder as E;
+        assert_eq!(after(E::X264, true), E::Auto);
+        assert_eq!(after(E::Nvenc, true), E::Nvenc);
+        assert_eq!(after(E::Auto, true), E::Auto);
+        assert_eq!(after(E::X264, false), E::X264);
+        assert_eq!(after(E::Auto, false), E::Auto);
+    }
+
+    #[test]
     fn a_virtual_camera_only_needs_a_picture() {
         let mut facts = twitch(None);
         facts.purpose = Purpose::VirtualCamera;
         facts.pc.monitor = Some((2560, 1440, Some(165)));
         let r = recommend(&facts);
         assert_eq!((r.video.output_height, r.video.fps), (1080, 30));
-        assert_eq!(r.choices.len(), 1);
+        assert_eq!(r.choices.len(), 2);
         let mut profile = Profile::default();
         profile.encoder.video_bitrate_kbps = 3333;
         profile.recording.quality = 30;

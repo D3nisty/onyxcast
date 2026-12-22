@@ -48,9 +48,9 @@ fn address(text: &str) -> Result<String, String> {
         .filter(|a| a.ip().is_loopback());
     match socket {
         Some(socket) => Ok(format!("http://{socket}")),
-        None => Err(format!(
-            "the address of a mock must be a loopback address like http://127.0.0.1:8099"
-        )),
+        None => Err(
+            "the address of a mock must be a loopback address like http://127.0.0.1:8099".into(),
+        ),
     }
 }
 

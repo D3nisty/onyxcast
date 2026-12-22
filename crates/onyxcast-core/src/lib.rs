@@ -83,7 +83,7 @@ pub use profile::{
     RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings, VideoEncoder,
     VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
-pub use recommend::{Choice, Facts, Purpose, Recommendation, recommend};
+pub use recommend::{Advised, Choice, Facts, Purpose, Recommendation, recommend};
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
