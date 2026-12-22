@@ -368,6 +368,7 @@ impl<'a> Engine<'a> {
             ctx.register_frame_source(kind);
         }
         ctx.register_move_transition(&transitions::move_texts());
+        ctx.register_image_transition(&file_transitions::image_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
         ctx.register_background_filter(&BackgroundTexts {
             name: tr!("Background removal"),
@@ -557,6 +558,8 @@ impl<'a> Engine<'a> {
                 self.publish_properties();
                 self.ctx
                     .set_move_transition_texts(&transitions::move_texts());
+                self.ctx
+                    .set_image_transition_texts(&file_transitions::image_texts());
                 self.publish_transition();
                 self.publish_item_transitions();
             }
@@ -667,6 +670,7 @@ impl<'a> Engine<'a> {
             C::SetTransition(id) => self.set_transition(&id),
             C::SelectTransition(name) => self.select_transition(&name),
             C::AddTransition { kind, name } => self.add_transition(&kind, &name),
+            C::AddFileTransition(path) => self.add_file_transition(&path),
             C::RemoveTransition(name) => self.remove_transition(&name),
             C::RenameTransition(old, new) => self.rename_transition(&old, &new),
             C::AddQuickTransition {
@@ -2554,6 +2558,7 @@ mod audio_devices;
 mod browser_docks;
 mod cameras;
 mod editing;
+mod file_transitions;
 mod filters;
 mod interact;
 mod isolated;

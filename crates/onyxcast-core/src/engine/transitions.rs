@@ -7,7 +7,7 @@
 //! `quick_transitions`).
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{AsSource, MoveTransitionTexts, Scene, Source};
+use onyxcast_obs::{AsSource, IMAGE_TRANSITION, MoveTransitionTexts, Scene, Source};
 
 use super::{Engine, MAX_NAME_CHARS, unique_name};
 use crate::collections::SavedTransitions;
@@ -23,7 +23,7 @@ pub(super) const DEFAULT_DURATION_MS: u32 = 300;
 pub(super) const MAX_DURATION_MS: u32 = 20_000;
 
 impl Engine<'_> {
-    fn canvas_size(&self) -> (u32, u32) {
+    pub(super) fn canvas_size(&self) -> (u32, u32) {
         (self.video.base_width, self.video.base_height)
     }
 
@@ -143,7 +143,7 @@ impl Engine<'_> {
     }
 
     /// Makes transition `index` the one scene switches use.
-    fn use_transition(&mut self, index: usize) {
+    pub(super) fn use_transition(&mut self, index: usize) {
         if index < self.transitions.len() {
             self.transition = index;
             self.put_on_air(index);
@@ -358,7 +358,9 @@ impl Engine<'_> {
 
     pub(super) fn publish_transition(&self) {
         let current = self.transitions.get(self.transition);
+        // The user's own animation begins with a file, not with a type.
         let choices = (self.ctx.transition_types().into_iter())
+            .filter(|t| t.id != IMAGE_TRANSITION)
             .map(|t| TransitionChoice {
                 id: t.id,
                 name: t.name,
@@ -436,7 +438,11 @@ fn checked_name(name: &str) -> Result<&str, String> {
 
 /// The name of a new transition: `wanted` (or the type's name if it is
 /// blank), numbered if another transition has it.
-fn name_for_new(wanted: &str, type_name: &str, taken: &[String]) -> Result<String, String> {
+pub(super) fn name_for_new(
+    wanted: &str,
+    type_name: &str,
+    taken: &[String],
+) -> Result<String, String> {
     let base = if wanted.trim().is_empty() {
         type_name
     } else {

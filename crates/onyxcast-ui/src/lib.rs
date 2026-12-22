@@ -1125,6 +1125,7 @@ fn apply(shell: &Shell, event: Event) {
             transition::show(shell, state);
             hotkeys::transition_changed(shell);
         }
+        Event::FileTransitionAdded(_) => transition::added(shell),
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),

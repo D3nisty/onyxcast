@@ -73,7 +73,7 @@ fn texts() -> Option<&'static Texts> {
     unsafe { TEXTS.load(Ordering::Acquire).as_ref() }
 }
 
-fn cstring(text: &str) -> CString {
+pub(crate) fn cstring(text: &str) -> CString {
     CString::new(text.replace('\0', "")).unwrap_or_default()
 }
 
@@ -316,11 +316,11 @@ unsafe extern "C" fn transition_stop(data: *mut c_void) {
 
 // Sound crossfades evenly, whatever the easing: a source in both scenes
 // keeps its level, as both shares add up to 1.
-unsafe extern "C" fn mix_a(_data: *mut c_void, t: f32) -> f32 {
+pub(crate) unsafe extern "C" fn mix_a(_data: *mut c_void, t: f32) -> f32 {
     1.0 - t
 }
 
-unsafe extern "C" fn mix_b(_data: *mut c_void, t: f32) -> f32 {
+pub(crate) unsafe extern "C" fn mix_b(_data: *mut c_void, t: f32) -> f32 {
     t
 }
 
@@ -353,10 +353,23 @@ unsafe extern "C" fn color_space(
     count: usize,
     preferred: *const sys::gs_color_space,
 ) -> sys::gs_color_space {
-    // SAFETY: data is our Instance; `preferred` has `count` entries (null
-    // only with none).
+    // SAFETY: data is our Instance; the rest is passed on as libobs gave it.
+    unsafe { scenes_space((*data.cast::<Instance>()).source, count, preferred) }
+}
+
+/// The colour space a transition draws in.
+///
+/// # Safety
+/// `source` must be a live transition and `preferred` have `count` entries
+/// (null only with none).
+pub(crate) unsafe fn scenes_space(
+    source: *mut sys::obs_source_t,
+    count: usize,
+    preferred: *const sys::gs_color_space,
+) -> sys::gs_color_space {
+    // SAFETY: per the contract.
     let (own, preferred) = unsafe {
-        let own = sys::obs_transition_video_get_color_space((*data.cast::<Instance>()).source);
+        let own = sys::obs_transition_video_get_color_space(source);
         let preferred = if preferred.is_null() {
             &[][..]
         } else {
@@ -479,19 +492,19 @@ unsafe extern "C" fn draw_frame(
     }
 }
 
-/// A source reference, released on drop. Only lives for one frame.
-struct SourceRef(*mut sys::obs_source_t);
+/// A source reference, released on drop.
+pub(crate) struct SourceRef(pub(crate) *mut sys::obs_source_t);
 
 impl SourceRef {
     /// Takes over a reference; `None` for null.
-    fn take(raw: *mut sys::obs_source_t) -> Option<Self> {
+    pub(crate) fn take(raw: *mut sys::obs_source_t) -> Option<Self> {
         (!raw.is_null()).then_some(Self(raw))
     }
 }
 
 impl Drop for SourceRef {
     fn drop(&mut self) {
-        // SAFETY: we own one reference; libobs runs while a frame is drawn.
+        // SAFETY: we own one reference; libobs runs while a transition lives.
         unsafe { sys::obs_source_release(self.0) };
     }
 }
@@ -656,7 +669,7 @@ unsafe extern "C" fn read_item(
 /// aligned for its SSE code. The bindings leave the type opaque.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Default)]
-struct Matrix([[f32; 4]; 4]);
+pub(crate) struct Matrix([[f32; 4]; 4]);
 
 const _: () = assert!(std::mem::size_of::<Matrix>() == 4 * std::mem::size_of::<sys::vec4>());
 
@@ -820,8 +833,8 @@ struct Gpu {
 }
 
 /// A texture to draw into (`gs_texrender_t`), made on first use.
-struct Target {
-    raw: *mut sys::gs_texrender_t,
+pub(crate) struct Target {
+    pub(crate) raw: *mut sys::gs_texrender_t,
 }
 
 impl Default for Target {
@@ -863,7 +876,7 @@ impl Target {
     /// # Safety
     /// Only inside the graphics context. `draw` must leave the matrix and
     /// blend stacks as it found them.
-    unsafe fn render(
+    pub(crate) unsafe fn render(
         &mut self,
         (width, height): (u32, u32),
         draw: impl FnOnce(),
@@ -903,14 +916,14 @@ impl Target {
     ///
     /// # Safety
     /// Only inside the graphics context.
-    unsafe fn texture(&self) -> *mut sys::gs_texture_t {
+    pub(crate) unsafe fn texture(&self) -> *mut sys::gs_texture_t {
         // SAFETY: per the contract; libobs returns null for null.
         unsafe { sys::gs_texrender_get_texture(self.raw) }
     }
 
     /// # Safety
     /// Only inside the graphics context.
-    unsafe fn free(&mut self) {
+    pub(crate) unsafe fn free(&mut self) {
         if !self.raw.is_null() {
             // SAFETY: per the contract; the texture is ours and forgotten.
             unsafe { sys::gs_texrender_destroy(self.raw) };
@@ -1083,7 +1096,7 @@ impl Gpu {
 /// # Safety
 /// As [`Gpu::draw`]. `draw_old` and `draw_new` must leave the matrix and
 /// blend stacks as they found them.
-unsafe fn crossfade(
+pub(crate) unsafe fn crossfade(
     first: &mut Target,
     second: &mut Target,
     shares: [f32; 2],
@@ -1161,7 +1174,12 @@ unsafe fn render_item(
 ///
 /// # Safety
 /// Only inside the graphics context, inside [`Target::render`].
-unsafe fn dim(size: (u32, u32), opacity: f32, blend: sys::obs_blending_type, linear: bool) {
+pub(crate) unsafe fn dim(
+    size: (u32, u32),
+    opacity: f32,
+    blend: sys::obs_blending_type,
+    linear: bool,
+) {
     // SAFETY: per the contract; the solid effect is a libobs built-in, and
     // the blend state and the framebuffer setting are put back.
     unsafe {
@@ -1228,12 +1246,17 @@ unsafe fn draw_source(shown: *mut sys::obs_source_t, motion: &Motion, p: f32) {
 /// The matrix that turns something around 0,0 and moves it to where `pose`
 /// has its middle.
 fn placed(pose: &Pose) -> Matrix {
-    let (sin, cos) = pose.rotation.sin_cos();
+    turned(pose.center, pose.rotation)
+}
+
+/// The matrix that turns something around 0,0 and moves that to `center`.
+pub(crate) fn turned(center: [f32; 2], rotation: f32) -> Matrix {
+    let (sin, cos) = rotation.sin_cos();
     Matrix([
         [cos, sin, 0.0, 0.0],
         [-sin, cos, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
-        [pose.center[0], pose.center[1], 0.0, 1.0],
+        [center[0], center[1], 0.0, 1.0],
     ])
 }
 
@@ -1285,17 +1308,7 @@ unsafe fn draw_item(target: &Target, motion: &Motion, p: f32, point: *mut sys::g
         if how.filter == sys::OBS_SCALE_POINT && !point.is_null() {
             sys::gs_effect_set_next_sampler(image, point);
         }
-        let set = |name: &CStr, value: [f32; 2]| {
-            let param = sys::gs_effect_get_param_by_name(effect, name.as_ptr());
-            if !param.is_null() {
-                let value = sys::vec2 {
-                    __bindgen_anon_1: sys::vec2__bindgen_ty_1 { ptr: value },
-                };
-                sys::gs_effect_set_vec2(param, &value);
-            }
-        };
-        set(c"base_dimension", texture_size);
-        set(c"base_dimension_i", texture_size.map(|v| 1.0 / v));
+        set_base_size(effect, texture_size);
 
         let previous = sys::gs_set_linear_srgb(how.linear);
         sys::gs_matrix_push();
@@ -1314,12 +1327,33 @@ unsafe fn draw_item(target: &Target, motion: &Motion, p: f32, point: *mut sys::g
     }
 }
 
+/// Tells a scale filter's effect the size of the texture it reads.
+///
+/// # Safety
+/// Only inside the graphics context; `effect` must be live.
+pub(crate) unsafe fn set_base_size(effect: *mut sys::gs_effect_t, size: [f32; 2]) {
+    let set = |name: &CStr, value: [f32; 2]| {
+        // SAFETY: per the contract; the value is copied.
+        unsafe {
+            let param = sys::gs_effect_get_param_by_name(effect, name.as_ptr());
+            if !param.is_null() {
+                let value = sys::vec2 {
+                    __bindgen_anon_1: sys::vec2__bindgen_ty_1 { ptr: value },
+                };
+                sys::gs_effect_set_vec2(param, &value);
+            }
+        }
+    };
+    set(c"base_dimension", size);
+    set(c"base_dimension_i", size.map(|v| 1.0 / v));
+}
+
 /// The effect and technique for a scale filter at this scale, as libobs
 /// chooses them for scene items.
 ///
 /// # Safety
 /// Only while libobs' video runs.
-unsafe fn scaler(
+pub(crate) unsafe fn scaler(
     filter: sys::obs_scale_type,
     [sx, sy]: [f32; 2],
 ) -> (*mut sys::gs_effect_t, &'static CStr) {
@@ -1343,7 +1377,7 @@ unsafe fn scaler(
 ///
 /// # Safety
 /// Only inside the graphics context, with the blend state pushed.
-unsafe fn set_blending(mode: sys::obs_blending_type) {
+pub(crate) unsafe fn set_blending(mode: sys::obs_blending_type) {
     use sys::{
         GS_BLEND_DSTALPHA as DST_A, GS_BLEND_DSTCOLOR as DST_C, GS_BLEND_INVSRCALPHA as INV_A,
         GS_BLEND_INVSRCCOLOR as INV_C, GS_BLEND_ONE as ONE,
@@ -1371,7 +1405,7 @@ unsafe fn set_blending(mode: sys::obs_blending_type) {
 ///
 /// # Safety
 /// Only inside the graphics context; `texture` must be live.
-unsafe fn draw_picture(texture: *mut sys::gs_texture_t) {
+pub(crate) unsafe fn draw_picture(texture: *mut sys::gs_texture_t) {
     // SAFETY: per the contract; the default effect is a libobs built-in.
     unsafe {
         let effect = sys::obs_get_base_effect(sys::OBS_EFFECT_DEFAULT);
@@ -1398,7 +1432,7 @@ unsafe fn draw_picture(texture: *mut sys::gs_texture_t) {
 ///
 /// # Safety
 /// Only inside the graphics context; `effect` and `texture` must be live.
-unsafe fn draw_textured(
+pub(crate) unsafe fn draw_textured(
     effect: *mut sys::gs_effect_t,
     technique: &CStr,
     texture: *mut sys::gs_texture_t,

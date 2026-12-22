@@ -30,7 +30,10 @@ mod data;
 mod display;
 mod filters;
 mod fonts;
+mod gif_length;
 mod hotkeys;
+mod image_plan;
+mod image_transition;
 mod instance;
 mod interact;
 mod item_transitions;
@@ -70,6 +73,9 @@ pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
 pub use fonts::font_families;
 pub use hotkeys::{Accelerator, GlobalHotkeys};
+pub use image_transition::{
+    IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
+};
 pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instance_name};
 pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use item_transitions::ItemTurn;
