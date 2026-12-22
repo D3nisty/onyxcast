@@ -1,0 +1,21 @@
+[package]
+name = "onyxcast-sony-camera"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["D3nisty"]
+description = "Controls Sony cameras for Onyxcast through Sony's Camera Remote SDK, in a process of its own"
+publish = false
+
+# Not part of Onyxcast's workspace: this program links a proprietary library.
+[workspace]
+
+[features]
+# Links Sony's Camera Remote SDK; CRSDK_DIR says where it is.
+sdk = ["dep:cc"]
+
+[dependencies]
+serde_json = "1"
+
+[build-dependencies]
+cc = { version = "1", optional = true }
