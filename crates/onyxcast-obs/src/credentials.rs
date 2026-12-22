@@ -5,6 +5,8 @@
 //! code stays in the engine crates (`docs/concept.md` §8.3).
 
 use std::io;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME, GetLastError};
 use windows_sys::Win32::Security::Credentials::{
@@ -16,12 +18,44 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// How often a change is made again that Windows lost, and how long to wait
+/// before each. When several programs change credentials at once, one of the
+/// changes is now and then reported as done but isn't there.
+const TRIES: u32 = 8;
+const RETRY_AFTER: Duration = Duration::from_millis(15);
+
+/// Our own changes, at least, never happen at once.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+/// Runs `change` until `target` holds `wanted`.
+fn until_stored(
+    target: &str,
+    wanted: Option<&str>,
+    change: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    for _ in 0..TRIES {
+        change()?;
+        if load_secret(target)?.as_deref() == wanted {
+            return Ok(());
+        }
+        std::thread::sleep(RETRY_AFTER);
+    }
+    Err(io::Error::other(
+        "the Windows Credential Manager did not keep the change",
+    ))
+}
+
 /// Stores `secret` under `target` (e.g. `Onyxcast/stream-key/Default`),
 /// replacing an earlier one. An empty secret deletes it.
 pub fn store_secret(target: &str, secret: &str) -> io::Result<()> {
     if secret.is_empty() {
         return delete_secret(target);
     }
+    until_stored(target, Some(secret), || write(target, secret))
+}
+
+fn write(target: &str, secret: &str) -> io::Result<()> {
     let mut name = wide(target);
     let mut user = wide("Onyxcast");
     let mut blob = secret.as_bytes().to_vec();
@@ -81,6 +115,10 @@ pub fn load_secret(target: &str) -> io::Result<Option<String>> {
 
 /// Deletes the secret under `target`. Deleting a missing one is fine.
 pub fn delete_secret(target: &str) -> io::Result<()> {
+    until_stored(target, None, || remove(target))
+}
+
+fn remove(target: &str) -> io::Result<()> {
     let name = wide(target);
     // SAFETY: name is NUL-terminated.
     if unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
