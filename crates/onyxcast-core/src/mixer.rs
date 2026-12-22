@@ -328,11 +328,80 @@ pub struct AudioInfo {
     pub meter: Option<Meter>,
     /// The voice activation of a mic channel.
     pub gate: Option<GateMeter>,
+    /// "Hear yourself": the mic plays on the monitoring device while its
+    /// input sensitivity is set. Never saved.
+    pub listening: bool,
+}
+
+/// "Hear yourself" (`docs/concept.md` §5.20): the one mic channel played
+/// back on the monitoring device, and whether it was monitored before, so
+/// that is restored when listening stops. One at a time.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Listening(Option<(AudioId, bool)>);
+
+impl Listening {
+    /// The channel listened to.
+    pub(crate) fn id(&self) -> Option<AudioId> {
+        self.0.map(|(id, _)| id)
+    }
+
+    /// Listens to `id`, which was monitored (`was`) or not. Returns the
+    /// channel listened to before and the monitoring to give it back, if
+    /// it was another one. Listening to the same one again changes nothing,
+    /// so what it had before stays known.
+    pub(crate) fn start(&mut self, id: AudioId, was: bool) -> Option<(AudioId, bool)> {
+        if self.id() == Some(id) {
+            return None;
+        }
+        self.0.replace((id, was))
+    }
+
+    /// Stops listening to `id` (if it is the one listened to): the channel
+    /// and the monitoring to give it back.
+    pub(crate) fn stop(&mut self, id: AudioId) -> Option<(AudioId, bool)> {
+        if self.id() == Some(id) {
+            self.0.take()
+        } else {
+            None
+        }
+    }
+
+    /// Stops listening to whichever channel it was.
+    pub(crate) fn stop_any(&mut self) -> Option<(AudioId, bool)> {
+        self.0.take()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_channel_listened_to_at_a_time() {
+        let mut listening = Listening::default();
+        assert_eq!(listening.id(), None);
+        assert_eq!(listening.stop(1), None);
+        assert_eq!(listening.stop_any(), None);
+
+        // The mic wasn't monitored; listening again keeps that.
+        assert_eq!(listening.start(1, false), None);
+        assert_eq!(listening.start(1, true), None);
+        assert_eq!(listening.id(), Some(1));
+
+        // Another mic takes over: the first gets its monitoring back.
+        assert_eq!(listening.start(2, true), Some((1, false)));
+        assert_eq!(listening.id(), Some(2));
+        // Stopping a channel not listened to changes nothing.
+        assert_eq!(listening.stop(1), None);
+        assert_eq!(listening.id(), Some(2));
+        // The second one was monitored by the user: it stays so.
+        assert_eq!(listening.stop(2), Some((2, true)));
+        assert_eq!(listening, Listening::default());
+
+        listening.start(3, false);
+        assert_eq!(listening.stop_any(), Some((3, false)));
+        assert_eq!(listening.stop_any(), None);
+    }
 
     #[test]
     fn gate_is_saved_with_the_channel() {

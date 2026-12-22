@@ -46,6 +46,9 @@ impl Engine<'_> {
             }
             (Some(i), true) => {
                 log::info!("{} disabled", channel.label());
+                if self.listening.id() == Some(self.audio[i].id) {
+                    self.stop_listening();
+                }
                 let entry = self.audio.remove(i);
                 self.parked_audio.insert(channel, entry.state);
                 self.ctx.set_output_source(source_type(channel).1, None);

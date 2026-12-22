@@ -139,6 +139,9 @@ export struct AudioRow {
     // A mic's voice activation: -1 none (not a mic), 0 off, 1 automatic,
     // 2 manual. Its live levels are in `App.gate-levels`.
     gate-mode: int,
+    // "Hear yourself": the mic plays on the monitoring device while its
+    // input sensitivity is set (never saved).
+    listening: bool,
 }
 
 // One line of the stats panel. `warn`: the value is a problem (dropped
@@ -515,6 +518,8 @@ export global App {
     // A mic's voice activation: its id, the mode (0 off, 1 automatic,
     // 2 manual) and the manual threshold as a meter position.
     callback set-audio-gate(int, int, float);
+    // "Hear yourself" on a mic: its id and on or off.
+    callback set-audio-listen(int, bool);
     // Brings every hidden mixer channel back.
     callback unhide-audio();
     callback open-settings();

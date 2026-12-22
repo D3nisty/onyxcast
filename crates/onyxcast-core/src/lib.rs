@@ -338,6 +338,12 @@ pub enum Command {
     SetAudioTracks(AudioId, Tracks),
     /// A mic's voice activation ("input sensitivity").
     SetAudioGate(AudioId, Gate),
+    /// "Hear yourself" while setting a mic's input sensitivity: plays the
+    /// mic, after its filters, on the monitoring device too (the stream
+    /// and recording are unchanged). One mic at a time; never saved. It
+    /// stops when the mic is removed or hidden, the scene collection
+    /// changes and on shutdown; [`AudioInfo::listening`] tells.
+    SetAudioListen(AudioId, bool),
     /// Hides a mixer entry (OBS's "Hide") or shows it again. A hidden
     /// one keeps working. A scene's source keeps it in the collection.
     SetAudioHidden(AudioId, bool),

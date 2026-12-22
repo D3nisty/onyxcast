@@ -288,6 +288,8 @@ struct Engine<'a> {
     /// Mute and fader of mixer channels whose device is disabled, kept for
     /// when they come back.
     parked_audio: BTreeMap<AudioChannel, AudioState>,
+    /// The mic played back for "Hear yourself" (§5.20), if any.
+    listening: crate::mixer::Listening,
     stats_wanted: bool,
     /// The selected source's rectangle as last sent to the UI.
     sent_selection: Option<Rect>,
@@ -427,6 +429,7 @@ impl<'a> Engine<'a> {
             next_id: 1,
             audio: Vec::new(),
             parked_audio: BTreeMap::new(),
+            listening: Default::default(),
             stats_wanted: false,
             sent_selection: None,
             last_stats: None,
@@ -685,6 +688,7 @@ impl<'a> Engine<'a> {
                     ..gate
                 };
             }),
+            C::SetAudioListen(id, on) => self.set_audio_listen(id, on),
             C::SetAudioChannelState(channel, state) => self.set_channel_state(channel, state),
             C::ListAudioDevices => self.list_audio_devices(),
             C::SwitchCollection(name) => {
@@ -1606,6 +1610,9 @@ impl<'a> Engine<'a> {
             self.notice(err);
             return;
         }
+        if self.stop_listening() {
+            self.publish_mixer();
+        }
         // Clear the old collection, and wait until its sources are gone so
         // the new one's scenes find their own sources by name. The preview
         // holds the selected item, so unselect first.
@@ -1886,6 +1893,12 @@ impl<'a> Engine<'a> {
         if hidden_changed && scene_source {
             (entry.source).set_private_flag(crate::mixer::MIXER_HIDDEN, entry.state.hidden);
         }
+        // A hidden channel's row is gone, and with it the way to stop.
+        if entry.state.hidden
+            && let Some(restore) = self.listening.stop(id)
+        {
+            self.restore_monitoring(restore);
+        }
         self.publish_mixer();
         if (tracks_changed || hidden_changed) && scene_source {
             self.save_collection();
@@ -1951,6 +1964,51 @@ impl<'a> Engine<'a> {
         self.publish_mixer();
     }
 
+    /// "Hear yourself": plays mic `id` on the monitoring device too, or
+    /// stops. Listening to one mic stops the one before.
+    fn set_audio_listen(&mut self, id: AudioId, on: bool) {
+        if on {
+            let Some(entry) = (self.audio.iter()).find(|a| a.id == id && a.gate.is_some()) else {
+                return;
+            };
+            if self.listening.id() == Some(id) {
+                return;
+            }
+            let was = entry.source.is_monitoring();
+            entry.source.set_monitoring(true);
+            log::info!("{}: hear yourself on", entry.name);
+            if let Some(before) = self.listening.start(id, was) {
+                self.restore_monitoring(before);
+            }
+        } else {
+            let Some(restore) = self.listening.stop(id) else {
+                return;
+            };
+            self.restore_monitoring(restore);
+        }
+        self.publish_mixer();
+    }
+
+    /// Stops "Hear yourself" on whichever mic it was on; whether it was on.
+    /// The caller publishes the mixer.
+    pub(super) fn stop_listening(&mut self) -> bool {
+        match self.listening.stop_any() {
+            Some(restore) => {
+                self.restore_monitoring(restore);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Gives a mic the monitoring it had before "Hear yourself".
+    fn restore_monitoring(&self, (id, was): (AudioId, bool)) {
+        if let Some(entry) = self.audio.iter().find(|a| a.id == id) {
+            entry.source.set_monitoring(was);
+            log::info!("{}: hear yourself off", entry.name);
+        }
+    }
+
     fn publish_mixer(&self) {
         self.emit(Event::Mixer(
             self.audio
@@ -1964,6 +2022,7 @@ impl<'a> Engine<'a> {
                     state: a.state,
                     meter: a.meter.as_ref().map(|m| Meter(m.levels())),
                     gate: a.gate.as_ref().map(|g| GateMeter(g.levels())),
+                    listening: self.listening.id() == Some(a.id),
                 })
                 .collect(),
         ));
@@ -2340,6 +2399,7 @@ impl<'a> Engine<'a> {
     // --- Shutdown -----------------------------------------------------------
 
     fn shutdown(mut self) {
+        self.stop_listening();
         self.save_collection();
         self.end_replay();
         self.stop_virtual_camera();
