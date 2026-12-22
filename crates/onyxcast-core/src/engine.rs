@@ -309,6 +309,9 @@ struct Engine<'a> {
     /// The transition on the program channel: the current one, or the one
     /// a quick transition used until the next switch.
     transition_on_air: std::cell::Cell<usize>,
+    /// How many transitions have run, for the remote control: a Cut is over
+    /// before anybody looks.
+    transition_runs: std::cell::Cell<u64>,
     quick_transitions: Vec<crate::QuickTransition>,
     cpu: Option<CpuUsage>,
     remote: remote::Remote,
@@ -459,6 +462,7 @@ impl<'a> Engine<'a> {
             transition: 0,
             transition_ms: transitions::DEFAULT_DURATION_MS,
             transition_on_air: std::cell::Cell::new(0),
+            transition_runs: std::cell::Cell::new(0),
             quick_transitions: Vec::new(),
             cpu: CpuUsage::start(),
             remote: remote::Remote::default(),

@@ -26,6 +26,9 @@ pub struct State {
     pub transition_ms: u32,
     /// A transition runs now: its index.
     pub transitioning: Option<usize>,
+    /// How many have run, and the last one's index: a short one may be over
+    /// before a state shows it.
+    pub transition_run: (u64, usize),
     pub stream: StreamPhase,
     pub record: Record,
     pub replay: Replay,

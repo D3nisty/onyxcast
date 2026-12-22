@@ -447,19 +447,31 @@ fn transitions(out: &mut Events, old: &State, new: &State) {
             json!({"transitionDuration": new.transition_ms}),
         );
     }
-    if old.transitioning != new.transitioning {
-        if let Some(data) = old.transitioning.and_then(|i| named(old, i)) {
-            out.push(
-                intent::TRANSITIONS,
-                "SceneTransitionVideoEnded",
-                data.clone(),
-            );
-            out.push(intent::TRANSITIONS, "SceneTransitionEnded", data);
-        }
-        if let Some(data) = new.transitioning.and_then(|i| named(new, i)) {
-            out.push(intent::TRANSITIONS, "SceneTransitionStarted", data);
+    let ran = old.transition_run.0 != new.transition_run.0;
+    if old.transitioning == new.transitioning && !ran {
+        return;
+    }
+    if let Some(data) = old.transitioning.and_then(|i| named(old, i)) {
+        transition_ended(out, data);
+    }
+    // One that is over already (a Cut) counts as well.
+    let over = new.transitioning.is_none() && ran;
+    let started = (new.transitioning).or(over.then_some(new.transition_run.1));
+    if let Some(data) = started.and_then(|i| named(new, i)) {
+        out.push(intent::TRANSITIONS, "SceneTransitionStarted", data.clone());
+        if over {
+            transition_ended(out, data);
         }
     }
+}
+
+fn transition_ended(out: &mut Events, data: Value) {
+    out.push(
+        intent::TRANSITIONS,
+        "SceneTransitionVideoEnded",
+        data.clone(),
+    );
+    out.push(intent::TRANSITIONS, "SceneTransitionEnded", data);
 }
 
 const STARTING: &str = "OBS_WEBSOCKET_OUTPUT_STARTING";
@@ -863,5 +875,25 @@ mod tests {
             names(&new, &old),
             ["SceneTransitionVideoEnded", "SceneTransitionEnded"]
         );
+    }
+
+    #[test]
+    fn a_transition_too_short_to_see_starts_and_ends() {
+        const ALL: [&str; 3] = [
+            "SceneTransitionStarted",
+            "SceneTransitionVideoEnded",
+            "SceneTransitionEnded",
+        ];
+        let old = base();
+        let mut new = base();
+        new.transition_run = (1, 0);
+        assert_eq!(names(&old, &new), ALL);
+        // Another one began while the first was running.
+        let mut first = base();
+        first.transition_run = (1, 0);
+        first.transitioning = Some(0);
+        let mut second = first.clone();
+        second.transition_run = (2, 0);
+        assert_eq!(names(&first, &second), [ALL[1], ALL[2], ALL[0]]);
     }
 }

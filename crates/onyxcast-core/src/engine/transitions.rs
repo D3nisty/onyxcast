@@ -330,6 +330,9 @@ impl Engine<'_> {
             return;
         }
         let started = through.is_some_and(|(_, ms)| transition.transition_start(ms.max(1), scene));
+        if started {
+            self.transition_runs.set(self.transition_runs.get() + 1);
+        }
         if !started {
             transition.transition_set(Some(scene));
         }

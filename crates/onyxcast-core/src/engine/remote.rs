@@ -224,6 +224,7 @@ impl Engine<'_> {
             transition: self.transition,
             transition_ms: self.transition_ms,
             transitioning: running.then_some(on_air),
+            transition_run: (self.transition_runs.get(), on_air),
             stream,
             record,
             replay,
