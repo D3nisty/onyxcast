@@ -197,7 +197,7 @@ export component SceneSwitchWindow inherits Window {
     preferred-width: 560px;
     preferred-height: 560px;
     min-width: 340px;
-    min-height: 300px;
+    min-height: 340px;
     background: Theme.bg-app;
     default-font-family: Theme.family-ui;
     default-font-size: Theme.size-md;
@@ -302,7 +302,8 @@ export component SceneSwitchWindow inherits Window {
                 }
             }
         }
-        Hint {
+        // In a small window the rules need the room more.
+        if root.height >= 440px: Hint {
             text: @tr("The first rule that fits wins. A scene you choose yourself stays until something new happens.");
         }
 

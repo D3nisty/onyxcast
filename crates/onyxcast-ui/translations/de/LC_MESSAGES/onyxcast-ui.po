@@ -881,8 +881,8 @@ msgid "Profile names use letters, digits, spaces, - _ . (up to 40)"
 msgstr "Profilnamen bestehen aus Buchstaben, Ziffern, Leerzeichen, - _ . (bis zu 40)"
 
 #: crates/onyxcast-core/src/settings.rs:200
-#: crates/onyxcast-ui/ui/scene_switch.slint:431
-#: crates/onyxcast-ui/ui/scene_switch.slint:436
+#: crates/onyxcast-ui/ui/scene_switch.slint:432
+#: crates/onyxcast-ui/ui/scene_switch.slint:437
 msgid "Program"
 msgstr "Programm"
 
@@ -1995,7 +1995,7 @@ msgstr "Ganz nach oben"
 #: crates/onyxcast-ui/ui/panels.slint:791
 #: crates/onyxcast-ui/ui/scene_switch.slint:287
 #: crates/onyxcast-ui/ui/scene_switch.slint:288
-#: crates/onyxcast-ui/ui/scene_switch.slint:525
+#: crates/onyxcast-ui/ui/scene_switch.slint:526
 #: crates/onyxcast-ui/ui/sidebar.slint:286
 msgid "Move up"
 msgstr "Nach oben"
@@ -2006,7 +2006,7 @@ msgstr "Nach oben"
 #: crates/onyxcast-ui/ui/panels.slint:792
 #: crates/onyxcast-ui/ui/scene_switch.slint:296
 #: crates/onyxcast-ui/ui/scene_switch.slint:297
-#: crates/onyxcast-ui/ui/scene_switch.slint:535
+#: crates/onyxcast-ui/ui/scene_switch.slint:536
 #: crates/onyxcast-ui/ui/sidebar.slint:295
 msgid "Move down"
 msgstr "Nach unten"
@@ -2184,7 +2184,7 @@ msgstr "Immer im Vordergrund"
 #: crates/onyxcast-ui/ui/interact.slint:136
 #: crates/onyxcast-ui/ui/item_transitions.slint:185
 #: crates/onyxcast-ui/ui/properties.slint:829
-#: crates/onyxcast-ui/ui/scene_switch.slint:346
+#: crates/onyxcast-ui/ui/scene_switch.slint:347
 #: crates/onyxcast-ui/ui/settings.slint:2519
 #: crates/onyxcast-ui/ui/transition.slint:99
 msgid "Close"
@@ -4109,7 +4109,7 @@ msgstr "Keine Quelle passt zu „{}“."
 #: crates/onyxcast-ui/ui/main.slint:1147
 #: crates/onyxcast-ui/ui/panels.slint:374
 #: crates/onyxcast-ui/ui/panels.slint:621
-#: crates/onyxcast-ui/ui/scene_switch.slint:654
+#: crates/onyxcast-ui/ui/scene_switch.slint:655
 #: crates/onyxcast-ui/ui/settings.slint:1967
 #: crates/onyxcast-ui/ui/twitch.slint:871
 msgid "Cancel"
@@ -4428,8 +4428,8 @@ msgstr "Läuft immer, wenn die Quelle über ihr Auge oder von einem Plugin einge
 #: crates/onyxcast-ui/ui/item_transitions.slint:109
 #: crates/onyxcast-ui/ui/panels.slint:226
 #: crates/onyxcast-ui/ui/panels.slint:570
-#: crates/onyxcast-ui/ui/scene_switch.slint:627
-#: crates/onyxcast-ui/ui/scene_switch.slint:630
+#: crates/onyxcast-ui/ui/scene_switch.slint:628
+#: crates/onyxcast-ui/ui/scene_switch.slint:631
 #: crates/onyxcast-ui/ui/transition.slint:23
 msgid "Transition"
 msgstr "Übergang"
@@ -4768,7 +4768,7 @@ msgstr "PROGRAMM"
 
 #: crates/onyxcast-ui/ui/panels.slint:512
 #: crates/onyxcast-ui/ui/panels.slint:785
-#: crates/onyxcast-ui/ui/scene_switch.slint:660
+#: crates/onyxcast-ui/ui/scene_switch.slint:661
 #: crates/onyxcast-ui/ui/settings.slint:1040
 msgid "Add"
 msgstr "Hinzufügen"
@@ -5360,7 +5360,7 @@ msgstr "Regel hinzufügen"
 
 #: crates/onyxcast-ui/ui/scene_switch.slint:269
 #: crates/onyxcast-ui/ui/scene_switch.slint:270
-#: crates/onyxcast-ui/ui/scene_switch.slint:364
+#: crates/onyxcast-ui/ui/scene_switch.slint:365
 msgid "Edit rule"
 msgstr "Regel bearbeiten"
 
@@ -5369,160 +5369,160 @@ msgstr "Regel bearbeiten"
 msgid "Remove rule"
 msgstr "Regel entfernen"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:306
+#: crates/onyxcast-ui/ui/scene_switch.slint:307
 msgid "The first rule that fits wins. A scene you choose yourself stays until something new happens."
 msgstr "Die erste passende Regel gewinnt. Eine Szene, die du selbst wählst, bleibt, bis etwas Neues passiert."
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:312
-#: crates/onyxcast-ui/ui/scene_switch.slint:315
+#: crates/onyxcast-ui/ui/scene_switch.slint:313
+#: crates/onyxcast-ui/ui/scene_switch.slint:316
 msgid "When no rule applies any more"
 msgstr "Wenn keine Regel mehr zutrifft"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:328
+#: crates/onyxcast-ui/ui/scene_switch.slint:329
 msgid "Wait before switching, so quick window changes don't count"
 msgstr "Vor dem Wechsel warten, damit kurze Fensterwechsel nicht zählen"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:334
+#: crates/onyxcast-ui/ui/scene_switch.slint:335
 msgid "Wait before switching"
 msgstr "Vor dem Wechsel warten"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:364
+#: crates/onyxcast-ui/ui/scene_switch.slint:365
 msgid "New rule"
 msgstr "Neue Regel"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:385
-#: crates/onyxcast-ui/ui/scene_switch.slint:388
+#: crates/onyxcast-ui/ui/scene_switch.slint:386
+#: crates/onyxcast-ui/ui/scene_switch.slint:389
 msgid "When"
 msgstr "Wenn"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:402
+#: crates/onyxcast-ui/ui/scene_switch.slint:403
 msgid "Take it from an open window"
 msgstr "Von einem offenen Fenster übernehmen"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:408
+#: crates/onyxcast-ui/ui/scene_switch.slint:409
 msgid "Open windows"
 msgstr "Offene Fenster"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:418
 #: crates/onyxcast-ui/ui/scene_switch.slint:419
+#: crates/onyxcast-ui/ui/scene_switch.slint:420
 msgid "List the open windows again"
 msgstr "Offene Fenster neu auflisten"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:431
+#: crates/onyxcast-ui/ui/scene_switch.slint:432
 msgid "Program (empty: any)"
 msgstr "Programm (leer: jedes)"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:435
+#: crates/onyxcast-ui/ui/scene_switch.slint:436
 msgid "e.g. game.exe"
 msgstr "z. B. spiel.exe"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:445
+#: crates/onyxcast-ui/ui/scene_switch.slint:446
 msgid "Window title (empty: any)"
 msgstr "Fenstertitel (leer: jeder)"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:449
+#: crates/onyxcast-ui/ui/scene_switch.slint:450
 msgid "a part of it"
 msgstr "ein Teil davon"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:449
+#: crates/onyxcast-ui/ui/scene_switch.slint:450
 msgid "e.g. My game - Level *"
 msgstr "z. B. Mein Spiel - Level *"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:450
+#: crates/onyxcast-ui/ui/scene_switch.slint:451
 msgid "Window title"
 msgstr "Fenstertitel"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:456
+#: crates/onyxcast-ui/ui/scene_switch.slint:457
 msgid "How to compare the title"
 msgstr "Wie der Titel verglichen wird"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:457
+#: crates/onyxcast-ui/ui/scene_switch.slint:458
 msgid "The title contains this"
 msgstr "Der Titel enthält das"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:457
+#: crates/onyxcast-ui/ui/scene_switch.slint:458
 msgid "This is the whole title (* stands for any text)"
 msgstr "Das ist der ganze Titel (* steht für beliebigen Text)"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:469
-#: crates/onyxcast-ui/ui/scene_switch.slint:472
+#: crates/onyxcast-ui/ui/scene_switch.slint:470
+#: crates/onyxcast-ui/ui/scene_switch.slint:473
 msgid "Video or sound"
 msgstr "Video oder Ton"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:481
+#: crates/onyxcast-ui/ui/scene_switch.slint:482
 msgid "A source that plays a file, in the scene that is live. One that repeats never ends."
 msgstr "Eine Quelle, die eine Datei abspielt, in der Szene, die gerade live ist. Eine, die sich wiederholt, endet nie."
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:488
-#: crates/onyxcast-ui/ui/scene_switch.slint:491
+#: crates/onyxcast-ui/ui/scene_switch.slint:489
+#: crates/onyxcast-ui/ui/scene_switch.slint:492
 msgid "Scene that is on"
 msgstr "Szene, die läuft"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:504
+#: crates/onyxcast-ui/ui/scene_switch.slint:505
 msgid "Scenes, in this order"
 msgstr "Szenen, in dieser Reihenfolge"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:517
+#: crates/onyxcast-ui/ui/scene_switch.slint:518
 msgid "{} (gone)"
 msgstr "{} (nicht mehr da)"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:524
+#: crates/onyxcast-ui/ui/scene_switch.slint:525
 msgid "Move {} up"
 msgstr "{} nach oben"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:534
+#: crates/onyxcast-ui/ui/scene_switch.slint:535
 msgid "Move {} down"
 msgstr "{} nach unten"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:544
+#: crates/onyxcast-ui/ui/scene_switch.slint:545
 msgid "Take {} out"
 msgstr "{} herausnehmen"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:545
+#: crates/onyxcast-ui/ui/scene_switch.slint:546
 msgid "Take out"
 msgstr "Herausnehmen"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:555
-#: crates/onyxcast-ui/ui/scene_switch.slint:558
+#: crates/onyxcast-ui/ui/scene_switch.slint:556
+#: crates/onyxcast-ui/ui/scene_switch.slint:559
 msgid "Add a scene"
 msgstr "Szene hinzufügen"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:566
-#: crates/onyxcast-ui/ui/scene_switch.slint:569
+#: crates/onyxcast-ui/ui/scene_switch.slint:567
+#: crates/onyxcast-ui/ui/scene_switch.slint:570
 msgid "After the last scene"
 msgstr "Nach der letzten Szene"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:570
+#: crates/onyxcast-ui/ui/scene_switch.slint:571
 msgid "Start again with the first"
 msgstr "Wieder mit der ersten beginnen"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:570
+#: crates/onyxcast-ui/ui/scene_switch.slint:571
 msgid "Stay there"
 msgstr "Dort bleiben"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:582
-#: crates/onyxcast-ui/ui/scene_switch.slint:587
+#: crates/onyxcast-ui/ui/scene_switch.slint:583
+#: crates/onyxcast-ui/ui/scene_switch.slint:588
 msgid "Time of day, every day"
 msgstr "Uhrzeit, jeden Tag"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:597
+#: crates/onyxcast-ui/ui/scene_switch.slint:598
 msgid "Each for (seconds, or minutes:seconds)"
 msgstr "Jede für (Sekunden oder Minuten:Sekunden)"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:597
+#: crates/onyxcast-ui/ui/scene_switch.slint:598
 msgid "For (seconds, or minutes:seconds)"
 msgstr "Dauer (Sekunden oder Minuten:Sekunden)"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:602
+#: crates/onyxcast-ui/ui/scene_switch.slint:603
 msgid "How long, in seconds or minutes:seconds"
 msgstr "Dauer in Sekunden oder Minuten:Sekunden"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:612
-#: crates/onyxcast-ui/ui/scene_switch.slint:615
+#: crates/onyxcast-ui/ui/scene_switch.slint:613
+#: crates/onyxcast-ui/ui/scene_switch.slint:616
 msgid "Go to scene"
 msgstr "Zu dieser Szene wechseln"
 
-#: crates/onyxcast-ui/ui/scene_switch.slint:660
+#: crates/onyxcast-ui/ui/scene_switch.slint:661
 #: crates/onyxcast-ui/ui/settings.slint:2512
 msgid "Save"
 msgstr "Speichern"
