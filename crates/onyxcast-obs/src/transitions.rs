@@ -61,9 +61,40 @@ impl Context {
         name: &str,
         size: (u32, u32),
     ) -> Result<Source, Error> {
-        let transition = self.create_private_source(id, name, &Data::new())?;
+        self.create_transition_with(id, name, size, &Data::new())
+    }
+
+    /// [`Context::create_transition`] with settings.
+    pub fn create_transition_with(
+        &self,
+        id: &str,
+        name: &str,
+        size: (u32, u32),
+        settings: &Data,
+    ) -> Result<Source, Error> {
+        let transition = self.create_private_source(id, name, settings)?;
         transition.set_transition_size(size);
         Ok(transition)
+    }
+
+    /// How long a video or sound file plays, in ms; `None` if that can't
+    /// be told soon. Opens the file for a moment and plays nothing.
+    pub fn media_length_ms(&self, file: &str) -> Option<u32> {
+        let settings = Data::new()
+            .set_bool("is_local_file", true)
+            .set_string("local_file", &file.replace('\0', ""))
+            .set_bool("log_changes", false);
+        let media = (self.create_private_source("ffmpeg_source", "File length", &settings)).ok()?;
+        // The media source opens the file on a thread of its own.
+        for _ in 0..80 {
+            // SAFETY: the source is live.
+            let ms = unsafe { sys::obs_source_media_get_duration(media.as_ptr()) };
+            if ms > 0 {
+                return u32::try_from(ms).ok();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        None
     }
 
     /// Creates a transition saved with [`Source::save_json`] (also OBS's
