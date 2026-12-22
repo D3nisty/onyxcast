@@ -29,6 +29,7 @@ pub use twitch::actions::{
     PREDICTION_LIMITS, PollChoice, PollInfo, PollLimits, PollStatus, RAID_COUNTDOWN, RaidStream,
     RaidTarget, TwitchAccess, TwitchAction, TwitchDone, TwitchRequest, TwitchUpdate, blocked,
 };
+pub use twitch::ingests::{Ingest, nearest_ingests};
 #[cfg(debug_assertions)]
 pub use twitch::mock::secrets as twitch_mock_secrets;
 
