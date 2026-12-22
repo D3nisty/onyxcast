@@ -190,11 +190,15 @@ Onyxcast {version} (test version / Testversion)
 
 English
 -------
-1. Unpack the whole folder anywhere (not into Program Files), e.g. your
+1. Before unpacking: right-click the zip file, choose Properties, tick
+   \"Unblock\" at the bottom and click OK. The test version is not signed;
+   this tells Windows you trust the download, so it doesn't block the
+   files inside.
+2. Unpack the whole folder anywhere (not into Program Files), e.g. your
    Desktop or D:\\Onyxcast. Keep the folders together.
-2. Start Onyxcast.exe in this folder.
-3. Windows may show \"Windows protected your PC\": the test version is not
-   signed. Click \"More info\", then \"Run anyway\".
+3. Start Onyxcast.exe in this folder.
+4. If Windows still shows \"Windows protected your PC\", click \"More
+   info\", then \"Run anyway\".
 
 Settings, scenes and logs are kept in %APPDATA%\\Onyxcast. To report a
 problem, describe what you did and attach the newest file from
@@ -206,12 +210,15 @@ the settings).
 
 Deutsch
 -------
-1. Den ganzen Ordner irgendwohin entpacken (nicht nach \"Programme\"), z. B.
+1. Vor dem Entpacken: Rechtsklick auf die Zip-Datei, \"Eigenschaften\",
+   unten \"Zulassen\" ankreuzen und OK klicken. Die Testversion ist nicht
+   signiert; so weiß Windows, dass du dem Download vertraust, und blockiert
+   die Dateien darin nicht.
+2. Den ganzen Ordner irgendwohin entpacken (nicht nach \"Programme\"), z. B.
    auf den Desktop oder nach D:\\Onyxcast. Die Ordner zusammen lassen.
-2. Onyxcast.exe in diesem Ordner starten.
-3. Windows zeigt vielleicht \"Der Computer wurde durch Windows geschützt\":
-   die Testversion ist nicht signiert. \"Weitere Informationen\", dann
-   \"Trotzdem ausführen\" klicken.
+3. Onyxcast.exe in diesem Ordner starten.
+4. Zeigt Windows trotzdem \"Der Computer wurde durch Windows geschützt\":
+   \"Weitere Informationen\", dann \"Trotzdem ausführen\" klicken.
 
 Einstellungen, Szenen und Logs liegen in %APPDATA%\\Onyxcast. Bei einem
 Fehler bitte beschreiben, was du gemacht hast, und die neueste Datei aus
