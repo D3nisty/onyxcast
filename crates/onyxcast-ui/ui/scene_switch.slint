@@ -1,0 +1,670 @@
+// The window for automatic scene switching (like OBS's Automatic Scene
+// Switcher, simpler): the rules in their order, each as a sentence, and a
+// form to add or change one. Opened from the Scenes panel. Everything but
+// the form applies at once.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { App } from "app.slint";
+import { Button, Icons, ListFrame, TextField } from "widgets.slint";
+import { Choice } from "properties.slint";
+
+export struct SwitchRuleRow {
+    id: int,
+    // "When game.exe is in front, go to “Game”".
+    text: string,
+    enabled: bool,
+    // What is wrong with it, or empty; `skipped`: so much that it does nothing.
+    problem: string,
+    skipped: bool,
+    // It acted last.
+    last: bool,
+}
+
+// A scene of a rotation.
+export struct TurnRow {
+    name: string,
+    gone: bool,
+}
+
+component Label inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    overflow: elide;
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// One rule. Its sentence is shown whole, on as many lines as it takes.
+component RuleRow inherits Rectangle {
+    in property <SwitchRuleRow> rule;
+    in property <bool> selected;
+    callback clicked();
+    callback opened();
+    callback toggled();
+
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: list-item;
+    accessible-label: root.rule.text;
+    accessible-description: root.rule.problem;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.opened();
+        }
+    }
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        spacing: Theme.space-sm;
+        VerticalLayout {
+            alignment: start;
+            Button {
+                text: root.rule.enabled ? @tr("Turn off: {}", root.rule.text) : @tr("Turn on: {}", root.rule.text);
+                tooltip: @tr("This rule on or off");
+                icon: root.rule.enabled ? Icons.view : Icons.hide;
+                flat: true;
+                clicked => {
+                    root.toggled();
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.rule.text;
+                color: root.rule.enabled && !root.rule.skipped ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-md;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if root.rule.problem != "": HorizontalLayout {
+                spacing: Theme.space-xs;
+                Text {
+                    text: Icons.warning;
+                    font-family: Theme.family-icon;
+                    font-size: Theme.size-sm;
+                    color: Theme.live;
+                    accessible-role: none;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.rule.problem;
+                    font-size: Theme.size-sm;
+                    color: Theme.fg-primary;
+                    wrap: word-wrap;
+                    accessible-role: none;
+                }
+            }
+        }
+        if root.rule.last: Text {
+            text: Icons.switcher;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md;
+            color: Theme.accent;
+            vertical-alignment: center;
+            accessible-label: @tr("Acted last");
+        }
+    }
+}
+
+export component SceneSwitchWindow inherits Window {
+    in property <[SwitchRuleRow]> rules;
+    // The chosen rule's id, or -1.
+    in-out property <int> selected: -1;
+    // "The scene stays", "Back to the scene before", "Go to …".
+    in property <[string]> otherwise-options;
+    in property <int> otherwise;
+    in property <[string]> settle-options;
+    in property <int> settle;
+
+    // The form for one rule; `is-new`: it isn't in the list yet.
+    in property <bool> editing;
+    in property <bool> is-new;
+    in property <[string]> kinds;
+    in property <[string]> scenes;
+    in property <[string]> media;
+    in property <[string]> transitions;
+    in property <[string]> open-windows;
+    in-out property <int> kind;
+    in-out property <string> program;
+    in-out property <string> window-title;
+    in-out property <int> title-mode;
+    in-out property <int> watched-scene: -1;
+    in-out property <int> watched-media: -1;
+    in-out property <string> time-span;
+    in-out property <string> time-of-day;
+    in property <[TurnRow]> turns;
+    in-out property <int> turn-mode;
+    in-out property <int> target: -1;
+    in-out property <int> transition;
+    // What the rule reads like so far, and what is still missing.
+    in property <string> draft;
+    in property <string> missing;
+
+    // Which fields the kind has; the numbers are the places in `kinds`.
+    property <bool> has-window: root.kind == 0;
+    property <bool> has-program: root.kind == 0 || root.kind == 1;
+    property <bool> has-media: root.kind == 2;
+    property <bool> has-watched: root.kind == 3;
+    property <bool> has-turns: root.kind == 4;
+    property <bool> has-clock: root.kind == 5;
+    property <bool> has-span: root.kind == 3 || root.kind == 4 || root.kind == 10;
+
+    property <int> place: root.place-of(root.selected);
+
+    callback add();
+    callback edit(int);
+    callback remove(int);
+    // true: up, false: down.
+    callback move(int, bool);
+    callback enable(int, bool);
+    callback set-otherwise(int);
+    callback set-settle(int);
+    // A field of the form changed.
+    callback changed-form();
+    callback list-windows();
+    callback pick-window(int);
+    callback add-turn(int);
+    callback remove-turn(int);
+    callback move-turn(int, bool);
+    callback save();
+    callback cancel();
+    callback close-window();
+    // The place of a rule in the list, or -1.
+    pure callback find-rule([SwitchRuleRow], int) -> int;
+
+    pure function place-of(id: int) -> int {
+        root.find-rule(root.rules, id)
+    }
+
+    title: @tr("Automatic scene switching");
+    preferred-width: 560px;
+    preferred-height: 560px;
+    min-width: 340px;
+    min-height: 340px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // --- The rules -----------------------------------------------------------
+
+    if !root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            Button {
+                text: @tr("Switch scenes automatically");
+                icon: Icons.switcher;
+                show-text: true;
+                toggle: true;
+                checked: App.switcher-on;
+                enabled: App.engine-ready;
+                clicked => {
+                    App.set-switcher(!App.switcher-on);
+                }
+            }
+            Label {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: App.switcher-status;
+                vertical-alignment: center;
+            }
+        }
+
+        ListFrame {
+            vertical-stretch: 1;
+            if root.rules.length == 0: Hint {
+                text: @tr("No rules yet. A rule changes the scene for you: when your game is in front, when the intro has run for a minute, when the stream's connection is bad.\n\nAdd one with the plus below, then turn the switch on.");
+            }
+            for rule in root.rules: RuleRow {
+                rule: rule;
+                selected: rule.id == root.selected;
+                clicked => {
+                    root.selected = rule.id;
+                }
+                opened => {
+                    root.edit(rule.id);
+                }
+                toggled => {
+                    root.enable(rule.id, !rule.enabled);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            alignment: start;
+            Button {
+                text: @tr("Add rule");
+                tooltip: @tr("Add rule");
+                icon: Icons.add;
+                enabled: App.engine-ready;
+                clicked => {
+                    root.add();
+                }
+            }
+            Button {
+                text: @tr("Edit rule");
+                tooltip: @tr("Edit rule");
+                icon: Icons.edit;
+                enabled: root.place >= 0;
+                clicked => {
+                    root.edit(root.selected);
+                }
+            }
+            Button {
+                text: @tr("Remove rule");
+                tooltip: @tr("Remove rule");
+                icon: Icons.remove;
+                enabled: root.place >= 0;
+                clicked => {
+                    root.remove(root.selected);
+                }
+            }
+            Button {
+                text: @tr("Move up");
+                tooltip: @tr("Move up");
+                icon: Icons.up;
+                enabled: root.place > 0;
+                clicked => {
+                    root.move(root.selected, true);
+                }
+            }
+            Button {
+                text: @tr("Move down");
+                tooltip: @tr("Move down");
+                icon: Icons.down;
+                enabled: root.place >= 0 && root.place < root.rules.length - 1;
+                clicked => {
+                    root.move(root.selected, false);
+                }
+            }
+        }
+        // In a small window the rules need the room more.
+        if root.height >= 440px: Hint {
+            text: @tr("The first rule that fits wins. A scene you choose yourself stays until something new happens.");
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            Label {
+                text: @tr("When no rule applies any more");
+            }
+            Choice {
+                label: @tr("When no rule applies any more");
+                options: root.otherwise-options;
+                current: root.otherwise;
+                max-rows: 5;
+                enabled: App.engine-ready;
+                chosen(i) => {
+                    root.set-otherwise(i);
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            Label {
+                text: @tr("Wait before switching, so quick window changes don't count");
+            }
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Choice {
+                    horizontal-stretch: 1;
+                    label: @tr("Wait before switching");
+                    options: root.settle-options;
+                    current: root.settle;
+                    max-rows: 5;
+                    enabled: App.engine-ready;
+                    chosen(i) => {
+                        root.set-settle(i);
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Close");
+                        primary: true;
+                        clicked => {
+                            root.close-window();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- One rule ------------------------------------------------------------
+
+    if root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Text {
+            text: root.is-new ? @tr("New rule") : @tr("Edit rule");
+            color: Theme.fg-primary;
+            font-size: Theme.size-lg;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        form := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: fields.preferred-height;
+            fields := VerticalLayout {
+                width: form.visible-width;
+                padding-right: Theme.space-md;
+                padding-bottom: Theme.space-sm;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("When");
+                    }
+                    Choice {
+                        label: @tr("When");
+                        options: root.kinds;
+                        current: root.kind;
+                        max-rows: 11;
+                        chosen(i) => {
+                            root.kind = i;
+                            root.changed-form();
+                        }
+                    }
+                }
+
+                if root.has-program: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Take it from an open window");
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        Choice {
+                            horizontal-stretch: 1;
+                            label: @tr("Open windows");
+                            options: root.open-windows;
+                            current: -1;
+                            chosen(i) => {
+                                root.pick-window(i);
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            Button {
+                                text: @tr("List the open windows again");
+                                tooltip: @tr("List the open windows again");
+                                icon: Icons.reload;
+                                clicked => {
+                                    root.list-windows();
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.has-program: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: root.has-window ? @tr("Program (empty: any)") : @tr("Program");
+                    }
+                    TextField {
+                        text <=> root.program;
+                        placeholder: @tr("e.g. game.exe");
+                        label: @tr("Program");
+                        edited => {
+                            root.changed-form();
+                        }
+                    }
+                }
+                if root.has-window: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Window title (empty: any)");
+                    }
+                    TextField {
+                        text <=> root.window-title;
+                        placeholder: root.title-mode == 0 ? @tr("a part of it") : @tr("e.g. My game - Level *");
+                        label: @tr("Window title");
+                        edited => {
+                            root.changed-form();
+                        }
+                    }
+                    Choice {
+                        label: @tr("How to compare the title");
+                        options: [@tr("The title contains this"), @tr("This is the whole title (* stands for any text)")];
+                        current: root.title-mode;
+                        chosen(i) => {
+                            root.title-mode = i;
+                            root.changed-form();
+                        }
+                    }
+                }
+
+                if root.has-media: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Video or sound");
+                    }
+                    Choice {
+                        label: @tr("Video or sound");
+                        options: root.media;
+                        current: root.watched-media;
+                        chosen(i) => {
+                            root.watched-media = i;
+                            root.changed-form();
+                        }
+                    }
+                    Hint {
+                        text: @tr("A source that plays a file, in the scene that is live. One that repeats never ends.");
+                    }
+                }
+
+                if root.has-watched: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Scene that is on");
+                    }
+                    Choice {
+                        label: @tr("Scene that is on");
+                        options: root.scenes;
+                        current: root.watched-scene;
+                        chosen(i) => {
+                            root.watched-scene = i;
+                            root.changed-form();
+                        }
+                    }
+                }
+
+                if root.has-turns: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Scenes, in this order");
+                    }
+                    for turn[i] in root.turns: Rectangle {
+                        background: Theme.bg-raised;
+                        border-radius: Theme.radius-sm;
+                        accessible-role: list-item;
+                        accessible-label: turn.name;
+                        HorizontalLayout {
+                            padding-left: Theme.space-sm;
+                            spacing: 2px;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: turn.gone ? @tr("{} (gone)", turn.name) : turn.name;
+                                color: turn.gone ? Theme.fg-muted : Theme.fg-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                accessible-role: none;
+                            }
+                            Button {
+                                text: @tr("Move {} up", turn.name);
+                                tooltip: @tr("Move up");
+                                icon: Icons.up;
+                                flat: true;
+                                enabled: i > 0;
+                                clicked => {
+                                    root.move-turn(i, true);
+                                }
+                            }
+                            Button {
+                                text: @tr("Move {} down", turn.name);
+                                tooltip: @tr("Move down");
+                                icon: Icons.down;
+                                flat: true;
+                                enabled: i < root.turns.length - 1;
+                                clicked => {
+                                    root.move-turn(i, false);
+                                }
+                            }
+                            Button {
+                                text: @tr("Take {} out", turn.name);
+                                tooltip: @tr("Take out");
+                                icon: Icons.close;
+                                flat: true;
+                                clicked => {
+                                    root.remove-turn(i);
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        text: @tr("Add a scene");
+                    }
+                    Choice {
+                        label: @tr("Add a scene");
+                        options: root.scenes;
+                        current: -1;
+                        chosen(i) => {
+                            root.add-turn(i);
+                        }
+                    }
+                    Label {
+                        text: @tr("After the last scene");
+                    }
+                    Choice {
+                        label: @tr("After the last scene");
+                        options: [@tr("Start again with the first"), @tr("Stay there")];
+                        current: root.turn-mode;
+                        chosen(i) => {
+                            root.turn-mode = i;
+                            root.changed-form();
+                        }
+                    }
+                }
+
+                if root.has-clock: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Time of day, every day");
+                    }
+                    TextField {
+                        text <=> root.time-of-day;
+                        placeholder: "20:00";
+                        label: @tr("Time of day, every day");
+                        edited => {
+                            root.changed-form();
+                        }
+                    }
+                }
+
+                if root.has-span: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: root.has-turns ? @tr("Each for (seconds, or minutes:seconds)") : @tr("For (seconds, or minutes:seconds)");
+                    }
+                    TextField {
+                        text <=> root.time-span;
+                        placeholder: "30";
+                        label: @tr("How long, in seconds or minutes:seconds");
+                        edited => {
+                            root.changed-form();
+                        }
+                    }
+                }
+
+                if !root.has-turns: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Go to scene");
+                    }
+                    Choice {
+                        label: @tr("Go to scene");
+                        options: root.scenes;
+                        current: root.target;
+                        chosen(i) => {
+                            root.target = i;
+                            root.changed-form();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Transition");
+                    }
+                    Choice {
+                        label: @tr("Transition");
+                        options: root.transitions;
+                        current: root.transition;
+                        chosen(i) => {
+                            root.transition = i;
+                            root.changed-form();
+                        }
+                    }
+                }
+            }
+        }
+
+        // The rule as it will read in the list, or what it still needs.
+        Text {
+            text: root.missing != "" ? root.missing : root.draft;
+            color: root.missing != "" ? Theme.fg-muted : Theme.fg-primary;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Cancel");
+                clicked => {
+                    root.cancel();
+                }
+            }
+            Button {
+                text: root.is-new ? @tr("Add") : @tr("Save");
+                primary: true;
+                enabled: root.missing == "";
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}

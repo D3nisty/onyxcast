@@ -602,6 +602,7 @@ pub struct HotkeySettings {
     pub twitch_marker: Option<String>,
     pub twitch_clip: Option<String>,
     pub twitch_shoutout: Option<String>,
+    pub toggle_scene_switcher: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -631,6 +632,8 @@ pub enum HotkeyAction {
     TwitchClip,
     /// Gives whoever raided last a shoutout.
     TwitchShoutout,
+    /// The master switch of the automatic scene switching.
+    ToggleSceneSwitcher,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -665,7 +668,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -685,6 +688,7 @@ impl HotkeyAction {
         Self::TwitchMarker,
         Self::TwitchClip,
         Self::TwitchShoutout,
+        Self::ToggleSceneSwitcher,
     ];
 
     pub fn label(self) -> &'static str {
@@ -710,6 +714,7 @@ impl HotkeyAction {
             Self::TwitchMarker => tr!("Set a Twitch stream marker"),
             Self::TwitchClip => tr!("Create a Twitch clip"),
             Self::TwitchShoutout => tr!("Shoutout to the last raider"),
+            Self::ToggleSceneSwitcher => tr!("Automatic scene switching on/off"),
         }
     }
 
@@ -738,6 +743,7 @@ impl HotkeyAction {
             Self::TwitchMarker => "twitch_marker",
             Self::TwitchClip => "twitch_clip",
             Self::TwitchShoutout => "twitch_shoutout",
+            Self::ToggleSceneSwitcher => "toggle_scene_switcher",
         }
     }
 
@@ -745,6 +751,7 @@ impl HotkeyAction {
         match self {
             Self::ToggleMute(_) => HotkeyGroup::Audio,
             Self::Transition => HotkeyGroup::Transitions,
+            Self::ToggleSceneSwitcher => HotkeyGroup::Scenes,
             _ => HotkeyGroup::General,
         }
     }
@@ -775,6 +782,7 @@ impl HotkeySettings {
             HotkeyAction::TwitchMarker => &self.twitch_marker,
             HotkeyAction::TwitchClip => &self.twitch_clip,
             HotkeyAction::TwitchShoutout => &self.twitch_shoutout,
+            HotkeyAction::ToggleSceneSwitcher => &self.toggle_scene_switcher,
         }
     }
 
@@ -794,6 +802,7 @@ impl HotkeySettings {
             HotkeyAction::TwitchMarker => &mut self.twitch_marker,
             HotkeyAction::TwitchClip => &mut self.twitch_clip,
             HotkeyAction::TwitchShoutout => &mut self.twitch_shoutout,
+            HotkeyAction::ToggleSceneSwitcher => &mut self.toggle_scene_switcher,
         }
     }
 
@@ -1323,6 +1332,7 @@ mod tests {
             "twitch_marker",
             "twitch_clip",
             "twitch_shoutout",
+            "toggle_scene_switcher",
         ] {
             assert!(text.contains(&format!("{key} = \"Ctrl+F")), "{key}: {text}");
         }

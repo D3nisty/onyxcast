@@ -364,6 +364,12 @@ export global App {
     // Lock Preview: sources can be selected but not moved or resized.
     in property <bool> lock-preview;
     callback set-lock-preview(bool);
+    // Automatic scene switching: its master switch, what it did last (or
+    // is waiting for), and its window.
+    in property <bool> switcher-on;
+    in property <string> switcher-status;
+    callback set-switcher(bool);
+    callback show-switcher();
     // The scene the audience sees: the program in studio mode.
     out property <int> live-scene: root.studio-mode ? root.program-scene : root.current-scene;
     callback studio-transition();

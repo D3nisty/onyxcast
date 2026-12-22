@@ -43,6 +43,7 @@ mod projectors;
 mod properties;
 mod raid_history;
 mod remote;
+mod scene_switch;
 mod services;
 mod settings_window;
 mod shoutouts;
@@ -132,6 +133,8 @@ pub(crate) struct Shell {
     transition_window: RefCell<Option<TransitionWindow>>,
     /// The window for a source's own transitions.
     item_transitions: item_transitions::State,
+    /// Automatic scene switching and its window.
+    scene_switch: scene_switch::State,
     /// The selected source, as the core last reported it.
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
@@ -343,6 +346,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         transition_rows: Rc::new(VecModel::default()),
         transition_window: RefCell::new(None),
         item_transitions: item_transitions::State::default(),
+        scene_switch: scene_switch::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
@@ -447,6 +451,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.item_transitions.window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.scene_switch.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.filters_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -508,6 +515,7 @@ app_window!(
     FiltersWindow,
     TransitionWindow,
     ItemTransitionsWindow,
+    SceneSwitchWindow,
     InteractWindow,
     BrowserDockWindow,
     TwitchWindow,
@@ -528,6 +536,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.item_transitions.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.scene_switch.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.filters_window.borrow() {
@@ -584,6 +595,7 @@ impl Shell {
         docking::refresh_texts(self);
         // The default transitions' names ("Cut" → "Schnitt").
         transition::refresh_texts(self);
+        scene_switch::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
         destinations::plan_changed(self);
@@ -623,6 +635,8 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_studio_mode(main.get_studio_mode());
     app.set_safe_areas(main.get_safe_areas());
     app.set_lock_preview(main.get_lock_preview());
+    app.set_switcher_on(main.get_switcher_on());
+    app.set_switcher_status(main.get_switcher_status());
     app.set_hidden_audio(main.get_hidden_audio());
     app.set_chat_text_size(main.get_chat_text_size());
     app.set_program_scene(main.get_program_scene());
@@ -714,6 +728,8 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_set_studio_mode(|on| defer(move |shell| set_studio_mode(shell, on)));
     app.on_set_safe_areas(|on| defer(move |shell| set_safe_areas(shell, on)));
     app.on_set_lock_preview(|on| defer(move |shell| set_lock_preview(shell, on)));
+    app.on_set_switcher(|on| defer(move |shell| scene_switch::switch(shell, on)));
+    app.on_show_switcher(|| defer(scene_switch::open));
     app.on_unhide_audio(|| defer(unhide_audio));
     app.on_add_source({
         let commands = commands.clone();
@@ -1109,6 +1125,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::Collection(name) => {
             plugins::event(shell, HostEvent::Collection(name.clone()));
+            scene_switch::collection_changed(shell, &name);
             settings_window::collection_changed(shell, name);
         }
         Event::Selected(item) => {
@@ -1127,6 +1144,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::FileTransitionAdded(_) => transition::added(shell),
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
+        Event::Switcher(state) => scene_switch::show(shell, *state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),

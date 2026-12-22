@@ -151,6 +151,28 @@ impl Stream {
             .filter_map(|t| t.running.as_ref().map(|r| (t, r)))
     }
 
+    /// It has been live, and nobody has asked it to stop: a connection that
+    /// is lost for a while doesn't end it.
+    pub(super) fn is_on_air(&self) -> bool {
+        self.live_since.is_some() && !self.stopping
+    }
+
+    /// The destinations that have been live, for judging the connection.
+    pub(super) fn links(&self) -> Vec<crate::switcher::Destination<'_>> {
+        (self.running())
+            .filter(|(_, r)| r.live_since.is_some() && r.stop_requested.is_none())
+            .map(|(target, r)| {
+                let stats = r.output.stats();
+                crate::switcher::Destination {
+                    id: &target.id,
+                    reconnecting: stats.reconnecting,
+                    dropped: stats.dropped_frames,
+                    total: stats.total_frames,
+                }
+            })
+            .collect()
+    }
+
     /// As a whole; see [`overall`].
     pub(super) fn state(&self) -> &StreamState {
         &self.state

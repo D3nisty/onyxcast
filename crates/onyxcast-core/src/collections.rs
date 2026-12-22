@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::mixer::multiplier_to_fader;
 use crate::profile::is_plain_name;
 use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
-use crate::{Accelerator, QuickTransition};
+use crate::{Accelerator, QuickTransition, SwitcherConfig};
 
 /// The collection used when none is chosen; created on first start.
 pub const DEFAULT_COLLECTION: &str = "Default";
@@ -401,7 +401,12 @@ pub(crate) struct CollectionFile {
     pub transitions: SavedTransitions,
     /// The scenes' "Switch to scene" hotkeys, by scene name.
     pub scene_hotkeys: BTreeMap<String, String>,
+    pub switcher: SwitcherConfig,
 }
+
+/// Where the file keeps the automatic scene switching, in the part OBS
+/// ignores.
+const SWITCHER: &str = "scene_switcher";
 
 impl CollectionFile {
     pub fn read(path: &Path) -> Result<Self, String> {
@@ -461,11 +466,16 @@ impl CollectionFile {
             scene_hotkeys: scene_hotkeys(&sources),
             sources: json!({ "sources": sources, "groups": groups }).to_string(),
             transitions,
+            switcher: (object.get("onyxcast"))
+                .and_then(|own| own.get(SWITCHER))
+                .map(SwitcherConfig::from_json)
+                .unwrap_or_default(),
         })
     }
 
     /// Writes the collection `name`. `sources` is what
     /// [`onyxcast_obs::Context::save_sources`] returned.
+    #[expect(clippy::too_many_arguments)] // one per part of the file
     pub fn write(
         path: &Path,
         name: &str,
@@ -474,6 +484,7 @@ impl CollectionFile {
         scene_order: &[String],
         sources: &str,
         transitions: &SavedTransitions,
+        switcher: &SwitcherConfig,
     ) -> Result<(), String> {
         let saved: Value = serde_json::from_str(sources).map_err(|e| e.to_string())?;
         let list = |key: &str| saved.get(key).cloned().unwrap_or_else(|| json!([]));
@@ -505,7 +516,11 @@ impl CollectionFile {
             let list = quick.iter().map(quick_json).collect();
             root.insert("quick_transitions".into(), Value::Array(list));
         }
-        root.insert("onyxcast".into(), json!({ "schema": 1 }));
+        let mut own = json!({ "schema": 1 });
+        if *switcher != SwitcherConfig::default() {
+            own[SWITCHER] = switcher.to_json();
+        }
+        root.insert("onyxcast".into(), own);
         write_atomically(path, &Value::Object(root)).map_err(|e| e.to_string())
     }
 }
@@ -1191,6 +1206,11 @@ mod tests {
                 },
             ]),
         };
+        let switcher = SwitcherConfig::from_json(&json!({
+            "on": true,
+            "rules": [{ "when": { "kind": "running", "program": "a.exe" }, "scene": "Scene" }],
+        }));
+        assert_eq!(switcher.rules.len(), 1);
         CollectionFile::write(
             &path,
             "Test",
@@ -1199,11 +1219,13 @@ mod tests {
             &["Scene".into()],
             sources,
             &transitions,
+            &switcher,
         )
         .unwrap();
         let file = CollectionFile::read(&path).unwrap();
         assert_eq!(file.current_scene.as_deref(), Some("Scene"));
         assert_eq!(file.program_scene.as_deref(), Some("Scene"));
+        assert_eq!(file.switcher, switcher);
         assert_eq!(file.scene_order, ["Scene"]);
         assert_eq!(file.transitions, transitions);
         assert!(file.scene_hotkeys.is_empty());
@@ -1303,6 +1325,7 @@ mod tests {
             &["Game".into(), "Chat".into()],
             &with_scene_hotkeys(&sources, &only_chat),
             &file.transitions,
+            &file.switcher,
         )
         .unwrap();
         let read = CollectionFile::read(&path).unwrap();

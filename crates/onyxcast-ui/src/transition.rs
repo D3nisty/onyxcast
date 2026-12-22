@@ -54,7 +54,7 @@ const DEFAULT_NAMES: [(&str, &str); 2] = [
 
 /// How transition `name` is shown: a default one in the UI language, any
 /// other as named.
-fn display_name(state: &TransitionState, name: &str) -> String {
+pub(crate) fn display_name(state: &TransitionState, name: &str) -> String {
     display_name_in(onyxcast_i18n::language(), state, name)
 }
 

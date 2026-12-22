@@ -230,6 +230,7 @@ impl Engine<'_> {
                 quick.transition.clone_from(&name);
             }
         }
+        self.switcher_transition_renamed(old, &name);
         self.publish_transition();
         self.save_collection();
     }
