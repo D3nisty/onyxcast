@@ -765,10 +765,10 @@ export component AddSourceWindow inherits Window {
             border-color: Theme.border;
             ListFrame {
                 for kind[i] in root.kinds: VerticalLayout {
-                    if i == 0 || root.kinds[i - 1].category != kind.category: Heading {
+                    if i == 0 || root.kinds[i - 1].heading != kind.heading: Heading {
                         height: Theme.row-height;
                         vertical-alignment: center;
-                        text: kind.category;
+                        text: kind.heading;
                     }
                     ListRow {
                         text: kind.label;

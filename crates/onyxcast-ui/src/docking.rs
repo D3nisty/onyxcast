@@ -1589,7 +1589,11 @@ fn update_preview_view(shell: &Shell) {
         let layout = dock.layout.borrow();
         (preview_host(&layout), layout.is_shown(PanelId::Preview))
     };
+    // An empty scene shows the "add your first source" prompt instead,
+    // except in studio mode, whose program view stays.
+    let empty = shell.scene_empty.get() && !dock.studio.get();
     let wanted = shell.engine_ready.get()
+        && !empty
         && shown
         && !dock.mini_active.get()
         && dock.dragging.get().is_none()

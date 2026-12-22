@@ -511,6 +511,8 @@ The source list grew too long to choose from inline, so **Add** (Sources panel) 
 - **Right:** a small animated **showcase** of what the kind does, drawn in Slint with the theme's colours (a captured monitor, a game with its HUD, chat lines scrolling in, a talking PNGTuber, …), a description, three **how-to** steps naming the settings as the Properties show them, and a tip.
 - **Add** (or a double click) makes the source as before (it is selected). The dialog then shows **its settings** (the Properties panel) and, for sources with a picture, a **live view** of it: a native child window over the view area that the core renders the selected source into at its own size (`AttachSourceView`, like the Interact window). **Done** or closing the window keeps the source; **Don't add** removes it again.
 - In a narrow window the list and the details take turns (**All sources** goes back); the live view only shows when the window is tall enough. The animations only run while the dialog is open.
+- **Recently used:** the last four kinds added with **Done** (not after **Don't add**) head the list while the search is empty, newest first (setting `recent_sources`).
+- **An empty scene** shows no black canvas: the preview hides its native view and asks for the first source (**Add your first source** opens this dialog). Studio mode keeps its views.
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
@@ -694,6 +696,7 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-21 | Theme editor fixes from QA runs 17–18 (picker follows a typed code, errors clear, rename on Enter, sizes on release and in order); the edit bar shows its buttons as icons in windows under 1100 logical px, so it no longer runs over the layout buttons. |
 | 2026-12-21 | The interface size also goes below 100 %: 50 to 200 % (§5.2). Windows other than the main window take the focus only while the app is in front (§5.2, QA run 21). |
 | 2026-12-21 | Input sensitivity for mic channels as in Discord (§5.20): Off, Automatic (from the room's noise) or Manual on a live meter, through a voice gate filter of the app's own; the PNGTuber follows it. |
+| 2026-12-22 | Add Source dialog (§5.21): **Recently used** kinds at the top of the list, and an empty scene shows an **Add your first source** prompt in the preview instead of a black canvas. |
 | 2026-12-21 | **Add Source dialog** (§5.21) instead of the inline list: categories and search, an animated showcase, description, how-to and tip per kind, then the new source's settings with a live view (new core commands `AttachSourceView`, `ResizeSourceView`, `DetachSourceView`). |
 | 2026-12-21 | App icon (a cut onyx with the live dot) in the executables and on every window, and test versions for testers: `cargo xtask package` packs a zip with a launcher, and a `v*` tag publishes it as a GitHub (pre-)release (§8.4). |
 | 2026-12-21 | Several cameras (§5.19): **Record separately** writes a source to its own file next to the recording (a libobs view, encoder and muxer per source, sharing the audio), and **Arrange cameras** places a scene's cameras as a grid, side by side, a main camera with a row, or picture in picture. |

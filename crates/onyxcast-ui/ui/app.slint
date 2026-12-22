@@ -73,8 +73,10 @@ export struct SourceKindRow {
     label: string,
     // What the kind is for, in a few words.
     hint: string,
-    // The heading it is listed under.
+    // Its category (shown as a chip).
     category: string,
+    // The heading it is listed under: its category, or "Recently used".
+    heading: string,
     description: string,
     // How to set it up, step by step.
     steps: [string],
@@ -407,6 +409,9 @@ export global App {
     callback add-source(int);
     // Opens the Add Source dialog.
     callback open-add-source();
+    // The scene shown in the preview has no sources: the preview shows a
+    // button to add the first one instead.
+    in property <bool> scene-empty;
     callback remove-source(int);
     callback select-source(int);
     // Opens (or shows) the Properties panel.

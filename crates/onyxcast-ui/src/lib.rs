@@ -75,6 +75,8 @@ pub(crate) struct Shell {
     sources: Rc<VecModel<SourceRow>>,
     source_kinds: Rc<VecModel<SourceKindRow>>,
     engine_ready: Cell<bool>,
+    /// The current scene has no sources: the preview asks for the first one.
+    scene_empty: Cell<bool>,
     /// Updates the elapsed recording time; runs only while recording.
     recording_timer: Timer,
     themes: RefCell<theming::Themes>,
@@ -294,6 +296,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         sources: Rc::new(VecModel::default()),
         source_kinds: Rc::new(VecModel::from(add_source::rows())),
         engine_ready: Cell::new(false),
+        scene_empty: Cell::new(false),
         recording_timer: Timer::default(),
         themes: RefCell::new(themes),
         theme: RefCell::new(theme.clone()),
@@ -584,6 +587,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     let main = shell.main.global::<App>();
     bind_app(shell, &app, host);
     app.set_engine_ready(main.get_engine_ready());
+    app.set_scene_empty(main.get_scene_empty());
     app.set_engine_error(main.get_engine_error());
     app.set_encoder(main.get_encoder());
     app.set_current_scene(main.get_current_scene());
@@ -945,12 +949,18 @@ fn apply(shell: &Shell, event: Event) {
                     })
                     .collect::<Vec<_>>(),
             );
+            let empty = shell.sources.row_count() == 0;
+            let flipped = shell.scene_empty.replace(empty) != empty;
             shell.each_app(|app| {
+                app.set_scene_empty(empty);
                 let selected = app.get_selected_source();
                 if !shell.sources.iter().any(|s| s.id == selected) {
                     app.set_selected_source(-1);
                 }
             });
+            if flipped {
+                docking::update_preview(shell);
+            }
             plugins::event(shell, for_plugins);
         }
         Event::Transforms(items) => {

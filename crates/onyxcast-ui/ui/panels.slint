@@ -298,6 +298,41 @@ export component PreviewPanel inherits Rectangle {
                 reject
             }
         }
+        // An empty scene (outside studio mode): the app hides the native view, and this asks
+        // for the first source instead of showing an empty canvas.
+        if root.engine-ready && App.scene-empty && !App.studio-mode: VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            alignment: center;
+            spacing: Theme.space-md;
+            padding: Theme.space-md;
+            Text {
+                text: @tr("This scene is still empty");
+                color: Theme.fg-primary;
+                font-size: Theme.size-lg;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("Add what your viewers should see: your screen, a game, your camera, pictures or text.");
+                color: Theme.fg-muted;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Add your first source");
+                    icon: Icons.add;
+                    show-text: true;
+                    primary: true;
+                    clicked => {
+                        App.open-add-source();
+                    }
+                }
+            }
+        }
         if !root.engine-ready: Text {
             width: parent.width;
             height: parent.height;

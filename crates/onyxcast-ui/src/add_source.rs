@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use onyxcast_core::{Command, PreviewWindow, SourceKind};
 use onyxcast_i18n::tr;
-use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, Timer, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 
 use crate::docking::{Host, place_near_main};
 use crate::{
@@ -31,6 +31,8 @@ pub(crate) struct State {
     pending: Cell<bool>,
     /// The source the dialog added (an item id).
     added: Cell<Option<u64>>,
+    /// The kind of source "Add" made (or is making).
+    kind: Cell<Option<SourceKind>>,
     /// The kinds matching the search.
     rows: Rc<VecModel<SourceKindRow>>,
 }
@@ -291,6 +293,7 @@ fn row(index: usize, kind: SourceKind) -> SourceKindRow {
         label: kind.label().into(),
         hint: kind.hint().into(),
         category: guide.category.name().into(),
+        heading: guide.category.name().into(),
         description: guide.description.into(),
         steps: ModelRc::new(VecModel::from(steps)),
         tip: guide.tip.into(),
@@ -311,9 +314,45 @@ fn matches(row: &SourceKindRow, query: &str) -> bool {
         .any(|text| text.to_lowercase().contains(query))
 }
 
+/// How many kinds "Recently used" lists.
+const RECENT: usize = 4;
+
+/// The kinds added last, newest first, under the "Recently used" heading:
+/// `recent` are `SourceKind::id`s from the settings.
+fn recent_rows(recent: &[String]) -> Vec<SourceKindRow> {
+    (recent.iter())
+        .filter_map(|id| {
+            let kind = SourceKind::from_id(id)?;
+            let index = SourceKind::ALL.iter().position(|&k| k == kind)?;
+            Some(SourceKindRow {
+                heading: tr!("Recently used").into(),
+                ..row(index, kind)
+            })
+        })
+        .take(RECENT)
+        .collect()
+}
+
+/// `recent` with `kind` added in front, each kind once, at most [`RECENT`].
+fn remember(recent: &[String], kind: SourceKind) -> Vec<String> {
+    std::iter::once(kind.id().to_owned())
+        .chain(recent.iter().filter(|id| *id != kind.id()).cloned())
+        .take(RECENT)
+        .collect()
+}
+
 fn search(shell: &Shell, query: &str) {
     let query = query.trim().to_lowercase();
-    let rows: Vec<SourceKindRow> = rows().into_iter().filter(|r| matches(r, &query)).collect();
+    // Without a search the recently used kinds come first, also listed
+    // under their own category.
+    let recent = if query.is_empty() {
+        recent_rows(&shell.settings.borrow().recent_sources)
+    } else {
+        Vec::new()
+    };
+    let rows: Vec<SourceKindRow> = (recent.into_iter())
+        .chain(rows().into_iter().filter(|r| matches(r, &query)))
+        .collect();
     // The details follow the list: the first match once the shown kind is
     // filtered out, and nothing to add when nothing matches (QA run 24d).
     if let Some(window) = &*shell.add_source_window.borrow() {
@@ -368,7 +407,8 @@ pub(crate) fn open(shell: &Shell) {
         window.set_query(SharedString::new());
         window.set_stage(0);
         window.set_show_detail(false);
-        if let Some(first) = rows().into_iter().next() {
+        // The first kind listed: the one added last, if any.
+        if let Some(first) = shell.add_source.rows.row_data(0) {
             window.set_current(first);
         }
         crate::docking::show(shell, window);
@@ -384,6 +424,7 @@ fn add(shell: &Shell, index: i32) {
         return;
     }
     state.pending.set(true);
+    state.kind.set(Some(kind));
     if let Some(window) = &*shell.add_source_window.borrow() {
         window.set_stage(1);
     }
@@ -425,7 +466,14 @@ fn cancel(shell: &Shell) {
 fn close(shell: &Shell) {
     let state = &shell.add_source;
     state.pending.set(false);
-    state.added.set(None);
+    // A kept source (Done, or the window closed): its kind is listed under
+    // "Recently used" next time. "Don't add" took `added` already.
+    if let (Some(_), Some(kind)) = (state.added.take(), state.kind.take()) {
+        let recent = remember(&shell.settings.borrow().recent_sources, kind);
+        shell.settings.borrow_mut().recent_sources = recent;
+        shell.save_settings();
+    }
+    state.kind.set(None);
     if let Some(view) = &*state.view.borrow() {
         view.set_visible(false);
     }
@@ -529,6 +577,25 @@ mod tests {
         let mut headings: Vec<SharedString> = rows.iter().map(|r| r.category.clone()).collect();
         headings.dedup();
         assert_eq!(headings.len(), 5);
+    }
+
+    #[test]
+    fn recently_used_kinds_come_first_once_each() {
+        let recent = remember(&[], SourceKind::Text);
+        let recent = remember(&recent, SourceKind::Image);
+        let recent = remember(&recent, SourceKind::Text);
+        assert_eq!(recent, ["text", "image"]);
+        let mut many = Vec::new();
+        for kind in SourceKind::ALL {
+            many = remember(&many, kind);
+        }
+        assert_eq!(many.len(), RECENT);
+        assert_eq!(many[0], SourceKind::ALL[SourceKind::ALL.len() - 1].id());
+        // Unknown ids (an older or newer version) are skipped.
+        let rows = recent_rows(&["gone".into(), "chat".into()]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "chat");
+        assert_ne!(rows[0].heading, rows[0].category);
     }
 
     #[test]

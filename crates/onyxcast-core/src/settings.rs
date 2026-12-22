@@ -91,6 +91,10 @@ pub struct Settings {
     /// the built-in ones. Panels are named as in layout files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub library: Vec<LibraryCategory>,
+    /// The source kinds added last, newest first (`SourceKind::id`s): the
+    /// Add Source dialog lists them under "Recently used".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_sources: Vec<String>,
     /// Browser docks: web pages shown as panels (`docs/concept.md` §5.15).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub browser_docks: Vec<BrowserDockSettings>,
@@ -750,6 +754,7 @@ impl Default for Settings {
             goal: GoalSettings::default(),
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
+            recent_sources: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),
             main_window: None,
