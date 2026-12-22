@@ -67,6 +67,7 @@ pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn, ListFormat,
     ListItem, Order, Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
 };
+pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
@@ -472,6 +473,10 @@ pub enum Command {
         kind: String,
         name: String,
     },
+    /// Adds a transition made from the user's own picture, GIF or video,
+    /// named after the file, and uses it; answered with
+    /// [`Event::FileTransitionAdded`], or a notice if it can't be one.
+    AddFileTransition(PathBuf),
     /// Removes the transition with this name; the last one stays.
     RemoveTransition(String),
     /// Renames a transition; names are unique among transitions.
@@ -893,6 +898,9 @@ impl Command {
                 "SetTransitionProperty {{ name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
             ),
+            Self::AddFileTransition(path) => {
+                format!("AddFileTransition({:?})", Redacted(&path.to_string_lossy()))
+            }
             Self::SetItemTransitionProperty {
                 item,
                 turn,
@@ -906,6 +914,12 @@ impl Command {
         }
     }
 }
+
+/// The videos [`Command::AddFileTransition`] takes, by their extension; the
+/// images are [`PICTURE_EXTENSIONS`].
+pub const VIDEO_EXTENSIONS: [&str; 9] = [
+    "webm", "mov", "mp4", "m4v", "mkv", "avi", "wmv", "flv", "ts",
+];
 
 /// The source the Interact window works with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1033,6 +1047,9 @@ pub enum Event {
     Filters(Option<SourceFilters>),
     /// The scene transition, at start and when it changes.
     Transition(TransitionState),
+    /// [`Command::AddFileTransition`] added this transition; it is the
+    /// current one. Its state was sent before.
+    FileTransitionAdded(String),
     /// The transitions asked for with [`Command::ShowItemTransitions`],
     /// sent again when they change; `None` when their source is gone.
     ItemTransitions(Option<ItemTransitions>),
@@ -1286,6 +1303,7 @@ mod tests {
                 name: "path".into(),
                 value: PropertyValue::Text(url.clone()),
             },
+            Command::AddFileTransition(url.clone().into()),
         ];
         for command in &commands {
             let line = command.for_log();

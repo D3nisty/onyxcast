@@ -6,13 +6,21 @@
 //! `hide_transition`).
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{ItemTurn, MOVE_TRANSITION, SceneItem, Source};
+use onyxcast_obs::{IMAGE_TRANSITION, ItemTurn, MOVE_TRANSITION, SceneItem, Source};
 
 use super::Engine;
 use super::transitions::MAX_DURATION_MS;
 use crate::{Event, ItemId, ItemTransitions, PropertyValue, TransitionChoice, TurnTransition};
 
 const TURNS: [ItemTurn; 2] = [ItemTurn::Show, ItemTurn::Hide];
+
+/// Whether a transition of type `kind` can show or hide a single source.
+/// Move needs two scenes: a source alone has nothing to move to. The
+/// user's own picture is to cover a whole canvas; in the source's small
+/// area it would be cut off at its edges.
+fn fits_a_source(kind: &str) -> bool {
+    ![MOVE_TRANSITION, IMAGE_TRANSITION].contains(&kind)
+}
 
 impl Engine<'_> {
     pub(super) fn show_item_transitions(&mut self, item: Option<ItemId>) {
@@ -31,9 +39,8 @@ impl Engine<'_> {
             return;
         };
         let [show, hide] = TURNS.map(|turn| turn_transition(&entry.item, turn));
-        // Move needs two scenes; a single source has nothing to move to.
         let mut choices: Vec<TransitionChoice> = (self.ctx.transition_types().into_iter())
-            .filter(|t| t.id != MOVE_TRANSITION)
+            .filter(|t| fits_a_source(&t.id))
             .map(|t| TransitionChoice {
                 id: t.id,
                 name: t.name,
@@ -74,7 +81,7 @@ impl Engine<'_> {
         }
         match kind {
             None => entry.item.set_turn_transition(turn, None),
-            Some(kind) if kind != MOVE_TRANSITION => {
+            Some(kind) if fits_a_source(kind) => {
                 // The name only shows in the saved file. libobs gives the
                 // transition the source's size each time it runs.
                 let what = match turn {
