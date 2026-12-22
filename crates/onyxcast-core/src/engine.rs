@@ -304,6 +304,8 @@ struct Engine<'a> {
     /// Whose filters the UI shows, and which filter.
     filters: Option<crate::FilterOwner>,
     filter_shown: Option<String>,
+    /// Whose own transitions the UI shows.
+    item_transitions: Option<ItemId>,
     /// Where the mixer channels' filters are saved.
     mixer_filters: Option<PathBuf>,
     /// The scene transitions (named; several of a type are fine), the
@@ -368,6 +370,7 @@ impl<'a> Engine<'a> {
         for kind in &config.frame_sources {
             ctx.register_frame_source(kind);
         }
+        ctx.register_move_transition(&transitions::move_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
         ctx.register_spout_source(
             tr!("VTube Studio"),
@@ -441,6 +444,7 @@ impl<'a> Engine<'a> {
             unreachable_games: std::collections::HashSet::new(),
             last_game_check: None,
             filters: None,
+            item_transitions: None,
             filter_shown: None,
             mixer_filters: config.mixer_filters.clone(),
             transitions: Vec::new(),
@@ -537,7 +541,10 @@ impl<'a> Engine<'a> {
                 self.publish_mixer();
                 self.publish_sources();
                 self.publish_properties();
+                self.ctx
+                    .set_move_transition_texts(&transitions::move_texts());
                 self.publish_transition();
+                self.publish_item_transitions();
             }
             C::StudioTransition => self.studio_transition(),
             C::ShowInteract(item) => self.show_interact(item),
@@ -660,6 +667,23 @@ impl<'a> Engine<'a> {
             C::SetTransitionDuration(ms) => self.set_transition_duration(ms),
             C::SetTransitionProperty { name, value } => self.set_transition_property(&name, &value),
             C::PressTransitionButton(name) => self.press_transition_button(&name),
+            C::ShowItemTransitions(item) => self.show_item_transitions(item),
+            C::SetItemTransition { item, turn, kind } => {
+                self.set_item_transition(item, turn, kind.as_deref());
+            }
+            C::SetItemTransitionDuration { item, turn, ms } => {
+                self.set_item_transition_duration(item, turn, ms);
+            }
+            C::SetItemTransitionProperty {
+                item,
+                turn,
+                name,
+                value,
+            } => self.set_item_transition_property(item, turn, &name, &value),
+            C::PressItemTransitionButton { item, turn, name } => {
+                self.press_item_transition_button(item, turn, &name);
+            }
+            C::PasteItemTransitions { from, to } => self.paste_item_transitions(from, to),
             C::RenameScene(id, name) => self.rename_scene(id, &name),
             C::RenameSource(id, name) => self.rename_source(id, &name),
             C::AddSource(kind) => self.add_source(kind),
@@ -1200,6 +1224,7 @@ impl<'a> Engine<'a> {
         }
         self.item_renamed(&old, &name);
         self.publish_sources();
+        self.publish_item_transitions();
         self.save_collection();
     }
 
@@ -1336,6 +1361,7 @@ impl<'a> Engine<'a> {
         self.sync_scene_audio();
         self.check_game_capture();
         self.check_filter_owner();
+        self.check_item_transitions();
         let items = self
             .current_scene()
             .map(|scene| {
@@ -2691,6 +2717,7 @@ mod editing;
 mod filters;
 mod interact;
 mod isolated;
+mod item_transitions;
 mod monitoring;
 mod projectors;
 mod recording;

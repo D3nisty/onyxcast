@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use onyxcast_obs::{
     AsSource, AudioSettings, Context, Data, Frame, FrameSink, FrameSource, FrameSourceType,
-    MOVE_TRANSITION, MoveTransitionTexts, RuntimePaths, Scene, Screenshot, SettingsView, Source,
-    StartupOptions, VideoSettings, outstanding_allocations,
+    ItemTurn, MOVE_TRANSITION, MoveTransitionTexts, RuntimePaths, Scene, Screenshot, SettingsView,
+    Source, StartupOptions, VideoSettings, outstanding_allocations,
 };
 
 const W: u32 = 320;
@@ -249,6 +249,7 @@ fn moves_between_scenes() {
         goes_on_when_interrupted(&stage);
         survives_changes(&stage);
         runs_by_itself(&stage);
+        shows_and_hides(&stage);
 
         ctx.set_output_source(0, None);
         stage.transition.transition_clear();
@@ -649,6 +650,74 @@ fn runs_by_itself(stage: &Stage<'_>) {
         stage.transition.transition_target().unwrap().name(),
         b.source_name()
     );
+}
+
+/// A source's own transitions: its picture halfway, on its own and while
+/// the scene changes, and replaced while they run.
+fn shows_and_hides(stage: &Stage<'_>) {
+    let sources = stage.load(&[
+        color("Lamp", 0xFF00FF00, 40, 40),
+        scene("Room", &[item("Lamp", 0.0, 0.0, "")]),
+        scene("Hall", &[item("Lamp", 200.0, 0.0, "")]),
+    ]);
+    let (room, hall) = (find(&sources, "Room"), find(&sources, "Hall"));
+    stage.style("linear", "fade", "fade");
+    let items = room.items();
+    let lamp = &items[0];
+    assert!(lamp.turn_transition(ItemTurn::Hide).is_none());
+    assert_eq!(lamp.turn_duration(ItemTurn::Hide), 300);
+    let fade = (stage.ctx)
+        .create_transition("fade_transition", "Lamp fade", (0, 0))
+        .unwrap();
+    lamp.set_turn_transition(ItemTurn::Hide, Some(&fade));
+    lamp.set_turn_duration(ItemTurn::Hide, 1000);
+    lamp.copy_turn_transition(ItemTurn::Show, &fade);
+    lamp.set_turn_duration(ItemTurn::Show, 1000);
+    drop(fade);
+    assert_pixel(&stage.still(&room), 20, 20, GREEN);
+
+    let green = |shot: &Screenshot, x| shot.pixel(x, 20).unwrap()[1];
+    for visible in [false, true] {
+        lamp.set_visible(visible);
+        std::thread::sleep(Duration::from_millis(400));
+        let half = stage.ctx.screenshot().unwrap();
+        assert!((40..250).contains(&green(&half, 20)), "{visible}");
+        std::thread::sleep(Duration::from_millis(900));
+        let end = if visible { GREEN } else { BLACK };
+        assert_pixel(&stage.frame(), 20, 20, end);
+    }
+
+    // On the way to another scene, half shown already.
+    lamp.set_visible(false);
+    std::thread::sleep(Duration::from_millis(400));
+    let moving = stage.held(&room, &hall, 0.5);
+    // Being hidden it stays, half gone twice over; the other scene's comes.
+    let shade = green(&moving, 20);
+    assert!((20..HALF - 10).contains(&shade), "{shade}");
+    assert_pixel(&moving, 120, 20, BLACK);
+    assert_pixel(&moving, 220, 20, [0, HALF, 0]);
+    stage.still(&room);
+    std::thread::sleep(Duration::from_secs(1));
+    // Being shown it goes along.
+    lamp.set_visible(true);
+    std::thread::sleep(Duration::from_millis(300));
+    let moving = stage.held(&room, &hall, 0.25);
+    assert!((40..250).contains(&green(&moving, 70)));
+    assert_pixel(&moving, 20, 20, BLACK);
+    lamp.set_visible(false);
+
+    // Another transition, or none, while one runs.
+    lamp.set_visible(true);
+    let cut = (stage.ctx)
+        .create_transition("cut_transition", "Lamp cut", (0, 0))
+        .unwrap();
+    lamp.set_turn_transition(ItemTurn::Show, Some(&cut));
+    assert_pixel(&stage.still(&room), 20, 20, GREEN);
+    lamp.set_visible(false);
+    lamp.set_turn_transition(ItemTurn::Hide, None);
+    assert_pixel(&stage.frame(), 20, 20, BLACK);
+    let shown = lamp.turn_transition(ItemTurn::Show).unwrap();
+    assert_eq!(shown.type_id(), "cut_transition");
 }
 
 /// The scene's name through the trait, so both kinds of handle are used.

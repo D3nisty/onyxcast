@@ -58,8 +58,8 @@ pub use onyxcast_obs::{
     utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{
-    BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ListFormat, ListItem, Order,
-    Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
+    BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn, ListFormat,
+    ListItem, Order, Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
 };
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use overlay::{AlertView, GoalView};
@@ -485,6 +485,40 @@ pub enum Command {
         value: PropertyValue,
     },
     PressTransitionButton(String),
+    /// Shows a source's own transitions ([`Event::ItemTransitions`]), or
+    /// stops (`None`).
+    ShowItemTransitions(Option<ItemId>),
+    /// Gives a source a transition of this type for when it is shown or
+    /// hidden, or none.
+    SetItemTransition {
+        item: ItemId,
+        turn: ItemTurn,
+        kind: Option<String>,
+    },
+    /// How long it takes, in milliseconds.
+    SetItemTransitionDuration {
+        item: ItemId,
+        turn: ItemTurn,
+        ms: u32,
+    },
+    /// Changes one of its settings.
+    SetItemTransitionProperty {
+        item: ItemId,
+        turn: ItemTurn,
+        name: String,
+        value: PropertyValue,
+    },
+    PressItemTransitionButton {
+        item: ItemId,
+        turn: ItemTurn,
+        name: String,
+    },
+    /// Gives the source `to` copies of both transitions of `from` (in any
+    /// scene), as they are now.
+    PasteItemTransitions {
+        from: ItemId,
+        to: ItemId,
+    },
 }
 
 /// What the mouse did in the preview.
@@ -566,6 +600,30 @@ pub struct SourceFilters {
 pub struct TransitionChoice {
     pub id: String,
     pub name: String,
+}
+
+/// The transitions of one source ([`Event::ItemTransitions`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemTransitions {
+    pub item: ItemId,
+    pub source_name: String,
+    /// The types it can have.
+    pub choices: Vec<TransitionChoice>,
+    /// Run when the source is shown.
+    pub show: TurnTransition,
+    /// Run when it is hidden.
+    pub hide: TurnTransition,
+}
+
+/// One of a source's own transitions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnTransition {
+    /// Its type; `None`: the source appears or goes at once.
+    pub kind: Option<TransitionChoice>,
+    pub duration_ms: u32,
+    /// It sets its own length (Cut, Stinger).
+    pub fixed: bool,
+    pub properties: Vec<Property>,
 }
 
 /// One of the collection's transitions: its unique name and type id.
@@ -822,6 +880,15 @@ impl Command {
                 "SetTransitionProperty {{ name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
             ),
+            Self::SetItemTransitionProperty {
+                item,
+                turn,
+                name,
+                value,
+            } => format!(
+                "SetItemTransitionProperty {{ item: {item}, turn: {turn:?}, name: {name:?}, value: {:?} }}",
+                LoggedValue(value)
+            ),
             other => format!("{other:?}"),
         }
     }
@@ -945,6 +1012,9 @@ pub enum Event {
     Filters(Option<SourceFilters>),
     /// The scene transition, at start and when it changes.
     Transition(TransitionState),
+    /// The transitions asked for with [`Command::ShowItemTransitions`],
+    /// sent again when they change; `None` when their source is gone.
+    ItemTransitions(Option<ItemTransitions>),
     /// The canvas size in pixels, at start and when it changes.
     Canvas {
         width: u32,
@@ -1182,6 +1252,12 @@ mod tests {
                 value: PropertyValue::Text(url.clone()),
             },
             Command::SetTransitionProperty {
+                name: "path".into(),
+                value: PropertyValue::Text(url.clone()),
+            },
+            Command::SetItemTransitionProperty {
+                item: 1,
+                turn: ItemTurn::Show,
                 name: "path".into(),
                 value: PropertyValue::Text(url.clone()),
             },

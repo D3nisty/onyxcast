@@ -396,9 +396,12 @@ unsafe extern "C" fn video_render(data: *mut c_void, _effect: *mut sys::gs_effec
     let before = instance.gpu.try_lock().ok().map(|g| g.frames);
     // SAFETY: libobs calls this inside the graphics context. It keeps the
     // transition's state, draws the scene when nothing moves, and calls
-    // `draw_frame` with our data while something does.
+    // `draw_frame` with our data while something does. As in Fade, scenes
+    // are drawn in linear light; the setting is put back.
     unsafe {
+        let previous = sys::gs_set_linear_srgb(true);
         sys::obs_transition_video_render(instance.source, Some(draw_frame));
+        sys::gs_set_linear_srgb(previous);
     }
     // Over (or not begun): give the textures back.
     if let (Some(before), Ok(mut gpu)) = (before, instance.gpu.try_lock())
@@ -634,6 +637,7 @@ unsafe extern "C" fn read_item(
         }
         reader.items.push(Item {
             slot: reader.refs.0.len(),
+            leaving: !visible,
             id: item.addr(),
             source: source.addr(),
             size,
@@ -998,7 +1002,7 @@ impl Gpu {
                     let motion = &plan.motions[m];
                     let opacity = if own { motion.pose(p).opacity } else { 1.0 };
                     let how = motion.how(p);
-                    if let Some(item) = refs.0.get(motion.slot) {
+                    if let Some(item) = refs.0.get(motion.slot(p)) {
                         render_item(&mut self.textures[m], motion, how, item.shown.0, opacity);
                     }
                 }
@@ -1008,7 +1012,7 @@ impl Gpu {
                 let motion = &plan.motions[m];
                 if !in_place(m, own) {
                     draw_item(&textures[m], motion, p, point);
-                } else if let Some(item) = refs.0.get(motion.slot) {
+                } else if let Some(item) = refs.0.get(motion.slot(p)) {
                     draw_source(item.shown.0, motion, p);
                 }
             };

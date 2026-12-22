@@ -285,6 +285,9 @@ impl Default for How {
 pub(crate) struct Item {
     /// Which one it is, for the caller (its pointers).
     pub slot: usize,
+    /// It is being hidden, with a transition of its own: it doesn't move
+    /// on, but fades where it is.
+    pub leaving: bool,
     /// The scene item's identity.
     pub id: usize,
     /// Its source's identity.
@@ -342,8 +345,8 @@ enum Part {
 /// One drawn thing and its way through the transition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Motion {
-    /// The [`Item::slot`] to draw.
-    pub slot: usize,
+    /// The [`Item::slot`] to draw, of the old scene and of the new one.
+    slots: [usize; 2],
     pub size: (u32, u32),
     pub look: Look,
     /// In the old scene and in the new one.
@@ -359,6 +362,12 @@ pub(crate) struct Motion {
 impl Motion {
     pub(crate) fn pose(&self, p: f32) -> Pose {
         self.from.toward(&self.to, p)
+    }
+
+    /// Both show the same source, but one may be running a transition of
+    /// its own.
+    pub(crate) fn slot(&self, p: f32) -> usize {
+        self.slots[usize::from(p >= 0.5)]
     }
 
     pub(crate) fn how(&self, p: f32) -> How {
@@ -477,7 +486,7 @@ impl Plan {
                     let to = &new[j];
                     taken[j] = Some(plan.motions.len());
                     Motion {
-                        slot: to.slot,
+                        slots: [item.slot, to.slot],
                         size: to.size,
                         look: to.look,
                         how: [item.how, to.how],
@@ -496,7 +505,7 @@ impl Plan {
                         .then(|| from.beyond_edge(canvas))
                         .flatten();
                     Motion {
-                        slot: item.slot,
+                        slots: [item.slot; 2],
                         size: item.size,
                         look: item.look,
                         how: [item.how; 2],
@@ -522,7 +531,7 @@ impl Plan {
             });
             plan.stacks[1].push(plan.motions.len());
             plan.motions.push(Motion {
-                slot: item.slot,
+                slots: [item.slot; 2],
                 size: item.size,
                 look: item.look,
                 how: [item.how; 2],
@@ -612,7 +621,8 @@ fn pair(old: &[Item], new: &[Item]) -> Vec<Option<usize>> {
     let mut candidates = Vec::new();
     for (i, a) in old.iter().enumerate() {
         for (j, b) in new.iter().enumerate() {
-            if a.source == b.source && a.look == b.look {
+            let stays = !a.leaving && !b.leaving;
+            if stays && a.source == b.source && a.look == b.look {
                 candidates.push((a.pose.distance(&b.pose), i, j));
             }
         }
@@ -649,6 +659,7 @@ mod tests {
     fn item(id: usize, source: usize, pose: Pose) -> Item {
         Item {
             slot: id,
+            leaving: false,
             id,
             source,
             size: (100, 100),
@@ -677,13 +688,13 @@ mod tests {
         let order = plan.order(p);
         let names = |r: Range<usize>| {
             let slots: Vec<String> = (order.members[r].iter())
-                .map(|&m| plan.motions[m].slot.to_string())
+                .map(|&m| plan.motions[m].slot(1.0).to_string())
                 .collect();
             slots.join("+")
         };
         let steps: Vec<String> = (order.steps.iter())
             .map(|step| match step {
-                Step::Item(m) => plan.motions[*m].slot.to_string(),
+                Step::Item(m) => plan.motions[*m].slot(1.0).to_string(),
                 Step::Crossfade { old, new, .. } => {
                     format!("[{}>{}]", names(old.clone()), names(new.clone()))
                 }
@@ -861,7 +872,7 @@ mod tests {
             Style::default(),
             None,
         );
-        assert_eq!(other.motions[0].slot, 1);
+        assert_eq!(other.motions[0].slot(1.0), 1);
         // Stretched, its items can't be placed one by one.
         group.pose.size = [400.0, 500.0];
         let camera = item(4, 20, pose(1000.0, 500.0, 300.0, 300.0));
@@ -873,7 +884,7 @@ mod tests {
             Style::default(),
             None,
         );
-        assert_eq!(stretched.motions[0].slot, 1);
+        assert_eq!(stretched.motions[0].slot(1.0), 1);
     }
 
     #[test]
@@ -931,6 +942,24 @@ mod tests {
             bounds_crop([100.0, 200.0], [2.0, 2.0], [200.0, 200.0], [0, 0]),
             [0.0, 50.0, 0.0, 50.0]
         );
+    }
+
+    #[test]
+    fn what_is_being_hidden_doesnt_move_on() {
+        let camera = |id, x| item(id, 7, pose(x, 100.0, 100.0, 100.0));
+        let old = vec![Item {
+            leaving: true,
+            ..camera(1, 100.0)
+        }];
+        let hiding = plan(old, vec![camera(2, 900.0)]);
+        assert_eq!(hiding.motions.len(), 2);
+        assert_eq!(hiding.motions[0].pose(0.5).center, [100.0, 100.0]);
+        // Showing is no obstacle: until halfway it is drawn as in the old
+        // scene, with the transition that runs there.
+        let showing = plan(vec![camera(1, 100.0)], vec![camera(2, 900.0)]);
+        assert_eq!(showing.motions.len(), 1);
+        assert_eq!(showing.motions[0].slot(0.4), 1);
+        assert_eq!(showing.motions[0].slot(0.5), 2);
     }
 
     #[test]
