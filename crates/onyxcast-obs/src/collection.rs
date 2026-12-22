@@ -15,8 +15,9 @@ use crate::{Error, Source};
 
 impl Context {
     /// Saves every public source, scene and group except `exclude` (the
-    /// app's own global audio sources, for instance). Returns a JSON object
-    /// with a `sources` and a `groups` array, as in an OBS collection file.
+    /// app's own global audio sources, for instance) and the scenes of a
+    /// [`crate::Canvas`]. Returns a JSON object with a `sources` and a
+    /// `groups` array, as in an OBS collection file.
     pub fn save_sources(&self, exclude: &[&Source]) -> String {
         struct Filter {
             exclude: Vec<*mut sys::obs_source_t>,
@@ -29,6 +30,7 @@ impl Context {
                 let filter = &*param.cast::<Filter>();
                 sys::obs_source_is_group(source) == filter.groups
                     && !filter.exclude.contains(&source)
+                    && crate::canvas::on_main_canvas(source)
             }
         }
         let mut filter = Filter {
