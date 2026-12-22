@@ -13,6 +13,11 @@ use tungstenite::{Message, WebSocket};
 /// whether it should stop.
 const READ_SLICE: Duration = Duration::from_millis(500);
 
+/// How long an unused HTTP connection is kept for the next request. Servers
+/// close theirs without a word, often after 5 s; a request sent then fails,
+/// and one that changes something must not simply be sent again.
+const MAX_IDLE: Duration = Duration::from_secs(3);
+
 /// The HTTP client: system certificates, a 15 s limit per request, and
 /// error statuses returned as responses (their bodies explain them).
 pub(crate) fn agent() -> ureq::Agent {
@@ -24,6 +29,7 @@ pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(15)))
+        .max_idle_age(MAX_IDLE)
         .http_status_as_error(false)
         .user_agent(concat!("Onyxcast/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -39,9 +45,46 @@ pub(crate) fn local_agent() -> ureq::Agent {
         .max_redirects(0)
         .max_redirects_will_error(false)
         .timeout_global(Some(Duration::from_secs(15)))
+        .max_idle_age(MAX_IDLE)
         .http_status_as_error(false)
         .build()
         .into()
+}
+
+/// Why a request got no answer, for the user. Never includes the URL.
+pub(crate) fn no_answer(error: &ureq::Error) -> String {
+    use std::io::ErrorKind as K;
+    let text = match error {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
+            tr!("No connection to the server; check your internet connection")
+        }
+        ureq::Error::Timeout(_) => tr!("The server did not answer in time; try again"),
+        ureq::Error::Io(e) => {
+            // Windows' own words, for the log only.
+            log::info!("HTTP: {e}");
+            match e.kind() {
+                K::ConnectionRefused
+                | K::HostUnreachable
+                | K::NetworkUnreachable
+                | K::NetworkDown
+                | K::NotConnected => {
+                    tr!("No connection to the server; check your internet connection")
+                }
+                K::TimedOut | K::WouldBlock => {
+                    tr!("The server did not answer in time; try again")
+                }
+                K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof => {
+                    tr!("The connection was lost before an answer came; try again")
+                }
+                _ => tr!("The connection to the server failed; try again"),
+            }
+        }
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => {
+            tr!("No secure connection to the server")
+        }
+        _ => tr!("The connection to the server failed; try again"),
+    };
+    text.into()
 }
 
 /// A flag a thread checks to know it should end; set when its handle drops.
@@ -139,7 +182,16 @@ pub(crate) fn read(socket: &mut Socket) -> Read {
 fn describe(error: &tungstenite::Error) -> String {
     match error {
         tungstenite::Error::Http(response) => format!("HTTP {}", response.status()),
-        tungstenite::Error::Io(e) => e.to_string(),
+        tungstenite::Error::Io(e) => {
+            log::info!("WebSocket: {e}");
+            match e.kind() {
+                std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::UnexpectedEof => tr!("connection lost").into(),
+                _ => tr!("unable to connect").into(),
+            }
+        }
         tungstenite::Error::Tls(e) => format!("TLS: {e}"),
         tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => {
             tr!("connection closed").into()
@@ -177,6 +229,47 @@ mod tests {
         assert_eq!(delays, [1, 2, 4, 8, 16, 32, 60, 60]);
         b.reset();
         assert_eq!(b.next().as_secs(), 1);
+    }
+
+    /// A connection the server may have closed by now isn't used again.
+    #[test]
+    fn idle_connections_are_dropped_early() {
+        assert_eq!(agent().config().max_idle_age(), MAX_IDLE);
+        assert_eq!(local_agent().config().max_idle_age(), MAX_IDLE);
+        assert!(MAX_IDLE < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn connection_errors_are_readable() {
+        use std::io::{Error, ErrorKind, Read as _};
+        // The server takes the request and closes without an answer.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]);
+        });
+        let url = format!("http://{address}/secret");
+        let error = local_agent().get(&url).call().unwrap_err();
+        server.join().unwrap();
+        assert!(no_answer(&error).contains("lost"), "{error:?}");
+        // Now nobody listens there.
+        let error = local_agent().get(&url).call().unwrap_err();
+        assert!(no_answer(&error).contains("No connection"), "{error:?}");
+
+        let bad = ureq::Error::BadUri("https://x.example/?token=SECRET".into());
+        assert!(!no_answer(&bad).contains("SECRET"));
+        // Windows' text and number stay out.
+        for code in [10053, 10054, 10060, 10061, 10065, 5] {
+            let io = Error::from_raw_os_error(code);
+            let raw = io.to_string();
+            let text = no_answer(&ureq::Error::Io(io));
+            assert!(!text.contains("os error") && !raw.contains(&text), "{text}");
+            let socket = tungstenite::Error::Io(Error::from_raw_os_error(code));
+            assert!(!describe(&socket).contains("os error"));
+        }
+        let lost = tungstenite::Error::Io(Error::from(ErrorKind::ConnectionReset));
+        assert_eq!(describe(&lost), "connection lost");
     }
 
     #[test]

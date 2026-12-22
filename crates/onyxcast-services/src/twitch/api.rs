@@ -6,7 +6,7 @@ use std::time::Duration;
 use onyxcast_i18n::tr;
 use serde_json::{Value, json};
 
-use crate::net::encode;
+use crate::net::{encode, no_answer};
 use crate::{SecretKey, SecretStore};
 
 /// Where Twitch is.
@@ -176,7 +176,7 @@ impl Session {
             .agent
             .post(url)
             .send_form(fields.iter().copied())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| no_answer(&e))?;
         let status = response.status().as_u16();
         let body = response
             .body_mut()
@@ -374,7 +374,7 @@ impl Session {
                     .header("Authorization", &auth)
                     .send_empty(),
             };
-            let mut response = result.map_err(|e| ApiError::Other(e.to_string()))?;
+            let mut response = result.map_err(|e| ApiError::Other(no_answer(&e)))?;
             let status = response.status().as_u16();
             let body = response
                 .body_mut()

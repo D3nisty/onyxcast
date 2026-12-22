@@ -925,25 +925,53 @@ msgstr[1] "{0} raidet mit {n} Zuschauern"
 msgid "{0} tipped {1}"
 msgstr "{0} hat {1} gespendet"
 
-#: crates/onyxcast-services/src/net.rs:100
+#: crates/onyxcast-services/src/net.rs:59
+#: crates/onyxcast-services/src/net.rs:71
+msgid "No connection to the server; check your internet connection"
+msgstr "Keine Verbindung zum Server; prüfe deine Internetverbindung"
+
+#: crates/onyxcast-services/src/net.rs:61
+#: crates/onyxcast-services/src/net.rs:74
+msgid "The server did not answer in time; try again"
+msgstr "Der Server hat nicht rechtzeitig geantwortet; versuch es noch einmal"
+
+#: crates/onyxcast-services/src/net.rs:77
+msgid "The connection was lost before an answer came; try again"
+msgstr "Die Verbindung ist abgebrochen, bevor eine Antwort kam; versuch es noch einmal"
+
+#: crates/onyxcast-services/src/net.rs:79
+#: crates/onyxcast-services/src/net.rs:85
+msgid "The connection to the server failed; try again"
+msgstr "Die Verbindung zum Server ist fehlgeschlagen; versuch es noch einmal"
+
+#: crates/onyxcast-services/src/net.rs:83
+msgid "No secure connection to the server"
+msgstr "Keine sichere Verbindung zum Server"
+
+#: crates/onyxcast-services/src/net.rs:143
 msgid "unsupported stream"
 msgstr "nicht unterstützter Stream"
 
-#: crates/onyxcast-services/src/net.rs:120
+#: crates/onyxcast-services/src/net.rs:163
 msgid "closed"
 msgstr "geschlossen"
 
-#: crates/onyxcast-services/src/net.rs:120
+#: crates/onyxcast-services/src/net.rs:163
 msgid "closed: {0}"
 msgstr "geschlossen: {0}"
 
-#: crates/onyxcast-services/src/net.rs:145
-msgid "connection closed"
-msgstr "Verbindung geschlossen"
+#: crates/onyxcast-services/src/net.rs:191
+msgid "connection lost"
+msgstr "Verbindung verloren"
 
-#: crates/onyxcast-services/src/net.rs:149
+#: crates/onyxcast-services/src/net.rs:192
+#: crates/onyxcast-services/src/net.rs:201
 msgid "unable to connect"
 msgstr "Verbindung nicht möglich"
+
+#: crates/onyxcast-services/src/net.rs:197
+msgid "connection closed"
+msgstr "Verbindung geschlossen"
 
 #: crates/onyxcast-services/src/tips.rs:98
 msgid "token refused ({0})"
