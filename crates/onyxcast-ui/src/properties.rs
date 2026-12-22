@@ -111,6 +111,17 @@ fn crop_from(row: &CropRow) -> Crop {
     }
 }
 
+/// The row of a transition's property. OBS's transitions set no default for
+/// some lists (Slide's direction) and then use the first entry, so that one
+/// is shown instead of nothing.
+pub(crate) fn transition_row(p: &Property) -> PropRow {
+    let mut row = row(p);
+    if row.kind == "list" && !row.editable && row.option < 0 && row.text.is_empty() {
+        row.option = 0;
+    }
+    row
+}
+
 /// The panel row for a property.
 pub(crate) fn row(p: &Property) -> PropRow {
     let mut row = PropRow {
@@ -777,6 +788,32 @@ mod tests {
         assert_eq!(number(&int, 12.0), Some(PropertyValue::Int(10)));
         assert_eq!(number(&int, 500.0), Some(PropertyValue::Int(100)));
         assert_eq!(number(&int, -3.0), Some(PropertyValue::Int(0)));
+    }
+
+    #[test]
+    fn an_unset_transition_list_shows_its_first_entry() {
+        let item = |value: &str| onyxcast_core::ListItem {
+            label: value.to_uppercase(),
+            value: value.into(),
+        };
+        let mut list = Property {
+            name: "direction".into(),
+            label: "Direction".into(),
+            description: String::new(),
+            kind: PropertyKind::List {
+                items: vec![item("left"), item("right")],
+                editable: false,
+                format: ListFormat::String,
+            },
+            enabled: true,
+            value: PropertyValue::Text(String::new()),
+        };
+        assert_eq!(row(&list).option, -1);
+        assert_eq!(transition_row(&list).option, 0);
+        list.value = PropertyValue::Text("right".into());
+        assert_eq!(transition_row(&list).option, 1);
+        list.value = PropertyValue::Text("gone".into());
+        assert_eq!(transition_row(&list).option, -1);
     }
 
     #[test]

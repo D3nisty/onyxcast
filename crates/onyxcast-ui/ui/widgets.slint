@@ -994,6 +994,8 @@ export component HotkeyField inherits Rectangle {
 export component FormRow inherits HorizontalLayout {
     in property <string> label;
     in property <length> label-width: 150px;
+    // A long label takes a second line instead of being cut short.
+    in property <bool> wrap-label;
     spacing: Theme.space-sm;
     Text {
         width: root.label-width;
@@ -1001,6 +1003,7 @@ export component FormRow inherits HorizontalLayout {
         color: Theme.fg-muted;
         font-size: Theme.size-md;
         vertical-alignment: center;
+        wrap: root.wrap-label ? word-wrap : no-wrap;
         overflow: elide;
     }
     @children

@@ -834,13 +834,13 @@ export component MainWindow inherits Window {
                             width: 10px;
                             height: 10px;
                             border-radius: 5px;
-                            background: root.live ? Theme.live : App.twitch-connected ? Theme.fg-muted : transparent;
+                            background: root.live ? Theme.live : App.stream-platform != "" || App.twitch-connected ? Theme.fg-muted : transparent;
                             border-width: 2px;
                             border-color: root.live ? Theme.live : Theme.fg-muted;
                         }
                     }
                     Text {
-                        text: App.twitch-connected ? "Twitch" : @tr("Twitch (not connected)");
+                        text: App.stream-platform != "" ? App.stream-platform : App.twitch-connected ? "Twitch" : @tr("Twitch (not connected)");
                         color: root.live ? Theme.fg-primary : Theme.fg-muted;
                         font-size: Theme.size-sm;
                         vertical-alignment: center;

@@ -110,7 +110,11 @@ pub(crate) fn parse_length(text: &str) -> Result<u32, String> {
 
 /// Shows what the core sent in every window.
 pub(crate) fn show(shell: &Shell, state: TransitionState) {
-    let rows: Vec<PropRow> = state.properties.iter().map(properties::row).collect();
+    let rows: Vec<PropRow> = state
+        .properties
+        .iter()
+        .map(properties::transition_row)
+        .collect();
     let same_shape = {
         let old = shell.transition.borrow();
         old.as_ref().map(|t| &t.current_name) == Some(&state.current_name)

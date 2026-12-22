@@ -1014,6 +1014,26 @@ export component ControlsPanel inherits Panel {
                     }
                 }
             }
+            // Several destinations: right below the button, so they are in
+            // view without scrolling.
+            if root.streaming: VerticalLayout {
+                spacing: Theme.space-xs;
+                for destination in App.destinations: DestinationLine {
+                    destination: destination;
+                }
+            }
+            if !root.streaming && App.stream-targets != "": Text {
+                text: @tr("Goes to {}", App.stream-targets);
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+            if !root.streaming && App.upload-warning != "": Text {
+                text: App.upload-warning;
+                color: Theme.rec;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
             // Record, with Pause (a mode button) and Split next to it.
             HorizontalLayout {
                 spacing: Theme.space-xs;
@@ -1121,24 +1141,6 @@ export component ControlsPanel inherits Panel {
                 font-family: Theme.family-mono;
                 font-size: Theme.size-sm;
                 overflow: elide;
-            }
-            if root.streaming: VerticalLayout {
-                spacing: Theme.space-xs;
-                for destination in App.destinations: DestinationLine {
-                    destination: destination;
-                }
-            }
-            if !root.streaming && App.stream-targets != "": Text {
-                text: @tr("Goes to {}", App.stream-targets);
-                color: Theme.fg-muted;
-                font-size: Theme.size-sm;
-                wrap: word-wrap;
-            }
-            if !root.streaming && App.upload-warning != "": Text {
-                text: App.upload-warning;
-                color: Theme.rec;
-                font-size: Theme.size-sm;
-                wrap: word-wrap;
             }
             Rectangle {
                 vertical-stretch: 1;

@@ -153,10 +153,30 @@ fn health(infos: &[DestinationInfo], traffic: &HashMap<String, Traffic>) -> Opti
 /// sends to, if that is several places, and the upload warning.
 pub(crate) fn plan_changed(shell: &Shell) {
     let (targets, warning) = plan(&shell.profile.borrow());
+    let platform = platform(&shell.profile.borrow());
     shell.each_app(|app| {
+        app.set_stream_platform(platform.as_str().into());
         app.set_stream_targets(targets.as_str().into());
         app.set_upload_warning(warning.as_str().into());
     });
+}
+
+/// The top bar's name for where the stream goes. Empty for Twitch alone and
+/// without a server: the bar then shows the Twitch login's state.
+fn platform(profile: &Profile) -> String {
+    let stream = &profile.stream;
+    let further = profile.stream_targets() - 1;
+    let main = match stream.service.as_deref() {
+        Some("Twitch") if further == 0 => return String::new(),
+        Some(_) => main_destination_name(stream),
+        None if stream.server.trim().is_empty() => return String::new(),
+        None => tr!("Custom server").to_owned(),
+    };
+    if further == 0 {
+        main
+    } else {
+        format!("{main} +{further}")
+    }
 }
 
 fn plan(profile: &Profile) -> (String, String) {
@@ -202,6 +222,26 @@ mod tests {
         DestinationState::Live {
             since: Instant::now(),
         }
+    }
+
+    #[test]
+    fn the_top_bar_names_where_the_stream_goes() {
+        let mut p = Profile::default();
+        p.stream.service = None;
+        p.stream.server = String::new();
+        assert_eq!(platform(&p), "");
+        p.stream.server = "rtmp://127.0.0.1/live".into();
+        assert_eq!(platform(&p), "Custom server");
+        p.stream.service = Some("Twitch".into());
+        assert_eq!(platform(&p), "", "the login's state shows instead");
+        p.destinations.push(Destination {
+            enabled: true,
+            ..Destination::default()
+        });
+        assert_eq!(platform(&p), "Twitch +1");
+        p.destinations[0].enabled = false;
+        p.stream.service = Some("YouTube - RTMPS".into());
+        assert_eq!(platform(&p), "YouTube - RTMPS");
     }
 
     #[test]

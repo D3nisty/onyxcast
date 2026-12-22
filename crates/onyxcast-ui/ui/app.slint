@@ -403,6 +403,9 @@ export global App {
     // Before going live to several: their names, and a sentence if that
     // needs a lot of upload. Empty with only the main one.
     in property <string> stream-targets;
+    // Where the stream goes, in short: "YouTube", "Twitch +2"; empty for
+    // Twitch alone or as long as no server is set.
+    in property <string> stream-platform;
     in property <string> upload-warning;
     in property <[AudioRow]> audio;
     // How many mixer channels are hidden (they keep working).

@@ -97,7 +97,12 @@ fn apply(shell: &Shell, same: bool) {
     let shown = state.shown.borrow();
     let turn = state.turn();
     let rows: Vec<PropRow> = (shown.iter())
-        .flat_map(|t| at(t, turn).properties.iter().map(properties::row))
+        .flat_map(|t| {
+            at(t, turn)
+                .properties
+                .iter()
+                .map(properties::transition_row)
+        })
         .collect();
     let same_shape = same
         && state.rows.row_count() == rows.len()

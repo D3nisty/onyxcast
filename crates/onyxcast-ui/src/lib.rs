@@ -634,6 +634,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_stream_time(main.get_stream_time());
     app.set_stream_health(main.get_stream_health());
     app.set_stream_targets(main.get_stream_targets());
+    app.set_stream_platform(main.get_stream_platform());
     app.set_upload_warning(main.get_upload_warning());
     app.set_profile_name(main.get_profile_name());
     app.set_selected_source(main.get_selected_source());

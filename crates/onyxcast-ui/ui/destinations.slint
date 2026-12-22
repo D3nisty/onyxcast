@@ -158,6 +158,7 @@ component DestinationForm inherits Rectangle {
         FormRow {
             label: @tr("Stream key / token");
             label-width: 120px;
+            wrap-label: true;
             TextField {
                 label: @tr("Stream key / token");
                 password: true;
@@ -287,9 +288,11 @@ export component DestinationLine inherits HorizontalLayout {
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: root.destination.state == "live" || root.destination.state == "failed" ? Theme.live : root.destination.state == "off" ? transparent : Theme.rec;
-                border-width: root.destination.state == "live" || root.destination.state == "connecting" || root.destination.state == "reconnecting" || root.destination.state == "stopping" ? 0px : Theme.hairline;
-                border-color: root.destination.state == "failed" ? Theme.live : Theme.fg-muted;
+                // Filled in the live colour only while live; a ring when it
+                // doesn't run.
+                background: root.destination.state == "live" ? Theme.live : root.destination.running ? Theme.rec : transparent;
+                border-width: root.destination.running ? 0px : 2px;
+                border-color: root.destination.state == "failed" ? Theme.rec : Theme.fg-muted;
             }
         }
     }
