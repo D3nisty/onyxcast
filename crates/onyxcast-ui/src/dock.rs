@@ -195,6 +195,8 @@ pub enum PanelId {
     /// The scene transitions and quick transitions (§5.9), like OBS's
     /// Scene Transitions dock.
     Transitions,
+    /// Markers, clips, ads, raids, polls and predictions (§5.22).
+    TwitchActions,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -275,7 +277,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -286,9 +288,10 @@ impl PanelId {
         Self::Activity,
         Self::StreamInfo,
         Self::Transitions,
+        Self::TwitchActions,
     ];
 
-    const NAMES: [&'static str; 10] = [
+    const NAMES: [&'static str; 11] = [
         "preview",
         "scenes",
         "sources",
@@ -299,6 +302,7 @@ impl PanelId {
         "activity",
         "stream-info",
         "transitions",
+        "twitch-actions",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -393,6 +397,7 @@ impl PanelId {
             Self::Activity => tr!("Activity").into(),
             Self::StreamInfo => tr!("Stream Info").into(),
             Self::Transitions => tr!("Transitions").into(),
+            Self::TwitchActions => tr!("Twitch Actions").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -432,7 +437,7 @@ impl PanelId {
             Self::Preview | Self::Scenes | Self::Sources | Self::Transitions => "Production",
             Self::Mixer => "Audio",
             Self::Controls | Self::Stats => "Live",
-            Self::Chat | Self::Activity | Self::StreamInfo => "Community",
+            Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",
             Self::Plugin(_) => "Plugins",
             Self::Browser(_) => "Browser docks",
         }
@@ -3821,6 +3826,22 @@ mod tests {
             tabs = ["preview", "transitions"]
         "#;
         assert!(Layout::from_toml(file).unwrap().is_open(Transitions));
+    }
+
+    #[test]
+    fn twitch_actions_panel_in_layout_files() {
+        assert_eq!(TwitchActions.key(), "twitch-actions");
+        assert_eq!(PanelId::from_key("twitch-actions"), Some(TwitchActions));
+        assert_eq!(TwitchActions.category(), "Community");
+        let mut layout = streaming();
+        assert!(!layout.is_open(TwitchActions), "in no layout by default");
+        layout.move_panel(
+            TwitchActions,
+            Target::Float(Rect::new(100.0, 100.0, 260.0, 320.0)),
+        );
+        let back = Layout::from_toml(&layout.to_toml()).unwrap();
+        assert!(back.is_open(TwitchActions));
+        assert_eq!(back.floating.len(), 1);
     }
 
     /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a

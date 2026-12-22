@@ -1,0 +1,621 @@
+// The Twitch actions panel and its dialog (docs/concept.md §5.22): stream
+// markers, clips, ads, raids, polls and predictions. Rust
+// (src/twitch_actions.rs) says what can be used and why not, and fills in
+// the texts; nothing here runs by itself.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, ListRow, Panel, TextField } from "widgets.slint";
+import { Choice, SyncedField } from "properties.slint";
+import { App, TwitchChoice } from "app.slint";
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+component Heading inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    font-weight: 600;
+    overflow: elide;
+}
+
+// A button for an action. `why` says why it can't be used now (empty: it
+// can); the tooltip and screen readers say it too.
+component ActionButton inherits Button {
+    in property <string> why;
+    enabled: root.why == "";
+    tooltip: root.why == "" ? root.text : root.text + " · " + root.why;
+    accessible-description: root.why;
+}
+
+// One choice of a poll or prediction with its share as a bar.
+component ResultRow inherits Rectangle {
+    in property <TwitchChoice> choice;
+    height: Theme.row-height;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg-app;
+    clip: true;
+    accessible-role: list-item;
+    accessible-label: root.choice.title + ", " + root.choice.detail;
+
+    Rectangle {
+        x: 0px;
+        width: parent.width * root.choice.share;
+        background: Theme.accent.with-alpha(root.choice.winner ? 0.5 : 0.25);
+    }
+    HorizontalLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        spacing: Theme.space-xs;
+        if root.choice.winner: Text {
+            text: Icons.check;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm;
+            color: Theme.fg-primary;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.choice.title;
+            color: Theme.fg-primary;
+            font-size: Theme.size-sm;
+            font-weight: root.choice.winner ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Text {
+            text: root.choice.detail;
+            color: root.choice.winner ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+// The new clip's link, ready to copy.
+component ClipLink inherits HorizontalLayout {
+    in property <string> url;
+    spacing: Theme.space-xs;
+    Rectangle {
+        horizontal-stretch: 1;
+        min-width: 40px;
+        height: Theme.control-height;
+        border-radius: Theme.radius-sm;
+        border-width: Theme.hairline;
+        border-color: Theme.border;
+        background: Theme.bg-app;
+        clip: true;
+        link := TextInput {
+            x: Theme.space-sm;
+            width: parent.width - 2 * Theme.space-sm;
+            height: parent.height;
+            text: root.url;
+            read-only: true;
+            single-line: true;
+            color: Theme.fg-primary;
+            selection-background-color: Theme.accent.with-alpha(0.5);
+            selection-foreground-color: Theme.fg-primary;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            accessible-role: text-input;
+            accessible-label: @tr("Clip link");
+            accessible-value: root.url;
+            accessible-read-only: true;
+        }
+    }
+    Button {
+        icon: Icons.copy;
+        text: @tr("Copy link");
+        tooltip: self.text;
+        clicked => {
+            link.select-all();
+            link.copy();
+            App.twitch-copied();
+        }
+    }
+    Button {
+        icon: Icons.close;
+        text: @tr("Hide clip");
+        tooltip: self.text;
+        flat: true;
+        clicked => {
+            App.twitch-dismiss("clip");
+        }
+    }
+}
+
+export component TwitchActionsPanel inherits Panel {
+    title: @tr("TWITCH ACTIONS");
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            spacing: Theme.space-sm;
+            alignment: start;
+
+            if !App.twitch-connected: Hint {
+                text: @tr("{} · Settings → Accounts", App.twitch-status);
+            }
+            for hint in App.twitch-hints: Hint {
+                text: hint;
+            }
+            if App.twitch-panel.needs-login && App.twitch-code == "": HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: @tr("Log in again");
+                    clicked => {
+                        App.twitch-login();
+                    }
+                }
+            }
+            if App.twitch-code != "": HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: @tr("Open twitch.tv/activate");
+                    clicked => {
+                        App.open-twitch-activation();
+                    }
+                }
+            }
+
+            // Markers and clips: one click.
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                note := TextField {
+                    placeholder: @tr("Marker description (optional)");
+                    label: self.placeholder;
+                    enabled: App.twitch-panel.marker == "";
+                    accepted(text) => {
+                        App.twitch-marker(text);
+                        self.text = "";
+                    }
+                }
+                ActionButton {
+                    icon: Icons.flag;
+                    text: @tr("Set stream marker");
+                    why: App.twitch-panel.marker;
+                    clicked => {
+                        App.twitch-marker(note.text);
+                        note.text = "";
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+                ActionButton {
+                    icon: Icons.clip;
+                    text: @tr("Create clip");
+                    why: App.twitch-panel.clip;
+                    clicked => {
+                        App.twitch-clip();
+                    }
+                }
+                ActionButton {
+                    icon: Icons.people;
+                    text: @tr("Raid a channel…");
+                    why: App.twitch-panel.raid;
+                    clicked => {
+                        App.twitch-open("raid");
+                    }
+                }
+                ActionButton {
+                    icon: Icons.poll;
+                    text: @tr("Start a poll…");
+                    why: App.twitch-panel.poll;
+                    clicked => {
+                        App.twitch-open("poll");
+                    }
+                }
+                ActionButton {
+                    icon: Icons.prediction;
+                    text: @tr("Start a prediction…");
+                    why: App.twitch-panel.prediction;
+                    clicked => {
+                        App.twitch-open("prediction");
+                    }
+                }
+                Button {
+                    icon: Icons.reload;
+                    text: @tr("Refresh");
+                    tooltip: self.text;
+                    flat: true;
+                    enabled: App.twitch-connected;
+                    clicked => {
+                        App.twitch-refresh();
+                    }
+                }
+            }
+
+            if App.twitch-panel.clip-state != "": Hint {
+                text: App.twitch-panel.clip-state;
+            }
+            if App.twitch-panel.clip-url != "": ClipLink {
+                url: App.twitch-panel.clip-url;
+            }
+
+            if App.twitch-panel.raid-state != "": HorizontalLayout {
+                spacing: Theme.space-xs;
+                Hint {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: App.twitch-panel.raid-state;
+                }
+                ActionButton {
+                    text: @tr("Cancel raid");
+                    why: App.twitch-panel.cancel-raid;
+                    clicked => {
+                        App.twitch-cancel-raid();
+                    }
+                }
+            }
+
+            Heading {
+                text: @tr("Ads");
+            }
+            if App.twitch-panel.ad-state != "": Text {
+                text: App.twitch-panel.ad-state;
+                color: App.twitch-panel.ad-running ? Theme.live : Theme.fg-primary;
+                font-size: Theme.size-md;
+                font-weight: App.twitch-panel.ad-running ? 600 : 400;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    Choice {
+                        label: @tr("Ad length");
+                        options: App.twitch-ad-lengths;
+                        current: App.twitch-ad-length;
+                        enabled: App.twitch-panel.ad == "";
+                        chosen(i) => {
+                            App.twitch-ad-length = i;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    ActionButton {
+                        icon: Icons.ad;
+                        text: @tr("Run ad…");
+                        why: App.twitch-panel.ad;
+                        clicked => {
+                            App.twitch-run-ad(App.twitch-ad-length);
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    ActionButton {
+                        icon: Icons.snooze;
+                        text: @tr("Snooze the next ad by 5 minutes");
+                        why: App.twitch-panel.snooze;
+                        clicked => {
+                            App.twitch-snooze();
+                        }
+                    }
+                }
+            }
+
+            if App.twitch-panel.poll-title != "": VerticalLayout {
+                spacing: Theme.space-xs;
+                Heading {
+                    text: @tr("Poll · {}", App.twitch-panel.poll-state);
+                }
+                Text {
+                    text: App.twitch-panel.poll-title;
+                    color: Theme.fg-primary;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                for choice in App.twitch-poll: ResultRow {
+                    choice: choice;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    if App.twitch-panel.poll-running: ActionButton {
+                        text: @tr("End poll…");
+                        why: App.twitch-panel.poll-change;
+                        clicked => {
+                            App.twitch-end-poll();
+                        }
+                    }
+                    if !App.twitch-panel.poll-running: Button {
+                        text: @tr("Hide");
+                        clicked => {
+                            App.twitch-dismiss("poll");
+                        }
+                    }
+                }
+            }
+
+            if App.twitch-panel.prediction-title != "": VerticalLayout {
+                spacing: Theme.space-xs;
+                Heading {
+                    text: @tr("Prediction · {}", App.twitch-panel.prediction-state);
+                }
+                Text {
+                    text: App.twitch-panel.prediction-title;
+                    color: Theme.fg-primary;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                for choice in App.twitch-prediction: ResultRow {
+                    choice: choice;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    alignment: start;
+                    if App.twitch-panel.prediction-running && !App.twitch-panel.prediction-locked: ActionButton {
+                        icon: Icons.lock;
+                        text: @tr("Lock prediction");
+                        why: App.twitch-panel.prediction-change;
+                        clicked => {
+                            App.twitch-lock-prediction();
+                        }
+                    }
+                    if App.twitch-panel.prediction-running: ActionButton {
+                        text: @tr("Resolve…");
+                        why: App.twitch-panel.prediction-change;
+                        clicked => {
+                            App.twitch-open("resolve");
+                        }
+                    }
+                    if App.twitch-panel.prediction-running: ActionButton {
+                        icon: Icons.close;
+                        text: @tr("Cancel prediction and refund the points…");
+                        why: App.twitch-panel.prediction-change;
+                        clicked => {
+                            App.twitch-cancel-prediction();
+                        }
+                    }
+                    if !App.twitch-panel.prediction-running: Button {
+                        text: @tr("Hide");
+                        clicked => {
+                            App.twitch-dismiss("prediction");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The dialog for a raid, a new poll or prediction, or a prediction's result.
+export component TwitchWindow inherits Window {
+    // "raid", "poll", "prediction" or "resolve".
+    in property <string> form;
+    // Waiting for Twitch's answer.
+    in property <bool> busy;
+    // Why it did not work, e.g. a missing title.
+    in property <string> problem;
+
+    // Raid: the name typed, and who that is (empty until looked up).
+    in-out property <string> channel;
+    in property <string> found-name;
+    in property <string> found-detail;
+    // Poll and prediction.
+    in-out property <string> question;
+    in-out property <[string]> options;
+    in property <int> max-options: 5;
+    in property <[string]> durations;
+    in-out property <int> duration;
+    // Resolve: the outcomes and the chosen one.
+    in property <[string]> outcomes;
+    in-out property <int> outcome: -1;
+
+    // The name changed: whoever was found no longer counts.
+    callback channel-edited();
+    callback look-up();
+    callback add-option();
+    callback remove-option();
+    callback submit();
+    callback close-window();
+
+    title: root.form == "raid" ? @tr("Raid a Channel") : root.form == "poll" ? @tr("New Poll") : root.form == "prediction" ? @tr("New Prediction") : @tr("Resolve Prediction");
+    preferred-width: 400px;
+    preferred-height: 420px;
+    min-width: 260px;
+    min-height: 200px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Puts the cursor where typing starts; Rust calls it once the window is
+    // shown.
+    public function focus-first() {
+        if root.form == "raid" {
+            name.focus-input();
+        } else if root.form == "resolve" {
+            keys.focus();
+        } else {
+            question-field.focus-input();
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            scroll := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: content.preferred-height;
+                content := VerticalLayout {
+                    width: scroll.visible-width;
+                    spacing: Theme.space-sm;
+                    alignment: start;
+
+                    // Both fields always exist, so Rust can focus them.
+                    HorizontalLayout {
+                        visible: root.form == "raid";
+                        height: root.form == "raid" ? Theme.control-height : 0px;
+                        spacing: Theme.space-xs;
+                        name := TextField {
+                            text <=> root.channel;
+                            placeholder: @tr("Channel name");
+                            label: self.placeholder;
+                            enabled: root.form == "raid";
+                            edited => {
+                                root.channel-edited();
+                            }
+                            accepted => {
+                                root.look-up();
+                            }
+                        }
+                        Button {
+                            text: @tr("Look up");
+                            enabled: root.form == "raid" && !root.busy && root.channel != "";
+                            clicked => {
+                                root.look-up();
+                            }
+                        }
+                    }
+                    if root.form == "raid" && root.found-name != "": Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.bg-panel;
+                        VerticalLayout {
+                            padding: Theme.space-sm;
+                            spacing: 2px;
+                            Text {
+                                text: root.found-name;
+                                color: Theme.fg-primary;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            Hint {
+                                text: root.found-detail;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        visible: root.form == "poll" || root.form == "prediction";
+                        height: self.visible ? Theme.control-height : 0px;
+                        question-field := TextField {
+                            text <=> root.question;
+                            placeholder: root.form == "poll" ? @tr("Question") : @tr("Title");
+                            label: self.placeholder;
+                            enabled: root.form == "poll" || root.form == "prediction";
+                        }
+                    }
+                    if root.form == "poll" || root.form == "prediction": VerticalLayout {
+                        spacing: Theme.space-xs;
+                        for option[i] in root.options: SyncedField {
+                            value: option;
+                            placeholder: root.form == "poll" ? @tr("Choice {}", i + 1) : @tr("Outcome {}", i + 1);
+                            label: self.placeholder;
+                            edited(text) => {
+                                root.options[i] = text;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            alignment: start;
+                            Button {
+                                icon: Icons.add;
+                                text: @tr("Add a choice");
+                                tooltip: self.text;
+                                enabled: root.options.length < root.max-options;
+                                clicked => {
+                                    root.add-option();
+                                }
+                            }
+                            Button {
+                                icon: Icons.remove;
+                                text: @tr("Remove the last choice");
+                                tooltip: self.text;
+                                enabled: root.options.length > 2;
+                                clicked => {
+                                    root.remove-option();
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.form == "poll" ? @tr("Duration") : @tr("Time to predict");
+                            color: Theme.fg-primary;
+                        }
+                        Choice {
+                            label: root.form == "poll" ? @tr("Duration") : @tr("Time to predict");
+                            options: root.durations;
+                            current: root.duration;
+                            chosen(i) => {
+                                root.duration = i;
+                            }
+                        }
+                    }
+
+                    if root.form == "resolve": VerticalLayout {
+                        spacing: Theme.space-xs;
+                        Text {
+                            text: root.question;
+                            color: Theme.fg-primary;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        Hint {
+                            text: @tr("Which outcome came true? Its viewers share the points; this can't be undone.");
+                        }
+                        for outcome[i] in root.outcomes: ListRow {
+                            text: outcome;
+                            selected: i == root.outcome;
+                            clicked => {
+                                root.outcome = i;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.problem != "": Text {
+                text: root.problem;
+                color: Theme.live;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: end;
+                Button {
+                    text: @tr("Cancel");
+                    clicked => {
+                        root.close-window();
+                    }
+                }
+                Button {
+                    text: root.form == "raid" ? @tr("Raid…") : root.form == "resolve" ? @tr("Resolve") : @tr("Start");
+                    primary: true;
+                    enabled: !root.busy && (root.form == "raid" ? root.found-name != "" : root.form == "resolve" ? root.outcome >= 0 : true);
+                    clicked => {
+                        root.submit();
+                    }
+                }
+            }
+        }
+    }
+}

@@ -43,6 +43,7 @@ mod services;
 mod settings_window;
 mod theming;
 mod transition;
+mod twitch_actions;
 mod window_places;
 mod zoom;
 
@@ -443,6 +444,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.add_source_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        twitch_actions::stop(shell);
         context_menu::hide_all(shell);
         confirm::close(shell);
         docking::close_windows(shell);
@@ -489,6 +491,7 @@ app_window!(
     TransitionWindow,
     InteractWindow,
     BrowserDockWindow,
+    TwitchWindow,
     ContextMenu,
     RenameWindow,
     ConfirmWindow
@@ -518,6 +521,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.add_source_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.services.actions.window.borrow() {
             f(window);
         }
         self.menus.each_window(&f);

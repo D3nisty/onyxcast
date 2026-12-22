@@ -30,6 +30,20 @@ pub(crate) fn agent() -> ureq::Agent {
         .into()
 }
 
+/// The HTTP client for a server on this PC (tests and the Twitch mock): no
+/// proxy, and it never follows a redirect elsewhere.
+#[cfg(debug_assertions)]
+pub(crate) fn local_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
 /// A flag a thread checks to know it should end; set when its handle drops.
 #[derive(Clone, Default)]
 pub(crate) struct StopFlag(Arc<AtomicBool>);

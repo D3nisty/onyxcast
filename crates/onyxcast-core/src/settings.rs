@@ -559,6 +559,8 @@ pub struct HotkeySettings {
     pub toggle_mic4_mute: Option<String>,
     pub transition: Option<String>,
     pub screenshot: Option<String>,
+    pub twitch_marker: Option<String>,
+    pub twitch_clip: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -581,6 +583,11 @@ pub enum HotkeyAction {
     Transition,
     /// Saves a PNG of the program to the recordings folder.
     Screenshot,
+    /// Sets a stream marker on Twitch. Ads and raids have no hotkey on
+    /// purpose: they always ask first.
+    TwitchMarker,
+    /// Creates a clip on Twitch.
+    TwitchClip,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -615,7 +622,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -632,6 +639,8 @@ impl HotkeyAction {
         Self::ToggleMute(AudioChannel::Mic4),
         Self::Transition,
         Self::Screenshot,
+        Self::TwitchMarker,
+        Self::TwitchClip,
     ];
 
     pub fn label(self) -> &'static str {
@@ -654,6 +663,8 @@ impl HotkeyAction {
             Self::ToggleMiniMode => tr!("Mini mode on/off"),
             Self::Transition => tr!("Transition (studio mode)"),
             Self::Screenshot => tr!("Screenshot of the program"),
+            Self::TwitchMarker => tr!("Set a Twitch stream marker"),
+            Self::TwitchClip => tr!("Create a Twitch clip"),
         }
     }
 
@@ -688,6 +699,8 @@ impl HotkeySettings {
             HotkeyAction::ToggleMiniMode => &self.toggle_mini_mode,
             HotkeyAction::Transition => &self.transition,
             HotkeyAction::Screenshot => &self.screenshot,
+            HotkeyAction::TwitchMarker => &self.twitch_marker,
+            HotkeyAction::TwitchClip => &self.twitch_clip,
         }
     }
 
@@ -704,6 +717,8 @@ impl HotkeySettings {
             HotkeyAction::ToggleMiniMode => &mut self.toggle_mini_mode,
             HotkeyAction::Transition => &mut self.transition,
             HotkeyAction::Screenshot => &mut self.screenshot,
+            HotkeyAction::TwitchMarker => &mut self.twitch_marker,
+            HotkeyAction::TwitchClip => &mut self.twitch_clip,
         }
     }
 
@@ -1193,6 +1208,8 @@ mod tests {
             "toggle_desktop2_mute",
             "transition",
             "screenshot",
+            "twitch_marker",
+            "twitch_clip",
         ] {
             assert!(text.contains(&format!("{key} = \"Ctrl+F")), "{key}: {text}");
         }

@@ -5,12 +5,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
+use super::actions::{self, PollStatus, TwitchAction, TwitchUpdate};
 use super::api::{ApiError, Session, User};
 use super::catalog::{Catalog, SharedCatalog};
 use crate::net::{self, Backoff, Read, StopFlag};
 use crate::{Activity, ActivityKind, ChatMessage, Connection, EventSink, Service, ServiceEvent};
-
-const URL: &str = "wss://eventsub.wss.twitch.tv/ws";
 
 /// Runs until stopped or the login is refused.
 pub(crate) fn run(
@@ -21,7 +20,7 @@ pub(crate) fn run(
     stop: &StopFlag,
 ) {
     let mut backoff = Backoff::new();
-    let mut url = URL.to_owned();
+    let mut url = session.endpoints.eventsub.clone();
     loop {
         let started = Instant::now();
         match connection(session, user, catalog, events, stop, &url) {
@@ -41,7 +40,7 @@ pub(crate) fn run(
             }
             Ended::Lost(reason) => {
                 log::info!("Twitch EventSub lost: {reason}");
-                url = URL.to_owned();
+                url.clone_from(&session.endpoints.eventsub);
                 if started.elapsed() > Duration::from_secs(60) {
                     backoff.reset();
                 }
@@ -73,7 +72,7 @@ fn connection(
     stop: &StopFlag,
     url: &str,
 ) -> Ended {
-    let resumed = url != URL;
+    let resumed = url != session.endpoints.eventsub;
     let mut socket = match net::connect(url) {
         Ok(socket) => socket,
         Err(e) => return Ended::Lost(e),
@@ -139,6 +138,7 @@ fn connection(
                         log::info!("Twitch: {}", activity.kind.name());
                         events(ServiceEvent::Activity(activity));
                     }
+                    Some(Parsed::Update(update)) => events(ServiceEvent::Twitch(update)),
                     None => {}
                 }
             }
@@ -183,12 +183,45 @@ fn subscribe_all(session: &Session, user: &User, session_id: &str) -> Result<(),
             Err(ApiError::Other(e)) => log::warn!("Twitch: no {kind} events: {e}"),
         }
     }
+    // For the quick actions. Never a reason to lose chat and events.
+    for kind in action_events(&session.access()) {
+        let condition = json!({ "broadcaster_user_id": user.id });
+        if let Err(e) = session.subscribe(session_id, kind, "1", condition) {
+            log::warn!("Twitch: no {kind} events: {e}");
+        }
+    }
     Ok(())
+}
+
+/// The events the quick actions need, as far as this login and channel can
+/// have them.
+fn action_events(access: &actions::TwitchAccess) -> Vec<&'static str> {
+    let mut kinds = vec!["stream.online", "stream.offline"];
+    if access.partner && access.allows(TwitchAction::Poll) {
+        kinds.extend([
+            "channel.poll.begin",
+            "channel.poll.progress",
+            "channel.poll.end",
+        ]);
+    }
+    if access.partner && access.allows(TwitchAction::Prediction) {
+        kinds.extend([
+            "channel.prediction.begin",
+            "channel.prediction.progress",
+            "channel.prediction.lock",
+            "channel.prediction.end",
+        ]);
+    }
+    if access.sees_ads() {
+        kinds.push("channel.ad_break.begin");
+    }
+    kinds
 }
 
 enum Parsed {
     Chat(ChatMessage),
     Activity(Activity),
+    Update(TwitchUpdate),
 }
 
 fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
@@ -258,6 +291,31 @@ fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
             name("from_broadcaster_user_name"),
             String::new(),
         ),
+        "stream.online" => Some(Parsed::Update(TwitchUpdate::Live(e["type"] == "live"))),
+        "stream.offline" => Some(Parsed::Update(TwitchUpdate::Live(false))),
+        "channel.ad_break.begin" => Some(Parsed::Update(TwitchUpdate::AdBreak {
+            started_at: actions::moment(&e["started_at"]),
+            seconds: count(&e["duration_seconds"]),
+        })),
+        "channel.poll.begin" | "channel.poll.progress" | "channel.poll.end" => {
+            let status = if kind.ends_with("end") {
+                PollStatus::Ended
+            } else {
+                PollStatus::Active
+            };
+            actions::poll(e, status).map(|p| Parsed::Update(TwitchUpdate::Poll(p)))
+        }
+        "channel.prediction.begin"
+        | "channel.prediction.progress"
+        | "channel.prediction.lock"
+        | "channel.prediction.end" => {
+            let status = match kind {
+                "channel.prediction.lock" => PollStatus::Locked,
+                "channel.prediction.end" => PollStatus::Ended,
+                _ => PollStatus::Active,
+            };
+            actions::poll(e, status).map(|p| Parsed::Update(TwitchUpdate::Prediction(p)))
+        }
         _ => None,
     }
 }
@@ -373,5 +431,85 @@ mod tests {
             "Ed raided with 23 viewers"
         );
         assert!(parse("channel.update", &json!({}), &Catalog::default()).is_none());
+    }
+
+    #[test]
+    fn parses_quick_action_events() {
+        let update = |kind: &str, event: Value| match parse(kind, &event, &Catalog::default()) {
+            Some(Parsed::Update(update)) => update,
+            _ => panic!("no update for {kind}"),
+        };
+        assert_eq!(
+            update("stream.online", json!({ "type": "live" })),
+            TwitchUpdate::Live(true)
+        );
+        assert_eq!(
+            update("stream.offline", json!({})),
+            TwitchUpdate::Live(false)
+        );
+        assert_eq!(
+            update(
+                "channel.ad_break.begin",
+                json!({ "duration_seconds": 60, "started_at": "2019-11-16T10:11:12.634234626Z" })
+            ),
+            TwitchUpdate::AdBreak {
+                started_at: Some(1_573_899_072),
+                seconds: 60
+            }
+        );
+        // No votes and no status yet.
+        let begin = json!({ "id": "p", "title": "?", "choices": [{ "id": "a", "title": "A" }],
+            "started_at": "2019-11-16T10:11:12Z", "ends_at": "2019-11-16T10:12:12Z" });
+        let TwitchUpdate::Poll(poll) = update("channel.poll.begin", begin) else {
+            panic!("no poll");
+        };
+        assert_eq!(
+            (poll.status, poll.ends_at, poll.choices[0].amount),
+            (PollStatus::Active, Some(1_573_899_132), 0)
+        );
+        let outcomes = json!([{ "id": "o", "title": "O", "users": 3, "channel_points": 900 }]);
+        let phase = |kind: &str, status: Value| {
+            let event = json!({ "id": "q", "title": "?", "outcomes": outcomes, "status": status,
+                "winning_outcome_id": "", "locks_at": "2019-11-16T10:12:12Z" });
+            let TwitchUpdate::Prediction(p) = update(kind, event) else {
+                panic!("no prediction");
+            };
+            assert_eq!((p.choices[0].amount, p.choices[0].users), (900, 3));
+            assert_eq!(p.winner, None);
+            p.status
+        };
+        assert_eq!(
+            phase("channel.prediction.progress", Value::Null),
+            PollStatus::Active
+        );
+        assert_eq!(
+            phase("channel.prediction.lock", Value::Null),
+            PollStatus::Locked
+        );
+        assert_eq!(
+            phase("channel.prediction.end", json!("resolved")),
+            PollStatus::Ended
+        );
+        assert_eq!(
+            phase("channel.prediction.end", json!("canceled")),
+            PollStatus::Canceled
+        );
+    }
+
+    /// A login from before the quick actions asks for nothing it can't have.
+    #[test]
+    fn subscribes_to_what_the_login_allows() {
+        let access = |scopes: &[&str], partner| actions::TwitchAccess {
+            scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
+            partner,
+        };
+        assert_eq!(action_events(&access(&[], true)).len(), 2);
+        let all = [
+            "channel:manage:polls",
+            "channel:manage:predictions",
+            "channel:read:ads",
+        ];
+        assert_eq!(action_events(&access(&all, true)).len(), 10);
+        assert_eq!(action_events(&access(&all, false)).len(), 2);
     }
 }

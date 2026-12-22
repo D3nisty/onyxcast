@@ -177,9 +177,10 @@ mod tests {
             assert!(layout.floating.is_empty(), "{id}");
         }
         let streaming = Presets::built_in("streaming").unwrap();
-        // Every built-in panel but Transitions, which is in the library only.
+        // Every built-in panel but Transitions and Twitch Actions, which are
+        // in the library only.
         for panel in PanelId::ALL {
-            let open = panel != PanelId::Transitions;
+            let open = !matches!(panel, PanelId::Transitions | PanelId::TwitchActions);
             assert_eq!(streaming.is_open(panel), open, "{panel:?}");
         }
     }

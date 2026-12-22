@@ -84,7 +84,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -209,6 +209,47 @@ export struct ActivityLine {
 export struct CategoryRow {
     id: string,
     name: string,
+}
+
+// The Twitch Actions panel (docs/concept.md §5.22). An action's own text
+// says why it can't be used now; empty: it can.
+export struct TwitchPanelData {
+    marker: string,
+    clip: string,
+    raid: string,
+    cancel-raid: string,
+    ad: string,
+    snooze: string,
+    poll: string,
+    prediction: string,
+    // Ending the poll; locking, resolving or cancelling the prediction.
+    poll-change: string,
+    prediction-change: string,
+    // The login lacks a scope that a new login would bring.
+    needs-login: bool,
+    // The new clip: being made or failed, or its link.
+    clip-state: string,
+    clip-url: string,
+    // A raid waiting to start, with its countdown.
+    raid-state: string,
+    ad-state: string,
+    ad-running: bool,
+    // The poll and prediction; without a title there is none.
+    poll-title: string,
+    poll-state: string,
+    poll-running: bool,
+    prediction-title: string,
+    prediction-state: string,
+    prediction-running: bool,
+    prediction-locked: bool,
+}
+
+// A choice of a poll or prediction: `share` of the votes or points, 0 to 1.
+export struct TwitchChoice {
+    title: string,
+    detail: string,
+    share: float,
+    winner: bool,
 }
 
 export struct TabItem {
@@ -383,6 +424,15 @@ export global App {
     in property <string> channel-category-id;
     // Results of the last category search.
     in property <[CategoryRow]> categories;
+    // The Twitch Actions panel: its state, why some actions can't be used,
+    // and the results of the poll and the prediction.
+    in property <TwitchPanelData> twitch-panel;
+    in property <[string]> twitch-hints;
+    in property <[TwitchChoice]> twitch-poll;
+    in property <[TwitchChoice]> twitch-prediction;
+    // The ad lengths, and the chosen one (90 s at first).
+    in property <[string]> twitch-ad-lengths;
+    in-out property <int> twitch-ad-length: 2;
 
     // The selected source's properties (rows by index) and its name and type.
     in property <[PropRow]> properties;
@@ -546,6 +596,24 @@ export global App {
     callback search-categories(string);
     // Title, category id (empty keeps the category).
     callback set-channel(string, string);
+    // Twitch actions. Marker (its description) and clip act at once; an ad
+    // (index into the lengths), ending a poll and cancelling a prediction
+    // ask first; `twitch-open` opens the dialog "raid", "poll",
+    // "prediction" or "resolve".
+    callback twitch-marker(string);
+    callback twitch-clip();
+    callback twitch-run-ad(int);
+    callback twitch-snooze();
+    callback twitch-cancel-raid();
+    callback twitch-open(string);
+    callback twitch-end-poll();
+    callback twitch-lock-prediction();
+    callback twitch-cancel-prediction();
+    // Hides the "clip", "poll" or "prediction" shown.
+    callback twitch-dismiss(string);
+    callback twitch-refresh();
+    // The clip's link was copied.
+    callback twitch-copied();
 
     // The preview area moved or changed size: x, y, width, height in
     // physical pixels of this window's client area.

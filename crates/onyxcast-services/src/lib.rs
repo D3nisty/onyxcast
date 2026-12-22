@@ -24,6 +24,13 @@ pub use images::{
     decode as decode_image, decode_sized as decode_image_sized, loaded as loaded_image,
 };
 pub use twitch::Twitch;
+pub use twitch::actions::{
+    AD_LENGTHS, ActionError, AdClock, AdPhase, AdSchedule, Blocked, NewPoll, POLL_LIMITS,
+    PREDICTION_LIMITS, PollChoice, PollInfo, PollLimits, PollStatus, RAID_COUNTDOWN, RaidStream,
+    RaidTarget, TwitchAccess, TwitchAction, TwitchDone, TwitchRequest, TwitchUpdate, blocked,
+};
+#[cfg(debug_assertions)]
+pub use twitch::mock::secrets as twitch_mock_secrets;
 
 /// Where the secrets live (the Windows Credential Manager in the app).
 pub trait SecretStore: Send + Sync {
@@ -295,6 +302,8 @@ pub enum ServiceEvent {
     Categories(Vec<Category>),
     /// The emotes the user can send (after login and refreshes).
     Emotes(EmoteLists),
+    /// News for the quick actions (clips, ads, raids, polls, …).
+    Twitch(TwitchUpdate),
     /// Something the user asked for failed (sending chat, changing the
     /// title, …). For a notice.
     Problem(Service, String),

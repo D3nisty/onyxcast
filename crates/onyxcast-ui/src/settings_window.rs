@@ -1582,6 +1582,8 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
             }
         }
         HotkeyAction::Screenshot => shell.commands.send(Command::Screenshot),
+        HotkeyAction::TwitchMarker => crate::twitch_actions::marker(shell, ""),
+        HotkeyAction::TwitchClip => crate::twitch_actions::clip(shell),
     }
 }
 

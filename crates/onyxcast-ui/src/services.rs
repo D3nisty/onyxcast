@@ -63,6 +63,17 @@ impl SecretStore for Credentials {
     }
 }
 
+/// Where the services keep their secrets: the Credential Manager. A debug
+/// build testing against the mock Twitch server keeps made-up ones in memory
+/// instead and never touches the real ones.
+fn secret_store() -> Arc<dyn SecretStore> {
+    #[cfg(debug_assertions)]
+    if let Some(mock) = onyxcast_services::twitch_mock_secrets() {
+        return mock;
+    }
+    Arc::new(Credentials)
+}
+
 /// The connections and what the panels show.
 pub(crate) struct Services {
     twitch: RefCell<Option<Twitch>>,
@@ -84,6 +95,8 @@ pub(crate) struct Services {
     pictures: RefCell<Lru<Picture>>,
     /// The emote picker.
     pub emotes: crate::emotes::Picker,
+    /// The Twitch Actions panel.
+    pub actions: crate::twitch_actions::State,
     refresh_timer: Timer,
     animation_timer: Timer,
     started: Instant,
@@ -135,12 +148,13 @@ impl Services {
             chat_sources: RefCell::default(),
             pictures: RefCell::new(Lru::new(onyxcast_services::MEMORY_BUDGET)),
             emotes: crate::emotes::Picker::new(),
+            actions: crate::twitch_actions::State::default(),
             refresh_timer: Timer::default(),
             animation_timer: Timer::default(),
             started: Instant::now(),
             twitch: RefCell::new(None),
             tips: RefCell::new(None),
-            secrets: Arc::new(Credentials),
+            secrets: secret_store(),
             chat: Rc::new(VecModel::default()),
             activity: Rc::new(VecModel::default()),
             categories: Rc::new(VecModel::default()),
@@ -207,6 +221,8 @@ pub(crate) fn refresh_texts(shell: &Shell) {
         fill_twitch(app, &state.twitch);
         fill_tips(app, &state);
     });
+    drop(state);
+    crate::twitch_actions::refresh_texts(shell);
 }
 
 /// Gives a window's `App` global the service models and current state.
@@ -222,6 +238,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
         fill_channel(app, &state);
     }
     crate::emotes::bind_app(shell, app);
+    crate::twitch_actions::bind_app(shell, app);
     app.on_send_chat(|text| crate::defer(move |shell| send_chat(shell, &text)));
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
     app.on_load_channel(|| crate::defer(|shell| shell.services.with_twitch(Twitch::load_channel)));
@@ -367,6 +384,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                         fill_channel(app, &state);
                     });
                     crate::emotes::connection_changed(shell, &state.twitch);
+                    crate::twitch_actions::connection_changed(shell, &state.twitch);
                 }
                 Service::Streamlabs => state.streamlabs = connection,
                 Service::StreamElements => state.streamelements = connection,
@@ -435,6 +453,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 .collect::<Vec<_>>(),
         ),
         ServiceEvent::Emotes(lists) => crate::emotes::set_lists(shell, lists),
+        ServiceEvent::Twitch(update) => crate::twitch_actions::apply(shell, update),
         ServiceEvent::Problem(service, text) => {
             shell.notice(&said(service, &text));
         }
@@ -477,7 +496,7 @@ pub(crate) fn status_text(service: Service, connection: &Connection) -> String {
 }
 
 /// `"Twitch: <text>"`, once even if the text already names the service.
-fn said(service: Service, text: &str) -> String {
+pub(crate) fn said(service: Service, text: &str) -> String {
     format!("{}: {}", service.label(), without_name(service, text))
 }
 

@@ -9,14 +9,42 @@ use serde_json::{Value, json};
 use crate::net::encode;
 use crate::{SecretKey, SecretStore};
 
-const ID: &str = "https://id.twitch.tv/oauth2";
-const HELIX: &str = "https://api.twitch.tv/helix";
+/// Where Twitch is.
+pub(crate) struct Endpoints {
+    id: String,
+    helix: String,
+    /// The EventSub WebSocket.
+    pub eventsub: String,
+}
+
+impl Endpoints {
+    fn twitch() -> Self {
+        Self {
+            id: "https://id.twitch.tv/oauth2".into(),
+            helix: "https://api.twitch.tv/helix".into(),
+            eventsub: "wss://eventsub.wss.twitch.tv/ws".into(),
+        }
+    }
+
+    /// A stand-in on this PC, at `http://127.0.0.1:<port>`.
+    #[cfg(debug_assertions)]
+    pub(crate) fn at(base: &str) -> Self {
+        Self {
+            id: format!("{base}/oauth2"),
+            helix: format!("{base}/helix"),
+            eventsub: format!("{}/ws", base.replacen("http", "ws", 1)),
+        }
+    }
+}
 
 /// What Onyxcast asks for: reading and sending chat, follows, subs, bits,
-/// changing the title and category, and listing the emotes the user may
-/// send (the emote picker).
+/// changing the title and category (and stream markers), listing the emotes
+/// the user may send (the emote picker), and the quick actions
+/// (`actions.rs`): clips, ads, raids, polls and predictions.
 pub(crate) const SCOPES: &str = "user:read:chat user:write:chat moderator:read:followers \
-     channel:read:subscriptions bits:read channel:manage:broadcast user:read:emotes";
+     channel:read:subscriptions bits:read channel:manage:broadcast user:read:emotes \
+     clips:edit channel:edit:commercial channel:read:ads channel:manage:ads \
+     channel:manage:raids channel:manage:polls channel:manage:predictions";
 
 /// Listing every emote the user may use ("Get User Emotes"). Logins from
 /// before the emote picker lack it.
@@ -73,6 +101,7 @@ impl std::fmt::Display for ApiError {
 /// The logged-in account and its tokens, shared by the Twitch threads.
 pub(crate) struct Session {
     agent: ureq::Agent,
+    pub endpoints: Endpoints,
     client_id: String,
     secrets: Arc<dyn SecretStore>,
     tokens: Mutex<Option<Tokens>>,
@@ -85,12 +114,30 @@ pub(crate) struct User {
     pub id: String,
     pub login: String,
     pub display_name: String,
+    /// An affiliate or partner.
+    pub partner: bool,
+}
+
+/// An answer from Helix, whatever its status.
+pub(crate) struct Reply {
+    pub status: u16,
+    pub body: Value,
 }
 
 impl Session {
     pub(crate) fn new(client_id: String, secrets: Arc<dyn SecretStore>) -> Self {
+        Self::with_endpoints(client_id, secrets, Endpoints::twitch(), crate::net::agent())
+    }
+
+    pub(crate) fn with_endpoints(
+        client_id: String,
+        secrets: Arc<dyn SecretStore>,
+        endpoints: Endpoints,
+        agent: ureq::Agent,
+    ) -> Self {
         Self {
-            agent: crate::net::agent(),
+            agent,
+            endpoints,
             client_id,
             secrets,
             tokens: Mutex::new(None),
@@ -100,6 +147,19 @@ impl Session {
 
     pub(crate) fn user(&self) -> Option<User> {
         self.user.lock().ok()?.clone()
+    }
+
+    /// What the current login allows.
+    pub(crate) fn scopes(&self) -> Vec<String> {
+        let tokens = self.tokens.lock().ok();
+        tokens
+            .and_then(|t| t.as_ref().map(|t| t.scopes.clone()))
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_tokens(&self, tokens: Tokens) {
+        *self.tokens.lock().unwrap() = Some(tokens);
     }
 
     /// Whether the current login allows `scope`.
@@ -128,7 +188,7 @@ impl Session {
 
     pub(crate) fn start_device_login(&self) -> Result<DeviceLogin, String> {
         let (status, body) = self.form(
-            &format!("{ID}/device"),
+            &format!("{}/device", self.endpoints.id),
             &[("client_id", &self.client_id), ("scopes", SCOPES)],
         )?;
         if status != 200 {
@@ -146,7 +206,7 @@ impl Session {
 
     pub(crate) fn poll_device_login(&self, login: &DeviceLogin) -> Poll {
         let result = self.form(
-            &format!("{ID}/token"),
+            &format!("{}/token", self.endpoints.id),
             &[
                 ("client_id", &self.client_id),
                 ("scopes", SCOPES),
@@ -180,6 +240,10 @@ impl Session {
             id: u["id"].as_str().unwrap_or_default().to_owned(),
             login: u["login"].as_str().unwrap_or_default().to_owned(),
             display_name: u["display_name"].as_str().unwrap_or_default().to_owned(),
+            partner: matches!(
+                u["broadcaster_type"].as_str(),
+                Some("affiliate" | "partner")
+            ),
         };
         if user.id.is_empty() {
             return Err(ApiError::Other(tr!("Twitch sent no account").into()));
@@ -207,7 +271,7 @@ impl Session {
         let tokens = self.tokens.lock().ok().and_then(|mut t| t.take());
         if let Some(tokens) = tokens {
             let _ = self.form(
-                &format!("{ID}/revoke"),
+                &format!("{}/revoke", self.endpoints.id),
                 &[("client_id", &self.client_id), ("token", &tokens.access)],
             );
         }
@@ -219,7 +283,7 @@ impl Session {
 
     fn refresh_with(&self, refresh: &str) -> Result<Tokens, ApiError> {
         let result = self.form(
-            &format!("{ID}/token"),
+            &format!("{}/token", self.endpoints.id),
             &[
                 ("client_id", &self.client_id),
                 ("grant_type", "refresh_token"),
@@ -249,21 +313,38 @@ impl Session {
 
     // --- Helix ----------------------------------------------------------------------
 
-    /// Calls Helix; refreshes the token once if it expired.
+    /// Calls Helix; an error status is an error, with Twitch's message.
     pub(crate) fn helix(
         &self,
         method: &str,
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value, ApiError> {
-        for attempt in 0..2 {
+        let reply = self.request(method, path, body)?;
+        match reply.status {
+            200..=299 => Ok(reply.body),
+            401 => Err(ApiError::Unauthorized),
+            status => Err(ApiError::Other(error_message(&reply.body, status))),
+        }
+    }
+
+    /// Calls Helix and returns the answer whatever its status; refreshes the
+    /// token once if it expired.
+    pub(crate) fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Reply, ApiError> {
+        let mut attempt = 0;
+        loop {
             let access = self
                 .tokens
                 .lock()
                 .ok()
                 .and_then(|t| t.as_ref().map(|t| t.access.clone()))
                 .ok_or(ApiError::Unauthorized)?;
-            let url = format!("{HELIX}{path}");
+            let url = format!("{}{path}", self.endpoints.helix);
             let auth = format!("Bearer {access}");
             let request = |method: &str| match method {
                 "POST" => self.agent.post(&url),
@@ -271,6 +352,12 @@ impl Session {
                 _ => self.agent.post(&url),
             };
             let result = match (method, body) {
+                ("DELETE", _) => self
+                    .agent
+                    .delete(&url)
+                    .header("Client-Id", &self.client_id)
+                    .header("Authorization", &auth)
+                    .call(),
                 ("GET", _) => self
                     .agent
                     .get(&url)
@@ -288,18 +375,16 @@ impl Session {
             };
             let mut response = result.map_err(|e| ApiError::Other(e.to_string()))?;
             let status = response.status().as_u16();
-            let value = response
+            let body = response
                 .body_mut()
                 .read_json::<Value>()
                 .unwrap_or(Value::Null);
-            match status {
-                200..=299 => return Ok(value),
-                401 if attempt == 0 => self.refresh()?,
-                401 => return Err(ApiError::Unauthorized),
-                _ => return Err(ApiError::Other(error_message(&value, status))),
+            if status != 401 || attempt > 0 {
+                return Ok(Reply { status, body });
             }
+            attempt += 1;
+            self.refresh()?;
         }
-        Err(ApiError::Unauthorized)
     }
 
     pub(crate) fn send_chat(&self, text: &str) -> Result<(), ApiError> {
@@ -398,29 +483,41 @@ fn tokens(body: &Value) -> Option<Tokens> {
 }
 
 /// Twitch's error body (`{"status":400,"message":"…"}`) for the user.
-fn error_message(body: &Value, status: u16) -> String {
+pub(crate) fn error_message(body: &Value, status: u16) -> String {
     match body["message"].as_str() {
         Some(message) if !message.is_empty() => format!("Twitch: {message} ({status})"),
         _ => tr!("Twitch answered {0}", status),
     }
 }
 
+/// Stores nothing, for tests.
+#[cfg(test)]
+pub(crate) struct NoSecrets;
+
+#[cfg(test)]
+impl SecretStore for NoSecrets {
+    fn load(&self, _: SecretKey) -> Option<String> {
+        None
+    }
+    fn store(&self, _: SecretKey, _: &str) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    struct NoSecrets;
-
-    impl SecretStore for NoSecrets {
-        fn load(&self, _: SecretKey) -> Option<String> {
-            None
-        }
-        fn store(&self, _: SecretKey, _: &str) {}
-    }
-
     #[test]
     fn asks_for_the_emotes_scope() {
         assert!(SCOPES.split_whitespace().any(|s| s == EMOTES_SCOPE));
+    }
+
+    #[test]
+    fn asks_each_scope_once() {
+        let mut scopes: Vec<&str> = SCOPES.split_whitespace().collect();
+        assert_eq!(scopes.len(), 14);
+        scopes.sort_unstable();
+        scopes.dedup();
+        assert_eq!(scopes.len(), 14);
     }
 
     #[test]

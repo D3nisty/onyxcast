@@ -3,10 +3,13 @@
 //! A manager thread owns the login and runs the app's requests; while
 //! logged in, an EventSub thread delivers chat and channel events.
 
+pub(crate) mod actions;
 mod api;
 mod catalog;
 mod emotes;
 mod eventsub;
+#[cfg(debug_assertions)]
+pub(crate) mod mock;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +17,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use actions::{ActionError, ClipWait, TwitchAction, TwitchDone, TwitchRequest, TwitchUpdate};
 use api::{ApiError, Poll, Session};
 use catalog::{Catalog, SharedCatalog};
 use onyxcast_i18n::tr;
@@ -32,6 +36,7 @@ enum Command {
     SetChannel { title: String, category_id: String },
     SearchCategories(String),
     RefreshEmotes,
+    Act(TwitchRequest),
     Quit,
 }
 
@@ -49,7 +54,13 @@ impl Twitch {
         let client_id = client_id.trim().to_owned();
         let thread = std::thread::Builder::new()
             .name("Twitch".into())
-            .spawn(move || Manager::new(client_id, secrets, events).run(&rx))
+            .spawn(move || {
+                #[cfg(debug_assertions)]
+                if let Some(mock) = mock_manager(&events) {
+                    return mock.run(&rx);
+                }
+                Manager::new(client_id, secrets, events).run(&rx);
+            })
             .ok();
         Self { commands, thread }
     }
@@ -102,6 +113,36 @@ impl Twitch {
     pub fn refresh_emotes(&self) {
         let _ = self.commands.send(Command::RefreshEmotes);
     }
+
+    /// Runs a quick action (`actions.rs`). Everything but reading the state
+    /// answers with a [`TwitchUpdate::Done`].
+    pub fn act(&self, request: TwitchRequest) {
+        let _ = self.commands.send(Command::Act(request));
+    }
+}
+
+/// The manager for the mock server, if one is asked for. A refused address
+/// turns Twitch off: never the real one instead.
+#[cfg(debug_assertions)]
+fn mock_manager(events: &EventSink) -> Option<Manager> {
+    let endpoints = mock::endpoints()?;
+    let secrets = mock::secrets()?;
+    Some(match endpoints {
+        Ok(endpoints) => {
+            log::warn!("Twitch: using the mock server at {}", endpoints.eventsub);
+            let session = Session::with_endpoints(
+                "mock".into(),
+                secrets,
+                endpoints,
+                crate::net::local_agent(),
+            );
+            Manager::with_session(session, true, true, events.clone())
+        }
+        Err(why) => {
+            log::error!("Twitch is off: {why}");
+            Manager::new(String::new(), secrets, events.clone())
+        }
+    })
 }
 
 impl Drop for Twitch {
@@ -122,6 +163,8 @@ struct Manager {
     session: Arc<Session>,
     events: EventSink,
     enabled: bool,
+    /// Talks to the mock server: 7TV and the emote pictures stay out.
+    mock: bool,
     listener: Option<Listener>,
     /// Badge pictures and 7TV emotes for chat, loaded after login.
     catalog: SharedCatalog,
@@ -133,9 +176,15 @@ struct Manager {
 
 impl Manager {
     fn new(client_id: String, secrets: Arc<dyn SecretStore>, events: EventSink) -> Self {
+        let enabled = !client_id.is_empty();
+        Self::with_session(Session::new(client_id, secrets), enabled, false, events)
+    }
+
+    fn with_session(session: Session, enabled: bool, mock: bool, events: EventSink) -> Self {
         Self {
-            enabled: !client_id.is_empty(),
-            session: Arc::new(Session::new(client_id, secrets)),
+            enabled,
+            mock,
+            session: Arc::new(session),
             events,
             listener: None,
             catalog: SharedCatalog::default(),
@@ -189,6 +238,10 @@ impl Manager {
             }
             return true;
         }
+        if let Command::Act(request) = command {
+            self.act(&request);
+            return true;
+        }
         let needs_login = !matches!(command, Command::Login | Command::Logout | Command::Quit);
         if needs_login && self.session.user().is_none() {
             (self.events)(ServiceEvent::Problem(
@@ -199,7 +252,7 @@ impl Manager {
         }
         match command {
             Command::Quit => return false,
-            Command::RefreshEmotes => {}
+            Command::RefreshEmotes | Command::Act(_) => {}
             Command::Login if !self.enabled => self.state(Connection::Failed {
                 reason: tr!("set a Client ID first").into(),
             }),
@@ -227,6 +280,75 @@ impl Manager {
             },
         }
         true
+    }
+
+    fn update(&self, update: TwitchUpdate) {
+        (self.events)(ServiceEvent::Twitch(update));
+    }
+
+    /// Runs a quick action and reports how it went.
+    fn act(&mut self, request: &TwitchRequest) {
+        let action = request.action();
+        // Reading the state is quietly nothing while logged out.
+        if self.session.user().is_none() {
+            if let Some(action) = action {
+                self.update(TwitchUpdate::Done(action, Err(ActionError::NotConnected)));
+            }
+            return;
+        }
+        let access = self.session.access();
+        let result = if action.is_some_and(|a| !access.allows(a)) {
+            Err(ActionError::MissingScope)
+        } else if *request == TwitchRequest::Clip {
+            match self.session.create_clip() {
+                Ok(id) => return self.wait_for_clip(id),
+                Err(e) => Err(e),
+            }
+        } else {
+            self.session.act(request, &|update| self.update(update))
+        };
+        if let Some(action) = action {
+            match &result {
+                Ok(_) => log::info!("Twitch: {} done", action.name()),
+                Err(e) => log::info!("Twitch: {} failed ({})", action.name(), e.name()),
+            }
+        }
+        let expired = matches!(result, Err(ActionError::LoginExpired));
+        match (action, result) {
+            (Some(action), result) => self.update(TwitchUpdate::Done(action, result)),
+            (None, Err(e)) => log::warn!("Twitch: cannot read the state ({})", e.name()),
+            (None, Ok(_)) => {}
+        }
+        if expired {
+            self.problem(&ApiError::Unauthorized);
+        }
+    }
+
+    /// Waits for a clip on its own thread, so chat and the other actions go
+    /// on meanwhile.
+    fn wait_for_clip(&self, id: String) {
+        let generation = self.generation.load(Ordering::SeqCst);
+        let (session, events, current) = (
+            self.session.clone(),
+            self.events.clone(),
+            self.generation.clone(),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("Twitch clip".into())
+            .spawn(move || {
+                let gone = || current.load(Ordering::SeqCst) != generation;
+                if let Some(result) = session.wait_for_clip(&id, ClipWait::TWITCH, &gone) {
+                    let result = result.map(|url| TwitchDone::Clip { url });
+                    events(ServiceEvent::Twitch(TwitchUpdate::Done(
+                        TwitchAction::Clip,
+                        result,
+                    )));
+                }
+            });
+        if let Err(e) = spawned {
+            let error = ActionError::Other(e.to_string());
+            self.update(TwitchUpdate::Done(TwitchAction::Clip, Err(error)));
+        }
     }
 
     fn load_channel(&mut self) {
@@ -261,6 +383,12 @@ impl Manager {
                 }
                 // A new login request restarts with a fresh code.
                 Ok(Command::Login) => return self.device_login(rx),
+                Ok(Command::Act(request)) => {
+                    if let Some(action) = request.action() {
+                        let error = ActionError::NotConnected;
+                        self.update(TwitchUpdate::Done(action, Err(error)));
+                    }
+                }
                 Ok(_) => (self.events)(ServiceEvent::Problem(
                     Service::Twitch,
                     tr!("Finish connecting Twitch first").into(),
@@ -300,6 +428,7 @@ impl Manager {
             }
         };
         log::info!("Twitch: connected");
+        self.update(TwitchUpdate::Access(self.session.access()));
         self.load_channel();
         let stop = StopFlag::default();
         let flag = stop.clone();
@@ -320,7 +449,7 @@ impl Manager {
 
     /// Loads badges, 7TV sets and the emote lists on their own thread.
     fn load_catalog(&mut self) {
-        let Some(user) = self.session.user() else {
+        let Some(user) = self.session.user().filter(|_| !self.mock) else {
             return;
         };
         self.catalog_loaded = Some(Instant::now());

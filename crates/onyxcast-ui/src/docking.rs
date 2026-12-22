@@ -1718,6 +1718,7 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::Activity => PanelKind::Activity,
         PanelId::StreamInfo => PanelKind::StreamInfo,
         PanelId::Transitions => PanelKind::Transitions,
+        PanelId::TwitchActions => PanelKind::TwitchActions,
         PanelId::Plugin(_) => PanelKind::Plugin,
         PanelId::Browser(_) => PanelKind::Browser,
     };
@@ -1737,6 +1738,7 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::Activity => PanelId::Activity,
         PanelKind::StreamInfo => PanelId::StreamInfo,
         PanelKind::Transitions => PanelId::Transitions,
+        PanelKind::TwitchActions => PanelId::TwitchActions,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)

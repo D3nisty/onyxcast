@@ -5,7 +5,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Lamp, MeterBar } from "widgets.slint";
-import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, QuickTransitionRow, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem } from "app.slint";
+import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, QuickTransitionRow, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TwitchChoice, TwitchPanelData } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
 import { PauseRecordingButton } from "panels.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
@@ -18,9 +18,10 @@ import { BrowserDockWindow } from "browser_dock.slint";
 import { TransitionWindow } from "transition.slint";
 import { ContextMenu, MenuRow, RenameWindow } from "context_menu.slint";
 import { ConfirmWindow } from "confirm.slint";
+import { TwitchWindow } from "twitch.slint";
 import { UiLanguage } from "language.slint";
 
-export { Theme, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow, UiLanguage }
+export { Theme, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, SceneRow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TransitionWindow, TwitchChoice, TwitchPanelData, TwitchWindow, UiLanguage }
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {
