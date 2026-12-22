@@ -10,7 +10,7 @@ use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::destinations::{self, Destination};
-use crate::{TRACK_COUNT, Tracks};
+use crate::{Picture, TRACK_COUNT, Tracks, VerticalSettings};
 
 pub const PROFILE_SCHEMA: u32 = 1;
 pub const DEFAULT_PROFILE: &str = "Default";
@@ -26,6 +26,8 @@ pub struct Profile {
     pub encoder: EncoderSettings,
     pub recording: RecordingSettings,
     pub video: VideoProfile,
+    /// The second, vertical picture.
+    pub vertical: VerticalSettings,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +216,7 @@ impl Default for Profile {
             encoder: EncoderSettings::default(),
             recording: RecordingSettings::default(),
             video: VideoProfile::default(),
+            vertical: VerticalSettings::default(),
         }
     }
 }
@@ -317,6 +320,17 @@ impl StreamProtocol {
 }
 
 impl Profile {
+    /// The encoder settings streams of `picture` use: the vertical one has
+    /// its own bitrate and may have its own encoder.
+    pub fn encoder_for(&self, picture: Picture) -> EncoderSettings {
+        let mut encoder = self.encoder.clone();
+        if picture == Picture::Vertical {
+            encoder.video = self.vertical.encoder.unwrap_or(encoder.video);
+            encoder.video_bitrate_kbps = self.vertical.video_bitrate_kbps;
+        }
+        encoder
+    }
+
     /// Checks values a user could have typed in. Returns every problem,
     /// joined by "; ".
     pub fn validate(&self) -> Result<(), String> {
@@ -349,6 +363,15 @@ impl Profile {
         );
         for problem in self.destinations.iter().filter_map(Destination::problem) {
             check(false, problem);
+        }
+        for d in &self.destinations {
+            check(
+                !d.enabled || d.picture == Picture::Horizontal || self.vertical.enabled,
+                tr!(
+                    "{0}: it gets the vertical picture, which is off (Settings → Video)",
+                    d.label()
+                ),
+            );
         }
         let e = &self.encoder;
         check(
@@ -413,6 +436,7 @@ impl Profile {
             }
         }
         check((1..=240).contains(&v.fps), tr!("FPS must be 1–240").into());
+        problems.extend(self.vertical.problems());
         problems
     }
 }

@@ -36,6 +36,7 @@ impl Engine<'_> {
             items.push(ItemEntry::new(self.next_id(), item, source));
         }
         let copy = self.next_id();
+        let vertical = self.copied_layout(index, &mut items);
         self.scenes.insert(
             index + 1,
             SceneEntry {
@@ -45,6 +46,7 @@ impl Engine<'_> {
                 items,
                 // A hotkey belongs to one scene, as in OBS.
                 hotkey: None,
+                vertical,
             },
         );
         log::info!("scene duplicated");

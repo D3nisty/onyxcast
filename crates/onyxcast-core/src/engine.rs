@@ -17,11 +17,12 @@ use crate::collections::{CollectionFile, Collections, check_collection_name, wit
 use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, VideoEncoder, VideoProfile};
+use crate::vertical::{Picture, Placement};
 use crate::{
-    AUDIO_DISABLED, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event,
-    GATE_MAX_DB, GATE_MIN_DB, Gate, GateMeter, ItemId, ItemTransform, Message, Meter, MouseAction,
-    RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind, SourceProperties, Stats,
-    StreamState, Tracks, TransformChange,
+    AUDIO_DISABLED, AlertView, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig,
+    Event, GATE_MAX_DB, GATE_MIN_DB, Gate, GateMeter, ItemId, ItemTransform, Message, Meter,
+    MouseAction, RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind, SourceProperties,
+    Stats, StreamState, Tracks, TransformChange,
 };
 
 const NVENC: &str = "obs_nvenc_h264_tex";
@@ -107,12 +108,14 @@ pub(crate) fn run(
             Some(Message::Command(command)) => {
                 log::debug!("command: {}", command.for_log());
                 engine.handle(command);
+                engine.sync_vertical();
                 engine.sync_projectors();
                 engine.send_selection();
             }
             Some(Message::AudioActivity) => engine.sync_scene_audio(),
             Some(Message::Remote(call)) => {
                 engine.remote_call(call);
+                engine.sync_vertical();
                 engine.sync_projectors();
                 engine.send_selection();
             }
@@ -133,6 +136,7 @@ struct SceneEntry {
     items: Vec<ItemEntry>,
     /// "Switch to scene" hotkey; kept here, so a rename keeps it.
     hotkey: Option<String>,
+    vertical: vertical::Layout,
 }
 
 struct ItemEntry {
@@ -144,6 +148,8 @@ struct ItemEntry {
     visible: bool,
     /// Can't be moved or resized in the preview (OBS's padlock).
     locked: bool,
+    /// Its place in the vertical picture; `None` until it needs one.
+    vertical: Option<Placement>,
     item: SceneItem,
     source: Source,
 }
@@ -160,6 +166,7 @@ impl ItemEntry {
             type_name: type_name.unwrap_or(type_id),
             visible: item.is_visible(),
             locked: item.is_locked(),
+            vertical: None,
             item,
             source,
         }
@@ -178,6 +185,8 @@ struct Recording {
     /// Sources recorded to files of their own; they share `audio`, so they
     /// drop before it.
     isolated: Vec<isolated::Isolated>,
+    /// The vertical picture's file.
+    vertical: Option<recording::VerticalFile>,
     // The output holds its own references; these keep ours until it's done.
     _video: Encoder,
     /// One per recorded track.
@@ -202,6 +211,8 @@ struct AudioEntry {
 
 /// A drag in the preview that moves, resizes or crops a source.
 struct Drag {
+    /// The preview it is in.
+    picture: Picture,
     item: ItemId,
     /// Where it started, in canvas pixels, and the source's rectangle then.
     start: (f32, f32),
@@ -252,6 +263,9 @@ struct Engine<'a> {
     preview_locked: bool,
     /// Studio mode's program view, and whether it should render.
     program_view: Option<Display>,
+    /// The vertical preview, and whether it can be seen.
+    vertical_view: Option<vertical::VerticalView>,
+    vertical_enabled: bool,
     /// The Interact window's view, its size, and the source it works with.
     interact_view: Option<Display>,
     interact_size: (u32, u32),
@@ -273,6 +287,14 @@ struct Engine<'a> {
     /// The registration running on its own thread, if any.
     camera_install: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     stream: Option<streaming::Stream>,
+    /// The vertical picture's canvas while that is on. It holds the
+    /// scenes' sources, so it goes before them.
+    vertical: Option<vertical::Vertical>,
+    /// The canvas size the scenes' vertical placements are for.
+    vertical_size: (u32, u32),
+    /// The transition and length the last scene switch used, for the
+    /// vertical picture to do the same.
+    vertical_through: std::cell::Cell<Option<(usize, u32)>>,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
     /// The selected source of the current scene.
@@ -288,8 +310,10 @@ struct Engine<'a> {
     /// Where monitored sound plays.
     monitoring: monitoring::Device,
     stats_wanted: bool,
-    /// The selected source's rectangle as last sent to the UI.
+    /// The selected source's rectangle as last sent to the UI, in the main
+    /// and the vertical picture.
     sent_selection: Option<Rect>,
+    sent_vertical_selection: Option<Rect>,
     last_stats: Option<Instant>,
     /// Games already reported as out of Game Capture's reach.
     unreachable_games: std::collections::HashSet<String>,
@@ -426,6 +450,8 @@ impl<'a> Engine<'a> {
             safe_area_color: None,
             preview_locked: false,
             program_view: None,
+            vertical_view: None,
+            vertical_enabled: true,
             interact_view: None,
             interact_size: (1, 1),
             interact_item: None,
@@ -441,6 +467,9 @@ impl<'a> Engine<'a> {
             camera_install: None,
             runtime: runtime.clone(),
             stream: None,
+            vertical: None,
+            vertical_size: (0, 0),
+            vertical_through: std::cell::Cell::new(None),
             scenes: Vec::new(),
             current: None,
             selected: None,
@@ -452,6 +481,7 @@ impl<'a> Engine<'a> {
             monitoring: monitoring::Device::new(&config.audio.monitoring_device),
             stats_wanted: false,
             sent_selection: None,
+            sent_vertical_selection: None,
             last_stats: None,
             unreachable_games: std::collections::HashSet::new(),
             last_game_check: None,
@@ -491,6 +521,8 @@ impl<'a> Engine<'a> {
             }
         }
         engine.open_collection(config.collection.clone());
+        engine.publish_vertical();
+        engine.apply_vertical();
         engine.publish_mixer();
         engine.emit(Event::Recording(RecordingState::Idle));
         engine.emit(Event::Stream(StreamState::Idle));
@@ -546,6 +578,18 @@ impl<'a> Engine<'a> {
                 }
             }
             C::DetachProgram => self.program_view = None,
+            C::AttachVertical {
+                window,
+                width,
+                height,
+            } => self.attach_vertical(window, width, height),
+            C::ResizeVertical { width, height } => {
+                if let Some(view) = &self.vertical_view {
+                    view.display.resize(width, height);
+                }
+            }
+            C::SetVerticalEnabled(enabled) => self.set_vertical_enabled(enabled),
+            C::DetachVertical => self.vertical_view = None,
             C::SetStudioMode(on) => self.set_studio_mode(on),
             C::SetLocale(locale) => {
                 if let Err(err) = self.ctx.set_locale(&locale) {
@@ -639,6 +683,9 @@ impl<'a> Engine<'a> {
                 if let Some(view) = &self.program_view {
                     view.set_background(rgb);
                 }
+                if let Some(view) = &self.vertical_view {
+                    view.display.set_background(rgb);
+                }
             }
             C::SetSafeAreas(shown) => {
                 self.safe_areas = shown;
@@ -713,6 +760,8 @@ impl<'a> Engine<'a> {
             } => self.create_source(scene, kind, &name, &settings),
             C::RemoveSource(id) => self.remove_source(id),
             C::SetSourceVisible(id, visible) => self.set_source_visible(id, visible),
+            C::SetVerticalVisible(id, visible) => self.set_vertical_visible(id, visible),
+            C::ResetVerticalLayout => self.reset_vertical_layout(),
             C::StartRecording => self.start_recording(),
             C::StopRecording => self.stop_recording(),
             C::SetRecordingPaused(paused) => self.set_recording_paused(paused),
@@ -751,11 +800,17 @@ impl<'a> Engine<'a> {
             }
             C::DeleteCollection(name) => self.delete_collection(&name),
             C::ShowAlert(alert) => {
+                if let Some(overlay) = self.vertical.as_mut().and_then(|v| v.overlay()) {
+                    overlay.show_alert(alert.clone().map(AlertView::silent));
+                }
                 if let Some(overlay) = &mut self.overlay {
                     overlay.show_alert(alert);
                 }
             }
             C::SetGoal(goal) => {
+                if let Some(overlay) = self.vertical.as_mut().and_then(|v| v.overlay()) {
+                    overlay.set_goal(goal.clone());
+                }
                 if let Some(overlay) = &mut self.overlay {
                     overlay.set_goal(goal);
                 }
@@ -800,9 +855,25 @@ impl<'a> Engine<'a> {
                 pixel,
                 free,
                 crop,
-            } => self.preview_mouse(action, (x, y), pixel, free, crop),
+            } => self.preview_mouse(Picture::Horizontal, action, (x, y), pixel, free, crop),
+            C::VerticalMouse {
+                action,
+                x,
+                y,
+                pixel,
+                free,
+                crop,
+            } => self.preview_mouse(Picture::Vertical, action, (x, y), pixel, free, crop),
             C::MoveSource(id, order) => self.move_source(id, order),
             C::ArrangeSource(id, arrange) => self.arrange_source(id, arrange),
+            C::ArrangeVertical(id, arrange) => {
+                let (width, height) = self.canvas_of(Picture::Vertical);
+                if let Some(item) = self.placed(id, Picture::Vertical) {
+                    arrange_item(item, arrange, (width as u32, height as u32));
+                    self.vertical_changed(id);
+                }
+            }
+            C::NudgeVertical(id, dx, dy) => self.nudge_vertical(id, dx, dy),
             C::SetCrop(id, crop) => {
                 if let Some(entry) = self.find_item(id) {
                     apply_crop(&entry.item, crop);
@@ -848,6 +919,7 @@ impl<'a> Engine<'a> {
             || self.camera_install.is_some()
             || self.stats_wanted
             || self.selected.is_some()
+            || self.vertical_waits()
     }
 
     /// How long to wait for the next command before looking around;
@@ -869,6 +941,7 @@ impl<'a> Engine<'a> {
         self.poll_replay();
         self.poll_camera_install();
         self.poll_stream();
+        self.poll_vertical();
         self.send_stats();
         self.send_selection();
         if self
@@ -919,10 +992,20 @@ impl<'a> Engine<'a> {
             self.sent_selection = rect;
             self.emit(Event::SelectionRect(rect));
         }
+        let rect = self.vertical_selection();
+        if rect != self.sent_vertical_selection {
+            self.sent_vertical_selection = rect;
+            self.emit(Event::VerticalSelectionRect(rect));
+        }
     }
 
     fn video_encoder_id(&self) -> &'static str {
-        match self.profile.encoder.video {
+        self.encoder_id_for(Picture::Horizontal)
+    }
+
+    /// The encoder for streams and recordings of `picture`.
+    fn encoder_id_for(&self, picture: Picture) -> &'static str {
+        match self.profile.encoder_for(picture).video {
             VideoEncoder::Auto | VideoEncoder::Nvenc if self.nvenc => NVENC,
             _ => X264,
         }
@@ -975,6 +1058,7 @@ impl<'a> Engine<'a> {
             encoder_label(self.video_encoder_id()).into(),
         ));
         self.apply_video();
+        self.apply_vertical();
     }
 
     /// Resets libobs' video to the profile's settings when they changed and
@@ -994,6 +1078,8 @@ impl<'a> Engine<'a> {
             ));
             return;
         }
+        // libobs would give the second canvas back wrong.
+        self.drop_vertical();
         match self.ctx.reset_video(&wanted) {
             Ok(()) => {
                 let old = (self.video.base_width, self.video.base_height);
@@ -1029,6 +1115,7 @@ impl<'a> Engine<'a> {
             }
             Err(err) => self.notice(tr!("Video settings could not be applied: {0}", err)),
         }
+        self.apply_vertical();
     }
 
     // --- Scenes -------------------------------------------------------------
@@ -1083,6 +1170,7 @@ impl<'a> Engine<'a> {
             scene,
             items: Vec::new(),
             hotkey: None,
+            vertical: vertical::Layout::default(),
         });
         Some(id)
     }
@@ -1403,6 +1491,8 @@ impl<'a> Engine<'a> {
 
     fn publish_sources(&mut self) {
         self.sync_scene_audio();
+        self.plan_vertical();
+        let vertical = self.vertical.is_some();
         self.check_game_capture();
         self.check_filter_owner();
         self.check_item_transitions();
@@ -1424,6 +1514,7 @@ impl<'a> Engine<'a> {
                         locked: i.locked,
                         has_video: i.source.has_video(),
                         record_separately: i.source.private_flag(isolated::FLAG),
+                        vertical: i.vertical.filter(|_| vertical).map(|p| p.visible),
                     })
                     .collect()
             })
@@ -1566,6 +1657,7 @@ impl<'a> Engine<'a> {
 
     fn preview_mouse(
         &mut self,
+        picture: Picture,
         action: MouseAction,
         (x, y): (f32, f32),
         pixel: f32,
@@ -1574,7 +1666,7 @@ impl<'a> Engine<'a> {
     ) {
         match action {
             MouseAction::Press => {
-                let hit = self.hit_test(x, y, pixel);
+                let hit = self.hit_test(picture, x, y, pixel);
                 self.select(hit.map(|(id, _, _)| id));
                 // A locked source, or any in a locked preview, is only selected.
                 let hit = hit.filter(|&(id, _, _)| self.can_move(id));
@@ -1582,14 +1674,15 @@ impl<'a> Engine<'a> {
                     let mut start_crop = None;
                     if crop
                         && handle.is_some()
-                        && let Some(entry) = self.find_item(item)
+                        && let Some(item) = self.placed(item, picture)
                     {
                         // Cropping cuts the picture where it shows now.
-                        entry.item.drop_bounds();
-                        rect = entry.item.rect();
-                        start_crop = Some((entry.item.crop(), entry.item.scale()));
+                        item.drop_bounds();
+                        rect = item.rect();
+                        start_crop = Some((item.crop(), item.scale()));
                     }
                     Drag {
+                        picture,
                         item,
                         start: (x, y),
                         rect,
@@ -1600,8 +1693,8 @@ impl<'a> Engine<'a> {
                 });
             }
             MouseAction::Move => {
-                let canvas = self.canvas();
-                let Some(drag) = &mut self.drag else {
+                let canvas = self.canvas_of(picture);
+                let Some(drag) = self.drag.as_mut().filter(|d| d.picture == picture) else {
                     return;
                 };
                 drag.moved = true;
@@ -1613,17 +1706,20 @@ impl<'a> Engine<'a> {
                     }
                     _ => Ok(dragged(drag, (x, y), pixel, free, canvas)),
                 };
-                if let Some(entry) = self.find_item(id) {
+                if let Some(item) = self.placed(id, picture) {
                     match change {
-                        Ok(rect) => entry.item.set_rect(rect),
-                        Err(crop) => apply_crop(&entry.item, crop),
+                        Ok(rect) => item.set_rect(rect),
+                        Err(crop) => apply_crop(item, crop),
                     }
                 }
             }
             MouseAction::Release => {
-                if let Some(drag) = self.drag.take()
-                    && drag.moved
-                {
+                let Some(drag) = self.drag.take_if(|d| d.picture == picture) else {
+                    return;
+                };
+                if drag.moved && picture == Picture::Vertical {
+                    self.vertical_changed(drag.item);
+                } else if drag.moved {
                     if drag.crop.is_some() {
                         // The crop numbers in Properties.
                         self.publish_properties();
@@ -1637,12 +1733,26 @@ impl<'a> Engine<'a> {
 
     /// What a press at `x`, `y` grabs: a handle of the selected source, or
     /// else the top-most visible source under the point.
-    fn hit_test(&self, x: f32, y: f32, pixel: f32) -> Option<(ItemId, Rect, Option<Handle>)> {
-        if let Some(entry) = self.selected.and_then(|id| self.find_item(id)) {
-            let rect = entry.item.rect();
+    fn hit_test(
+        &self,
+        picture: Picture,
+        x: f32,
+        y: f32,
+        pixel: f32,
+    ) -> Option<(ItemId, Rect, Option<Handle>)> {
+        // The vertical picture only has the items that show in it.
+        let shown = |i: &ItemEntry| {
+            (i.visible || picture == Picture::Vertical)
+                .then(|| self.placed(i.id, picture))
+                .flatten()
+                .map(SceneItem::rect)
+        };
+        if let Some(entry) = self.selected.and_then(|id| self.find_item(id))
+            && let Some(rect) = shown(entry)
+        {
             let handle = handle_at(rect, (x, y), pixel);
             // A locked source has no handles to grab.
-            if handle.is_some() && entry.visible && self.can_move(entry.id) {
+            if handle.is_some() && self.can_move(entry.id) {
                 return Some((entry.id, rect, handle));
             }
         }
@@ -1650,8 +1760,8 @@ impl<'a> Engine<'a> {
             .items
             .iter()
             .rev()
-            .filter(|i| i.visible && i.source.has_video())
-            .map(|i| (i.id, i.item.rect()))
+            .filter(|i| i.source.has_video())
+            .filter_map(|i| Some((i.id, shown(i)?)))
             .find(|(_, r)| x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height)
             .map(|(id, rect)| (id, rect, None))
     }
@@ -1694,16 +1804,10 @@ impl<'a> Engine<'a> {
     }
 
     fn arrange_source(&mut self, id: ItemId, arrange: Arrange) {
-        let (width, height) = (self.video.base_width, self.video.base_height);
         let Some(entry) = self.find_item(id) else {
             return;
         };
-        match arrange {
-            Arrange::Fit => entry.item.fit_to(width, height),
-            Arrange::Stretch => entry.item.stretch_to(width, height),
-            Arrange::Center => entry.item.center_in(width, height),
-            Arrange::Reset => entry.item.reset_transform(),
-        }
+        arrange_item(&entry.item, arrange, self.canvas_size());
         // Reset also clears the crop.
         if self.selected == Some(id) {
             self.publish_properties();
@@ -1730,6 +1834,7 @@ impl<'a> Engine<'a> {
         self.drag = None;
         self.select(None);
         self.drop_transitions();
+        self.clear_vertical();
         self.current = None;
         self.program = None;
         // The preview holds the scene it shows.
@@ -1820,8 +1925,10 @@ impl<'a> Engine<'a> {
                 name,
                 scene,
                 items,
+                vertical: vertical::Layout::default(),
             });
         }
+        self.load_layouts(file.vertical);
         let current = file
             .current_scene
             .and_then(|name| self.scenes.iter().find(|s| s.name == name))
@@ -1910,6 +2017,7 @@ impl<'a> Engine<'a> {
             &order,
             &sources,
             &transitions,
+            self.saved_layouts().as_ref(),
         ) {
             log::warn!("could not save {}: {err}", path.display());
         }
@@ -2145,6 +2253,7 @@ impl<'a> Engine<'a> {
         output.watch_files();
         output.start().map_err(err)?;
         let isolated = self.start_isolated(&path, &audio);
+        let vertical = self.start_vertical_file(&path, &dir, &audio);
         Ok(Recording {
             output,
             path,
@@ -2152,6 +2261,7 @@ impl<'a> Engine<'a> {
             paused_at: None,
             stop_requested: None,
             isolated,
+            vertical,
             _video: video,
             audio,
         })
@@ -2161,7 +2271,7 @@ impl<'a> Engine<'a> {
     /// profile, and AAC at 192 kbit/s for each of the profile's recording
     /// tracks, in track order. Named `{what} Video` and `{what} Audio <n>`.
     fn file_encoders(&self, what: &str) -> Result<(Encoder, Vec<Encoder>), String> {
-        let (encoder_id, video_settings) = self.file_video_settings();
+        let (encoder_id, video_settings) = self.file_video_settings(Picture::Horizontal);
         let err = |e: onyxcast_obs::Error| e.to_string();
         let video = self
             .ctx
@@ -2184,9 +2294,9 @@ impl<'a> Engine<'a> {
 
     /// The video encoder and its settings for files: constant quality from
     /// the profile.
-    fn file_video_settings(&self) -> (&'static str, Data) {
+    fn file_video_settings(&self, picture: Picture) -> (&'static str, Data) {
         let quality = i64::from(self.profile.recording.quality);
-        let encoder_id = self.video_encoder_id();
+        let encoder_id = self.encoder_id_for(picture);
         let settings = if encoder_id == NVENC {
             Data::new()
                 .set_string("rate_control", "CQP")
@@ -2211,6 +2321,9 @@ impl<'a> Engine<'a> {
             for iso in &recording.isolated {
                 iso.stop();
             }
+            if let Some(vertical) = &recording.vertical {
+                vertical.stop();
+            }
             self.emit(Event::Recording(RecordingState::Stopping));
         }
     }
@@ -2229,12 +2342,21 @@ impl<'a> Engine<'a> {
         if stop.is_none() && !timed_out {
             return;
         }
-        let Some(recording) = self.recording.take() else {
+        let Some(mut recording) = self.recording.take() else {
             return;
         };
+        let vertical = recording.vertical.as_mut().and_then(|v| v.finish());
         match stop {
             Some(stop) if stop.is_success() => {
-                self.notice(tr!("Recording saved to {0}", recording.path.display()));
+                let path = recording.path.display();
+                self.notice(match vertical {
+                    Some(vertical) => tr!(
+                        "Recording saved to {0}, the vertical picture to {1}",
+                        path,
+                        vertical.display()
+                    ),
+                    None => tr!("Recording saved to {0}", path),
+                });
             }
             Some(stop) => self.notice(tr!(
                 "Recording stopped with an error: {0}",
@@ -2248,6 +2370,7 @@ impl<'a> Engine<'a> {
         drop(recording);
         self.emit(Event::Recording(RecordingState::Idle));
         self.apply_video();
+        self.apply_vertical();
     }
 
     // --- Stats --------------------------------------------------------------
@@ -2284,10 +2407,13 @@ impl<'a> Engine<'a> {
         self.end_replay();
         self.stop_virtual_camera();
         self.end_stream();
-        if let Some(recording) = self.recording.take() {
+        if let Some(mut recording) = self.recording.take() {
             log::info!("finishing the recording before shutting down");
             if recording.stop_requested.is_none() {
                 recording.output.stop();
+                if let Some(vertical) = &recording.vertical {
+                    vertical.stop();
+                }
             }
             match recording.output.wait_stopped(STOP_TIMEOUT) {
                 Some(stop) if stop.is_success() => {
@@ -2296,7 +2422,12 @@ impl<'a> Engine<'a> {
                 Some(stop) => log::warn!("recording ended with code {}", stop.code),
                 None => log::warn!("recording did not stop within {STOP_TIMEOUT:?}"),
             }
+            if let Some(vertical) = &mut recording.vertical {
+                vertical.finish();
+            }
         }
+        self.vertical_view = None;
+        self.vertical = None;
         self.ctx.set_output_source(OVERLAY_CHANNEL, None);
         self.overlay = None;
         self.program_view = None;
@@ -2312,6 +2443,16 @@ impl<'a> Engine<'a> {
             "libobs shut down with {}",
             crate::plural(outstanding_allocations(), "outstanding allocation")
         );
+    }
+}
+
+fn arrange_item(item: &SceneItem, arrange: Arrange, (width, height): (u32, u32)) {
+    match arrange {
+        Arrange::Fit => item.fit_to(width, height),
+        Arrange::Fill => item.cover(width, height),
+        Arrange::Stretch => item.stretch_to(width, height),
+        Arrange::Center => item.center_in(width, height),
+        Arrange::Reset => item.reset_transform(),
     }
 }
 
@@ -2573,13 +2714,14 @@ mod screenshot;
 mod streaming;
 mod studio;
 mod transitions;
+mod vertical;
 mod virtualcam;
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Crop, Drag, Order, Rect, Tracks, cropped, delay_changed, dragged, file_tracks, game_exe,
-        in_mixer, list_position, stop_reason, unique_name,
+        Crop, Drag, Order, Picture, Rect, Tracks, cropped, delay_changed, dragged, file_tracks,
+        game_exe, in_mixer, list_position, stop_reason, unique_name,
     };
 
     #[test]
@@ -2654,6 +2796,7 @@ mod tests {
             height: 200.0,
         };
         let drag = |handle| Drag {
+            picture: Picture::Horizontal,
             item: 1,
             start: (0.0, 0.0),
             rect,
