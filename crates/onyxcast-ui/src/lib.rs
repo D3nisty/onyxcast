@@ -42,6 +42,7 @@ mod pngtuber;
 mod projectors;
 mod properties;
 mod raid_history;
+mod remote;
 mod services;
 mod settings_window;
 mod shoutouts;
@@ -145,6 +146,7 @@ pub(crate) struct Shell {
     projectors: projectors::Projectors,
     /// The question asked before something is deleted.
     confirm: confirm::Confirm,
+    remote: remote::Remote,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -348,6 +350,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
         confirm: confirm::Confirm::default(),
+        remote: remote::Remote::default(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -374,6 +377,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         shell.save_settings();
     }
     services::start(&shell);
+    remote::update(&shell);
     alerts::update_goal(&shell);
     let problems = hotkeys::register(&shell);
     if !problems.is_empty() {
@@ -422,6 +426,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
             window_places::save(shell);
         }
         log::info!("shutting down");
+        if let Some(shell) = &shell {
+            remote::stop(shell);
+        }
         core.shutdown();
     }
     // Only now that the display is gone may its window go, then the others.

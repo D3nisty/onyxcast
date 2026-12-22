@@ -83,6 +83,10 @@ pub struct Settings {
     pub twitch: TwitchSettings,
     pub alerts: AlertSettings,
     pub goal: GoalSettings,
+    /// Remote control (`docs/concept.md` §5.25). Its password is in the
+    /// Windows Credential Manager, never here.
+    #[serde(skip_serializing_if = "RemoteSettings::is_default")]
+    pub remote: RemoteSettings,
     /// The settings window: its last tab and its Service list
     /// (`docs/concept.md` §5.5).
     #[serde(skip_serializing_if = "SettingsWindowSettings::is_default")]
@@ -109,6 +113,34 @@ pub struct Settings {
     /// Where the mini window was at the last exit (`docs/concept.md` §5.4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mini_window: Option<WindowSettings>,
+}
+
+/// The server for remote control (`[remote]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSettings {
+    pub enabled: bool,
+    /// 4455, as OBS's.
+    pub port: u16,
+    /// Other devices in the local network may connect too, not only
+    /// programs on this PC.
+    pub local_network: bool,
+}
+
+impl Default for RemoteSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: onyxcast_remote::DEFAULT_PORT,
+            local_network: false,
+        }
+    }
+}
+
+impl RemoteSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// What the settings window remembers (`[settings_window]`).
@@ -681,6 +713,34 @@ impl HotkeyAction {
         }
     }
 
+    /// Its key in `settings.toml` (`[hotkeys]`), and its name for remote
+    /// control.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::ToggleStream => "toggle_stream",
+            Self::ToggleRecording => "toggle_recording",
+            Self::ToggleRecordingPause => "toggle_recording_pause",
+            Self::SplitRecording => "split_recording",
+            Self::ToggleReplayBuffer => "toggle_replay_buffer",
+            Self::SaveReplay => "save_replay",
+            Self::ToggleVirtualCamera => "toggle_virtual_camera",
+            Self::ToggleMute(channel) => match channel {
+                AudioChannel::Desktop => "toggle_desktop_mute",
+                AudioChannel::Desktop2 => "toggle_desktop2_mute",
+                AudioChannel::Mic => "toggle_mic_mute",
+                AudioChannel::Mic2 => "toggle_mic2_mute",
+                AudioChannel::Mic3 => "toggle_mic3_mute",
+                AudioChannel::Mic4 => "toggle_mic4_mute",
+            },
+            Self::ToggleMiniMode => "toggle_mini_mode",
+            Self::Transition => "transition",
+            Self::Screenshot => "screenshot",
+            Self::TwitchMarker => "twitch_marker",
+            Self::TwitchClip => "twitch_clip",
+            Self::TwitchShoutout => "twitch_shoutout",
+        }
+    }
+
     pub fn group(self) -> HotkeyGroup {
         match self {
             Self::ToggleMute(_) => HotkeyGroup::Audio,
@@ -782,6 +842,7 @@ impl Default for Settings {
             twitch: TwitchSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
+            remote: RemoteSettings::default(),
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
             recent_sources: Vec::new(),
@@ -935,6 +996,37 @@ mod tests {
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_control_is_off_unless_chosen() {
+        let settings: Settings = toml::from_str("").unwrap();
+        let off = RemoteSettings {
+            enabled: false,
+            port: 4455,
+            local_network: false,
+        };
+        assert_eq!(settings.remote, off);
+        assert!(!toml::to_string(&settings).unwrap().contains("[remote]"));
+        let settings: Settings = toml::from_str("[remote]\nenabled = true\n").unwrap();
+        assert!(settings.remote.enabled && !settings.remote.local_network);
+        assert_eq!(settings.remote.port, 4455);
+        let text = toml::to_string(&settings).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
+    }
+
+    /// The names remote control uses are the keys of the settings file.
+    #[test]
+    fn hotkey_keys_are_the_ones_saved() {
+        for action in HotkeyAction::ALL {
+            let mut hotkeys = HotkeySettings::default();
+            hotkeys.set(action, Some("F9".into()));
+            let text = toml::to_string(&hotkeys).unwrap();
+            assert!(
+                text.contains(&format!("{} = \"F9\"", action.key())),
+                "{text}"
+            );
+        }
     }
 
     #[test]

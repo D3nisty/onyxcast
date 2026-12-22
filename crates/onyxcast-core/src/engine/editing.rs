@@ -53,7 +53,7 @@ impl Engine<'_> {
 
     /// [`crate::Command::SetSourceLocked`].
     pub(super) fn set_source_locked(&mut self, id: ItemId, locked: bool) {
-        let Some(scene) = self.current_scene_mut() else {
+        let Some(scene) = self.scene_with(id) else {
             return;
         };
         let Some(entry) = scene.items.iter_mut().find(|i| i.id == id) else {
@@ -81,7 +81,7 @@ impl Engine<'_> {
 
     /// [`crate::Command::PasteTransform`].
     pub(super) fn paste_transform(&mut self, id: ItemId, mut transform: Transform) {
-        let Some(entry) = self.find_item(id) else {
+        let Some(entry) = self.find_any_item(id) else {
             return;
         };
         transform.crop = transform.crop.fitted(entry.item.source_size());

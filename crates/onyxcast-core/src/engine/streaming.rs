@@ -151,6 +151,25 @@ impl Stream {
             .filter_map(|t| t.running.as_ref().map(|r| (t, r)))
     }
 
+    /// As a whole; see [`overall`].
+    pub(super) fn state(&self) -> &StreamState {
+        &self.state
+    }
+
+    /// Since the first destination went live.
+    pub(super) fn live_for(&self) -> Duration {
+        self.live_since.map_or(Duration::ZERO, |t| t.elapsed())
+    }
+
+    /// The counters for remote control, whose protocol has only one stream:
+    /// the first destination's that is live, or else that runs.
+    pub(super) fn remote_stats(&self) -> Option<onyxcast_obs::OutputStats> {
+        let live = |r: &Running| matches!(r.state, DestinationState::Live { .. });
+        (self.running().find(|(_, r)| live(r)))
+            .or_else(|| self.running().next())
+            .map(|(_, r)| r.output.stats())
+    }
+
     /// Whether the user has several destinations to tell apart.
     fn is_multi(&self) -> bool {
         self.targets.len() > 1

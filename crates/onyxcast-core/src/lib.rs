@@ -53,6 +53,7 @@ pub use mixer::{
     db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_i18n::{Language, LanguageSetting};
+pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,
     PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_if_app_in_front,
@@ -68,6 +69,7 @@ pub use onyxcast_obs::{
     ListItem, Order, Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
 };
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
+use onyxcast_remote::{Action, Failure, Reply, Sink, status};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile, Profiles,
@@ -78,8 +80,8 @@ pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
     HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind,
-    ProjectorSettings, ProjectorTarget, SETTINGS_SCHEMA, Settings, TwitchSettings, UI_SCALE_MAX,
-    UI_SCALE_MIN, WindowSettings, app_dir, default_device,
+    ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
+    UI_SCALE_MAX, UI_SCALE_MIN, WindowSettings, app_dir, default_device,
 };
 pub use sources::{CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{
@@ -1125,6 +1127,7 @@ pub(crate) enum Message {
     Command(Command),
     /// Some source's audio turned on or off (libobs signals it).
     AudioActivity,
+    Remote(engine::RemoteCall),
     Shutdown,
 }
 
@@ -1142,7 +1145,46 @@ impl CommandSender {
             Err(_) => log::debug!("core has shut down; command ignored"),
         }
     }
+
+    /// Remote control's connection to the core (`docs/concept.md` §5.25):
+    /// `sink` gets the state now and whenever it changed, on the core
+    /// thread, until [`Self::unwatch`] with the same `id`. Blocks for a
+    /// moment, so not for the UI thread; the same goes for [`Self::act`].
+    pub fn watch(&self, id: u64, sink: Sink) -> Result<(), Failure> {
+        self.ask(|reply| engine::RemoteCall::Watch { id, sink, reply })
+    }
+
+    pub fn unwatch(&self, id: u64) {
+        let _ = (self.0).send(Message::Remote(engine::RemoteCall::Unwatch(id)));
+    }
+
+    /// Carries out a remote client's action and waits for the result.
+    pub fn act(&self, action: Action) -> Result<Reply, Failure> {
+        self.ask(|reply| engine::RemoteCall::Act { action, reply })?
+    }
+
+    fn ask<T>(
+        &self,
+        call: impl FnOnce(mpsc::Sender<T>) -> engine::RemoteCall,
+    ) -> Result<T, Failure> {
+        let (reply, answer) = mpsc::channel();
+        (self.0.send(Message::Remote(call(reply)))).map_err(|_| Failure::not_ready())?;
+        answer
+            .recv_timeout(REMOTE_TIMEOUT)
+            .map_err(|err| match err {
+                // The engine isn't running (any more).
+                mpsc::RecvTimeoutError::Disconnected => Failure::not_ready(),
+                mpsc::RecvTimeoutError::Timeout => Failure::new(
+                    status::REQUEST_PROCESSING_FAILED,
+                    "Onyxcast did not answer in time.",
+                ),
+            })
+    }
 }
+
+/// How long a remote client waits: loading a scene collection can take
+/// seconds.
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl Core {
     /// Starts the core thread, which then starts libobs. `events` is called

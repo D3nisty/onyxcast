@@ -130,15 +130,34 @@ fn run_id(shell: &Shell, id: u32) {
     let binding = (shell.hotkey_state.registered.borrow())
         .get(id as usize)
         .map(|(b, _)| b.clone());
-    match binding {
-        Some(Binding::Action(action)) => crate::settings_window::run_hotkey(shell, action),
-        Some(Binding::Scene(id)) => switch_scene(shell, id),
-        Some(Binding::Quick(id)) => {
+    if let Some(binding) = binding {
+        run(shell, &binding);
+    }
+}
+
+/// Does what the hotkey does.
+pub(crate) fn run(shell: &Shell, binding: &Binding) {
+    match *binding {
+        Binding::Action(action) => crate::settings_window::run_hotkey(shell, action),
+        Binding::Scene(id) => switch_scene(shell, id),
+        Binding::Quick(id) => {
             log::info!("hotkey: quick transition {id}");
             shell.commands.send(Command::QuickTransition(id));
         }
-        None => {}
     }
+}
+
+/// Every hotkey there is, bound or not, with its name for remote control:
+/// the same in every language, a scene's with the scene's name.
+pub(crate) fn named(shell: &Shell) -> Vec<(String, Binding)> {
+    let scenes = shell.hotkey_state.scenes.borrow();
+    let transition = shell.transition.borrow();
+    let quick = transition.iter().flat_map(|t| &t.quick);
+    (HotkeyAction::ALL.into_iter())
+        .map(|a| (a.key().to_owned(), Binding::Action(a)))
+        .chain((scenes.iter()).map(|s| (format!("scene.{}", s.name), Binding::Scene(s.id))))
+        .chain(quick.map(|q| (format!("quick_transition.{}", q.id), Binding::Quick(q.id))))
+        .collect()
 }
 
 /// "Switch to scene": in studio mode it changes the preview, and sends it

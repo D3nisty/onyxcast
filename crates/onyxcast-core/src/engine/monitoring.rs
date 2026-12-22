@@ -87,6 +87,13 @@ fn hold(source: &Source, held: bool) {
     }
 }
 
+/// Sets the choice for a source that isn't in the mixer.
+pub(super) fn choose(source: &Source, on: bool) {
+    let held = on && source.is_muted();
+    source.set_monitoring(on && !held);
+    hold(source, held);
+}
+
 /// The output device a source records, if it is one that records what a
 /// device plays.
 fn captured_output(source: &Source) -> Option<String> {

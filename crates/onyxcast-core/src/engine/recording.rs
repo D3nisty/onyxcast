@@ -6,7 +6,7 @@
 //! `format` and `extension` and reports it with the "file_changed" signal.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
 use onyxcast_obs::{Data, formatted_file_name};
@@ -17,6 +17,9 @@ use crate::{Event, RecordingState};
 
 /// OBS's file names: `2026-12-19 14-03-27.mkv`.
 const FILE_NAME_FORMAT: &str = "%CCYY-%MM-%DD %hh-%mm-%ss";
+
+/// A few frames, whatever the frame rate.
+const PAUSE_AT_LEAST: Duration = Duration::from_millis(200);
 
 /// The first file of a recording started now in `dir`.
 pub(super) fn first_path(dir: &Path, extension: &str) -> PathBuf {
@@ -100,6 +103,11 @@ impl Engine<'_> {
         if !recording.output.can_pause() {
             self.notice(tr!("This recording can't be paused"));
             return;
+        }
+        // libobs pauses at the next frame. Resumed before that (a remote
+        // client's batch can), it would stay paused and never stop.
+        if let Some(at) = recording.paused_at {
+            std::thread::sleep(PAUSE_AT_LEAST.saturating_sub(at.elapsed()));
         }
         if !recording.output.set_paused(paused) {
             self.notice(if paused {

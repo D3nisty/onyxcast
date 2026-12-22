@@ -440,6 +440,12 @@ impl Scene {
         })
     }
 
+    /// The scene as a source, to show it in another one.
+    pub fn as_source(&self) -> Option<Source> {
+        // SAFETY: the scene is live; its source is borrowed from it.
+        unsafe { Source::from_borrowed(self.source_ptr()) }
+    }
+
     /// The scene's items, bottom-most first.
     pub fn items(&self) -> Vec<SceneItem> {
         unsafe extern "C" fn push(

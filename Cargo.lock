@@ -3548,6 +3548,7 @@ dependencies = [
  "log",
  "onyxcast-i18n",
  "onyxcast-obs",
+ "onyxcast-remote",
  "serde",
  "serde_json",
  "toml",
@@ -3595,6 +3596,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "onyxcast-remote"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "image",
+ "log",
+ "ring",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
 name = "onyxcast-services"
 version = "0.1.0"
 dependencies = [
@@ -3626,6 +3639,7 @@ dependencies = [
  "onyxcast-core",
  "onyxcast-i18n",
  "onyxcast-plugins",
+ "onyxcast-remote",
  "onyxcast-services",
  "onyxcast-themes",
  "raw-window-handle",

@@ -25,6 +25,17 @@ pub(super) struct Replay {
     _audio: Vec<Encoder>,
 }
 
+impl Replay {
+    pub(super) fn is_stopping(&self) -> bool {
+        self.stop_requested.is_some()
+    }
+
+    /// The file written last.
+    pub(super) fn last_saved(&self) -> Option<String> {
+        self.output.last_replay().filter(|path| !path.is_empty())
+    }
+}
+
 /// The memory the buffer may use, in MB: about 128 Mbit/s for its length
 /// (a high-quality 1080p60 file), at least 256 MB and at most 4 GB.
 fn max_size_mb(secs: u32) -> i64 {
