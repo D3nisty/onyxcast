@@ -77,6 +77,8 @@ mod icon {
     pub(super) const RECORD: &str = "\u{E7C8}";
     /// "View all", a grid of squares.
     pub(super) const GRID: &str = "\u{E80A}";
+    /// "Lightning bolt": automatic scene switching.
+    pub(super) const SWITCHER: &str = "\u{E945}";
 }
 
 /// What a new projector shows, as menus know it.
@@ -112,6 +114,8 @@ pub(crate) enum Action {
     AudioProperties(AudioId),
     // OBS's editing extras (`docs/concept.md` §5.1).
     DuplicateScene(SceneId),
+    /// Opens the rules of the automatic scene switching.
+    SceneSwitching,
     LockSource(ItemId, bool),
     LockPreview(bool),
     CopyTransform(ItemId),
@@ -463,6 +467,12 @@ pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> 
             Action::MoveScene(id, Order::Down),
         )
         .enabled(index + 1 < count),
+        Entry::separator(),
+        Entry::new(
+            tr!("Automatic scene switching…"),
+            icon::SWITCHER,
+            Action::SceneSwitching,
+        ),
     ]
 }
 
@@ -1691,6 +1701,7 @@ fn run(shell: &Shell, action: Action) {
         Action::AudioFilters(id) => crate::filters::open(shell, FilterOwner::Audio(id)),
         Action::AudioProperties(id) => audio_properties(shell, id),
         Action::DuplicateScene(id) => send(Command::DuplicateScene(id)),
+        Action::SceneSwitching => crate::scene_switch::open(shell),
         Action::LockSource(id, on) => send(Command::SetSourceLocked(id, on)),
         Action::RecordSeparately(id, on) => send(Command::SetRecordSeparately(id, on)),
         Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
@@ -2170,12 +2181,23 @@ mod tests {
         };
         assert_eq!(
             labels(&scene_menu(3, 0, 2)),
-            ["Rename", "Duplicate", "Remove", "", "Move up", "Move down"]
+            [
+                "Rename",
+                "Duplicate",
+                "Remove",
+                "",
+                "Move up",
+                "Move down",
+                "",
+                "Automatic scene switching…"
+            ]
         );
         // The last scene can't be removed or moved, but it can be copied.
-        assert_eq!(enabled(0, 1), [true, true, false, false, false, false]);
-        assert_eq!(enabled(0, 3), [true, true, true, false, false, true]);
-        assert_eq!(enabled(2, 3), [true, true, true, false, true, false]);
+        let switching = [false, true];
+        assert_eq!(enabled(0, 1)[..6], [true, true, false, false, false, false]);
+        assert_eq!(enabled(0, 3)[..6], [true, true, true, false, false, true]);
+        assert_eq!(enabled(2, 3)[..6], [true, true, true, false, true, false]);
+        assert_eq!(enabled(0, 1)[6..], switching);
         assert_eq!(
             scene_menu(3, 1, 3)[1].action,
             Some(Action::DuplicateScene(3))
@@ -2325,16 +2347,16 @@ mod tests {
     #[test]
     fn keys_skip_separators_and_disabled_rows() {
         // Rename, Duplicate, Remove (off), separator, Move up (off), Move
-        // down (off).
+        // down (off), separator, Automatic scene switching.
         let entries = scene_menu(3, 0, 1);
         assert_eq!(step(&entries, None, 1), Some(0));
-        assert_eq!(step(&entries, Some(1), 1), Some(0));
+        assert_eq!(step(&entries, Some(1), 1), Some(7));
         let entries = scene_menu(3, 0, 2);
         assert_eq!(step(&entries, Some(2), 1), Some(5));
         // Wraps around.
-        assert_eq!(step(&entries, Some(5), 1), Some(0));
-        assert_eq!(step(&entries, Some(0), -1), Some(5));
-        assert_eq!(step(&entries, None, -1), Some(5));
+        assert_eq!(step(&entries, Some(7), 1), Some(0));
+        assert_eq!(step(&entries, Some(0), -1), Some(7));
+        assert_eq!(step(&entries, None, -1), Some(7));
         assert_eq!(step(&disabled(entries.clone()), None, 1), None);
         assert_eq!(step(&[], None, 1), None);
         // In a submenu: Order of the top-most source, Move to top and Move

@@ -1683,6 +1683,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::TwitchMarker => crate::twitch_actions::marker(shell, ""),
         HotkeyAction::TwitchClip => crate::twitch_actions::clip(shell),
         HotkeyAction::TwitchShoutout => crate::twitch_actions::shoutout_last_raider(shell),
+        HotkeyAction::ToggleSceneSwitcher => crate::hotkeys::toggle_switcher(shell),
     }
 }
 

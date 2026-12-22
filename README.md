@@ -26,6 +26,7 @@ cargo test -p onyxcast-obs --test stream -- --ignored   # meters, a UDP stream, 
 cargo test -p onyxcast-core --test core -- --ignored    # scenes, sources, recording, streaming, collections; GPU
 cargo test -p onyxcast-core --test multistream -- --ignored    # several destinations, on local RTMP servers; GPU
 cargo test -p onyxcast-core --test remote -- --ignored    # what remote control sees and does; GPU
+cargo test -p onyxcast-core --test scene_switching -- --ignored    # automatic scene switching; GPU
 ```
 
 `fetch-obs` puts the pinned OBS release (see `crates/onyxcast-obs-sys/obs-pin.toml`) into `third_party/obs/<version>/` and checks its SHA-256. The build script makes `obs.dll` and its dependencies available to `cargo run` and `cargo test`, and copies them next to `target/<profile>/onyxcast.exe`.

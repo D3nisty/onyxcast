@@ -171,6 +171,17 @@ fn switch_scene(shell: &Shell, id: SceneId) {
     }
 }
 
+/// The master switch of the automatic scene switching.
+pub(crate) fn toggle_switcher(shell: &Shell) {
+    let on = !shell.scene_switch.is_on();
+    crate::scene_switch::set_on(shell, on);
+    shell.notice(if on {
+        tr!("Automatic scene switching is on")
+    } else {
+        tr!("Automatic scene switching is off")
+    });
+}
+
 /// Toggles a mixer channel's mute, with a notice (a mode, not push-to-talk).
 pub(crate) fn toggle_mute(shell: &Shell, channel: AudioChannel) {
     if let Some(audio) = shell.live.audio(channel) {
@@ -224,6 +235,7 @@ fn entries(
         label: tr!("Switch to {0}", s.name),
         value: s.hotkey.clone().unwrap_or_default(),
     }));
+    list.extend(of(HotkeyGroup::Scenes).map(|&a| action(a)));
     list.extend(of(HotkeyGroup::Transitions).map(|&a| action(a)));
     if let Some(state) = transition {
         list.extend(state.quick.iter().map(|q| quick_entry(state, q)));

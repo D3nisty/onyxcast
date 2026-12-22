@@ -65,6 +65,7 @@ pub use onyxcast_obs::{
     set_window_enabled, show_again, started_without_activation, store_secret, user_ui_language,
     utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
+pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn, ListFormat,
     ListItem, Order, Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,

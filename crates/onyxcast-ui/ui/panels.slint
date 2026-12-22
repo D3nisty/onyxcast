@@ -532,6 +532,33 @@ export component ScenesPanel inherits Panel {
                 root.remove-scene(root.current-scene);
             }
         }
+        Button {
+            text: @tr("Switch scenes automatically");
+            tooltip: @tr("Switch scenes automatically");
+            icon: Icons.switcher;
+            toggle: true;
+            checked: App.switcher-on;
+            enabled: root.engine-ready;
+            clicked => {
+                App.set-switcher(!App.switcher-on);
+            }
+        }
+        Button {
+            text: @tr("Rules for automatic scene switching");
+            tooltip: @tr("Rules for automatic scene switching");
+            icon: Icons.rules;
+            enabled: root.engine-ready;
+            clicked => {
+                App.show-switcher();
+            }
+        }
+    }
+    if root.renaming < 0 && App.switcher-on: Text {
+        min-width: 0px;
+        text: App.switcher-status;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        overflow: elide;
     }
     // The scene transition: its type, its length, and its settings.
     // Stretch 0: with the inline list open, the scene list gives up its
