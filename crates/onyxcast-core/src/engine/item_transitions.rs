@@ -1,7 +1,7 @@
 //! A source's own transitions, run when it is shown and when it is hidden
 //! (`docs/concept.md` §5.9), for the window that edits them: one source at
 //! a time, chosen with [`crate::Command::ShowItemTransitions`]. libobs runs
-//! them whatever hides the source (its eye, a hotkey, studio mode), and
+//! them whatever changes its visibility (its eye, a plugin), and
 //! saves them with the scene as OBS does (`show_transition`,
 //! `hide_transition`).
 

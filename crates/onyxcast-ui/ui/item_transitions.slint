@@ -1,0 +1,193 @@
+// The window for a source's own transitions (OBS's "Show Transition" and
+// "Hide Transition"), opened from the source's menu: one for when it is
+// shown, one for when it is hidden. Changes apply at once.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons } from "widgets.slint";
+import { PropRow } from "app.slint";
+import { Choice, PropEditor, SyncedField } from "properties.slint";
+
+export component ItemTransitionsWindow inherits Window {
+    in property <string> source-name;
+    // Which of the two is shown below.
+    in property <bool> hiding;
+    // "No transition", then the types; the chosen one.
+    in property <[string]> kinds;
+    in property <int> kind;
+    in property <int> ms;
+    // It sets its own length (Cut, Stinger).
+    in property <bool> fixed;
+    in property <[PropRow]> rows;
+    // Its source left the scene (or was removed).
+    in property <bool> gone;
+    callback pick-hiding(bool);
+    callback choose(int);
+    callback set-ms(string);
+    callback checked(int, bool);
+    callback number(int, float);
+    callback fraction(int, float);
+    callback text(int, string);
+    callback option(int, int);
+    callback color-text(int, string);
+    callback font(int, string, int);
+    callback browse(int);
+    callback press(int);
+    callback close-window();
+
+    title: root.source-name != "" ? @tr("Show and hide · {}", root.source-name) : @tr("Show and hide");
+    preferred-width: 440px;
+    preferred-height: 400px;
+    min-width: 320px;
+    min-height: 240px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        if root.gone: Text {
+            vertical-stretch: 1;
+            text: @tr("This source is no longer in the current scene. Open this window again from its menu in Sources.");
+            color: Theme.fg-muted;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+
+        if !root.gone: HorizontalLayout {
+            spacing: Theme.space-xs;
+            Button {
+                horizontal-stretch: 1;
+                text: @tr("When shown");
+                icon: Icons.view;
+                show-text: true;
+                toggle: true;
+                checked: !root.hiding;
+                clicked => {
+                    root.pick-hiding(false);
+                }
+            }
+            Button {
+                horizontal-stretch: 1;
+                text: @tr("When hidden");
+                icon: Icons.hide;
+                show-text: true;
+                toggle: true;
+                checked: root.hiding;
+                clicked => {
+                    root.pick-hiding(true);
+                }
+            }
+        }
+
+        if !root.gone: scroll := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+                width: scroll.visible-width;
+                padding-right: Theme.space-md;
+                padding-bottom: Theme.space-sm;
+                spacing: Theme.space-md;
+                alignment: start;
+                Text {
+                    text: root.hiding ? @tr("Runs whenever the source is hidden, with its eye or by a plugin.") : @tr("Runs whenever the source is shown, with its eye or by a plugin.");
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: @tr("Transition");
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                    }
+                    Choice {
+                        label: root.hiding ? @tr("Transition when hidden") : @tr("Transition when shown");
+                        options: root.kinds;
+                        current: root.kind;
+                        chosen(i) => {
+                            root.choose(i);
+                        }
+                    }
+                }
+                if root.kind > 0: VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: @tr("Length");
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                    }
+                    if root.fixed: Text {
+                        text: @tr("It sets its own length.");
+                        color: Theme.fg-primary;
+                    }
+                    if !root.fixed: HorizontalLayout {
+                        alignment: start;
+                        SyncedField {
+                            width: 96px;
+                            value: root.ms + " ms";
+                            placeholder: "ms";
+                            accessible-label: @tr("Transition length in milliseconds");
+                            // Shows the length in use again until the core
+                            // answers, and after a refusal.
+                            accepted(text) => {
+                                root.set-ms(text);
+                                self.resync();
+                            }
+                        }
+                    }
+                }
+                for row[i] in root.rows: PropEditor {
+                    data: row;
+                    checked(on) => {
+                        root.checked(i, on);
+                    }
+                    number(value) => {
+                        root.number(i, value);
+                    }
+                    fraction(value) => {
+                        root.fraction(i, value);
+                    }
+                    text(value) => {
+                        root.text(i, value);
+                    }
+                    option(index) => {
+                        root.option(i, index);
+                    }
+                    color-text(value) => {
+                        root.color-text(i, value);
+                    }
+                    font(face, size) => {
+                        root.font(i, face, size);
+                    }
+                    browse => {
+                        root.browse(i);
+                    }
+                    press => {
+                        root.press(i);
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: @tr("Close");
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+}

@@ -88,7 +88,7 @@ const MAX_LENGTH_MS: u32 = 20_000;
 /// Reads the length field: a whole number of ms, with or without the
 /// " ms" it shows ("300", "300 ms", "300ms"). Anything else, or a length
 /// out of range, gives the notice to show instead.
-fn parse_length(text: &str) -> Result<u32, String> {
+pub(crate) fn parse_length(text: &str) -> Result<u32, String> {
     let text = text.trim();
     let digits = (text.get(text.len().saturating_sub(2)..))
         .filter(|unit| unit.eq_ignore_ascii_case("ms"))

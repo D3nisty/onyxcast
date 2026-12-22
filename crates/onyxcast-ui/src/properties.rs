@@ -9,8 +9,8 @@
 use std::path::Path;
 
 use onyxcast_core::{
-    Arrange, Command, Crop, ItemId, ListFormat, MouseAction, Order, Property, PropertyKind,
-    PropertyValue, Rect, SourceProperties, handle_at,
+    Arrange, Command, Crop, ItemId, ItemTurn, ListFormat, MouseAction, Order, Property,
+    PropertyKind, PropertyValue, Rect, SourceProperties, handle_at,
 };
 use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -300,6 +300,8 @@ pub(crate) enum Rows {
     Filter,
     /// The Transition window: the current scene transition.
     Transition,
+    /// The window for a source's own transitions: the shown one.
+    ItemTransition,
 }
 
 /// What a settings row belongs to.
@@ -310,6 +312,8 @@ enum Target {
     Filter(String),
     /// The current scene transition.
     Transition,
+    /// A source's own transition.
+    ItemTransition(ItemId, ItemTurn),
 }
 
 /// The property behind row `index` of `rows`, and what it belongs to.
@@ -326,6 +330,10 @@ fn property(shell: &Shell, rows: Rows, index: i32) -> Option<(Target, Property)>
             Target::Transition,
             crate::transition::property(shell, index)?,
         )),
+        Rows::ItemTransition => {
+            let (item, turn, p) = crate::item_transitions::property(shell, index)?;
+            Some((Target::ItemTransition(item, turn), p))
+        }
         Rows::Filter => {
             let (filter, p) = crate::filters::property(shell, index)?;
             Some((Target::Filter(filter), p))
@@ -346,6 +354,12 @@ fn set(shell: &Shell, target: &Target, p: &Property, value: PropertyValue) {
             value,
         },
         Target::Transition => Command::SetTransitionProperty {
+            name: p.name.clone(),
+            value,
+        },
+        Target::ItemTransition(item, turn) => Command::SetItemTransitionProperty {
+            item: *item,
+            turn: *turn,
             name: p.name.clone(),
             value,
         },
@@ -418,6 +432,11 @@ pub(crate) fn prop_button(rows: Rows, index: i32) {
                 name: p.name,
             },
             Target::Transition => Command::PressTransitionButton(p.name),
+            Target::ItemTransition(item, turn) => Command::PressItemTransitionButton {
+                item,
+                turn,
+                name: p.name,
+            },
         });
     }
 }

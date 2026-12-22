@@ -56,6 +56,8 @@ mod icon {
     pub(super) const ORDER: &str = "\u{E8CB}";
     /// "Full screen", for placing a source on the canvas.
     pub(super) const TRANSFORM: &str = "\u{E740}";
+    /// "Switch", for what happens when a source is shown or hidden.
+    pub(super) const TURN: &str = "\u{E8AB}";
     pub(super) const STUDIO: &str = "\u{E7C4}";
     pub(super) const SAFE_AREAS: &str = "\u{E799}";
     pub(super) const VOLUME: &str = "\u{E767}";
@@ -116,6 +118,10 @@ pub(crate) enum Action {
     PasteTransform(ItemId),
     CopyFilters(ItemId),
     PasteFilters(ItemId),
+    /// A source's own transitions, for when it is shown and hidden.
+    SourceTransitions(ItemId),
+    CopyTransitions(ItemId),
+    PasteTransitions(ItemId),
     HideAudio(AudioId),
     UnhideAllAudio,
     /// Opens a projector: fullscreen on monitor `n` (its place in the
@@ -224,6 +230,8 @@ pub(crate) struct SourceFacts {
     pub(crate) transform_copied: bool,
     /// Another source's filters were copied.
     pub(crate) filters_copied: bool,
+    /// Another source's own transitions were copied.
+    pub(crate) transitions_copied: bool,
     /// It has a picture, so it can be recorded separately.
     pub(crate) has_video: bool,
     /// It is recorded separately.
@@ -317,6 +325,32 @@ pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry
             ],
         ),
     ]);
+    // Without a picture there is nothing to fade.
+    if source.has_video {
+        entries.push(Entry::submenu(
+            tr!("Show and hide"),
+            icon::TURN,
+            vec![
+                Entry::new(
+                    tr!("Transitions…"),
+                    icon::SETTINGS,
+                    Action::SourceTransitions(id),
+                ),
+                Entry::separator(),
+                Entry::new(
+                    tr!("Copy transitions"),
+                    icon::COPY,
+                    Action::CopyTransitions(id),
+                ),
+                Entry::new(
+                    tr!("Paste transitions"),
+                    icon::PASTE,
+                    Action::PasteTransitions(id),
+                )
+                .enabled(source.transitions_copied),
+            ],
+        ));
+    }
     entries.extend(editing_entries(source));
     entries
 }
@@ -747,6 +781,8 @@ pub(crate) struct Menus {
     /// the core last sent them, to copy from.
     copied_transform: Cell<Option<Transform>>,
     copied_filters: RefCell<Option<String>>,
+    /// The source whose own transitions Paste copies.
+    copied_transitions: Cell<Option<ItemId>>,
     transforms: RefCell<Vec<ItemTransform>>,
 }
 
@@ -919,6 +955,7 @@ fn source_facts(shell: &Shell, id: ItemId) -> Option<SourceFacts> {
         transform_copied: menus.copied_transform.get().is_some(),
         filters_copied: (menus.copied_filters.borrow().as_deref())
             .is_some_and(|from| from != row.name.as_str()),
+        transitions_copied: (menus.copied_transitions.get()).is_some_and(|from| from != id),
         has_video: row.has_video,
         isolated: row.isolated,
     })
@@ -1674,6 +1711,13 @@ fn run(shell: &Shell, action: Action) {
                 send(Command::PasteFilters { from, to: id });
             }
         }
+        Action::SourceTransitions(id) => crate::item_transitions::open(shell, id),
+        Action::CopyTransitions(id) => shell.menus.copied_transitions.set(Some(id)),
+        Action::PasteTransitions(id) => {
+            if let Some(from) = shell.menus.copied_transitions.get() {
+                send(Command::PasteItemTransitions { from, to: id });
+            }
+        }
         Action::OpenProjector(what, monitor) => {
             if let Some(target) = projector_target(shell, what) {
                 crate::projectors::open(shell, target, monitor);
@@ -1880,6 +1924,7 @@ mod tests {
             locked: false,
             transform_copied: false,
             filters_copied: false,
+            transitions_copied: false,
             has_video: false,
             isolated: false,
         }
@@ -1988,6 +2033,29 @@ mod tests {
         let record = find(&entries, "Record separately");
         assert_eq!(record.checked, Some(true));
         assert_eq!(record.action, Some(Action::RecordSeparately(7, false)));
+    }
+
+    #[test]
+    fn show_and_hide_for_sources_with_a_picture() {
+        let entries = source_entries(source(0, 1, false), false);
+        assert!(!entries.iter().any(|e| e.label == "Show and hide"));
+        let camera = SourceFacts {
+            has_video: true,
+            ..source(0, 1, false)
+        };
+        let paste = |facts| {
+            let entries = source_entries(facts, false);
+            let menu = find(&entries, "Show and hide");
+            assert_eq!(menu.submenu[0].action, Some(Action::SourceTransitions(7)));
+            find(&menu.submenu, "Paste transitions").clone()
+        };
+        assert!(!paste(camera).enabled);
+        let copied = paste(SourceFacts {
+            transitions_copied: true,
+            ..camera
+        });
+        assert!(copied.enabled);
+        assert_eq!(copied.action, Some(Action::PasteTransitions(7)));
     }
 
     #[test]

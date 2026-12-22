@@ -29,6 +29,7 @@ mod fonts;
 mod hotkeys;
 mod i18n;
 mod interact;
+mod item_transitions;
 mod layouts;
 mod levels;
 mod library;
@@ -127,6 +128,8 @@ pub(crate) struct Shell {
     transition: RefCell<Option<onyxcast_core::TransitionState>>,
     transition_rows: Rc<VecModel<PropRow>>,
     transition_window: RefCell<Option<TransitionWindow>>,
+    /// The window for a source's own transitions.
+    item_transitions: item_transitions::State,
     /// The selected source, as the core last reported it.
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
@@ -336,6 +339,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         transition: RefCell::new(None),
         transition_rows: Rc::new(VecModel::default()),
         transition_window: RefCell::new(None),
+        item_transitions: item_transitions::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
@@ -431,6 +435,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.transition_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.item_transitions.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.filters_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -491,6 +498,7 @@ app_window!(
     AddSourceWindow,
     FiltersWindow,
     TransitionWindow,
+    ItemTransitionsWindow,
     InteractWindow,
     BrowserDockWindow,
     TwitchWindow,
@@ -508,6 +516,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.transition_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.item_transitions.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.filters_window.borrow() {
@@ -1091,6 +1102,7 @@ fn apply(shell: &Shell, event: Event) {
             transition::show(shell, state);
             hotkeys::transition_changed(shell);
         }
+        Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),

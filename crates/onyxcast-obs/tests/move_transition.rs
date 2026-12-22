@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use onyxcast_obs::{
-    AsSource, AudioSettings, Context, Data, Frame, FrameSink, FrameSource, FrameSourceType,
-    ItemTurn, MOVE_TRANSITION, MoveTransitionTexts, RuntimePaths, Scene, Screenshot, SettingsView,
-    Source, StartupOptions, VideoSettings, outstanding_allocations,
+    AudioSettings, Context, Data, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn,
+    MOVE_TRANSITION, MoveTransitionTexts, RuntimePaths, Scene, Screenshot, SettingsView, Source,
+    StartupOptions, VideoSettings, outstanding_allocations,
 };
 
 const W: u32 = 320;
@@ -648,7 +648,7 @@ fn runs_by_itself(stage: &Stage<'_>) {
     assert_pixel(&stage.frame(), 260, 20, GREEN);
     assert_eq!(
         stage.transition.transition_target().unwrap().name(),
-        b.source_name()
+        b.name()
     );
 }
 
@@ -718,25 +718,4 @@ fn shows_and_hides(stage: &Stage<'_>) {
     assert_pixel(&stage.frame(), 20, 20, BLACK);
     let shown = lamp.turn_transition(ItemTurn::Show).unwrap();
     assert_eq!(shown.type_id(), "cut_transition");
-}
-
-/// The scene's name through the trait, so both kinds of handle are used.
-trait SourceName {
-    fn source_name(&self) -> String;
-}
-
-impl<T: AsSource + Named> SourceName for T {
-    fn source_name(&self) -> String {
-        self.named()
-    }
-}
-
-trait Named {
-    fn named(&self) -> String;
-}
-
-impl Named for Scene {
-    fn named(&self) -> String {
-        self.name()
-    }
 }
