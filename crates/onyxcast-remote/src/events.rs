@@ -560,7 +560,7 @@ fn replay(out: &mut Events, old: &Replay, new: &Replay) {
         state(STOPPED);
     }
     if old.saved != new.saved
-        && let Some((_, path)) = &new.saved
+        && let Some(path) = &new.saved
     {
         out.push(
             intent::OUTPUTS,
@@ -811,10 +811,10 @@ mod tests {
         let mut old = base();
         old.replay.active = true;
         let mut new = old.clone();
-        new.replay.saved = Some((1, "r.mkv".into()));
+        new.replay.saved = Some("1.mkv".into());
         assert_eq!(names(&old, &new), ["ReplayBufferSaved"]);
         let mut again = new.clone();
-        again.replay.saved = Some((2, "r.mkv".into()));
+        again.replay.saved = Some("2.mkv".into());
         assert_eq!(names(&new, &again), ["ReplayBufferSaved"]);
     }
 

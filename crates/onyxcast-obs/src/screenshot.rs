@@ -6,7 +6,7 @@ use std::path::Path;
 
 use onyxcast_obs_sys as sys;
 
-use crate::{Context, Error};
+use crate::{AsSource, Context, Error};
 
 /// A picture as 8-bit RGBA, rows top to bottom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,12 +60,78 @@ impl Context {
     }
 }
 
+impl Context {
+    /// `source` by itself on black, at the size `size` makes of its
+    /// own. Waits for the GPU like [`Self::screenshot`].
+    pub fn screenshot_of(
+        &self,
+        source: &dyn AsSource,
+        size: impl FnOnce(u32, u32) -> (u32, u32),
+    ) -> Result<Screenshot, Error> {
+        let raw = source.source_ptr();
+        // SAFETY: the source is live; libobs is running (&self) and the
+        // graphics context is held between enter and leave.
+        unsafe {
+            let own = (
+                sys::obs_source_get_width(raw),
+                sys::obs_source_get_height(raw),
+            );
+            if own.0 == 0 || own.1 == 0 {
+                return Err(Error::Screenshot("the source shows nothing now"));
+            }
+            let size = size(own.0, own.1);
+            sys::obs_enter_graphics();
+            let result = render_source(raw, own, size);
+            sys::obs_leave_graphics();
+            result
+        }
+    }
+}
+
+/// Renders `source` of the size `own` into a texture and copies it. Call
+/// with the graphics context entered.
+unsafe fn render_source(
+    source: *mut sys::obs_source_t,
+    own: (u32, u32),
+    (width, height): (u32, u32),
+) -> Result<Screenshot, Error> {
+    let black = sys::vec4 {
+        __bindgen_anon_1: sys::vec4__bindgen_ty_1 {
+            ptr: [0.0, 0.0, 0.0, 1.0],
+        },
+    };
+    // SAFETY: the caller holds the graphics context and a live source; the
+    // target is checked for null and destroyed before returning.
+    unsafe {
+        let target = sys::gs_texrender_create(sys::GS_RGBA, sys::GS_ZS_NONE);
+        if target.is_null() {
+            return Err(Error::Screenshot("no texture to render to"));
+        }
+        let result = if sys::gs_texrender_begin(target, width, height) {
+            sys::gs_clear(sys::GS_CLEAR_COLOR, &black, 0.0, 0);
+            sys::gs_ortho(0.0, own.0 as f32, 0.0, own.1 as f32, -100.0, 100.0);
+            sys::obs_source_video_render(source);
+            sys::gs_texrender_end(target);
+            copy_texture(sys::gs_texrender_get_texture(target))
+        } else {
+            Err(Error::Screenshot("the texture could not be rendered to"))
+        };
+        sys::gs_texrender_destroy(target);
+        result
+    }
+}
+
 /// Copies the main texture. Call with the graphics context entered.
 unsafe fn copy_main_texture() -> Result<Screenshot, Error> {
-    let fail = |why: &'static str| Error::Screenshot(why);
     // SAFETY: the caller holds the graphics context; libobs keeps the main
     // texture alive while video runs.
-    let texture = unsafe { sys::obs_get_main_texture() };
+    unsafe { copy_texture(sys::obs_get_main_texture()) }
+}
+
+/// Copies a texture (null if there is none) from the GPU. Call with the
+/// graphics context entered.
+unsafe fn copy_texture(texture: *mut sys::gs_texture_t) -> Result<Screenshot, Error> {
+    let fail = |why: &'static str| Error::Screenshot(why);
     if texture.is_null() {
         return Err(fail("no video is running"));
     }

@@ -62,6 +62,7 @@ pub use onyxcast_obs::{
     Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
 };
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
+use onyxcast_remote::{Action, Failure, Reply, Sink, status};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile, Profiles,
@@ -1034,6 +1035,7 @@ pub(crate) enum Message {
     Command(Command),
     /// Some source's audio turned on or off (libobs signals it).
     AudioActivity,
+    Remote(engine::RemoteCall),
     Shutdown,
 }
 
@@ -1051,7 +1053,46 @@ impl CommandSender {
             Err(_) => log::debug!("core has shut down; command ignored"),
         }
     }
+
+    /// Remote control's connection to the core (`docs/concept.md` §5.24):
+    /// `sink` gets the state now and whenever it changed, on the core
+    /// thread, until [`Self::unwatch`] with the same `id`. Blocks for a
+    /// moment, so not for the UI thread; the same goes for [`Self::act`].
+    pub fn watch(&self, id: u64, sink: Sink) -> Result<(), Failure> {
+        self.ask(|reply| engine::RemoteCall::Watch { id, sink, reply })
+    }
+
+    pub fn unwatch(&self, id: u64) {
+        let _ = (self.0).send(Message::Remote(engine::RemoteCall::Unwatch(id)));
+    }
+
+    /// Carries out a remote client's action and waits for the result.
+    pub fn act(&self, action: Action) -> Result<Reply, Failure> {
+        self.ask(|reply| engine::RemoteCall::Act { action, reply })?
+    }
+
+    fn ask<T>(
+        &self,
+        call: impl FnOnce(mpsc::Sender<T>) -> engine::RemoteCall,
+    ) -> Result<T, Failure> {
+        let (reply, answer) = mpsc::channel();
+        (self.0.send(Message::Remote(call(reply)))).map_err(|_| Failure::not_ready())?;
+        answer
+            .recv_timeout(REMOTE_TIMEOUT)
+            .map_err(|err| match err {
+                // The engine isn't running (any more).
+                mpsc::RecvTimeoutError::Disconnected => Failure::not_ready(),
+                mpsc::RecvTimeoutError::Timeout => Failure::new(
+                    status::REQUEST_PROCESSING_FAILED,
+                    "Onyxcast did not answer in time.",
+                ),
+            })
+    }
 }
+
+/// How long a remote client waits: loading a scene collection can take
+/// seconds.
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl Core {
     /// Starts the core thread, which then starts libobs. `events` is called

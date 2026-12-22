@@ -3548,6 +3548,7 @@ dependencies = [
  "log",
  "onyxcast-i18n",
  "onyxcast-obs",
+ "onyxcast-remote",
  "serde",
  "serde_json",
  "toml",

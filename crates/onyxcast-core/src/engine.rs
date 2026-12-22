@@ -111,9 +111,15 @@ pub(crate) fn run(
                 engine.send_selection();
             }
             Some(Message::AudioActivity) => engine.sync_scene_audio(),
+            Some(Message::Remote(call)) => {
+                engine.remote_call(call);
+                engine.sync_projectors();
+                engine.send_selection();
+            }
             Some(Message::Shutdown) => break,
             None => {}
         }
+        engine.show_remote(false);
     }
     drop(audio_watch);
     engine.shutdown();
@@ -316,6 +322,7 @@ struct Engine<'a> {
     transition_on_air: std::cell::Cell<usize>,
     quick_transitions: Vec<crate::QuickTransition>,
     cpu: Option<CpuUsage>,
+    remote: remote::Remote,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
     overlay: Option<Overlay>,
@@ -449,6 +456,7 @@ impl<'a> Engine<'a> {
             transition_on_air: std::cell::Cell::new(0),
             quick_transitions: Vec::new(),
             cpu: CpuUsage::start(),
+            remote: remote::Remote::default(),
             overlay,
             ctx,
         };
@@ -487,6 +495,7 @@ impl<'a> Engine<'a> {
     fn notice(&self, text: impl Into<String>) {
         let text = text.into();
         log::info!("notice: {text}");
+        self.remote.hear(&text);
         self.emit(Event::Notice(text));
     }
 
@@ -809,11 +818,12 @@ impl<'a> Engine<'a> {
     /// How long to wait for the next command before looking around;
     /// `None`: until it comes.
     fn poll_interval(&self) -> Option<Duration> {
-        if self.needs_polling() {
+        let own = if self.needs_polling() {
             Some(POLL)
         } else {
             self.monitoring.check_every()
-        }
+        };
+        own.into_iter().chain(self.remote.look_in()).min()
     }
 
     fn poll(&mut self) {
@@ -997,9 +1007,15 @@ impl<'a> Engine<'a> {
         self.scenes.iter().find(|s| Some(s.id) == self.current)
     }
 
-    fn current_scene_mut(&mut self) -> Option<&mut SceneEntry> {
-        let current = self.current;
-        self.scenes.iter_mut().find(|s| Some(s.id) == current)
+    /// The scene with this item: the current one for the UI, any for a
+    /// remote client.
+    fn scene_with(&mut self, item: ItemId) -> Option<&mut SceneEntry> {
+        (self.scenes.iter_mut()).find(|s| s.items.iter().any(|i| i.id == item))
+    }
+
+    /// An item of any scene (see [`Self::find_item`]).
+    fn find_any_item(&self, id: ItemId) -> Option<&ItemEntry> {
+        (self.scenes.iter().flat_map(|s| &s.items)).find(|i| i.id == id)
     }
 
     /// `base`, or `base 2`, `base 3`, …: the first name no public source,
@@ -1010,20 +1026,29 @@ impl<'a> Engine<'a> {
 
     fn add_scene(&mut self) {
         let name = self.free_name(tr!("Scene"));
-        match self.ctx.create_scene(&name) {
-            Ok(scene) => {
-                let id = self.next_id();
-                self.scenes.push(SceneEntry {
-                    id,
-                    name,
-                    scene,
-                    items: Vec::new(),
-                    hotkey: None,
-                });
-                self.select_scene(id);
-            }
-            Err(err) => self.notice(tr!("Could not add a scene: {0}", err)),
+        if let Some(id) = self.insert_scene(name) {
+            self.select_scene(id);
         }
+    }
+
+    /// A new, empty scene at the end of the list; the caller publishes it.
+    fn insert_scene(&mut self, name: String) -> Option<SceneId> {
+        let scene = match self.ctx.create_scene(&name) {
+            Ok(scene) => scene,
+            Err(err) => {
+                self.notice(tr!("Could not add a scene: {0}", err));
+                return None;
+            }
+        };
+        let id = self.next_id();
+        self.scenes.push(SceneEntry {
+            id,
+            name,
+            scene,
+            items: Vec::new(),
+            hotkey: None,
+        });
+        Some(id)
     }
 
     fn remove_scene(&mut self, id: SceneId) {
@@ -1285,16 +1310,23 @@ impl<'a> Engine<'a> {
         }
         // New sources go to track 1 only (libobs' default is every track).
         source.set_audio_mixers(Tracks::FIRST.mask());
+        self.put_in_scene(scene, source, kind.fills_canvas())
+    }
+
+    /// Puts `source` on top of `scene`, fitted to the canvas if `fills`;
+    /// returns its item id.
+    fn put_in_scene(&mut self, scene: SceneId, source: Source, fills: bool) -> Option<ItemId> {
+        let canvas = (self.video.base_width, self.video.base_height);
         let id = self.next_id();
         let entry = self.scenes.iter_mut().find(|s| s.id == scene)?;
         let item = match entry.scene.add(&source) {
             Ok(item) => item,
             Err(err) => {
-                self.notice(tr!("Could not add {0}: {1}", name, err));
+                self.notice(tr!("Could not add {0}: {1}", source.name(), err));
                 return None;
             }
         };
-        if kind.fills_canvas() {
+        if fills {
             item.fit_to(canvas.0, canvas.1);
         }
         entry.items.push(ItemEntry::new(id, item, source));
@@ -1306,7 +1338,7 @@ impl<'a> Engine<'a> {
     }
 
     fn remove_source(&mut self, id: ItemId) {
-        let Some(scene) = self.current_scene_mut() else {
+        let Some(scene) = self.scene_with(id) else {
             return;
         };
         let Some(index) = scene.items.iter().position(|i| i.id == id) else {
@@ -1320,7 +1352,7 @@ impl<'a> Engine<'a> {
     }
 
     fn set_source_visible(&mut self, id: ItemId, visible: bool) {
-        let Some(scene) = self.current_scene_mut() else {
+        let Some(scene) = self.scene_with(id) else {
             return;
         };
         let Some(entry) = scene.items.iter_mut().find(|i| i.id == id) else {
@@ -1586,8 +1618,24 @@ impl<'a> Engine<'a> {
             .map(|(id, rect)| (id, rect, None))
     }
 
+    /// Moves an item to `index` in its scene's stack, 0 at the bottom.
+    fn move_source_to(&mut self, id: ItemId, index: usize) {
+        let Some(scene) = self.scene_with(id) else {
+            return;
+        };
+        let Some(from) = scene.items.iter().position(|i| i.id == id) else {
+            return;
+        };
+        let to = index.min(scene.items.len() - 1);
+        let entry = scene.items.remove(from);
+        entry.item.set_position(to);
+        scene.items.insert(to, entry);
+        self.publish_sources();
+        self.save_collection();
+    }
+
     fn move_source(&mut self, id: ItemId, order: Order) {
-        let Some(scene) = self.current_scene_mut() else {
+        let Some(scene) = self.scene_with(id) else {
             return;
         };
         let Some(index) = scene.items.iter().position(|i| i.id == id) else {
@@ -1790,6 +1838,7 @@ impl<'a> Engine<'a> {
             Ok(()) => self.notice(tr!("Scene collection “{0}” deleted", name)),
             Err(err) => self.notice(tr!("Could not delete “{0}”: {1}", name, err)),
         }
+        self.remote.collections_changed();
         self.emit(Event::Collection(self.collection.clone()));
     }
 
@@ -2694,6 +2743,8 @@ mod isolated;
 mod monitoring;
 mod projectors;
 mod recording;
+mod remote;
+pub(crate) use remote::Call as RemoteCall;
 mod replay;
 mod screenshot;
 mod studio;

@@ -184,7 +184,7 @@ impl Engine<'_> {
         }
     }
 
-    fn save_mixer_filters(&self) {
+    pub(super) fn save_mixer_filters(&self) {
         let Some(path) = &self.mixer_filters else {
             return;
         };

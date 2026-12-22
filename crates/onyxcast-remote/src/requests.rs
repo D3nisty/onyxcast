@@ -750,7 +750,7 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
         }
         "GetLastReplayBufferReplay" => {
             call.need_active(REPLAY_OUTPUT)?;
-            let path = state.replay.saved.as_ref().map(|(_, path)| path.as_str());
+            let path = state.replay.saved.as_deref();
             json!({"savedReplayPath": path.unwrap_or_default()})
         }
         "GetOutputList" => call.outputs(),

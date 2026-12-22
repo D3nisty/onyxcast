@@ -246,9 +246,8 @@ pub struct Record {
 pub struct Replay {
     pub active: bool,
     pub stopping: bool,
-    /// The replay saved last, and how many there were before it, so a
-    /// client hears of each one.
-    pub saved: Option<(u32, String)>,
+    /// The replay saved last.
+    pub saved: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
