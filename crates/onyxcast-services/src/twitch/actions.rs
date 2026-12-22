@@ -1006,7 +1006,7 @@ pub(crate) fn moment(value: &Value) -> Option<i64> {
 }
 
 /// `2026-12-22T10:11:12.5Z` or `…+01:00` as Unix seconds (fractions dropped).
-fn rfc3339(text: &str) -> Option<i64> {
+pub(crate) fn rfc3339(text: &str) -> Option<i64> {
     let (date, time) = text.split_once(['T', 't'])?;
     let mut date = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
     let (year, month, day) = (date.next()??, date.next()??, date.next()??);

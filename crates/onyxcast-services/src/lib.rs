@@ -1,5 +1,6 @@
 //! Platform connections (`docs/concept.md` §5.6): Twitch login, chat,
-//! events and channel info, and tips from Streamlabs and StreamElements.
+//! events and channel info, the chats of YouTube and Kick with their events,
+//! and tips from Streamlabs and StreamElements.
 //!
 //! Every connection runs on its own blocking thread with its own reconnect
 //! and backoff, and reports [`ServiceEvent`]s through a callback. Secrets
@@ -9,9 +10,14 @@
 
 mod cache;
 mod images;
+mod kick;
+mod link;
+#[cfg(debug_assertions)]
+mod mock;
 mod net;
 mod tips;
 mod twitch;
+mod youtube;
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -23,6 +29,10 @@ pub use images::{
     DISK_BUDGET, Frames, ImageStore, MEMORY_BUDGET, RemoteImage, SMALL, STILL,
     decode as decode_image, decode_sized as decode_image_sized, loaded as loaded_image,
 };
+pub use kick::{KICK_PORT, KICK_REDIRECT, KICK_WEBHOOK, Kick};
+pub use link::ChatLink;
+#[cfg(debug_assertions)]
+pub use mock::{secrets as mock_secrets, visit as visit_mock};
 pub use twitch::Twitch;
 pub use twitch::actions::{
     AD_LENGTHS, ActionError, AdClock, AdPhase, AdSchedule, Blocked, NewPoll, POLL_LIMITS,
@@ -31,6 +41,7 @@ pub use twitch::actions::{
 };
 #[cfg(debug_assertions)]
 pub use twitch::mock::secrets as twitch_mock_secrets;
+pub use youtube::YouTube;
 
 /// Where the secrets live (the Windows Credential Manager in the app).
 pub trait SecretStore: Send + Sync {
@@ -45,6 +56,10 @@ pub enum SecretKey {
     TwitchRefreshToken,
     StreamlabsSocketToken,
     StreamElementsJwt,
+    YouTubeClientSecret,
+    YouTubeRefreshToken,
+    KickClientSecret,
+    KickRefreshToken,
 }
 
 impl SecretKey {
@@ -54,6 +69,10 @@ impl SecretKey {
             Self::TwitchRefreshToken => "twitch-refresh-token",
             Self::StreamlabsSocketToken => "streamlabs-socket-token",
             Self::StreamElementsJwt => "streamelements-jwt",
+            Self::YouTubeClientSecret => "youtube-client-secret",
+            Self::YouTubeRefreshToken => "youtube-refresh-token",
+            Self::KickClientSecret => "kick-client-secret",
+            Self::KickRefreshToken => "kick-refresh-token",
         }
     }
 }
@@ -64,6 +83,8 @@ pub enum Service {
     Twitch,
     Streamlabs,
     StreamElements,
+    YouTube,
+    Kick,
 }
 
 impl Service {
@@ -72,7 +93,27 @@ impl Service {
             Self::Twitch => "Twitch",
             Self::Streamlabs => "Streamlabs",
             Self::StreamElements => "StreamElements",
+            Self::YouTube => "YouTube",
+            Self::Kick => "Kick",
         }
+    }
+
+    /// The name for plugins and the UI's models: `"twitch"`, `"youtube"`, …
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Twitch => "twitch",
+            Self::Streamlabs => "streamlabs",
+            Self::StreamElements => "streamelements",
+            Self::YouTube => "youtube",
+            Self::Kick => "kick",
+        }
+    }
+
+    /// Another platform than Twitch, whose chat and events must not show in
+    /// the picture: it may go to Twitch, whose simulcasting rules forbid
+    /// that (Terms of Service, section 11).
+    pub fn is_foreign(self) -> bool {
+        matches!(self, Self::YouTube | Self::Kick)
     }
 }
 
@@ -82,12 +123,13 @@ pub enum Connection {
     /// Not set up (no login or token).
     Off,
     /// Waiting for the user to approve the login on the platform's site.
+    /// Without a `code` there is none to enter there.
     Authorizing {
         code: String,
         uri: String,
     },
     Connecting,
-    /// Connected; for Twitch, as this channel.
+    /// Connected; for a platform, as this channel.
     Connected {
         account: String,
     },
@@ -206,7 +248,8 @@ pub struct Activity {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ActivityKind {
     Follow,
-    /// A new subscription; `tier` is 1, 2 or 3 (Prime counts as 1).
+    /// A new subscription; `tier` is 1, 2 or 3 (Prime counts as 1), and 0
+    /// here and below on platforms without tiers.
     Subscription {
         tier: u8,
     },
@@ -230,6 +273,28 @@ pub enum ActivityKind {
         value: f64,
         currency: String,
     },
+    /// YouTube: a paid message or sticker.
+    SuperChat {
+        amount: String,
+        value: f64,
+        currency: String,
+    },
+    /// YouTube: a new member, or a higher level; `level` may be empty.
+    Membership {
+        level: String,
+    },
+    /// YouTube: a member's message for so many months.
+    MemberMilestone {
+        months: u32,
+    },
+    /// YouTube: memberships given to others.
+    GiftMemberships {
+        count: u32,
+    },
+    /// Kick: KICKs, its paid currency.
+    Kicks {
+        amount: u32,
+    },
 }
 
 impl ActivityKind {
@@ -243,6 +308,11 @@ impl ActivityKind {
             Self::Cheer { .. } => "cheer",
             Self::Raid { .. } => "raid",
             Self::Tip { .. } => "tip",
+            Self::SuperChat { .. } => "superchat",
+            Self::Membership { .. } => "membership",
+            Self::MemberMilestone { .. } => "membership_milestone",
+            Self::GiftMemberships { .. } => "membership_gift",
+            Self::Kicks { .. } => "kicks",
         }
     }
 }
@@ -253,6 +323,16 @@ impl Activity {
         let who = self.user.as_deref().unwrap_or(tr!("Anonymous"));
         match &self.kind {
             ActivityKind::Follow => tr!("{0} followed", who),
+            ActivityKind::Subscription { tier: 0 } => tr!("{0} subscribed", who),
+            ActivityKind::Resubscription { tier: 0, months } => trn!(
+                "{0} resubscribed for {n} month",
+                "{0} resubscribed for {n} months",
+                *months,
+                who
+            ),
+            ActivityKind::GiftSubs { tier: 0, count } => {
+                trn!("{0} gifted {n} sub", "{0} gifted {n} subs", *count, who)
+            }
             ActivityKind::Subscription { tier } => tr!("{0} subscribed (Tier {1})", who, tier),
             ActivityKind::Resubscription { tier, months } => trn!(
                 "{0} resubscribed for {n} month (Tier {1})",
@@ -278,6 +358,28 @@ impl Activity {
                 who
             ),
             ActivityKind::Tip { amount, .. } => tr!("{0} tipped {1}", who, amount),
+            ActivityKind::SuperChat { amount, .. } => {
+                tr!("{0} sent a Super Chat: {1}", who, amount)
+            }
+            ActivityKind::Membership { level } if level.is_empty() => {
+                tr!("{0} became a member", who)
+            }
+            ActivityKind::Membership { level } => tr!("{0} became a member ({1})", who, level),
+            ActivityKind::MemberMilestone { months } => trn!(
+                "{0} has been a member for {n} month",
+                "{0} has been a member for {n} months",
+                *months,
+                who
+            ),
+            ActivityKind::GiftMemberships { count } => trn!(
+                "{0} gifted {n} membership",
+                "{0} gifted {n} memberships",
+                *count,
+                who
+            ),
+            ActivityKind::Kicks { amount } => {
+                trn!("{0} sent {n} KICK", "{0} sent {n} KICKs", *amount, who)
+            }
         }
     }
 }
@@ -293,6 +395,8 @@ pub struct Category {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServiceEvent {
     Connection(Service, Connection),
+    /// YouTube's or Kick's chat opened, closed or has trouble.
+    ChatLink(Service, ChatLink),
     Chat(ChatMessage),
     Activity(Activity),
     /// The channel's current title and category.
@@ -366,7 +470,7 @@ impl Tips {
         let slot = match service {
             Service::Streamlabs => &mut self.streamlabs,
             Service::StreamElements => &mut self.streamelements,
-            Service::Twitch => return,
+            Service::Twitch | Service::YouTube | Service::Kick => return,
         };
         // Dropping the old thread's handle stops it.
         *slot = None;
@@ -386,7 +490,7 @@ fn tip_key(service: Service) -> Option<SecretKey> {
     match service {
         Service::Streamlabs => Some(SecretKey::StreamlabsSocketToken),
         Service::StreamElements => Some(SecretKey::StreamElementsJwt),
-        Service::Twitch => None,
+        Service::Twitch | Service::YouTube | Service::Kick => None,
     }
 }
 

@@ -1,0 +1,198 @@
+// YouTube and Kick beside Twitch (docs/concept.md §5.6): the platform's
+// badge on a chat message, the Chat panel's filter, the choice where a
+// message goes, and the accounts in the settings (src/platforms.rs).
+
+import { Theme } from "theme.slint";
+import { Button, FormRow, Icons, TextField } from "widgets.slint";
+import { App, ChatAccount } from "app.slint";
+
+// Short enough to stand before every message; the platforms' logos are
+// theirs, and their colours wouldn't fit every theme.
+export global Platforms {
+    public pure function short(id: string) -> string {
+        id == "youtube" ? "YT" : id == "kick" ? "KI" : "TW"
+    }
+    public pure function name(id: string) -> string {
+        id == "youtube" ? "YouTube" : id == "kick" ? "Kick" : "Twitch"
+    }
+    public pure function tint(id: string) -> color {
+        id == "youtube" ? Theme.live : id == "kick" ? Theme.meter-green : Theme.accent
+    }
+}
+
+export component PlatformBadge inherits Rectangle {
+    in property <string> platform;
+    in property <length> text-size: Theme.size-md;
+    width: label.preferred-width + 8px;
+    height: label.preferred-height + 1px;
+    border-radius: Theme.radius-sm;
+    background: Platforms.tint(root.platform).with-alpha(0.32);
+    accessible-role: text;
+    accessible-label: Platforms.name(root.platform);
+    label := Text {
+        text: Platforms.short(root.platform);
+        color: Theme.fg-primary;
+        font-size: root.text-size * 0.8;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+// Says what a row of platform buttons is for: a narrow panel has two alike.
+component RowGlyph inherits Text {
+    font-family: Theme.family-icon;
+    font-size: Theme.size-md;
+    color: Theme.fg-muted;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+// Which chats the panel shows: one button each, on or off.
+export component ChatFilter inherits HorizontalLayout {
+    in property <bool> narrow;
+    spacing: Theme.space-xs;
+    alignment: start;
+    RowGlyph {
+        text: Icons.view;
+    }
+    for platform in App.chat-platforms: Button {
+        text: root.narrow ? Platforms.short(platform.id) : platform.name;
+        full-text: @tr("Show the {} chat", platform.name);
+        tooltip: @tr("Show the {} chat", platform.name);
+        flat: true;
+        toggle: true;
+        checked: platform.shown;
+        clicked => {
+            App.chat-show(platform.id, !platform.shown);
+        }
+    }
+}
+
+// Where a message goes: exactly one of the chats.
+export component ChatTarget inherits HorizontalLayout {
+    spacing: Theme.space-xs;
+    alignment: start;
+    RowGlyph {
+        text: Icons.send;
+    }
+    for platform in App.chat-platforms: Button {
+        text: Platforms.short(platform.id);
+        full-text: @tr("Send to {}", platform.name);
+        tooltip: @tr("Send to {}", platform.name);
+        toggle: true;
+        checked: platform.target;
+        clicked => {
+            App.chat-choose(platform.id);
+        }
+    }
+}
+
+// One platform's rows in Settings → Accounts & Alerts: the user's own app
+// there, and the login.
+export component PlatformAccount inherits VerticalLayout {
+    in property <string> platform;
+    in property <ChatAccount> account;
+    in property <string> guide;
+    in-out property <string> client-id;
+    in-out property <string> client-secret;
+    // The login page's button, e.g. "Open google.com/device".
+    in property <string> page-text;
+    callback apply(/* id */ string, /* secret */ string);
+
+    property <string> name: Platforms.name(root.platform);
+    spacing: Theme.space-sm;
+
+    Text {
+        text: root.guide;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+    FormRow {
+        label: @tr("{} Client ID", root.name);
+        TextField {
+            label: @tr("{} Client ID", root.name);
+            placeholder: @tr("Not set: {} is off", root.name);
+            text <=> root.client-id;
+            accepted => {
+                root.apply(root.client-id, root.client-secret);
+            }
+        }
+    }
+    FormRow {
+        label: @tr("{} client secret", root.name);
+        TextField {
+            label: @tr("{} client secret", root.name);
+            password: true;
+            placeholder: root.account.stored ? @tr("•••••••• (stored; type to replace)") : @tr("Client secret");
+            text <=> root.client-secret;
+            accepted => {
+                root.apply(root.client-id, root.client-secret);
+            }
+        }
+        Button {
+            text: @tr("Apply");
+            clicked => {
+                root.apply(root.client-id, root.client-secret);
+            }
+        }
+    }
+    FormRow {
+        label: root.name;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.account.status;
+                color: root.account.connected ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-md;
+                wrap: word-wrap;
+            }
+            if root.account.chat != "": Text {
+                text: root.account.chat;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+        }
+        if root.account.page: Button {
+            text: root.page-text;
+            primary: true;
+            clicked => {
+                App.account-page(root.platform);
+            }
+        }
+        if root.account.opens: Button {
+            text: @tr("Open chat now");
+            tooltip: @tr("Reads the chat without a stream from Onyxcast");
+            clicked => {
+                App.youtube-chat(true);
+            }
+        }
+        if root.account.closes: Button {
+            text: @tr("Close chat");
+            tooltip: @tr("Until your next stream");
+            clicked => {
+                App.youtube-chat(false);
+            }
+        }
+        if !root.account.connected && !root.account.waiting: Button {
+            text: @tr("Connect");
+            enabled: root.account.stored;
+            tooltip: root.account.stored ? "" : @tr("Apply a Client ID and client secret first");
+            clicked => {
+                App.account-connect(root.platform);
+            }
+        }
+        if root.account.connected || root.account.waiting: Button {
+            text: root.account.page ? @tr("Cancel") : @tr("Disconnect");
+            clicked => {
+                App.account-disconnect(root.platform);
+            }
+        }
+    }
+    @children
+}

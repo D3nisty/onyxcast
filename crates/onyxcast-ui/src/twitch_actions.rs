@@ -969,6 +969,10 @@ fn schedule_settling(shell: &Shell) {
 
 /// Someone raided the channel: it may get an automatic shoutout.
 pub(crate) fn raided_by(shell: &Shell, activity: &Activity) {
+    // No one from another platform is a Twitch channel.
+    if activity.service != Service::Twitch {
+        return;
+    }
     let (ActivityKind::Raid { viewers }, Some(channel)) = (&activity.kind, &activity.channel)
     else {
         return;

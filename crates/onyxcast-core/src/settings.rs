@@ -81,6 +81,9 @@ pub struct Settings {
     /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
     /// in the Windows Credential Manager, never here.
     pub twitch: TwitchSettings,
+    pub youtube: YouTubeSettings,
+    pub kick: KickSettings,
+    pub chat: ChatSettings,
     pub alerts: AlertSettings,
     pub goal: GoalSettings,
     /// Remote control (`docs/concept.md` §5.25). Its password is in the
@@ -577,6 +580,35 @@ pub struct TwitchSettings {
     pub auto_shoutout_viewers: u32,
 }
 
+/// YouTube settings that are not secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct YouTubeSettings {
+    /// The OAuth client ID of the user's Google Cloud project; empty turns
+    /// YouTube off. Its client secret is in the Credential Manager.
+    pub client_id: String,
+}
+
+/// Kick settings that are not secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KickSettings {
+    /// The Client ID of the user's Kick app; empty turns Kick off. Its
+    /// client secret is in the Credential Manager.
+    pub client_id: String,
+    /// Chat and events come through the user's own tunnel.
+    pub receive: bool,
+}
+
+/// The Chat panel's settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatSettings {
+    /// The platform chosen for sending ("twitch", "youtube" or "kick");
+    /// empty until the user chooses one.
+    pub target: String,
+}
+
 /// System-wide hotkeys (they work while a game has focus). Each is an
 /// accelerator like `"Ctrl+Shift+F9"`, or `None` for unbound. Scene and
 /// quick transition hotkeys belong to the scene collection instead.
@@ -840,6 +872,9 @@ impl Default for Settings {
             safe_areas: false,
             lock_preview: false,
             twitch: TwitchSettings::default(),
+            youtube: YouTubeSettings::default(),
+            kick: KickSettings::default(),
+            chat: ChatSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),

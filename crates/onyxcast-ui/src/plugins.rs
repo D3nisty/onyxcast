@@ -422,7 +422,11 @@ fn perform(shell: &Shell, title: &str, action: Action) {
             None
         }
         Action::SendChat(text) => {
-            crate::services::plugin_chat(shell, title, &text);
+            crate::services::plugin_chat(shell, title, "twitch", &text);
+            None
+        }
+        Action::SendChatTo { platform, text } => {
+            crate::services::plugin_chat(shell, title, &platform, &text);
             None
         }
         Action::AddSource {

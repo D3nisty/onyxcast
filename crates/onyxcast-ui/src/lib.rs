@@ -37,6 +37,7 @@ mod library;
 mod live;
 mod notices;
 mod now_playing;
+mod platforms;
 mod plugins;
 mod pngtuber;
 mod projectors;

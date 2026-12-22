@@ -118,6 +118,12 @@ pub enum Action {
     /// Send a Twitch chat message as the logged-in channel (API 3). The
     /// app limits how often plugins may send.
     SendChat(String),
+    /// Send a message to one platform's chat, `"twitch"`, `"youtube"` or
+    /// `"kick"` (API 5); limited together with [`Action::SendChat`].
+    SendChatTo {
+        platform: String,
+        text: String,
+    },
     /// Adds a source on top of a scene (API 4). `scene` `None` is the
     /// current one; `kind` is one of [`crate::SOURCE_KINDS`]; `settings` is a JSON
     /// object or `""`. Names are trimmed and checked.
@@ -170,14 +176,18 @@ pub enum HostEvent {
     Collection(String),
     /// The current scene's sources, top-most first.
     Sources(Vec<SourceState>),
-    /// A chat message arrived (API 3). Not kept in `app()`.
+    /// A chat message arrived (API 3). Not kept in `app()`. `platform`
+    /// (API 5): `"twitch"`, `"youtube"` or `"kick"`.
     Chat {
+        platform: String,
         user: String,
         text: String,
     },
     /// A follow, sub, gift, cheer, raid or tip (API 3). `kind` as in
-    /// onyxcast-services: `"follow"`, `"tip"`, … Not kept in `app()`.
+    /// onyxcast-services: `"follow"`, `"tip"`, … Not kept in `app()`. `platform` (API 5)
+    /// as for a chat message, or the tip service.
     Activity {
+        platform: String,
         kind: String,
         user: String,
         summary: String,
@@ -215,6 +225,20 @@ impl HostEvent {
             Self::Activity { .. } => "activity",
             Self::Transforms(_) => "transforms",
             Self::Profiles { .. } => "profiles",
+        }
+    }
+
+    /// The plugin API a script needs to get this event. Before API 5 all
+    /// chat was Twitch's, and `send_chat` still is: an older script would
+    /// answer a YouTube viewer on Twitch.
+    fn needs_api(&self) -> u32 {
+        match self {
+            Self::Chat { platform, .. } | Self::Activity { platform, .. }
+                if matches!(platform.as_str(), "youtube" | "kick") =>
+            {
+                5
+            }
+            _ => 0,
         }
     }
 
@@ -268,19 +292,26 @@ impl HostEvent {
                 app.insert("sources".into(), value.clone());
                 value
             }
-            Self::Chat { user, text } => {
+            Self::Chat {
+                platform,
+                user,
+                text,
+            } => {
                 let mut m = Map::new();
+                m.insert("platform".into(), Dynamic::from(platform.clone()));
                 m.insert("user".into(), Dynamic::from(user.clone()));
                 m.insert("text".into(), Dynamic::from(text.clone()));
                 Dynamic::from_map(m)
             }
             Self::Activity {
+                platform,
                 kind,
                 user,
                 summary,
                 message,
             } => {
                 let mut m = Map::new();
+                m.insert("platform".into(), Dynamic::from(platform.clone()));
                 m.insert("kind".into(), Dynamic::from(kind.clone()));
                 m.insert("user".into(), Dynamic::from(user.clone()));
                 m.insert("summary".into(), Dynamic::from(summary.clone()));
@@ -520,6 +551,9 @@ impl Plugin {
 
     /// Updates what `app()` returns and calls `on_event(name, data)`.
     pub fn event(&mut self, event: &HostEvent) -> Result<Vec<Action>, String> {
+        if self.manifest.api < event.needs_api() {
+            return Ok(Vec::new());
+        }
         let data = event.apply(&mut self.host.borrow_mut().app);
         self.handle(
             "on_event",
@@ -676,6 +710,24 @@ fn sandboxed_engine(id: &str, host: &Rc<RefCell<HostState>>) -> Engine {
             act(Action::SendChat(text));
         }
     });
+    let act = push(host);
+    engine.register_fn(
+        "send_chat_to",
+        move |platform: &str, text: &str| -> ScriptResult<()> {
+            if !matches!(platform, "twitch" | "youtube" | "kick") {
+                let error = format!("“{platform}” is not twitch, youtube or kick");
+                return Err(fail("send_chat_to")(error));
+            }
+            let text: String = text.trim().chars().take(500).collect();
+            if !text.is_empty() {
+                act(Action::SendChatTo {
+                    platform: platform.to_owned(),
+                    text,
+                });
+            }
+            Ok(())
+        },
+    );
 
     let shared = host.clone();
     engine.register_fn("app", move || {
@@ -914,6 +966,7 @@ mod tests {
         )
         .unwrap();
         let chat = |text: &str| HostEvent::Chat {
+            platform: "twitch".into(),
             user: "Ada".into(),
             text: text.into(),
         };
@@ -923,6 +976,7 @@ mod tests {
             [Action::SendChat("Hi Ada".into())]
         );
         p.event(&HostEvent::Activity {
+            platform: "twitch".into(),
             kind: "follow".into(),
             user: "Bo".into(),
             summary: "Bo followed".into(),
@@ -930,6 +984,55 @@ mod tests {
         })
         .unwrap();
         assert_eq!(p.render("").unwrap()[0].text, "follow: Bo followed");
+    }
+
+    /// Only scripts that know there are several chats hear of the others.
+    #[test]
+    fn other_platforms_need_api_5() {
+        const ANSWER: &str = r#"
+            fn render() { [] }
+            fn on_event(name, data) {
+                if name == "chat" && data.text == "!old" { send_chat("Hi"); }
+                if name == "chat" && data.text == "!hello" {
+                    send_chat_to(data.platform, "Hi " + data.user);
+                }
+                if name == "activity" { notice(data.platform); }
+                if name == "chat" && data.text == "!all" { send_chat_to("all", "Hi"); }
+            }
+        "#;
+        let plugin = |api: u32| {
+            let manifest = Manifest::parse(&format!("name = \"Test\"\napi = {api}\n")).unwrap();
+            Plugin::from_source("test", manifest, ANSWER, None).unwrap()
+        };
+        let chat = |platform: &str, text: &str| HostEvent::Chat {
+            platform: platform.into(),
+            user: "Ada".into(),
+            text: text.into(),
+        };
+        let follow = HostEvent::Activity {
+            platform: "kick".into(),
+            kind: "follow".into(),
+            user: "Ada".into(),
+            summary: "Ada followed".into(),
+            message: String::new(),
+        };
+        let mut old = plugin(4);
+        assert_eq!(old.event(&chat("youtube", "!old")).unwrap(), []);
+        assert_eq!(old.event(&chat("twitch", "!old")).unwrap().len(), 1);
+        assert_eq!(old.event(&follow).unwrap(), []);
+        let mut new = plugin(5);
+        assert_eq!(
+            new.event(&chat("youtube", "!hello")).unwrap(),
+            [Action::SendChatTo {
+                platform: "youtube".into(),
+                text: "Hi Ada".into(),
+            }]
+        );
+        let actions = new.event(&follow).unwrap();
+        assert_eq!(actions, [Action::Notice("kick".into())]);
+        // One chat at a time, never all of them.
+        let error = new.event(&chat("kick", "!all")).unwrap_err();
+        assert!(error.contains("send_chat_to"), "{error}");
     }
 
     #[test]

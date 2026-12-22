@@ -185,6 +185,8 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Accounts, ACCOUNTS, "Twitch", "twitch", &["login", "log in", "connect", "client id", "chat", "account", "title"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Twitch Client ID"), "twitch", &["client id", "dev.twitch.tv", "app"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Shoutout after raids"), "auto-shoutout", &["shoutout", "automatic", "raid", "viewers", "twitch"]),
+    entry(Tab::Accounts, ACCOUNTS, "YouTube", "youtube", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "google", "super chat", "member"]),
+    entry(Tab::Accounts, ACCOUNTS, "Kick", "kick", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "webhook", "tunnel", "kicks"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Streamlabs token"), "streamlabs", &["tips", "donations", "socket api", "token"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("StreamElements JWT"), "streamelements", &["tips", "donations", "jwt", "token"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts"), "alerts", &["notifications", "test alert", "on stream", "popup"]),

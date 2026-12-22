@@ -1,6 +1,6 @@
 [package]
 name = "onyxcast-services"
-description = "Onyxcast platform connections: Twitch chat, events and channel info; Streamlabs and StreamElements tips"
+description = "Onyxcast platform connections: Twitch chat, events and channel info; YouTube and Kick chat; Streamlabs and StreamElements tips"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,12 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Base64 for Kick's login and signatures; tungstenite brings it anyway.
+data-encoding = "2.11"
 image = { version = "0.25", default-features = false, features = ["png", "gif", "webp", "jpeg"] }
 log = "0.4.35"
+# PKCE and Kick's signatures; rustls uses it anyway.
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 onyxcast-i18n.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }

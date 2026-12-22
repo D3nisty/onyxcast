@@ -9,6 +9,7 @@ import { Choice, SyncedField } from "properties.slint";
 import { TwitchActionsPanel } from "twitch.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
+import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
 
 // The preview area. The app places a native window over `area`, and libobs
 // renders into it (§3.3). Nothing may overlap the area: the native window
@@ -1920,15 +1921,23 @@ component EmotePicker inherits FocusScope {
     }
 }
 
-// Twitch chat, newest at the bottom (docs/concept.md §5.6). Follows new
-// messages unless the user scrolled up to read. The emote button opens the
-// picker in the list's place; picking puts the code in at the cursor.
+// The chats, newest message at the bottom (docs/concept.md §5.6). Follows
+// new messages unless the user scrolled up to read. The emote button opens
+// the picker in the list's place; picking puts the code in at the cursor.
+// With several platforms, a filter shows on top and the choice where a
+// message goes beside the input (above it in a narrow panel).
 export component ChatPanel inherits Panel {
     in property <[ChatLine]> chat;
-    in property <bool> connected;
-    in property <string> status;
-    callback send(string);
 
+    property <bool> several: App.chat-platforms.length > 1;
+    property <bool> narrow: root.width < 320px;
+    // Twitch's emotes mean nothing elsewhere.
+    property <bool> emotes: App.chat-target == "twitch";
+    changed emotes => {
+        if !self.emotes {
+            root.picking = false;
+        }
+    }
     property <bool> picking;
     // Its own text size, or the theme's.
     property <length> text-size: App.chat-text-size > 0px ? App.chat-text-size : Theme.size-md;
@@ -1947,11 +1956,27 @@ export component ChatPanel inherits Panel {
         message.focus-keep();
     }
 
-    if !root.connected: StatusLine {
-        text: @tr("{} · Settings → Accounts", root.status);
+    if root.several: ChatFilter {
+        narrow: root.narrow;
+    }
+    if App.chat-notes != "": StatusLine {
+        text: App.chat-needs-settings ? @tr("{} · Settings → Accounts", App.chat-notes) : App.chat-notes;
+    }
+    if App.chat-can-open: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Open chat now");
+            tooltip: @tr("Reads the chat without a stream from Onyxcast");
+            clicked => {
+                App.youtube-chat(true);
+            }
+        }
     }
     Rectangle {
         vertical-stretch: 1;
+        // The hidden picker is taller than some panels: it would push the
+        // input out of them.
+        min-height: root.picking ? picker.min-height : 40px;
         background: Theme.bg-app;
         border-radius: Theme.radius-sm;
         picker := EmotePicker {
@@ -1995,6 +2020,10 @@ export component ChatPanel inherits Panel {
                 spacing-vertical: 1px;
                 alignment: start;
                 cross-axis-alignment: center;
+                if root.several || line.platform != "twitch": PlatformBadge {
+                    platform: line.platform;
+                    text-size: root.text-size;
+                }
                 for token in line.badges: ChatPiece {
                     token: token;
                     text-size: root.text-size;
@@ -2014,20 +2043,24 @@ export component ChatPanel inherits Panel {
             }
         }
     }
+    if root.several && root.narrow: ChatTarget { }
     HorizontalLayout {
         spacing: Theme.space-xs;
+        if root.several && !root.narrow: ChatTarget { }
         message := TextField {
-            placeholder: root.connected ? @tr("Send a message") : @tr("Connect Twitch to chat");
-            enabled: root.connected;
+            label: @tr("Message to {}", App.chat-target-name);
+            placeholder: App.chat-can-send
+                ? (root.several || App.chat-target != "twitch" ? @tr("Message to {}", App.chat-target-name) : @tr("Send a message"))
+                : App.chat-platforms.length == 0 ? @tr("Connect Twitch to chat") : @tr("{} can't take messages now", App.chat-target-name);
+            enabled: App.chat-can-send;
             accepted(text) => {
-                if text != "" {
-                    root.send(text);
+                if text != "" && App.send-chat(App.chat-target, text) {
                     self.text = "";
                     list.follow = true;
                 }
             }
         }
-        Button {
+        if root.emotes: Button {
             icon: Icons.emoji;
             icon-size: Theme.size-lg + 6px;
             width: Theme.control-height + 8px;
@@ -2047,7 +2080,8 @@ export component ChatPanel inherits Panel {
     }
 }
 
-// Follows, subs, gifts, cheers, raids and tips, newest first.
+// Follows, subs, gifts, cheers, raids, tips and what YouTube and Kick have
+// of that, newest first.
 export component ActivityPanel inherits Panel {
     in property <[ActivityLine]> activity;
     in property <string> status;
@@ -2070,7 +2104,7 @@ export component ActivityPanel inherits Panel {
         ListView {
             for item in root.activity: VerticalLayout {
                 padding-bottom: Theme.space-xs;
-                property <color> tint: item.kind == "tip" || item.kind == "cheer" ? Theme.rec : item.kind == "raid" ? Theme.live : item.kind == "follow" ? Theme.fg-muted : Theme.accent;
+                property <color> tint: item.kind == "tip" || item.kind == "cheer" || item.kind == "superchat" || item.kind == "kicks" ? Theme.rec : item.kind == "raid" ? Theme.live : item.kind == "follow" ? Theme.fg-muted : Theme.accent;
                 Rectangle {
                     border-radius: Theme.radius-md;
                     background: tint.with-alpha(0.12);
@@ -2084,7 +2118,7 @@ export component ActivityPanel inherits Panel {
                             border-radius: Theme.radius-sm;
                             background: tint.with-alpha(0.22);
                             Text {
-                                text: item.kind == "follow" ? Icons.heart : item.kind == "raid" ? Icons.people : item.kind == "tip" ? Icons.money : item.kind == "cheer" ? Icons.star : item.kind == "gift" ? Icons.gift : Icons.star;
+                                text: item.kind == "follow" ? Icons.heart : item.kind == "raid" ? Icons.people : item.kind == "tip" || item.kind == "superchat" ? Icons.money : item.kind == "gift" || item.kind == "membership_gift" ? Icons.gift : Icons.star;
                                 font-family: Theme.family-icon;
                                 color: item.kind == "follow" ? Theme.fg-primary : tint;
                                 font-size: Theme.size-md;
@@ -2676,18 +2710,13 @@ export component PanelContent inherits Rectangle {
         height: parent.height;
         chrome: false;
         chat: App.chat;
-        connected: App.twitch-connected;
-        status: App.twitch-status;
-        send(text) => {
-            App.send-chat(text);
-        }
     }
     if root.panel.kind == PanelKind.activity: ActivityPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
         activity: App.activity;
-        status: App.twitch-status;
+        status: App.activity-status;
         shoutout-why: App.twitch-shoutout-why;
         clear => {
             App.clear-activity();
