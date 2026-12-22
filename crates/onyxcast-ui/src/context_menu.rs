@@ -69,6 +69,8 @@ mod icon {
     pub(super) const CLOSE: &str = "\u{E711}";
     /// "Camera", for a screenshot.
     pub(super) const SCREENSHOT: &str = "\u{E722}";
+    /// "Headphone": hearing a channel yourself.
+    pub(super) const HEADPHONES: &str = "\u{E7F6}";
     /// A filled circle, as the record button.
     pub(super) const RECORD: &str = "\u{E7C8}";
     /// "View all", a grid of squares.
@@ -102,6 +104,8 @@ pub(crate) enum Action {
     RemoveScene(SceneId),
     MoveScene(SceneId, Order),
     Mute(AudioId, bool),
+    /// Audio monitoring: the streamer hears the channel too.
+    Monitor(AudioId, bool),
     AudioFilters(AudioId),
     AudioProperties(AudioId),
     // OBS's editing extras (`docs/concept.md` §5.1).
@@ -427,9 +431,15 @@ pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> 
 }
 
 /// A mixer channel's menu; `hidden` channels are left out of the mixer.
-pub(crate) fn audio_menu(id: AudioId, muted: bool, hidden: usize) -> Vec<Entry> {
+pub(crate) fn audio_menu(id: AudioId, muted: bool, monitored: bool, hidden: usize) -> Vec<Entry> {
     vec![
         Entry::new(tr!("Mute"), icon::VOLUME, Action::Mute(id, !muted)).checked(muted),
+        Entry::new(
+            tr!("Audio monitoring"),
+            icon::HEADPHONES,
+            Action::Monitor(id, !monitored),
+        )
+        .checked(monitored),
         Entry::separator(),
         Entry::new(tr!("Filters"), icon::FILTER, Action::AudioFilters(id)),
         Entry::new(
@@ -988,11 +998,10 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                 )],
             )
         }
-        Subject::Audio(id) => audio_menu(
-            id,
-            shell.live.audio_entry(id)?.state.muted,
-            hidden_audio(shell),
-        ),
+        Subject::Audio(id) => {
+            let state = shell.live.audio_entry(id)?.state;
+            audio_menu(id, state.muted, state.monitor, hidden_audio(shell))
+        }
         Subject::Projector(id) => {
             let (placement, on_top) = shell.projectors.state(id)?;
             let fullscreen = match placement {
@@ -1631,6 +1640,7 @@ fn run(shell: &Shell, action: Action) {
         Action::RemoveScene(id) => send(Command::RemoveScene(id)),
         Action::MoveScene(id, order) => send(Command::MoveScene(id, order)),
         Action::Mute(id, on) => send(Command::SetAudioMuted(id, on)),
+        Action::Monitor(id, on) => send(Command::SetAudioMonitor(id, on)),
         Action::AudioFilters(id) => crate::filters::open(shell, FilterOwner::Audio(id)),
         Action::AudioProperties(id) => audio_properties(shell, id),
         Action::DuplicateScene(id) => send(Command::DuplicateScene(id)),
@@ -2095,11 +2105,12 @@ mod tests {
 
     #[test]
     fn audio_menu_entries() {
-        let entries = audio_menu(4, true, 0);
+        let entries = audio_menu(4, true, false, 0);
         assert_eq!(
             labels(&entries),
             [
                 "Mute",
+                "Audio monitoring",
                 "",
                 "Filters",
                 "Properties",
@@ -2111,13 +2122,20 @@ mod tests {
         assert_eq!(entries[0].checked, Some(true));
         assert_eq!(entries[0].action, Some(Action::Mute(4, false)));
         assert_eq!(
-            audio_menu(4, false, 0)[0].action,
+            audio_menu(4, false, false, 0)[0].action,
             Some(Action::Mute(4, true))
         );
+        // Monitoring switches the other way, and is checked while on.
+        for on in [false, true] {
+            let entries = audio_menu(4, false, on, 0);
+            let monitor = find(&entries, "Audio monitoring");
+            assert_eq!(monitor.checked, Some(on));
+            assert_eq!(monitor.action, Some(Action::Monitor(4, !on)));
+        }
         assert_eq!(find(&entries, "Hide").action, Some(Action::HideAudio(4)));
         // Nothing hidden: nothing to bring back.
         assert!(!find(&entries, "Unhide all").enabled);
-        let entries = audio_menu(4, false, 2);
+        let entries = audio_menu(4, false, false, 2);
         let unhide = find(&entries, "Unhide all (2)");
         assert!(unhide.enabled);
         assert_eq!(unhide.action, Some(Action::UnhideAllAudio));

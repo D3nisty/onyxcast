@@ -220,6 +220,7 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
                     .and_then(|s| s.get(crate::mixer::MIXER_HIDDEN))
                     .and_then(Value::as_bool)
                     .unwrap_or(defaults.hidden),
+                monitor: obs_monitoring(source),
                 gate: defaults.gate,
             };
             Some(ObsAudioDevice {
@@ -229,6 +230,15 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
             })
         })
         .collect()
+}
+
+/// Whether a saved source is monitored: OBS 33's switch, or any of the
+/// types before it ("monitor only" becomes plain monitoring, as OBS 33 and
+/// libobs load it).
+fn obs_monitoring(source: &Map<String, Value>) -> bool {
+    (source.get("monitoring_enabled").and_then(Value::as_bool)).unwrap_or_else(|| {
+        (source.get("monitoring_type").and_then(Value::as_i64)).is_some_and(|t| t != 0)
+    })
 }
 
 /// A name made valid for [`check_collection_name`]: other characters
@@ -1355,7 +1365,8 @@ mod tests {
                 "settings": {"device_id": "x"}},
               "AuxAudioDevice1": {"id": "wasapi_input_capture", "name": "Mic/Aux",
                 "settings": {"device_id": "{0.0.1.00000000}.{mic}"}, "muted": true,
-                "mixers": 255, "private_settings": {"mixer_hidden": true}},
+                "mixers": 255, "private_settings": {"mixer_hidden": true},
+                "monitoring_type": 2},
               "AuxAudioDevice3": {"id": "wasapi_input_capture", "name": "Mic/Aux 3",
                 "settings": {}}
             }"#,
@@ -1380,6 +1391,7 @@ mod tests {
         assert_eq!(mic.state.tracks, Tracks::ALL);
         // OBS keeps "Hide" in the mixer in its private settings.
         assert!(mic.state.hidden && !desktop.state.hidden);
+        assert!(mic.state.monitor && !desktop.state.monitor);
         // No device id is the default device; no mixers is track 1.
         assert_eq!(devices[2].device, AUDIO_DEFAULT);
         assert_eq!(devices[2].state, AudioState::default());

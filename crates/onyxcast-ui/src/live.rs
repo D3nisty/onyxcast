@@ -176,6 +176,8 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
                 (Some(_), GateMode::Manual) => 2,
             },
             listening: a.listening,
+            monitor: a.state.monitor,
+            echo: a.echo,
         })
         .collect();
     // Keep meter state for entries that stay.
@@ -607,6 +609,7 @@ mod tests {
             meter: None,
             gate: None,
             listening: false,
+            echo: false,
         }
     }
 

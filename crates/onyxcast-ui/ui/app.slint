@@ -142,6 +142,10 @@ export struct AudioRow {
     // "Hear yourself": the mic plays on the monitoring device while its
     // input sensitivity is set (never saved).
     listening: bool,
+    // Audio monitoring: the streamer hears it too. `echo`: that would
+    // loop on the device it records, so it is held off.
+    monitor: bool,
+    echo: bool,
 }
 
 // One line of the stats panel. `warn`: the value is a problem (dropped

@@ -43,6 +43,10 @@ impl Engine<'_> {
                 log::info!("{} now uses device {device}", channel.label());
                 let settings = Data::new().set_string("device_id", device);
                 self.audio[i].source.update(&settings);
+                // It may record the monitoring device now, or no longer.
+                if self.sync_monitoring(true) {
+                    self.publish_mixer();
+                }
             }
             (Some(i), true) => {
                 log::info!("{} disabled", channel.label());
@@ -84,17 +88,19 @@ impl Engine<'_> {
         }
     }
 
+    /// The devices a channel can use, without "Default".
+    pub(super) fn channel_devices(&self, channel: AudioChannel) -> Vec<ListItem> {
+        devices(
+            self.ctx
+                .type_list_items(source_type(channel).0, "device_id"),
+        )
+    }
+
     /// Sends the devices desktop and mic/aux channels can use.
     pub(super) fn list_audio_devices(&self) {
-        let list = |channel| {
-            devices(
-                self.ctx
-                    .type_list_items(source_type(channel).0, "device_id"),
-            )
-        };
         self.emit(Event::AudioDevices {
-            desktop: list(AudioChannel::Desktop),
-            mic: list(AudioChannel::Mic),
+            desktop: self.channel_devices(AudioChannel::Desktop),
+            mic: self.channel_devices(AudioChannel::Mic),
         });
     }
 }

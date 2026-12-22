@@ -90,8 +90,8 @@ pub(crate) fn run(
     });
 
     loop {
-        let msg = if engine.needs_polling() {
-            match rx.recv_timeout(POLL) {
+        let msg = if let Some(interval) = engine.poll_interval() {
+            match rx.recv_timeout(interval) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -202,6 +202,8 @@ struct AudioEntry {
     channel: Option<AudioChannel>,
     name: String,
     state: AudioState,
+    /// See [`AudioInfo::echo`].
+    echo: bool,
     source: Source,
 }
 
@@ -290,6 +292,8 @@ struct Engine<'a> {
     parked_audio: BTreeMap<AudioChannel, AudioState>,
     /// The mic played back for "Hear yourself" (§5.20), if any.
     listening: crate::mixer::Listening,
+    /// Where monitored sound plays.
+    monitoring: monitoring::Device,
     stats_wanted: bool,
     /// The selected source's rectangle as last sent to the UI.
     sent_selection: Option<Rect>,
@@ -344,8 +348,8 @@ impl<'a> Engine<'a> {
         .map_err(|e| e.to_string())?;
         ctx.reset_audio(&AudioSettings::default())
             .map_err(|e| e.to_string())?;
-        // Monitored sources (the alert sound) play on the system's default
-        // output, as in OBS with its Monitoring Device left at "Default".
+        // Monitored sources play on the system's default output until the
+        // plugin that lists the devices is loaded.
         if !ctx.set_audio_monitoring_device("Default", "default") {
             log::warn!("audio monitoring is not available: alert sounds only reach the stream");
         }
@@ -430,6 +434,7 @@ impl<'a> Engine<'a> {
             audio: Vec::new(),
             parked_audio: BTreeMap::new(),
             listening: Default::default(),
+            monitoring: monitoring::Device::new(&config.audio.monitoring_device),
             stats_wanted: false,
             sent_selection: None,
             last_stats: None,
@@ -458,6 +463,7 @@ impl<'a> Engine<'a> {
         if let Some(problem) = video_problem {
             engine.notice(problem);
         }
+        engine.check_monitoring_device();
         for channel in AudioChannel::ALL {
             let (state, device) = (config.audio.state(channel), config.audio.device(channel));
             if device == AUDIO_DISABLED {
@@ -688,6 +694,8 @@ impl<'a> Engine<'a> {
                     ..gate
                 };
             }),
+            C::SetAudioMonitor(id, on) => self.set_audio(id, |s| s.monitor = on),
+            C::SetMonitoringDevice(device) => self.set_monitoring_device(&device),
             C::SetAudioListen(id, on) => self.set_audio_listen(id, on),
             C::SetAudioChannelState(channel, state) => self.set_channel_state(channel, state),
             C::ListAudioDevices => self.list_audio_devices(),
@@ -798,7 +806,20 @@ impl<'a> Engine<'a> {
             || self.selected.is_some()
     }
 
+    /// How long to wait for the next command before looking around;
+    /// `None`: until it comes.
+    fn poll_interval(&self) -> Option<Duration> {
+        if self.needs_polling() {
+            Some(POLL)
+        } else {
+            self.monitoring.check_every()
+        }
+    }
+
     fn poll(&mut self) {
+        if self.monitoring.check_due() {
+            self.check_monitoring_device();
+        }
         self.poll_recording();
         self.poll_replay();
         self.poll_camera_install();
@@ -1461,6 +1482,10 @@ impl<'a> Engine<'a> {
             self.publish_transforms();
         }
         self.sync_scene_audio();
+        // An audio output capture may have another device now.
+        if self.sync_monitoring(true) {
+            self.publish_mixer();
+        }
         self.save_collection();
         self.check_game_capture();
     }
@@ -1696,6 +1721,7 @@ impl<'a> Engine<'a> {
                     continue;
                 };
                 let entry = ItemEntry::new(self.next_id(), item, source);
+                monitoring::hold_if_muted(&entry.source);
                 if entry.missing_plugin && !missing.contains(&entry.type_name) {
                     missing.push(entry.type_name.clone());
                 }
@@ -1852,9 +1878,11 @@ impl<'a> Engine<'a> {
                 channel: Some(channel),
                 name: channel.label().into(),
                 state,
+                echo: false,
                 source,
             },
         );
+        self.sync_monitoring(false);
     }
 
     fn set_audio(&mut self, id: AudioId, change: impl FnOnce(&mut AudioState)) {
@@ -1893,14 +1921,18 @@ impl<'a> Engine<'a> {
         if hidden_changed && scene_source {
             (entry.source).set_private_flag(crate::mixer::MIXER_HIDDEN, entry.state.hidden);
         }
-        // A hidden channel's row is gone, and with it the way to stop.
-        if entry.state.hidden
-            && let Some(restore) = self.listening.stop(id)
-        {
-            self.restore_monitoring(restore);
+        let monitor_changed = entry.state.monitor != before.monitor;
+        if monitor_changed {
+            let on = if entry.state.monitor { "on" } else { "off" };
+            log::info!("{}: monitoring {on}", entry.name);
         }
+        // A hidden channel's row is gone, and with it the way to stop.
+        if entry.state.hidden {
+            self.listening.stop(id);
+        }
+        self.sync_monitoring(monitor_changed);
         self.publish_mixer();
-        if (tracks_changed || hidden_changed) && scene_source {
+        if (tracks_changed || hidden_changed || monitor_changed) && scene_source {
             self.save_collection();
         }
     }
@@ -1947,6 +1979,7 @@ impl<'a> Engine<'a> {
                 muted: source.is_muted(),
                 fader: multiplier_to_fader(source.volume()),
                 tracks: Tracks::from_mask(source.audio_mixers()),
+                monitor: monitoring::chosen(&source),
                 hidden: source.private_flag(crate::mixer::MIXER_HIDDEN),
                 ..AudioState::default()
             };
@@ -1957,56 +1990,13 @@ impl<'a> Engine<'a> {
                 channel: None,
                 name,
                 state,
+                echo: false,
                 source,
             });
         }
         self.audio = kept;
+        self.sync_monitoring(false);
         self.publish_mixer();
-    }
-
-    /// "Hear yourself": plays mic `id` on the monitoring device too, or
-    /// stops. Listening to one mic stops the one before.
-    fn set_audio_listen(&mut self, id: AudioId, on: bool) {
-        if on {
-            let Some(entry) = (self.audio.iter()).find(|a| a.id == id && a.gate.is_some()) else {
-                return;
-            };
-            if self.listening.id() == Some(id) {
-                return;
-            }
-            let was = entry.source.is_monitoring();
-            entry.source.set_monitoring(true);
-            log::info!("{}: hear yourself on", entry.name);
-            if let Some(before) = self.listening.start(id, was) {
-                self.restore_monitoring(before);
-            }
-        } else {
-            let Some(restore) = self.listening.stop(id) else {
-                return;
-            };
-            self.restore_monitoring(restore);
-        }
-        self.publish_mixer();
-    }
-
-    /// Stops "Hear yourself" on whichever mic it was on; whether it was on.
-    /// The caller publishes the mixer.
-    pub(super) fn stop_listening(&mut self) -> bool {
-        match self.listening.stop_any() {
-            Some(restore) => {
-                self.restore_monitoring(restore);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Gives a mic the monitoring it had before "Hear yourself".
-    fn restore_monitoring(&self, (id, was): (AudioId, bool)) {
-        if let Some(entry) = self.audio.iter().find(|a| a.id == id) {
-            entry.source.set_monitoring(was);
-            log::info!("{}: hear yourself off", entry.name);
-        }
     }
 
     fn publish_mixer(&self) {
@@ -2023,6 +2013,7 @@ impl<'a> Engine<'a> {
                     meter: a.meter.as_ref().map(|m| Meter(m.levels())),
                     gate: a.gate.as_ref().map(|g| GateMeter(g.levels())),
                     listening: self.listening.id() == Some(a.id),
+                    echo: a.echo,
                 })
                 .collect(),
         ));
@@ -2700,6 +2691,7 @@ mod editing;
 mod filters;
 mod interact;
 mod isolated;
+mod monitoring;
 mod projectors;
 mod recording;
 mod replay;

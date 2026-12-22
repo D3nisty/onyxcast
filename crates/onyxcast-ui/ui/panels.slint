@@ -1210,6 +1210,40 @@ export component MixerPanel inherits Panel {
                             vertical-alignment: center;
                             overflow: elide;
                         }
+                        // Audio monitoring is on (the channel's menu turns
+                        // it off); a warning while it would echo.
+                        if channel.monitor: Rectangle {
+                            property <string> tip: channel.echo ? @tr("Not monitored: its sound would loop. Choose other devices in Settings → Audio.") : channel.muted ? @tr("Audio monitoring is on, but the channel is muted") : @tr("Audio monitoring is on: you hear it too");
+                            width: Theme.size-md + 4px;
+                            accessible-role: image;
+                            accessible-label: self.tip;
+                            Text {
+                                text: channel.echo ? Icons.warning : Icons.headphones;
+                                font-family: Theme.family-icon;
+                                font-size: Theme.size-md;
+                                color: channel.echo ? Theme.live : channel.muted ? Theme.fg-muted : Theme.accent;
+                                accessible-role: none;
+                            }
+                            Tooltip {
+                                Rectangle {
+                                    background: Theme.bg-raised;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: Theme.hairline;
+                                    border-color: Theme.border;
+                                    VerticalLayout {
+                                        padding: Theme.space-xs + 2px;
+                                        Text {
+                                            text: tip;
+                                            color: Theme.fg-primary;
+                                            font-family: Theme.family-ui;
+                                            font-size: Theme.size-sm;
+                                            max-width: 280px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Text {
                             text: channel.muted ? @tr("muted") : channel.fader-label;
                             color: channel.muted ? Theme.live : Theme.fg-muted;
@@ -1296,6 +1330,7 @@ export component MixerPanel inherits Panel {
                         threshold: root.gate-levels[row * 3 + 1];
                         open: root.gate-levels[row * 3 + 2] > 0.5;
                         listening: channel.listening;
+                        muted: channel.muted;
                         changed(mode, position) => {
                             root.set-gate(channel.id, mode, position);
                         }

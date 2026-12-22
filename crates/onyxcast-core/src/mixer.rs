@@ -234,6 +234,11 @@ pub struct AudioState {
     pub fader: f32,
     /// The audio tracks it is mixed into.
     pub tracks: Tracks,
+    /// Also played on the monitoring device, so the streamer hears it
+    /// (`docs/concept.md` §5.23). This is the choice: while muted, or where
+    /// it would echo, the channel is silent there anyway.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub monitor: bool,
     /// Left out of the mixer (OBS's "Hide"); it keeps working.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
@@ -247,6 +252,7 @@ impl Default for AudioState {
             muted: false,
             fader: 1.0,
             tracks: Tracks::FIRST,
+            monitor: false,
             hidden: false,
             gate: Gate::default(),
         }
@@ -316,6 +322,12 @@ impl fmt::Debug for GateMeter {
 /// scene collections save it with the source.
 pub(crate) const MIXER_HIDDEN: &str = "mixer_hidden";
 
+/// The private setting of a scene source that is monitored by choice while
+/// libobs' own switch is off (it is muted, or would echo). libobs saves its
+/// switch with the source (`monitoring_enabled`), as in OBS; either of the
+/// two being on is the user's choice.
+pub(crate) const MONITORING_HELD: &str = "onyxcast_monitoring_held";
+
 /// One mixer entry, as the UI lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioInfo {
@@ -331,44 +343,84 @@ pub struct AudioInfo {
     /// "Hear yourself": the mic plays on the monitoring device while its
     /// input sensitivity is set. Never saved.
     pub listening: bool,
+    /// It records the device that monitored sound plays on (or may), so
+    /// monitoring it would echo in a loop and is held off.
+    pub echo: bool,
+}
+
+/// Whether libobs plays a channel on the monitoring device: the user
+/// monitors it or hears themself, and nothing speaks against it.
+///
+/// Muted is silent there too. libobs doesn't do that itself (33.0.3 plays
+/// a muted source on), and where Desktop Audio records the monitoring
+/// device, a muted mic would reach the stream that way.
+pub(crate) fn plays_on_monitor(state: &AudioState, listening: bool, echo: bool) -> bool {
+    (state.monitor || listening) && !state.muted && !echo
+}
+
+/// Whether a channel is in none of the tracks, so the user keeps it out of
+/// the stream and recording. It must not move to the default device when
+/// the monitoring device goes: Desktop Audio may record that one.
+pub(crate) fn only_for_streamer(state: &AudioState) -> bool {
+    state.tracks.is_empty()
+}
+
+/// Whether playing what is recorded from the output device `captured` on
+/// the device `monitoring` could loop. Both are device ids or
+/// [`AUDIO_DEFAULT`](crate::AUDIO_DEFAULT).
+///
+/// libobs compares them only when monitoring starts or the monitoring
+/// device is changed. The system's default device can change at any time
+/// without it looking again, so "default" on either side counts as a match.
+pub(crate) fn would_echo(captured: &str, monitoring: &str) -> bool {
+    captured == crate::AUDIO_DEFAULT || monitoring == crate::AUDIO_DEFAULT || captured == monitoring
+}
+
+/// The device monitored sound plays on for the `chosen` one: itself while
+/// it is among `devices`, or the default one. As libobs' name and id.
+pub(crate) fn monitoring_device(
+    chosen: &str,
+    devices: &[onyxcast_obs::ListItem],
+) -> (String, String) {
+    (devices.iter())
+        .find(|d| d.value == chosen)
+        .map_or_else(default_monitoring_device, |d| {
+            (d.label.clone(), d.value.clone())
+        })
+}
+
+/// The system's default output, by the name and id libobs gives it.
+pub(crate) fn default_monitoring_device() -> (String, String) {
+    ("Default".into(), crate::AUDIO_DEFAULT.into())
 }
 
 /// "Hear yourself" (`docs/concept.md` §5.20): the one mic channel played
-/// back on the monitoring device, and whether it was monitored before, so
-/// that is restored when listening stops. One at a time.
+/// back on the monitoring device. One at a time. Kept apart from
+/// [`AudioState::monitor`], the user's lasting choice: either can change
+/// while the other is on, and only the choice is saved.
 #[derive(Debug, Default, PartialEq)]
-pub(crate) struct Listening(Option<(AudioId, bool)>);
+pub(crate) struct Listening(Option<AudioId>);
 
 impl Listening {
     /// The channel listened to.
     pub(crate) fn id(&self) -> Option<AudioId> {
-        self.0.map(|(id, _)| id)
+        self.0
     }
 
-    /// Listens to `id`, which was monitored (`was`) or not. Returns the
-    /// channel listened to before and the monitoring to give it back, if
-    /// it was another one. Listening to the same one again changes nothing,
-    /// so what it had before stays known.
-    pub(crate) fn start(&mut self, id: AudioId, was: bool) -> Option<(AudioId, bool)> {
-        if self.id() == Some(id) {
-            return None;
-        }
-        self.0.replace((id, was))
+    /// Listens to `id` instead of the one before; whether that changed
+    /// anything.
+    pub(crate) fn start(&mut self, id: AudioId) -> bool {
+        self.0.replace(id) != Some(id)
     }
 
-    /// Stops listening to `id` (if it is the one listened to): the channel
-    /// and the monitoring to give it back.
-    pub(crate) fn stop(&mut self, id: AudioId) -> Option<(AudioId, bool)> {
-        if self.id() == Some(id) {
-            self.0.take()
-        } else {
-            None
-        }
+    /// Stops listening to `id`; whether it was the one listened to.
+    pub(crate) fn stop(&mut self, id: AudioId) -> bool {
+        self.0.take_if(|now| *now == id).is_some()
     }
 
-    /// Stops listening to whichever channel it was.
-    pub(crate) fn stop_any(&mut self) -> Option<(AudioId, bool)> {
-        self.0.take()
+    /// Stops listening to whichever channel it was; whether there was one.
+    pub(crate) fn stop_any(&mut self) -> bool {
+        self.0.take().is_some()
     }
 }
 
@@ -380,27 +432,121 @@ mod tests {
     fn one_channel_listened_to_at_a_time() {
         let mut listening = Listening::default();
         assert_eq!(listening.id(), None);
-        assert_eq!(listening.stop(1), None);
-        assert_eq!(listening.stop_any(), None);
+        assert!(!listening.stop(1));
+        assert!(!listening.stop_any());
 
-        // The mic wasn't monitored; listening again keeps that.
-        assert_eq!(listening.start(1, false), None);
-        assert_eq!(listening.start(1, true), None);
-        assert_eq!(listening.id(), Some(1));
-
-        // Another mic takes over: the first gets its monitoring back.
-        assert_eq!(listening.start(2, true), Some((1, false)));
+        assert!(listening.start(1));
+        assert!(!listening.start(1), "already on");
+        // Another mic takes over.
+        assert!(listening.start(2));
         assert_eq!(listening.id(), Some(2));
         // Stopping a channel not listened to changes nothing.
-        assert_eq!(listening.stop(1), None);
+        assert!(!listening.stop(1));
         assert_eq!(listening.id(), Some(2));
-        // The second one was monitored by the user: it stays so.
-        assert_eq!(listening.stop(2), Some((2, true)));
+        assert!(listening.stop(2));
         assert_eq!(listening, Listening::default());
 
-        listening.start(3, false);
-        assert_eq!(listening.stop_any(), Some((3, false)));
-        assert_eq!(listening.stop_any(), None);
+        listening.start(3);
+        assert!(listening.stop_any());
+        assert!(!listening.stop_any());
+    }
+
+    /// Monitoring switched while "Hear yourself" is on ends in what was
+    /// chosen last, whichever of the two stops first.
+    #[test]
+    fn monitoring_and_hear_yourself() {
+        let mut listening = Listening::default();
+        let mut mic = AudioState::default();
+        let plays = |mic: &AudioState, listening: &Listening| {
+            plays_on_monitor(mic, listening.id() == Some(1), false)
+        };
+        assert!(!plays(&mic, &listening));
+
+        // Not monitored, listened to: heard, then off again.
+        listening.start(1);
+        assert!(plays(&mic, &listening));
+        listening.stop(1);
+        assert!(!plays(&mic, &listening));
+
+        // Switched on while listening: it stays on afterwards.
+        listening.start(1);
+        mic.monitor = true;
+        assert!(plays(&mic, &listening));
+        listening.stop(1);
+        assert!(plays(&mic, &listening));
+
+        // Switched off while listening: heard until that stops, then off.
+        listening.start(1);
+        mic.monitor = false;
+        assert!(plays(&mic, &listening));
+        listening.stop_any();
+        assert!(!plays(&mic, &listening));
+
+        // Another mic takes over: this one is back to its own choice.
+        listening.start(1);
+        listening.start(2);
+        assert!(!plays(&mic, &listening));
+        mic.monitor = true;
+        assert!(plays(&mic, &listening));
+    }
+
+    #[test]
+    fn muted_or_echoing_is_never_heard() {
+        let on = AudioState {
+            monitor: true,
+            ..AudioState::default()
+        };
+        let muted = AudioState { muted: true, ..on };
+        for listening in [false, true] {
+            assert!(plays_on_monitor(&on, listening, false));
+            assert!(!plays_on_monitor(&muted, listening, false));
+            assert!(!plays_on_monitor(&on, listening, true));
+        }
+    }
+
+    #[test]
+    fn without_tracks_only_the_streamer_hears_it() {
+        let mut state = AudioState::default();
+        assert!(!only_for_streamer(&state));
+        state.tracks = Tracks::from_mask(0);
+        assert!(only_for_streamer(&state));
+    }
+
+    #[test]
+    fn echo_risk() {
+        let (speakers, headset) = ("{0.0.0.00000000}.{s}", "{0.0.0.00000000}.{h}");
+        assert!(would_echo(speakers, speakers));
+        assert!(!would_echo(speakers, headset));
+        // The default device can become any of them.
+        assert!(would_echo("default", "default"));
+        assert!(would_echo("default", headset));
+        assert!(would_echo(speakers, "default"));
+    }
+
+    #[test]
+    fn missing_monitoring_device_falls_back() {
+        let devices = [onyxcast_obs::ListItem {
+            label: "Headset".into(),
+            value: "{h}".into(),
+        }];
+        let pick = |chosen: &str| monitoring_device(chosen, &devices);
+        assert_eq!(pick("{h}"), ("Headset".into(), "{h}".into()));
+        assert_eq!(pick("{gone}"), default_monitoring_device());
+        assert_eq!(monitoring_device("{h}", &[]), default_monitoring_device());
+    }
+
+    /// Only the lasting choice is saved, and only while it is on.
+    #[test]
+    fn monitoring_is_saved_with_the_channel() {
+        let mut state = AudioState::default();
+        assert!(!toml::to_string(&state).unwrap().contains("monitor"));
+        state.monitor = true;
+        let text = toml::to_string(&state).unwrap();
+        assert!(text.contains("monitor = true"), "{text}");
+        assert_eq!(toml::from_str::<AudioState>(&text).unwrap(), state);
+        // Settings from before: off.
+        let old: AudioState = toml::from_str("muted = true\nfader = 0.5").unwrap();
+        assert!(!old.monitor);
     }
 
     #[test]

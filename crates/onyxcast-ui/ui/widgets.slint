@@ -411,6 +411,8 @@ export component GateRow inherits VerticalLayout {
     // "Hear yourself": the mic, after its filters and the gate, plays on
     // the monitoring device, as Discord's "Let's Check".
     in property <bool> listening;
+    // Muted, the mic isn't heard on the monitoring device either.
+    in property <bool> muted;
     // What the row belongs to, for screen readers, e.g. "Mic/Aux".
     in property <string> channel-name;
     // A mode and the manual threshold's position.
@@ -535,7 +537,7 @@ export component GateRow inherits VerticalLayout {
     }
     // Wraps in a narrow mixer.
     if root.listening: Text {
-        text: @tr("Use headphones, or you will hear an echo.");
+        text: root.muted ? @tr("The mic is muted: unmute it to hear yourself.") : @tr("Use headphones, or you will hear an echo.");
         color: Theme.fg-muted;
         font-size: Theme.size-sm;
         wrap: word-wrap;
