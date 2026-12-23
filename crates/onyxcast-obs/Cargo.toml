@@ -14,6 +14,8 @@ onyxcast-obs-sys.workspace = true
 png = "0.18.1"
 
 [target.'cfg(windows)'.dependencies]
+# DXGI, whose interfaces windows-sys leaves out; also in onyxcast-ui.
+windows = { version = "0.62.2", features = ["Win32_Graphics_Dxgi"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

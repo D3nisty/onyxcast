@@ -3578,6 +3578,7 @@ dependencies = [
  "object",
  "onyxcast-obs-sys",
  "png",
+ "windows",
  "windows-sys 0.61.2",
 ]
 
