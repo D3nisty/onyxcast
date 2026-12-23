@@ -28,6 +28,7 @@ Tasks:
   package     Build a release and pack it for testers into
               target/dist/Onyxcast-<version>-win64.zip. Options:
               --no-build        pack what target/release has
+              --camera <folder> add the camera helper in it, with its licences
 ";
 
 fn main() -> Result<()> {

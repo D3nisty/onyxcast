@@ -29,6 +29,14 @@ Without `--features sdk` no SDK is needed, and only `--simulate` finds
 cameras: simulated ones, for tests and for trying Onyxcast. `cargo test` uses
 them; the top of `src/sim.rs` says what they can do.
 
+To pass it on with a test version, put the program and the libraries into a
+folder, add this directory's `LICENSE` as `LICENSE.txt` and the licences of
+the SDK's open source parts as `licenses\libssh2.txt`, `libusb.txt`,
+`openssl.txt` and `opencv.txt` (from the SDK's
+`SourceCodeOfOpenSourceSoftware`), and run
+`cargo xtask package --camera <folder>`. It adds the points Sony's licence
+wants every user to know.
+
 `onyxcast-sony-camera --version` prints the version and the library's.
 
 ## Where Onyxcast looks for it

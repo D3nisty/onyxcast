@@ -43,7 +43,7 @@ cargo test -p onyxcast-core --test captions -- --ignored    # live captions from
 cargo xtask package     # build a release and pack target/dist/Onyxcast-<version>-win64.zip
 ```
 
-Testers unpack the zip anywhere and start `Onyxcast.exe`; the README inside explains the rest (in English and German). For a test version, set a version with a suffix in `Cargo.toml` (`version = "0.2.0-beta.1"`), commit, and push the tag `v0.2.0-beta.1`: the Release workflow then publishes the zip as a GitHub pre-release. `cargo xtask icon` re-renders the icon from `crates/onyxcast/assets/onyxcast.svg`. See concept §8.4.
+Testers unpack the zip anywhere and start `Onyxcast.exe`; the README inside explains the rest (in English and German). For a test version, set a version with a suffix in `Cargo.toml` (`version = "0.2.0-beta.1"`), commit, and push the tag `v0.2.0-beta.1`: the Release workflow then publishes the zip as a GitHub pre-release. `cargo xtask icon` re-renders the icon from `crates/onyxcast/assets/onyxcast.svg`. With `--camera <folder>` the camera helper for Sony cameras goes in too (`helpers/sony-camera/README.md`). See concept §8.4.
 
 ### Updating libobs
 

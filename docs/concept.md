@@ -709,7 +709,7 @@ Tested with libobs (`cargo test -p onyxcast-core --test vertical -- --ignored`):
 
 The **Camera** panel (`ui/camera.slint`, `src/camera.rs`, the dialog in `src/camera_window.rs`, wording in `src/camera_texts.rs`) controls one or more Sony cameras over USB or the network. The picture still comes from a source of its own, usually HDMI and a capture card: over USB a camera either streams or is controlled.
 
-- **A separate program:** Sony's Camera Remote SDK is proprietary, Onyxcast is GPL. So only the **camera helper** (`helpers/sony-camera`, MIT, not part of the workspace) uses the SDK. It is a process of its own that speaks JSON lines over stdin and stdout; its README has the protocol and how to build it. Onyxcast never links or loads the SDK, works without the helper, and nothing of the SDK is in the repository. How the helper is given to users is open; it isn't in the packages.
+- **A separate program:** Sony's Camera Remote SDK is proprietary, Onyxcast is GPL. So only the **camera helper** (`helpers/sony-camera`, MIT, not part of the workspace) uses the SDK. It is a process of its own that speaks JSON lines over stdin and stdout; its README has the protocol and how to build it. Onyxcast never links or loads the SDK, works without the helper, and nothing of the SDK is in the repository. Sony's licence allows passing the libraries on as part of a program that controls Sony's cameras, if its users know and accept the two points below. So a tester package can have the helper (`cargo xtask package --camera <folder>`), in `bin/64bit/sony-camera` with its own licences and `NOTICE.txt`; the packages of the Release workflow don't.
 - **Where it is looked for:** the program chosen under Camera → Cameras…, else `sony-camera\onyxcast-sony-camera.exe` next to `onyxcast.exe`.
 - **Conditions first:** before anything is searched or connected the user agrees to two points of the SDK's licence (the manufacturer's warranty, forbidden uses). The settings keep the number of the version agreed to.
 - **The helper runs only while needed:** the panel or its dialog can be seen, or a preset with a scene or hotkey or one of the camera hotkeys is set. It ends 15 s after that. Nothing polls; the helper reports changes. It ends with Onyxcast (closed stdin, and a job object if Onyxcast crashes). A helper that crashes or doesn't answer is ended and started again with a growing delay. All of this is on threads of its own, so the stream never waits for a camera.
@@ -909,7 +909,7 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 
 ## 9. Licensing and naming
 - Onyxcast is licensed **GPL-3.0-or-later**. That's compatible with libobs (GPL-2.0-or-later) and with Slint under GPLv3.
-- Sony's Camera Remote SDK is used only by the camera helper, a separate program under the MIT licence (§5.29). No file of the SDK is in the repository or the packages.
+- Sony's Camera Remote SDK is used only by the camera helper, a separate program under the MIT licence (§5.29). No file of the SDK is in the repository; its libraries are only in packages made with `--camera`.
 - Releases must ship the source, or a written offer for it, including the libobs sources or a link to the exact tag.
 - Don't use the "OBS" name or logo for branding. Describing the app as "compatible with OBS engine plugins" is fine.
 - **Name:** Onyxcast. The crate name and the GitHub org name were free on 2026-12-17. Trademark (EUIPO/DPMA) and domain **are not checked yet**. Check them before any public release.

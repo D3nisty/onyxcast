@@ -13,6 +13,10 @@
 //!   core/<plugin>/        the engine plugins
 //! ```
 //!
+//! With `--camera <folder>` the folder, which holds the built camera helper
+//! with Sony's libraries and their licences (`helpers/sony-camera/README.md`),
+//! goes in as `bin/64bit/sony-camera`.
+//!
 //! `onyxcast.exe` must sit in `bin/64bit`: libobs starts its helper
 //! programs (`obs-ffmpeg-mux.exe`) from the executable's folder.
 
@@ -46,15 +50,26 @@ fn left_out(path: &Path) -> bool {
 }
 
 pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
-    let build = !args.iter().any(|a| a == "--no-build");
-    if let Some(other) = args.iter().find(|a| *a != "--no-build") {
-        bail!("unknown option `{other}`");
+    let (mut build, mut camera) = (true, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--no-build" => build = false,
+            "--camera" => {
+                let folder = PathBuf::from(args.next().context("--camera needs a folder")?);
+                check_camera_helper(&folder)?;
+                camera = Some(folder);
+            }
+            other => bail!("unknown option `{other}`"),
+        }
     }
     let root = workspace_root();
     if build {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let status = Command::new(cargo)
             .current_dir(&root)
+            .env_remove("RUSTFLAGS")
+            .env("CARGO_ENCODED_RUSTFLAGS", without_private_paths(&root))
             .args([
                 "build",
                 "--release",
@@ -107,7 +122,12 @@ pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
         &release.join("onyxcast-launcher.exe"),
         &out.join("Onyxcast.exe"),
     )?;
-    fs::write(out.join("README.txt"), readme(version))?;
+    if let Some(folder) = &camera {
+        let target = out.join("bin").join("64bit").join("sony-camera");
+        copy_tree(folder, &target)?;
+        fs::write(target.join("NOTICE.txt"), CAMERA_NOTICE)?;
+    }
+    fs::write(out.join("README.txt"), readme(version, camera.is_some()))?;
     copy(&root.join("LICENSE"), &out.join("LICENSE.txt"))?;
     // The models inside onyxcast.exe are under the Apache License, which
     // wants its text passed on.
@@ -143,6 +163,46 @@ pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
         size as f64 / 1_048_576.0,
         sha256(&zip)?
     );
+    Ok(())
+}
+
+/// Flags for rustc that shorten the paths panic messages and logs carry:
+/// they would tell every tester the name of the Windows account that built
+/// the program. Separated by 0x1F, as cargo wants them.
+fn without_private_paths(root: &Path) -> String {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+    let cargo = cargo_home.or_else(|| Some(home.as_ref()?.join(".cargo")));
+    // The last one that fits wins.
+    [
+        (home, "~"),
+        (cargo, "cargo"),
+        (Some(root.to_owned()), "onyxcast"),
+    ]
+    .into_iter()
+    .filter_map(|(path, name)| Some(format!("--remap-path-prefix={}={name}", path?.display())))
+    .collect::<Vec<_>>()
+    .join("\u{1f}")
+}
+
+/// Refuses a camera helper that is incomplete or without the licences that
+/// have to go with it.
+fn check_camera_helper(folder: &Path) -> Result<()> {
+    for needed in [
+        "onyxcast-sony-camera.exe",
+        "Cr_Core.dll",
+        "CrAdapter/Cr_PTP_IP.dll",
+        "CrAdapter/Cr_PTP_USB.dll",
+        "LICENSE.txt",
+        "licenses/libssh2.txt",
+        "licenses/libusb.txt",
+        "licenses/openssl.txt",
+        "licenses/opencv.txt",
+    ] {
+        if !folder.join(needed).is_file() {
+            bail!("{} has no {needed}", folder.display());
+        }
+    }
     Ok(())
 }
 
@@ -188,7 +248,12 @@ fn sha256(path: &Path) -> Result<String> {
 }
 
 /// The text file in the package, for testers.
-fn readme(version: &str) -> String {
+fn readme(version: &str, camera: bool) -> String {
+    let (camera_en, camera_de, camera_license) = if camera {
+        (CAMERA_EN, CAMERA_DE, CAMERA_LICENSE)
+    } else {
+        Default::default()
+    };
     format!(
         "\
 Onyxcast {version} (test version / Testversion)
@@ -205,6 +270,9 @@ English
 3. Start Onyxcast.exe in this folder.
 4. If Windows still shows \"Windows protected your PC\", click \"More
    info\", then \"Run anyway\".
+5. If Windows says VCRUNTIME140.dll or MSVCP140.dll is missing, install
+   Microsoft's Visual C++ runtime and start again:
+   https://aka.ms/vs/17/release/vc_redist.x64.exe
 
 Settings, scenes and logs are kept in %APPDATA%\\Onyxcast. To report a
 problem, describe what you did and attach the newest file from
@@ -213,7 +281,7 @@ problem, describe what you did and attach the newest file from
 To update, delete this folder and unpack the new version; your settings
 stay. To remove Onyxcast, delete this folder (and %APPDATA%\\Onyxcast for
 the settings).
-
+{camera_en}
 Deutsch
 -------
 1. Vor dem Entpacken: Rechtsklick auf die Zip-Datei, \"Eigenschaften\",
@@ -225,6 +293,9 @@ Deutsch
 3. Onyxcast.exe in diesem Ordner starten.
 4. Zeigt Windows trotzdem \"Der Computer wurde durch Windows geschützt\":
    \"Weitere Informationen\", dann \"Trotzdem ausführen\" klicken.
+5. Meldet Windows, dass VCRUNTIME140.dll oder MSVCP140.dll fehlt: Microsofts
+   Visual-C++-Laufzeit installieren und neu starten:
+   https://aka.ms/vs/17/release/vc_redist.x64.exe
 
 Einstellungen, Szenen und Logs liegen in %APPDATA%\\Onyxcast. Bei einem
 Fehler bitte beschreiben, was du gemacht hast, und die neueste Datei aus
@@ -234,7 +305,7 @@ Passwörter.
 Zum Aktualisieren diesen Ordner löschen und die neue Version entpacken; die
 Einstellungen bleiben. Zum Entfernen diesen Ordner löschen (und
 %APPDATA%\\Onyxcast für die Einstellungen).
-
+{camera_de}
 License / Lizenz
 ----------------
 Copyright (C) 2026 D3nisty.
@@ -246,6 +317,67 @@ Segmentation models (Apache License 2.0, LICENSE-models.txt). Ask whoever gave y
 the source code. / Onyxcast ist freie Software unter der GNU GPL 3.0 oder
 neuer (LICENSE.txt). Den Quellcode gibt es bei dem, der dir diese Version
 gegeben hat.
-"
+{camera_license}"
     )
 }
+
+const CAMERA_EN: &str = "
+Sony cameras: the Camera panel controls them over the network or USB. Over
+USB Windows also needs the driver from Sony's Camera Remote SDK, which is
+not included. According to Sony, a camera controlled by such a program is no
+longer covered by the manufacturer's warranty (exceptions: Australia, New
+Zealand, the Philippines, South Africa, Iraq), and it must not be used for
+weapons or military purposes. Onyxcast asks you to agree before it looks for
+a camera. Sony neither made Onyxcast nor supports it.
+";
+
+const CAMERA_DE: &str = "
+Sony-Kameras: Das Kamera-Panel steuert sie über das Netzwerk oder USB. Für
+USB braucht Windows noch den Treiber aus Sonys Camera Remote SDK, der nicht
+dabei ist. Laut Sony gilt für eine Kamera, die so ein Programm steuert, die
+Herstellergarantie nicht mehr (Ausnahmen: Australien, Neuseeland,
+Philippinen, Südafrika, Irak), und die Nutzung für Waffen oder militärische
+Zwecke ist verboten. Onyxcast fragt dich danach, bevor es eine Kamera sucht.
+Sony hat Onyxcast weder gemacht noch unterstützt es das Programm.
+";
+
+const CAMERA_LICENSE: &str = "
+bin\\64bit\\sony-camera is a separate program under the MIT License with
+libraries of Sony's Camera Remote SDK, which are not free software (see
+NOTICE.txt there). / ist ein eigenes Programm unter der MIT-Lizenz mit
+Bibliotheken aus Sonys Camera Remote SDK, die keine freie Software sind
+(siehe NOTICE.txt dort).
+";
+
+/// What goes with the camera helper: the points Sony's licence wants the
+/// users to know, and whose the libraries are.
+const CAMERA_NOTICE: &str = "\
+Onyxcast's camera helper
+========================
+
+onyxcast-sony-camera.exe is a program of its own under the MIT License
+(LICENSE.txt). It contains libraries of the Camera Remote SDK (Cr_Core.dll,
+monitor_protocol.dll, monitor_protocol_pf.dll, CrAdapter\\Cr_PTP_IP.dll,
+CrAdapter\\Cr_PTP_USB.dll), (C) Sony Corporation. They are licensed, not
+sold. You may copy and use them only together with this program and only to
+control Sony cameras and their accessories. You must not modify, separate or
+reverse engineer them.
+
+Before you use it you have to know and agree that
+
+1. according to Sony, a camera that is used or controlled through this
+   program is no longer covered by the manufacturer's warranty. Exceptions:
+   Australia, New Zealand, the Philippines, South Africa and Iraq.
+2. you must not use it, or pass it on to anyone who would use it, for
+   weapons, for transporting explosives, chemical or biological weapons or
+   other harmful items, or for military activities such as intelligence,
+   surveillance and reconnaissance.
+
+Sony did not make this program or Onyxcast and gives no support for them;
+ask whoever gave them to you. The software comes as it is, without any
+warranty.
+
+The SDK also has parts under open source licences, whose texts are in the
+folder licenses: libssh2, libusb (GNU LGPL 2.1), OpenSSL and OpenCV. Sony
+offers their source code with the SDK; ask whoever gave you this program.
+";
