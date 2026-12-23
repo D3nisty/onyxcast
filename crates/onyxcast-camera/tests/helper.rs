@@ -40,7 +40,11 @@ impl Stage {
     }
 
     fn until(&mut self, what: &str, fits: impl Fn(&Self) -> bool) {
-        let end = Instant::now() + Duration::from_secs(20);
+        self.within(20, what, fits);
+    }
+
+    fn within(&mut self, seconds: u64, what: &str, fits: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(seconds);
         while !fits(self) {
             let left = end.saturating_duration_since(Instant::now());
             match self.reports.recv_timeout(left) {
@@ -157,4 +161,27 @@ fn comes_back_after_a_pulled_cable_and_a_crash() {
     std::fs::write(&control, "").unwrap();
     stage.until("the helper's return", connected);
     stage.client.stop(Duration::from_secs(3));
+}
+
+#[test]
+#[ignore = "takes most of a minute"]
+fn a_hanging_helper_is_replaced() {
+    let Some(path) = helper() else { return };
+    let control = Path::new(env!("CARGO_TARGET_TMPDIR")).join("camera-hang.txt");
+    std::fs::write(&control, "").unwrap();
+    let mut stage = Stage::start(path, Some(&control));
+    stage.connect();
+    let connected = |s: &Stage| s.link() == Some(&Link::Connected);
+    stage.until("connection", connected);
+    std::fs::write(&control, "hang").unwrap();
+    stage.within(60, "the end", |s| s.view.helper == Helper::Restarting);
+    std::fs::write(&control, "").unwrap();
+    stage.until("the helper's return", connected);
+
+    // The app's end doesn't wait for one that hangs, either.
+    std::fs::write(&control, "hang").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let start = Instant::now();
+    stage.client.stop(Duration::from_millis(1500));
+    assert!(start.elapsed() < Duration::from_secs(3));
 }

@@ -7,10 +7,10 @@
 //! manual focus. ISO 25600 is offered but never taken.
 //!
 //! The file named by `--simulate=FILE` or `ONYXCAST_CAMERA_SIM_CONTROL` makes
-//! trouble while the program runs. It holds one word: `unplug` (the cameras are gone until the
-//! file says something else), `reconnect` (a short interruption the library
-//! handles itself), `empty` (searches find nothing), `overheat`, `crash` and
-//! `hang`.
+//! trouble while the program runs. It holds one word: `unplug` (the cameras
+//! are gone until the file says something else), `reconnect` (a short
+//! interruption the library handles itself), `empty` (searches find nothing),
+//! `overheat`, `crash` and `hang` (with a camera connected).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -166,10 +166,16 @@ fn live(state: &Mutex<State>, outlet: &Outlet, control: Option<&Path>) {
                 }
             }
             "crash" => std::process::abort(),
-            // The main thread waits for this lock from now on.
-            "hang" => loop {
-                std::thread::sleep(Duration::from_secs(60));
-            },
+            // The main thread asks for the news and waits for this lock
+            // from then on.
+            "hang" => {
+                for &session in state.cameras.keys() {
+                    outlet.tell(session, Event::Changed);
+                }
+                loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                }
+            }
             _ => {}
         }
     }

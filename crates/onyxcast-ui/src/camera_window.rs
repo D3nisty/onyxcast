@@ -216,7 +216,8 @@ fn close(shell: &Shell) {
 /// The app ends.
 pub(crate) fn stop(shell: &Shell) {
     shell.camera.dialog.form.set(None);
-    if let Some(window) = shell.camera.dialog.window.borrow_mut().take() {
+    let window = shell.camera.dialog.window.borrow_mut().take();
+    if let Some(window) = window {
         let _ = window.hide();
     }
 }
