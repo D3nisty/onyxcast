@@ -20,6 +20,8 @@ mod browser_docks;
 mod camera;
 mod camera_texts;
 mod camera_window;
+mod caption_source;
+mod captions;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
@@ -160,6 +162,7 @@ pub(crate) struct Shell {
     multiview: multiview::Panel,
     /// The Guests panel and its dialog.
     guests: guests::State,
+    captions: captions::Captions,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
     /// The status line notice's clock.
@@ -302,6 +305,11 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         .push(chat_overlay::source_type(chat_feed.clone()));
     config.frame_sources.push(now_playing::source_type());
     config.frame_sources.push(pngtuber::source_type());
+    let captions = captions::Captions::new(settings_path.as_deref());
+    config
+        .frame_sources
+        .push(caption_source::source_type(captions.feed()));
+    config.captions = captions.config(&settings.captions);
 
     let core = Core::spawn(config, move |event| {
         // Fails only once the event loop has quit; then nobody is listening.
@@ -379,6 +387,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         vertical: vertical_preview::VerticalPreview::default(),
         multiview: multiview::Panel::default(),
         guests: guests::State::default(),
+        captions,
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
@@ -414,6 +423,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     services::start(&shell);
     remote::update(&shell);
     camera::update(&shell);
+    captions::show(&shell);
     alerts::update_goal(&shell);
     let problems = hotkeys::register(&shell);
     if !problems.is_empty() {
@@ -466,6 +476,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         log::info!("shutting down");
         if let Some(shell) = &shell {
             remote::stop(shell);
+            shell.captions.stop();
         }
         core.shutdown();
     }
@@ -654,6 +665,7 @@ impl Shell {
         transition::refresh_texts(self);
         scene_switch::refresh_texts(self);
         guests::refresh_texts(self);
+        captions::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
         destinations::plan_changed(self);
@@ -700,6 +712,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_lock_preview(main.get_lock_preview());
     app.set_switcher_on(main.get_switcher_on());
     app.set_switcher_status(main.get_switcher_status());
+    captions::init_app(&main, &app);
     app.set_hidden_audio(main.get_hidden_audio());
     app.set_chat_text_size(main.get_chat_text_size());
     app.set_program_scene(main.get_program_scene());
@@ -774,6 +787,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     vertical_preview::bind_app(app, host);
     multiview::bind_app(app, host);
     guests::bind_app(shell, app);
+    captions::bind_app(app);
     properties::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
@@ -1238,6 +1252,8 @@ fn apply(shell: &Shell, event: Event) {
         Event::RecordingView { used, shown } => selective::view_changed(shell, used, shown),
         Event::Vertical(picture) => vertical_preview::picture_changed(shell, picture),
         Event::VerticalSelectionRect(rect) => vertical_preview::selection_rect(shell, rect),
+        Event::Captions(state) => captions::state_changed(shell, state),
+        Event::CaptionsChanged => captions::text_changed(shell),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),
         Event::ProjectorRenamed { id, target } => projectors::renamed(shell, id, target),
     }

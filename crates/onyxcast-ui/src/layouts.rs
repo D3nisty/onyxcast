@@ -187,6 +187,7 @@ mod tests {
                     | PanelId::Camera
                     | PanelId::Multiview
                     | PanelId::Guests
+                    | PanelId::Captions
             );
             assert_eq!(streaming.is_open(panel), open, "{panel:?}");
         }

@@ -122,6 +122,13 @@ pub enum Setting {
         label: &'static str,
         filter: &'static str,
     },
+    /// One of `choices`, texts that are shown as they are (font names).
+    List {
+        name: &'static str,
+        label: &'static str,
+        choices: Vec<String>,
+        default: &'static str,
+    },
 }
 
 /// An instance of a frame source type.
@@ -199,6 +206,13 @@ pub(crate) fn register(kind: &FrameSourceType) {
                     label,
                     filter,
                 } => (*name, *label, *filter),
+                // And here the default.
+                Setting::List {
+                    name,
+                    label,
+                    default,
+                    ..
+                } => (*name, *label, *default),
             };
             (s.clone(), cstring(name), cstring(label), cstring(suffix))
         })
@@ -248,7 +262,7 @@ unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::ob
     // SAFETY: type_data is our TypeData; settings is live for the call.
     unsafe {
         let kind = &*type_data.cast::<TypeData>();
-        for (setting, name, _, _) in &kind.settings {
+        for (setting, name, _, suffix) in &kind.settings {
             match setting {
                 Setting::Int { default, .. } => {
                     sys::obs_data_set_default_int(settings, name.as_ptr(), *default);
@@ -261,6 +275,9 @@ unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::ob
                 }
                 Setting::Path { .. } => {
                     sys::obs_data_set_default_string(settings, name.as_ptr(), c"".as_ptr());
+                }
+                Setting::List { .. } => {
+                    sys::obs_data_set_default_string(settings, name.as_ptr(), suffix.as_ptr());
                 }
             }
         }
@@ -305,6 +322,19 @@ unsafe extern "C" fn get_properties(
                         suffix.as_ptr(),
                         std::ptr::null(),
                     );
+                }
+                Setting::List { choices, .. } => {
+                    let list = sys::obs_properties_add_list(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        sys::OBS_COMBO_TYPE_LIST,
+                        sys::OBS_COMBO_FORMAT_STRING,
+                    );
+                    for choice in choices {
+                        let choice = cstring(choice);
+                        sys::obs_property_list_add_string(list, choice.as_ptr(), choice.as_ptr());
+                    }
                 }
             }
         }

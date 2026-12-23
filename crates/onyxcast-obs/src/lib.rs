@@ -20,6 +20,7 @@
 
 #![cfg(windows)]
 
+mod audio_tap;
 mod background;
 mod bpm;
 mod canvas;
@@ -60,6 +61,7 @@ mod safe_areas;
 mod screenshot;
 mod selective;
 mod source_recording;
+mod speech;
 mod spout;
 mod system;
 mod transitions;
@@ -73,10 +75,11 @@ use std::fmt;
 
 use onyxcast_obs_sys as sys;
 
+pub use audio_tap::{AudioTap, SoundPiece, SoundQueue};
 pub use background::{BACKGROUND_FILTER, BackgroundTexts};
 pub use canvas::{ActiveSource, Canvas, canvas_size};
 pub use child_process::ChildGuard;
-pub use clock::{LocalTime, local_clock, local_time, utc_offset_minutes};
+pub use clock::{LocalTime, clock_ns, local_clock, local_time, utc_offset_minutes};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
 pub use credentials::{delete_secret, list_secrets, load_secret, store_secret};
 pub use custom::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView};
@@ -113,6 +116,10 @@ pub use runtime::RuntimePaths;
 pub use screenshot::Screenshot;
 pub use selective::WITHHELD_FILTER;
 pub use source_recording::SourceRecording;
+pub use speech::{
+    Endpoint, Recognizer, SPEECH_LIBRARY, SPEECH_LIBRARY_VERSION, SPEECH_RUNTIME, SpeechError,
+    SpeechFiles, SpeechToken,
+};
 pub use spout::{SPOUT_SOURCE, SenderInfo, spout_sender, spout_senders};
 pub use sys::PINNED_VERSION;
 pub use system::{cpu_name, refresh_rate};

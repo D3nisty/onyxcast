@@ -28,10 +28,11 @@ pub(crate) enum Tab {
     Accounts,
     Hotkeys,
     Remote,
+    Captions,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 9] = [
+    pub(crate) const ALL: [Tab; 10] = [
         Tab::General,
         Tab::Appearance,
         Tab::Stream,
@@ -41,6 +42,7 @@ impl Tab {
         Tab::Accounts,
         Tab::Hotkeys,
         Tab::Remote,
+        Tab::Captions,
     ];
 
     /// Its place in the list, as the window's `tab` property has it.
@@ -66,6 +68,7 @@ impl Tab {
             Tab::Accounts => "accounts",
             Tab::Hotkeys => "hotkeys",
             Tab::Remote => "remote",
+            Tab::Captions => "captions",
         }
     }
 
@@ -88,6 +91,7 @@ impl Tab {
             Tab::Accounts => tr_noop!("Accounts & Alerts"),
             Tab::Hotkeys => tr_noop!("Hotkeys"),
             Tab::Remote => tr_noop!("Remote control"),
+            Tab::Captions => tr_noop!("Captions"),
         }
     }
 }
@@ -142,6 +146,7 @@ const ALERTS: &str = tr_noop!("Alerts");
 const GOAL: &str = tr_noop!("Goal bar");
 const HOTKEYS: &str = tr_noop!("Global hotkeys");
 const REMOTE: &str = tr_noop!("Remote control");
+const CAPTIONS: &str = tr_noop!("Live captions");
 
 /// Every option that can be found, in the order of the tabs.
 #[rustfmt::skip]
@@ -216,6 +221,14 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Remote, REMOTE, tr_noop!("Port"), "remote-port", &["port", "4455", "websocket"]),
     entry(Tab::Remote, REMOTE, tr_noop!("Who may connect"), "remote-access", &["local network", "lan", "wlan", "wi-fi", "127.0.0.1", "localhost", "ip address", "netzwerk"]),
     entry(Tab::Remote, REMOTE, tr_noop!("Password"), "remote-password", &["password", "websocket", "secret", "copy", "New password"]),
+    // Captions
+    entry(Tab::Captions, CAPTIONS, tr_noop!("Live captions"), "captions", &["subtitles", "speech recognition", "speech to text", "transcript", "cc", "accessibility", "deaf", "untertitel", "spracherkennung", "barrierefreiheit", "gehörlos"]),
+    entry(Tab::Captions, CAPTIONS, tr_noop!("Speech"), "captions-language", &["caption language", "speech model", "english", "deutsch", "german", "sprache", "spracherkennung"]),
+    entry(Tab::Captions, CAPTIONS, tr_noop!("Speech model"), "captions-model", &["download", "delete", "recognition", "herunterladen", "sprachmodell"]),
+    entry(Tab::Captions, CAPTIONS, tr_noop!("Listen to"), "captions-channel", &["mic", "microphone", "audio channel", "source", "mikrofon"]),
+    entry(Tab::Captions, CAPTIONS, tr_noop!("Hidden words"), "captions-hidden", &["swear words", "censor", "filter", "blacklist", "bad words", "schimpfwörter", "zensieren"]),
+    entry(Tab::Captions, CAPTIONS, tr_noop!("Send with the stream as closed captions"), "captions-stream", &["cc", "cea-708", "608", "twitch", "youtube", "viewers", "untertitel"]),
+    entry(Tab::Captions, CAPTIONS, tr_noop!("Save next to the recording as subtitles"), "captions-file", &["srt", "subtitle file", "recording", "aufnahme", "untertitel"]),
 ];
 
 /// `text`, an English message id, in `language`: the same lookup as the
@@ -492,7 +505,7 @@ mod tests {
             assert_eq!(Tab::from_index(i as i32), Some(tab));
             assert_eq!(Tab::from_key(tab.key()), tab);
         }
-        assert_eq!(Tab::from_index(9), None);
+        assert_eq!(Tab::from_index(10), None);
         assert_eq!(Tab::from_index(-1), None);
         assert_eq!(Tab::from_key(""), Tab::General);
         assert_eq!(Tab::from_key("gone"), Tab::General);

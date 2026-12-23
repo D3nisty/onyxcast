@@ -318,10 +318,11 @@ export component SettingsWindow inherits Window {
         @tr("Accounts & Alerts"),
         @tr("Hotkeys"),
         @tr("Remote control"),
+        @tr("Captions"),
     ];
     // Segoe Fluent Icons: Settings, Color, Streaming, Record, Video,
-    // Volume, People, Keyboard, Remote.
-    property <[string]> tab-icons: ["\u{E713}", "\u{E790}", "\u{E93E}", "\u{E7C8}", "\u{E714}", "\u{E767}", "\u{E716}", "\u{E765}", "\u{E8AF}"];
+    // Volume, People, Keyboard, Remote, ClosedCaption.
+    property <[string]> tab-icons: ["\u{E713}", "\u{E790}", "\u{E93E}", "\u{E7C8}", "\u{E714}", "\u{E767}", "\u{E716}", "\u{E765}", "\u{E8AF}", "\u{E7F0}"];
     // A narrow window lists the tabs by their icons only.
     property <bool> compact: root.width < 620px;
     // Too narrow for the language chips beside their label (QA F53).
@@ -586,6 +587,32 @@ export component SettingsWindow inherits Window {
     callback remote-copy-password();
     callback remote-new-password();
 
+    // --- Live captions (src/captions.rs; applies at once) ----------------------------
+    in-out property <bool> captions-enabled;
+    callback captions-toggled(bool);
+    callback captions-restart();
+    // "en" or "de"
+    in-out property <string> captions-language: "en";
+    callback choose-captions-language(string);
+    // The speech model for that language: how it is doing, and its download.
+    in property <string> captions-model;
+    in property <bool> captions-installed;
+    in property <bool> captions-can-download;
+    in property <bool> captions-downloading;
+    in property <float> captions-progress;
+    callback captions-download();
+    callback captions-cancel();
+    callback captions-delete();
+    in property <[string]> captions-channels;
+    in property <int> captions-channel: -1;
+    callback choose-captions-channel(int);
+    in-out property <string> captions-hidden;
+    callback apply-captions-hidden(string);
+    in-out property <bool> captions-in-stream;
+    callback captions-stream-toggled(bool);
+    in-out property <bool> captions-file;
+    callback captions-file-toggled(bool);
+
     // A result or a problem, shown at the bottom.
     in property <string> message;
     in property <bool> message-error;
@@ -613,6 +640,9 @@ export component SettingsWindow inherits Window {
     }
     changed remote-access => {
         root.choose-remote-access(self.remote-access);
+    }
+    changed captions-language => {
+        root.choose-captions-language(self.captions-language);
     }
 
     // Puts `text` on the clipboard.
@@ -646,6 +676,7 @@ export component SettingsWindow inherits Window {
         accounts.to-top();
         hotkeys-page.to-top();
         remote-page.to-top();
+        captions-page.to-top();
     }
 
     // Opens the Audio tab at the AUDIO section, its heading at the top, or
@@ -873,6 +904,27 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "remote-password" {
             return { top: remote-password-row.y, height: remote-password-hint.y + remote-password-hint.height - remote-password-row.y };
+        }
+        if anchor == "captions" {
+            return { top: captions-heading.y, height: captions-status-row.y + captions-status-row.height - captions-heading.y };
+        }
+        if anchor == "captions-language" {
+            return { top: captions-language-row.y, height: captions-language-row.height };
+        }
+        if anchor == "captions-model" {
+            return { top: captions-model-row.y, height: captions-model-hint.y + captions-model-hint.height - captions-model-row.y };
+        }
+        if anchor == "captions-channel" {
+            return { top: captions-channel-row.y, height: captions-channel-hint.y + captions-channel-hint.height - captions-channel-row.y };
+        }
+        if anchor == "captions-hidden" {
+            return { top: captions-hidden-row.y, height: captions-hidden-hint.y + captions-hidden-hint.height - captions-hidden-row.y };
+        }
+        if anchor == "captions-stream" {
+            return { top: captions-stream-row.y, height: captions-stream-hint.y + captions-stream-hint.height - captions-stream-row.y };
+        }
+        if anchor == "captions-file" {
+            return { top: captions-file-row.y, height: captions-file-hint.y + captions-file-hint.height - captions-file-row.y };
         }
         return { top: 0px, height: 0px };
     }
@@ -2714,6 +2766,179 @@ export component SettingsWindow inherits Window {
                     }
                     remote-password-hint := Hint {
                         text: @tr("A password is always needed. It is kept in the Windows Credential Manager, never in a file or log.");
+                    }
+                }
+
+                // 9 Captions -------------------------------------------------------------
+                captions-page := Page {
+                    visible: root.search == "" && root.tab == 9;
+                    holding: root.tab == 9 && root.anchor != "";
+                    target-top: root.held.top;
+                    target-bottom: root.held.top + root.held.height;
+                    marked: root.marking;
+                    scrolled => {
+                        root.anchor = "";
+                    }
+
+                    captions-heading := Section {
+                        text: @tr("LIVE CAPTIONS");
+                    }
+                    Hint {
+                        text: @tr("Writes down what you say while you stream or record. Your PC does it by itself: nothing you say is sent anywhere, and it costs nothing. To show the text in the picture, add the source “Live Captions” to your scenes. Everything on this page applies at once.");
+                    }
+                    Toggle {
+                        text: @tr("Live captions");
+                        checked <=> root.captions-enabled;
+                        toggled => {
+                            root.captions-toggled(self.checked);
+                        }
+                    }
+                    captions-status-row := HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        Text {
+                            horizontal-stretch: 1;
+                            min-height: Theme.control-height;
+                            text: App.captions-status;
+                            color: App.captions-failed ? Theme.live : App.captions-listening ? Theme.fg-primary : Theme.fg-muted;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if App.captions-failed: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Try again");
+                                clicked => {
+                                    root.captions-restart();
+                                }
+                            }
+                        }
+                    }
+
+                    Gap { }
+                    captions-language-row := StackingRow {
+                        stacked: root.width < 480px;
+                        label: @tr("Speech");
+                        Choice {
+                            options: ["en", "de"];
+                            // The languages' own names, in every language.
+                            labels: ["English", "Deutsch"];
+                            value <=> root.captions-language;
+                        }
+                    }
+                    captions-model-row := StackingRow {
+                        stacked: root.width < 480px;
+                        label: @tr("Speech model");
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: Theme.space-xs;
+                            Text {
+                                text: root.captions-model;
+                                color: root.captions-installed || root.captions-downloading ? Theme.fg-primary : Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                wrap: word-wrap;
+                            }
+                            if root.captions-downloading: Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.bg-raised;
+                                accessible-role: progress-indicator;
+                                accessible-label: @tr("Speech model");
+                                accessible-value-minimum: 0;
+                                accessible-value-maximum: 100;
+                                accessible-value: round(root.captions-progress * 100);
+                                Rectangle {
+                                    x: 0px;
+                                    width: parent.width * clamp(root.captions-progress, 0, 1);
+                                    border-radius: 3px;
+                                    background: Theme.accent;
+                                }
+                            }
+                        }
+                        if root.captions-downloading: Button {
+                            text: @tr("Cancel");
+                            clicked => {
+                                root.captions-cancel();
+                            }
+                        }
+                        if !root.captions-downloading && !root.captions-installed: Button {
+                            icon: Icons.download;
+                            show-text: true;
+                            text: @tr("Download");
+                            enabled: root.captions-can-download;
+                            clicked => {
+                                root.captions-download();
+                            }
+                        }
+                        if !root.captions-downloading && root.captions-installed: Button {
+                            icon: Icons.remove;
+                            text: @tr("Delete the speech model");
+                            clicked => {
+                                root.captions-delete();
+                            }
+                        }
+                    }
+                    captions-model-hint := Hint {
+                        text: @tr("Recognises speech on your PC, on the processor. It comes from the projects that make it: sherpa-onnx (Apache 2.0 licence) and the Kroko speech models by Banafo (CC BY-SA licence). Each language has a model of its own.");
+                    }
+
+                    Gap { }
+                    captions-channel-row := PickerRow {
+                        label: @tr("Listen to");
+                        DropDown {
+                            horizontal-stretch: 1;
+                            label: @tr("Listen to");
+                            options: root.captions-channels;
+                            current: root.captions-channel;
+                            chosen(i) => {
+                                root.choose-captions-channel(i);
+                            }
+                        }
+                    }
+                    captions-channel-hint := Hint {
+                        text: @tr("After its filters, and only while it isn't muted.");
+                    }
+                    captions-hidden-row := FormRow {
+                        label: @tr("Hidden words");
+                        TextField {
+                            label: @tr("Hidden words");
+                            placeholder: @tr("Separated by commas");
+                            text <=> root.captions-hidden;
+                            accepted(text) => {
+                                root.apply-captions-hidden(text);
+                            }
+                        }
+                        Button {
+                            text: @tr("Apply");
+                            clicked => {
+                                root.apply-captions-hidden(root.captions-hidden);
+                            }
+                        }
+                    }
+                    captions-hidden-hint := Hint {
+                        text: @tr("Shown as *** everywhere. A * stands for any letters: “dam*” also hides “damned”.");
+                    }
+
+                    Gap { }
+                    captions-stream-row := Toggle {
+                        text: @tr("Send with the stream as closed captions");
+                        checked <=> root.captions-in-stream;
+                        toggled => {
+                            root.captions-stream-toggled(self.checked);
+                        }
+                    }
+                    captions-stream-hint := Hint {
+                        text: @tr("Viewers turn them on with CC in the player, where the platform offers it. Works with RTMP and SRT, not with WHIP. They need no source in the picture.");
+                    }
+                    captions-file-row := Toggle {
+                        text: @tr("Save next to the recording as subtitles");
+                        checked <=> root.captions-file;
+                        toggled => {
+                            root.captions-file-toggled(self.checked);
+                        }
+                    }
+                    captions-file-hint := Hint {
+                        text: @tr("An .srt file with the recording's name, for players and video editors.");
                     }
                 }
 

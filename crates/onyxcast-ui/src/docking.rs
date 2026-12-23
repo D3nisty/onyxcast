@@ -1730,6 +1730,7 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::Camera => PanelKind::Camera,
         PanelId::Multiview => PanelKind::Multiview,
         PanelId::Guests => PanelKind::Guests,
+        PanelId::Captions => PanelKind::Captions,
         PanelId::Plugin(_) => PanelKind::Plugin,
         PanelId::Browser(_) => PanelKind::Browser,
     };
@@ -1754,6 +1755,7 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::Camera => PanelId::Camera,
         PanelKind::Multiview => PanelId::Multiview,
         PanelKind::Guests => PanelId::Guests,
+        PanelKind::Captions => PanelId::Captions,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)

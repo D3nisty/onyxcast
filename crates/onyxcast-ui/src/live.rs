@@ -51,7 +51,7 @@ pub(crate) struct Live {
     /// `App.gate-levels`).
     pub(crate) gate_levels: Rc<VecModel<f32>>,
     /// The core's mixer entries, with their shared meters.
-    audio_info: RefCell<Vec<AudioInfo>>,
+    pub(crate) audio_info: RefCell<Vec<AudioInfo>>,
     meters: RefCell<Vec<[ChannelMeter; METER_CHANNELS]>>,
     meter_timer: Timer,
     meter_fast: Cell<bool>,
@@ -200,6 +200,7 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
     shell.each_app(|app| app.set_hidden_audio(hidden));
     *live.audio_info.borrow_mut() = entries;
     crate::docking::update_mini_audio(shell);
+    crate::captions::channels_changed(shell);
     panels_changed(shell);
 }
 

@@ -12,6 +12,7 @@ import { VerticalPanel } from "vertical.slint";
 import { CameraPanel } from "camera.slint";
 import { MultiviewPanel } from "multiview.slint";
 import { GuestsPanel } from "guests.slint";
+import { CaptionsPanel } from "captions.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
@@ -2827,6 +2828,10 @@ export component PanelContent inherits Rectangle {
         height: parent.height;
     }
     if root.panel.kind == PanelKind.camera: CameraPanel {
+        width: parent.width;
+        height: parent.height;
+    }
+    if root.panel.kind == PanelKind.captions: CaptionsPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;

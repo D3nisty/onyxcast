@@ -1211,11 +1211,18 @@ impl Drop for HeldOutput {
     }
 }
 
-/// Receives the next file's path from each "file_changed" signal.
+/// Receives the next file's path from each "file_changed" signal, and how
+/// many frames the files before it have.
 struct FileWatch {
-    changed: mpsc::Receiver<String>,
+    changed: mpsc::Receiver<(String, u64)>,
     /// Owned by the signal connection; freed after disconnecting in Drop.
-    sender: *mut mpsc::Sender<String>,
+    sender: *mut FileSender,
+}
+
+struct FileSender {
+    changed: mpsc::Sender<(String, u64)>,
+    /// The output that signals; it outlives the connection.
+    output: *mut sys::obs_output_t,
 }
 
 impl Output {
@@ -1254,7 +1261,10 @@ impl Output {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let sender = Box::into_raw(Box::new(tx));
+        let sender = Box::into_raw(Box::new(FileSender {
+            changed: tx,
+            output: self.as_ptr(),
+        }));
         // SAFETY: the output is live; sender stays valid until Drop
         // disconnects the callback.
         unsafe {
@@ -1275,7 +1285,28 @@ impl Output {
     /// The path of a file the output switched to since the last call, if
     /// any (see [`Output::watch_files`]). The file before it is finished.
     pub fn next_file(&self) -> Option<String> {
+        self.next_file_at().map(|(path, _)| path)
+    }
+
+    /// [`Output::next_file`], and how many frames all files before it have
+    /// together: where in the recording the new one begins.
+    pub fn next_file_at(&self) -> Option<(String, u64)> {
         self.files.as_ref()?.changed.try_recv().ok()
+    }
+
+    /// Puts `text` into the stream as a closed caption (CEA-708) with the
+    /// next frame that can carry one, replacing the one before; a blank text
+    /// clears it. Viewers switch captions on in their player. Shown are at
+    /// most 32 characters a line; H.264, HEVC and AV1 can carry them, and
+    /// libobs only puts them into frames no other frame is made from
+    /// (B-frames), so a stream without those has none.
+    pub fn caption(&self, text: &str) {
+        let Ok(text) = CString::new(text) else {
+            return;
+        };
+        // SAFETY: the output is live; the text is copied. libobs does
+        // nothing while the output isn't running.
+        unsafe { sys::obs_output_output_caption_text2(self.as_ptr(), text.as_ptr(), 0.0) };
     }
 
     /// Whether the output type can pause (`OBS_OUTPUT_CAN_PAUSE`).
@@ -1693,12 +1724,16 @@ unsafe extern "C" fn on_reconnected(data: *mut c_void, _cd: *mut sys::calldata_t
 
 unsafe extern "C" fn on_file_changed(data: *mut c_void, cd: *mut sys::calldata_t) {
     let mut path: *const std::ffi::c_char = std::ptr::null();
-    // SAFETY: data is the Sender we registered; cd is the signal's calldata
-    // whose "next_file" string it owns, copied before returning.
+    // SAFETY: data is the FileSender we registered, whose output is the one
+    // signalling; cd is the signal's calldata whose "next_file" string it
+    // owns, copied before returning.
     unsafe {
         sys::calldata_get_string(cd, c"next_file".as_ptr(), &raw mut path);
-        let path = owned_str(path);
-        let _ = (*data.cast::<mpsc::Sender<String>>()).send(path);
+        let sender = &*data.cast::<FileSender>();
+        // The keyframe the new file starts with is counted already.
+        let frames = sys::obs_output_get_total_frames(sender.output) - 1;
+        let frames = u64::try_from(frames).unwrap_or(0);
+        let _ = sender.changed.send((owned_str(path), frames));
     }
 }
 

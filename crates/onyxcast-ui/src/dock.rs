@@ -204,6 +204,8 @@ pub enum PanelId {
     Multiview,
     /// People who join by a link (`crate::guests`).
     Guests,
+    /// The live captions: their switch and what was said last (§5.33).
+    Captions,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -284,7 +286,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -300,9 +302,10 @@ impl PanelId {
         Self::Camera,
         Self::Multiview,
         Self::Guests,
+        Self::Captions,
     ];
 
-    const NAMES: [&'static str; 15] = [
+    const NAMES: [&'static str; 16] = [
         "preview",
         "scenes",
         "sources",
@@ -318,6 +321,7 @@ impl PanelId {
         "camera",
         "multiview",
         "guests",
+        "captions",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -417,6 +421,7 @@ impl PanelId {
             Self::Camera => tr!("Camera").into(),
             Self::Multiview => tr!("Multiview").into(),
             Self::Guests => tr!("Guests").into(),
+            Self::Captions => tr!("Captions").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -462,7 +467,7 @@ impl PanelId {
             | Self::Multiview
             | Self::Guests => "Production",
             Self::Mixer => "Audio",
-            Self::Controls | Self::Stats => "Live",
+            Self::Controls | Self::Stats | Self::Captions => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",
             Self::Plugin(_) => "Plugins",
             Self::Browser(_) => "Browser docks",
@@ -3923,6 +3928,17 @@ mod tests {
         assert!(matches!(group, Some(Node::Tabs(tabs)) if tabs.tabs == [Multiview]));
         let back = Layout::from_toml(&layout.to_toml()).unwrap();
         assert!(back.is_open(Multiview));
+    }
+
+    #[test]
+    fn captions_panel_in_layout_files() {
+        assert_eq!(Captions.key(), "captions");
+        assert_eq!(PanelId::from_key("captions"), Some(Captions));
+        let mut layout = streaming();
+        assert!(!layout.is_open(Captions), "in no layout by default");
+        layout.open(Captions);
+        let back = Layout::from_toml(&layout.to_toml()).unwrap();
+        assert!(back.is_open(Captions));
     }
 
     /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a

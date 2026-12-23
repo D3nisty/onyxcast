@@ -18,6 +18,7 @@ use onyxcast_obs::{Canvas, Data, Encoder, Output, Service};
 use super::enhanced::{Again, Asking, TRACKS_STOP, Tracks, ends_qualities};
 use super::{Engine, NVENC, STOP_TIMEOUT, encoder_label, stop_reason};
 use crate::bandwidth::fallback_servers;
+use crate::captions::stream::StreamText;
 use crate::destinations::{
     Destination, load_destination_key, main_destination_name, upload_warning,
 };
@@ -101,17 +102,19 @@ pub(super) struct Target {
     pub(super) failed: Option<String>,
 }
 
-struct Running {
+pub(super) struct Running {
     output: Output,
     picture: Picture,
     /// Its own encoders, if it gets several qualities.
     tracks: Option<Tracks>,
     /// The stream delay it started with; stopping sends the delayed rest
     /// first, so it takes this much longer.
-    delay: Duration,
+    pub(super) delay: Duration,
     state: DestinationState,
     live_since: Option<Instant>,
     stop_requested: Option<Instant>,
+    /// The number of the closed caption it was last sent.
+    caption: u64,
     // The output holds its own references; these keep ours until it's done.
     _service: Service,
     /// WHIP's Opus encoder. Each has its own: they cost next to nothing.
@@ -227,7 +230,20 @@ impl Stream {
         }
     }
 
-    fn running(&self) -> impl Iterator<Item = (&Target, &Running)> {
+    /// Sends each destination the closed caption that is due there: a
+    /// delayed stream sends frames that old.
+    pub(super) fn send_captions(&mut self, texts: &StreamText, now: Instant) {
+        for running in self.targets.iter_mut().filter_map(|t| t.running.as_mut()) {
+            if let Some((number, text)) = texts.due(running.delay, running.caption, now) {
+                running.caption = number;
+                running
+                    .output
+                    .caption(if text.is_empty() { " " } else { text });
+            }
+        }
+    }
+
+    pub(super) fn running(&self) -> impl Iterator<Item = (&Target, &Running)> {
         self.targets
             .iter()
             .filter_map(|t| t.running.as_ref().map(|r| (t, r)))
@@ -671,6 +687,7 @@ impl Engine<'_> {
             state: DestinationState::Connecting,
             live_since: None,
             stop_requested: None,
+            caption: self.captions.newest_text(),
             _service: service,
             _opus: opus,
         })

@@ -570,6 +570,8 @@ pub(crate) enum Scroll {
     Audio(AudioChannel),
     /// The Video tab's VERTICAL PICTURE section.
     Vertical,
+    /// The Captions tab.
+    Captions,
 }
 
 /// The row of `channel`'s device picker in the AUDIO section.
@@ -586,6 +588,7 @@ fn scroll(window: &SettingsWindow, to: Scroll) {
             window.invoke_scroll_to_audio(i32::try_from(audio_row(channel)).unwrap_or(0));
         }
         Scroll::Vertical => window.invoke_show_option(Tab::Video.index(), "vertical".into()),
+        Scroll::Captions => window.invoke_show_option(Tab::Captions.index(), "captions".into()),
     }
 }
 
@@ -654,6 +657,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
     crate::remote::connect(&window);
+    crate::captions::connect(&window);
     window.on_choose_profile(|name| defer(move |shell| choose_profile(shell, &name)));
     window.on_choose_collection(|name| {
         defer(move |shell| {
@@ -1241,6 +1245,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_overlay(shell, w);
     fill_audio(shell, w);
     crate::remote::fill(shell, w);
+    crate::captions::fill(shell, w);
     w.set_ui_scale(shell.settings.borrow().ui_scale_percent() as i32);
     w.set_chat_text_size(shell.settings.borrow().chat_text_px().unwrap_or(0) as i32);
     themes::fill(shell, w);
@@ -1599,6 +1604,7 @@ fn save(shell: &Shell) {
     crate::alerts::update_goal(shell);
     crate::camera::hotkeys_changed(shell);
     crate::remote::set_port(shell, port);
+    crate::captions::set_hidden(shell, &w.get_captions_hidden());
     let streaming = *shell.live.stream.borrow() != StreamState::Idle;
     let message = if streaming {
         tr!(
@@ -1798,6 +1804,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::ToggleSceneSwitcher => crate::hotkeys::toggle_switcher(shell),
         HotkeyAction::CameraAutofocus => crate::camera::hold_autofocus(shell),
         HotkeyAction::CameraRecord => crate::camera::record(shell),
+        HotkeyAction::ToggleCaptions => crate::captions::toggle(shell),
     }
 }
 

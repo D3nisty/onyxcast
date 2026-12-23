@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioChannel, AudioState, CameraSettings, GuestSettings, MultiviewSettings, ShownIn};
+use crate::{
+    AudioChannel, AudioState, CameraSettings, CaptionSettings, GuestSettings, MultiviewSettings,
+    ShownIn,
+};
 pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
@@ -92,6 +95,9 @@ pub struct Settings {
     pub remote: RemoteSettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
+    /// Live captions (`docs/concept.md` §5.33).
+    #[serde(skip_serializing_if = "CaptionSettings::is_default")]
+    pub captions: CaptionSettings,
     /// The settings window: its last tab and its Service list
     /// (`docs/concept.md` §5.5).
     #[serde(skip_serializing_if = "SettingsWindowSettings::is_default")]
@@ -671,6 +677,7 @@ pub struct HotkeySettings {
     pub toggle_scene_switcher: Option<String>,
     pub camera_autofocus: Option<String>,
     pub camera_record: Option<String>,
+    pub toggle_captions: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -706,6 +713,8 @@ pub enum HotkeyAction {
     CameraAutofocus,
     /// Starts or stops the recording on that camera's card.
     CameraRecord,
+    /// Live captions on or off.
+    ToggleCaptions,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -740,7 +749,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -763,6 +772,7 @@ impl HotkeyAction {
         Self::ToggleSceneSwitcher,
         Self::CameraAutofocus,
         Self::CameraRecord,
+        Self::ToggleCaptions,
     ];
 
     pub fn label(self) -> &'static str {
@@ -791,6 +801,7 @@ impl HotkeyAction {
             Self::ToggleSceneSwitcher => tr!("Automatic scene switching on/off"),
             Self::CameraAutofocus => tr!("Camera: hold/release autofocus"),
             Self::CameraRecord => tr!("Camera: start/stop recording in the camera"),
+            Self::ToggleCaptions => tr!("Live captions on/off"),
         }
     }
 
@@ -822,6 +833,7 @@ impl HotkeyAction {
             Self::ToggleSceneSwitcher => "toggle_scene_switcher",
             Self::CameraAutofocus => "camera_autofocus",
             Self::CameraRecord => "camera_record",
+            Self::ToggleCaptions => "toggle_captions",
         }
     }
 
@@ -863,6 +875,7 @@ impl HotkeySettings {
             HotkeyAction::ToggleSceneSwitcher => &self.toggle_scene_switcher,
             HotkeyAction::CameraAutofocus => &self.camera_autofocus,
             HotkeyAction::CameraRecord => &self.camera_record,
+            HotkeyAction::ToggleCaptions => &self.toggle_captions,
         }
     }
 
@@ -885,6 +898,7 @@ impl HotkeySettings {
             HotkeyAction::ToggleSceneSwitcher => &mut self.toggle_scene_switcher,
             HotkeyAction::CameraAutofocus => &mut self.camera_autofocus,
             HotkeyAction::CameraRecord => &mut self.camera_record,
+            HotkeyAction::ToggleCaptions => &mut self.toggle_captions,
         }
     }
 
@@ -938,6 +952,7 @@ impl Default for Settings {
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),
             camera: CameraSettings::default(),
+            captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
             wizard_pending: false,

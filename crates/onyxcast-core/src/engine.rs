@@ -86,9 +86,14 @@ pub(crate) fn run(
     // A source's audio turning on or off (a window capture's "Capture
     // Audio", say) changes who is in the mixer; libobs tells us from its
     // own threads, so this only wakes the loop. A full queue already will.
+    let words = wake.clone();
     let audio_watch = AudioActivityWatch::new(move || {
         let _ = wake.try_send(Message::AudioActivity);
     });
+    engine.captions.set_wake(move || {
+        let _ = words.try_send(Message::Captions);
+    });
+    engine.sync_captions();
 
     // The first event, and the first look if it is on.
     engine.run_switcher();
@@ -126,7 +131,8 @@ pub(crate) fn run(
                 engine.send_selection();
             }
             Some(Message::Shutdown) => break,
-            None => {}
+            // Looked after below.
+            Some(Message::Captions) | None => {}
         }
         if engine.run_switcher() {
             engine.sync_selective();
@@ -135,6 +141,7 @@ pub(crate) fn run(
             engine.send_selection();
         }
         engine.show_remote(false);
+        engine.sync_captions();
     }
     drop(audio_watch);
     engine.shutdown();
@@ -203,6 +210,8 @@ struct Recording {
     output: Output,
     /// The file being written; a split starts the next one.
     path: PathBuf,
+    /// When it started, on libobs' clock.
+    start_ns: u64,
     /// When it started, moved on by the time spent paused.
     since: Instant,
     /// When the current pause began.
@@ -334,6 +343,7 @@ struct Engine<'a> {
     vertical_through: std::cell::Cell<Option<(usize, u32)>>,
     /// The recording's own picture; before the scenes like the vertical one.
     selective: selective::Selective,
+    captions: captions::Captions,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
     /// The selected source of the current scene.
@@ -522,6 +532,7 @@ impl<'a> Engine<'a> {
             vertical_size: (0, 0),
             vertical_through: std::cell::Cell::new(None),
             selective: Default::default(),
+            captions: captions::Captions::new(&config.captions),
             scenes: Vec::new(),
             current: None,
             selected: None,
@@ -957,6 +968,7 @@ impl<'a> Engine<'a> {
                     self.save_collection();
                 }
             }
+            C::SetCaptions(settings) => self.set_captions(settings),
             C::StartBandwidthTest(test) => self.start_bandwidth_test(*test),
             C::CancelBandwidthTest => self.cancel_bandwidth_test(),
             C::CheckPc => self.emit(Event::Pc(self.pc_info())),
@@ -983,6 +995,7 @@ impl<'a> Engine<'a> {
             || self.selected.is_some()
             || self.vertical_waits()
             || self.selective.waits()
+            || self.captions.waits()
     }
 
     /// How long to wait for the next command before looking around;
@@ -1514,7 +1527,18 @@ impl<'a> Engine<'a> {
         }
         // New sources go to track 1 only (libobs' default is every track).
         source.set_audio_mixers(Tracks::FIRST.mask());
-        self.put_in_scene(scene, source, kind.fills_canvas())
+        let id = self.put_in_scene(scene, source, kind.fills_canvas())?;
+        if kind == SourceKind::Captions
+            && let Some(entry) = self.find_any_item(id)
+        {
+            // Where subtitles belong. Held at the bottom centre: the source
+            // gets its size only with its first picture.
+            let (width, height) = (canvas.0 as f32, canvas.1 as f32);
+            (entry.item).place(width / 2.0, height * 0.95, onyxcast_obs::align::BOTTOM);
+            self.publish_transforms();
+            self.save_collection();
+        }
+        Some(id)
     }
 
     /// Puts `source` on top of `scene`, fitted to the canvas if `fills`;
@@ -2329,6 +2353,7 @@ impl<'a> Engine<'a> {
         match self.start_file(Self::create_recording) {
             Ok(recording) => {
                 log::info!("recording to {}", recording.path.display());
+                self.begin_subtitles(&recording.path, recording.start_ns);
                 self.recording = Some(recording);
                 self.emit_recording_state();
             }
@@ -2362,12 +2387,14 @@ impl<'a> Engine<'a> {
             output.set_audio_encoder(encoder, index);
         }
         output.watch_files();
+        let start_ns = onyxcast_obs::clock_ns();
         output.start().map_err(err)?;
         let isolated = self.start_isolated(&path, &audio);
         let vertical = self.start_vertical_file(&path, &dir, &audio);
         Ok(Recording {
             output,
             path,
+            start_ns,
             since: Instant::now(),
             paused_at: None,
             stop_requested: None,
@@ -2450,6 +2477,7 @@ impl<'a> Engine<'a> {
             if let Some(vertical) = &recording.vertical {
                 vertical.stop();
             }
+            self.end_subtitles();
             self.emit(Event::Recording(RecordingState::Stopping));
         }
     }
@@ -2494,6 +2522,7 @@ impl<'a> Engine<'a> {
         }
         isolated::finish(&recording.isolated);
         drop(recording);
+        self.end_subtitles();
         self.emit(Event::Recording(RecordingState::Idle));
         self.apply_video();
         self.apply_vertical();
@@ -2554,6 +2583,8 @@ impl<'a> Engine<'a> {
                 vertical.finish();
             }
         }
+        self.end_subtitles();
+        self.shut_down_captions();
         self.vertical_view = None;
         self.vertical = None;
         self.drop_selective();
@@ -2828,6 +2859,7 @@ mod audio_devices;
 mod bandwidth;
 mod browser_docks;
 mod cameras;
+mod captions;
 mod editing;
 mod enhanced;
 mod file_transitions;

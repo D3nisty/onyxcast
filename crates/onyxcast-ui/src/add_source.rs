@@ -243,6 +243,20 @@ fn guide(kind: SourceKind) -> Guide {
             ],
             tr!("It reads what Windows shows in its media controls, so no login is needed."),
         ),
+        K::Captions => (
+            C::Stream,
+            tr!(
+                "What you say as text on stream, for viewers without sound or who don't hear well. Your PC writes it down itself; your voice is sent nowhere."
+            ),
+            [
+                tr!(
+                    "In the settings, under Captions, download the speech model and turn captions on."
+                ),
+                tr!("Add it and place it where it covers nothing important."),
+                tr!("Choose the font, size, colours and how long a line stays."),
+            ],
+            tr!("Nothing shows until you speak; changing a setting shows a sample for a moment."),
+        ),
         K::PngTuber => (
             C::Camera,
             tr!("A picture of a character that moves its mouth when you talk, without a camera."),

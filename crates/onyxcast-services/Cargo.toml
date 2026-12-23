@@ -12,6 +12,8 @@ publish.workspace = true
 data-encoding = "2.11"
 image = { version = "0.25", default-features = false, features = ["png", "gif", "webp", "jpeg"] }
 log = "0.4.35"
+# The live captions' library comes in a zip file; image brings it anyway.
+miniz_oxide = "0.9"
 # PKCE and Kick's signatures; rustls uses it anyway.
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

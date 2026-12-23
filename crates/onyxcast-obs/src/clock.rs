@@ -16,6 +16,12 @@ use windows_sys::Win32::System::Time::{
 /// 100 ns intervals between 1601-01-01 (the FILETIME epoch) and 1970-01-01.
 const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
 
+/// The clock libobs stamps sound and pictures with (ns).
+pub fn clock_ns() -> u64 {
+    // SAFETY: only reads the performance counter.
+    unsafe { onyxcast_obs_sys::os_gettime_ns() }
+}
+
 /// A local date and time, to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LocalTime {

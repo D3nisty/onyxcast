@@ -6,6 +6,8 @@ use onyxcast_obs::{Context, Data, SPOUT_SOURCE, Source};
 /// The libobs type id of the chat source; the UI registers the type
 /// (see [`crate::CoreConfig::frame_sources`]).
 pub const CHAT_SOURCE: &str = "onyxcast_chat";
+/// The libobs type id of the live captions (registered by the UI).
+pub const CAPTIONS_SOURCE: &str = "onyxcast_captions";
 /// The libobs type id of the Now Playing source (registered by the UI).
 pub const NOW_PLAYING_SOURCE: &str = "onyxcast_now_playing";
 /// The libobs type id of the PNGTuber source (registered by the UI).
@@ -42,6 +44,8 @@ pub enum SourceKind {
     AppAudio,
     /// The Twitch chat, drawn by Onyxcast (no browser).
     Chat,
+    /// What the streamer says, as text.
+    Captions,
     /// The song playing in Spotify, YouTube Music, Apple Music, …
     NowPlaying,
     /// A picture that talks when the mic hears the streamer.
@@ -52,7 +56,7 @@ pub enum SourceKind {
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 16] = [
+    pub const ALL: [SourceKind; 17] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -66,6 +70,7 @@ impl SourceKind {
         SourceKind::AudioOutput,
         SourceKind::AppAudio,
         SourceKind::Chat,
+        SourceKind::Captions,
         SourceKind::NowPlaying,
         SourceKind::PngTuber,
         SourceKind::VTubeStudio,
@@ -87,6 +92,7 @@ impl SourceKind {
             SourceKind::AudioOutput => tr!("Audio Output Capture"),
             SourceKind::AppAudio => tr!("Application Audio Capture"),
             SourceKind::Chat => tr!("Chat"),
+            SourceKind::Captions => tr!("Live Captions"),
             SourceKind::NowPlaying => tr!("Now Playing"),
             SourceKind::PngTuber => tr!("PNGTuber"),
             SourceKind::VTubeStudio => tr!("VTube Studio"),
@@ -109,6 +115,7 @@ impl SourceKind {
             SourceKind::AudioOutput => "audio_output",
             SourceKind::AppAudio => "app_audio",
             SourceKind::Chat => "chat",
+            SourceKind::Captions => "captions",
             SourceKind::NowPlaying => "now_playing",
             SourceKind::PngTuber => "pngtuber",
             SourceKind::VTubeStudio => "vtube_studio",
@@ -136,6 +143,7 @@ impl SourceKind {
             SourceKind::AudioOutput => tr!("desktop sound"),
             SourceKind::AppAudio => tr!("only the sound of a window or game"),
             SourceKind::Chat => tr!("Twitch chat on stream"),
+            SourceKind::Captions => tr!("what you say, as text"),
             SourceKind::NowPlaying => tr!("the song playing, with its cover"),
             SourceKind::PngTuber => tr!("a picture that talks with your mic"),
             SourceKind::VTubeStudio => tr!("your avatar via Spout2, transparent"),
@@ -156,6 +164,7 @@ impl SourceKind {
                 | SourceKind::AudioOutput
                 | SourceKind::AppAudio
                 | SourceKind::Chat
+                | SourceKind::Captions
                 | SourceKind::NowPlaying
                 | SourceKind::PngTuber
                 | SourceKind::VTubeStudio
@@ -197,6 +206,7 @@ impl SourceKind {
             SourceKind::AudioOutput => "wasapi_output_capture",
             SourceKind::AppAudio => "wasapi_process_output_capture",
             SourceKind::Chat => CHAT_SOURCE,
+            SourceKind::Captions => CAPTIONS_SOURCE,
             SourceKind::NowPlaying => NOW_PLAYING_SOURCE,
             SourceKind::PngTuber => PNGTUBER_SOURCE,
             SourceKind::VTubeStudio => SPOUT_SOURCE,
@@ -243,6 +253,7 @@ impl SourceKind {
             | SourceKind::Image
             | SourceKind::AppAudio
             | SourceKind::Chat
+            | SourceKind::Captions
             | SourceKind::NowPlaying
             | SourceKind::PngTuber
             | SourceKind::VTubeStudio => Data::new(),
