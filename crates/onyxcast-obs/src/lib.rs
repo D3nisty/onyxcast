@@ -105,7 +105,7 @@ pub use screenshot::Screenshot;
 pub use source_recording::SourceRecording;
 pub use speech::{
     Endpoint, Recognizer, SPEECH_LIBRARY, SPEECH_LIBRARY_VERSION, SPEECH_RUNTIME, SpeechError,
-    SpeechFiles, SpeechToken, below_normal_priority,
+    SpeechFiles, SpeechToken,
 };
 pub use spout::{SPOUT_SOURCE, SenderInfo, spout_sender, spout_senders};
 pub use sys::PINNED_VERSION;

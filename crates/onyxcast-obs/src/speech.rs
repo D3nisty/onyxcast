@@ -130,21 +130,32 @@ struct RawResult {
 
 type Handle = *const c_void;
 
+// The signatures in c-api.h; most take the recognizer, then the stream.
+type Version = unsafe extern "C" fn() -> *const c_char;
+type Create = unsafe extern "C" fn(*const RecognizerConfig) -> Handle;
+type Destroy = unsafe extern "C" fn(Handle);
+type CreateStream = unsafe extern "C" fn(Handle) -> Handle;
+type Accept = unsafe extern "C" fn(Handle, i32, *const f32, i32);
+type Ask = unsafe extern "C" fn(Handle, Handle) -> i32;
+type Act = unsafe extern "C" fn(Handle, Handle);
+type TakeResult = unsafe extern "C" fn(Handle, Handle) -> *const RawResult;
+type DestroyResult = unsafe extern "C" fn(*const RawResult);
+
 /// The functions used, from the loaded library.
 #[derive(Clone, Copy)]
 struct Api {
-    version: unsafe extern "C" fn() -> *const c_char,
-    create: unsafe extern "C" fn(*const RecognizerConfig) -> Handle,
-    destroy: unsafe extern "C" fn(Handle),
-    create_stream: unsafe extern "C" fn(Handle) -> Handle,
-    destroy_stream: unsafe extern "C" fn(Handle),
-    accept: unsafe extern "C" fn(Handle, i32, *const f32, i32),
-    is_ready: unsafe extern "C" fn(Handle, Handle) -> i32,
-    decode: unsafe extern "C" fn(Handle, Handle),
-    result: unsafe extern "C" fn(Handle, Handle) -> *const RawResult,
-    destroy_result: unsafe extern "C" fn(*const RawResult),
-    reset: unsafe extern "C" fn(Handle, Handle),
-    is_endpoint: unsafe extern "C" fn(Handle, Handle) -> i32,
+    version: Version,
+    create: Create,
+    destroy: Destroy,
+    create_stream: CreateStream,
+    destroy_stream: Destroy,
+    accept: Accept,
+    is_ready: Ask,
+    decode: Act,
+    result: TakeResult,
+    destroy_result: DestroyResult,
+    reset: Act,
+    is_endpoint: Ask,
 }
 
 /// The loaded library, once per process. It is never unloaded: ONNX
@@ -214,18 +225,20 @@ fn load(dir: &Path) -> Result<Api, SpeechError> {
         use std::mem::transmute as f;
         type P = unsafe extern "system" fn() -> isize;
         Api {
-            version: f::<P, _>(symbol(c"SherpaOnnxGetVersionStr")?),
-            create: f::<P, _>(symbol(c"SherpaOnnxCreateOnlineRecognizer")?),
-            destroy: f::<P, _>(symbol(c"SherpaOnnxDestroyOnlineRecognizer")?),
-            create_stream: f::<P, _>(symbol(c"SherpaOnnxCreateOnlineStream")?),
-            destroy_stream: f::<P, _>(symbol(c"SherpaOnnxDestroyOnlineStream")?),
-            accept: f::<P, _>(symbol(c"SherpaOnnxOnlineStreamAcceptWaveform")?),
-            is_ready: f::<P, _>(symbol(c"SherpaOnnxIsOnlineStreamReady")?),
-            decode: f::<P, _>(symbol(c"SherpaOnnxDecodeOnlineStream")?),
-            result: f::<P, _>(symbol(c"SherpaOnnxGetOnlineStreamResult")?),
-            destroy_result: f::<P, _>(symbol(c"SherpaOnnxDestroyOnlineRecognizerResult")?),
-            reset: f::<P, _>(symbol(c"SherpaOnnxOnlineStreamReset")?),
-            is_endpoint: f::<P, _>(symbol(c"SherpaOnnxOnlineStreamIsEndpoint")?),
+            version: f::<P, Version>(symbol(c"SherpaOnnxGetVersionStr")?),
+            create: f::<P, Create>(symbol(c"SherpaOnnxCreateOnlineRecognizer")?),
+            destroy: f::<P, Destroy>(symbol(c"SherpaOnnxDestroyOnlineRecognizer")?),
+            create_stream: f::<P, CreateStream>(symbol(c"SherpaOnnxCreateOnlineStream")?),
+            destroy_stream: f::<P, Destroy>(symbol(c"SherpaOnnxDestroyOnlineStream")?),
+            accept: f::<P, Accept>(symbol(c"SherpaOnnxOnlineStreamAcceptWaveform")?),
+            is_ready: f::<P, Ask>(symbol(c"SherpaOnnxIsOnlineStreamReady")?),
+            decode: f::<P, Act>(symbol(c"SherpaOnnxDecodeOnlineStream")?),
+            result: f::<P, TakeResult>(symbol(c"SherpaOnnxGetOnlineStreamResult")?),
+            destroy_result: f::<P, DestroyResult>(symbol(
+                c"SherpaOnnxDestroyOnlineRecognizerResult",
+            )?),
+            reset: f::<P, Act>(symbol(c"SherpaOnnxOnlineStreamReset")?),
+            is_endpoint: f::<P, Ask>(symbol(c"SherpaOnnxOnlineStreamIsEndpoint")?),
         }
     };
     // SAFETY: returns a static string.
@@ -457,15 +470,6 @@ fn start_time(json: &str) -> f32 {
     json.rsplit_once("\"start_time\":")
         .and_then(|(_, rest)| rest.split([',', '}']).next()?.trim().parse().ok())
         .unwrap_or(0.0)
-}
-
-/// Lets everything else on the PC go before the calling thread.
-pub fn below_normal_priority() {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-    };
-    // SAFETY: a pseudo handle to this very thread, always valid.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
 #[cfg(test)]
