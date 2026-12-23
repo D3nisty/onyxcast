@@ -37,6 +37,10 @@ impl Engine<'_> {
         }
         let copy = self.next_id();
         let vertical = self.copied_layout(index, &mut items);
+        let multiview = self.scenes[index].multiview;
+        if !multiview && let Some(source) = scene.as_source() {
+            source.set_private_flag(super::multiview::FLAG, false);
+        }
         self.scenes.insert(
             index + 1,
             SceneEntry {
@@ -47,6 +51,7 @@ impl Engine<'_> {
                 // A hotkey belongs to one scene, as in OBS.
                 hotkey: None,
                 vertical,
+                multiview,
             },
         );
         log::info!("scene duplicated");

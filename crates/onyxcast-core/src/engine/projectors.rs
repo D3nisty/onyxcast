@@ -1,13 +1,14 @@
 //! Projectors (`docs/concept.md` §5.16): the program, studio mode's
-//! preview, a scene or a source in a window of its own. Each has a display
-//! of its own, letterboxed on black like OBS's. Scenes and sources go by
-//! name; a projector whose scene or source is gone is closed.
+//! preview, a scene, a source or the multiview in a window of its own. Each
+//! has a display of its own, letterboxed on black like OBS's. Scenes and
+//! sources go by name; a projector whose scene or source is gone is closed.
+//! The Multiview panel's view is one of them too, [`MULTIVIEW_PANEL`].
 
 use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, Display, NativeWindow};
 
-use super::Engine;
-use crate::{Event, ProjectorTarget};
+use super::{Engine, multiview};
+use crate::{Event, MULTIVIEW_PANEL, ProjectorTarget};
 
 /// Around the picture, as in OBS's projectors.
 const BACKGROUND: [u8; 3] = [0, 0, 0];
@@ -15,9 +16,14 @@ const BACKGROUND: [u8; 3] = [0, 0, 0];
 pub(super) struct Projector {
     id: u64,
     target: ProjectorTarget,
-    view: Display,
+    view: View,
     /// The source the view shows (null: the main view), to notice changes.
     shown: usize,
+}
+
+enum View {
+    One(Display),
+    Multi(Box<multiview::View>),
 }
 
 /// What a target shows now: `Some(None)` for the main view, `None` if its
@@ -28,7 +34,8 @@ impl Engine<'_> {
     /// What `target` shows now.
     fn projector_source(&self, target: &ProjectorTarget) -> Shown<'_> {
         match target {
-            ProjectorTarget::Program => Some(None),
+            // The multiview looks after its scenes itself.
+            ProjectorTarget::Program | ProjectorTarget::Multiview => Some(None),
             // Outside studio mode the preview is the program.
             ProjectorTarget::Preview => Some(
                 (self.studio)
@@ -54,6 +61,9 @@ impl Engine<'_> {
         height: u32,
     ) {
         self.projectors.retain(|p| p.id != id);
+        if target == ProjectorTarget::Multiview {
+            return self.attach_multiview(id, window, width, height);
+        }
         let Some(source) = self.projector_source(&target) else {
             self.notice(tr!(
                 "Projector not opened: \"{0}\" doesn't exist",
@@ -76,20 +86,79 @@ impl Engine<'_> {
         self.projectors.push(Projector {
             id,
             target,
-            view,
+            view: View::One(view),
             shown,
         });
     }
 
-    pub(super) fn resize_projector(&self, id: u64, width: u32, height: u32) {
-        if let Some(p) = self.projectors.iter().find(|p| p.id == id) {
-            p.view.resize(width, height);
+    /// The next sync fills it.
+    fn attach_multiview(&mut self, id: u64, window: NativeWindow, width: u32, height: u32) {
+        // The panel is a part of the main window, a projector isn't.
+        let background = if id == MULTIVIEW_PANEL {
+            self.preview_background
+        } else {
+            BACKGROUND
+        };
+        match self.new_multiview(window, width, height, background) {
+            Ok(view) => self.projectors.push(Projector {
+                id,
+                target: ProjectorTarget::Multiview,
+                view: View::Multi(Box::new(view)),
+                shown: 0,
+            }),
+            Err(err) => {
+                self.notice(tr!("Multiview unavailable: {0}", err));
+                self.emit(Event::ProjectorClosed(id));
+            }
         }
     }
 
-    pub(super) fn set_projector_enabled(&self, id: u64, enabled: bool) {
-        if let Some(p) = self.projectors.iter().find(|p| p.id == id) {
-            p.view.set_enabled(enabled);
+    /// The multiview with this id.
+    pub(super) fn multiview_view(&self, id: u64) -> Option<&multiview::View> {
+        self.projectors.iter().find_map(|p| match &p.view {
+            View::Multi(view) if p.id == id => Some(&**view),
+            _ => None,
+        })
+    }
+
+    pub(super) fn resize_projector(&mut self, id: u64, width: u32, height: u32) {
+        match self.projector_view(id) {
+            Some(View::One(view)) => view.resize(width, height),
+            Some(View::Multi(view)) => view.resize(width, height),
+            None => {}
+        }
+    }
+
+    pub(super) fn set_projector_enabled(&mut self, id: u64, enabled: bool) {
+        match self.projector_view(id) {
+            Some(View::One(view)) => view.set_enabled(enabled),
+            Some(View::Multi(view)) => view.set_enabled(enabled),
+            None => {}
+        }
+    }
+
+    fn projector_view(&mut self, id: u64) -> Option<&mut View> {
+        (self.projectors.iter_mut())
+            .find(|p| p.id == id)
+            .map(|p| &mut p.view)
+    }
+
+    /// The Multiview panel follows the theme's preview background.
+    pub(super) fn set_multiview_background(&mut self, rgb: [u8; 3]) {
+        if let Some(View::Multi(view)) = self.projector_view(MULTIVIEW_PANEL) {
+            view.set_background(rgb);
+        }
+    }
+
+    /// Lets go of every scene and source, so a collection can be closed;
+    /// the next sync shows the new one's.
+    pub(super) fn empty_projectors(&mut self) {
+        for p in &mut self.projectors {
+            match &mut p.view {
+                View::One(view) => view.set_source(None),
+                View::Multi(view) => view.clear(),
+            }
+            p.shown = 0;
         }
     }
 
@@ -121,6 +190,14 @@ impl Engine<'_> {
         if self.projectors.is_empty() {
             return;
         }
+        // Taken out meanwhile, as they are changed by what the engine has.
+        let mut projectors = std::mem::take(&mut self.projectors);
+        for p in &mut projectors {
+            if let View::Multi(view) = &mut p.view {
+                self.sync_multiview(view);
+            }
+        }
+        self.projectors = projectors;
         let mut gone = Vec::new();
         let mut changed = Vec::new();
         for (index, p) in self.projectors.iter().enumerate() {
@@ -128,8 +205,10 @@ impl Engine<'_> {
                 None => gone.push(index),
                 Some(source) => {
                     let ptr = source.map_or(0, |s| s.source_ptr() as usize);
-                    if ptr != p.shown {
-                        p.view.set_source(source);
+                    if ptr != p.shown
+                        && let View::One(view) = &p.view
+                    {
+                        view.set_source(source);
                         changed.push((index, ptr));
                     }
                 }

@@ -26,6 +26,7 @@ cargo test -p onyxcast-obs --test stream -- --ignored   # meters, a UDP stream, 
 cargo test -p onyxcast-core --test core -- --ignored    # scenes, sources, recording, streaming, collections; GPU
 cargo test -p onyxcast-core --test multistream -- --ignored    # several destinations, on local RTMP servers; GPU
 cargo test -p onyxcast-core --test vertical -- --ignored    # the vertical picture, streamed and recorded; GPU
+cargo test -p onyxcast-core --test multiview -- --ignored    # the multiview's clicks and which scenes run for it; GPU
 cargo test -p onyxcast-core --test remote -- --ignored    # what remote control sees and does; GPU
 cargo test -p onyxcast-core --test scene_switching -- --ignored    # automatic scene switching; GPU
 ```

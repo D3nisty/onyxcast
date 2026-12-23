@@ -17,13 +17,14 @@ use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GetClientRect, GetForegroundWindow,
-    GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IsIconic, LoadCursorW, MINMAXINFO,
-    RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOWNA, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_CONTEXTMENU,
-    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW,
-    WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GetClientRect,
+    GetForegroundWindow, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IsIconic,
+    LoadCursorW, MINMAXINFO, RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOWNA,
+    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
+    WM_CLOSE, WM_CONTEXTMENU, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    WS_POPUP, WS_VISIBLE,
 };
 
 use crate::NativeWindow;
@@ -51,6 +52,9 @@ pub enum ProjectorEvent {
     Close,
     /// Esc was pressed.
     Escape,
+    /// The left button went down in the view (its physical pixels);
+    /// `double`: for the second time of a double click.
+    Click { at: (i32, i32), double: bool },
     /// A right-click or the menu key: the window's menu, at the click
     /// (physical screen pixels), or `None` for the menu key.
     Menu { at: Option<(i32, i32)> },
@@ -288,7 +292,8 @@ fn register_class() -> io::Result<()> {
         };
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            style: 0,
+            // For double clicks in a multiview.
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(projector_proc),
             cbClsExtra: 0,
             cbWndExtra: 0,
@@ -332,9 +337,14 @@ fn words(value: isize) -> (u32, u32) {
 /// of or above the primary monitor is negative), or `None` for -1, -1,
 /// which the menu key and Shift+F10 send.
 fn menu_point(lparam: LPARAM) -> Option<(i32, i32)> {
-    let (x, y) = words(lparam);
-    let point = (i32::from(x as u16 as i16), i32::from(y as u16 as i16));
+    let point = client_point(lparam);
     (point != (-1, -1)).then_some(point)
+}
+
+/// The signed point in a mouse message's parameter.
+fn client_point(lparam: LPARAM) -> (i32, i32) {
+    let (x, y) = words(lparam);
+    (i32::from(x as u16 as i16), i32::from(y as u16 as i16))
 }
 
 unsafe extern "system" fn projector_proc(
@@ -371,6 +381,16 @@ unsafe extern "system" fn projector_proc(
         }
         WM_KEYDOWN if wparam == WPARAM::from(VK_ESCAPE) => {
             notify(hwnd, ProjectorEvent::Escape);
+            0
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            notify(
+                hwnd,
+                ProjectorEvent::Click {
+                    at: client_point(lparam),
+                    double: msg == WM_LBUTTONDBLCLK,
+                },
+            );
             0
         }
         WM_CONTEXTMENU => {

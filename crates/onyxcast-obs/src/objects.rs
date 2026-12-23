@@ -344,6 +344,22 @@ impl Source {
         })
     }
 
+    /// [`Self::private_flag`] for one that is on unless it was turned off,
+    /// e.g. OBS's `show_in_multiview`.
+    pub fn private_flag_or_on(&self, key: &str) -> bool {
+        let ckey = crate::data::cstring(key);
+        // SAFETY: as in private_flag.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        NonNull::new(raw).is_none_or(|raw| {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call.
+            unsafe {
+                !sys::obs_data_has_user_value(data.as_ptr(), ckey.as_ptr())
+                    || sys::obs_data_get_bool(data.as_ptr(), ckey.as_ptr())
+            }
+        })
+    }
+
     /// Sets a flag in the private settings (see [`Self::private_flag`]).
     pub fn set_private_flag(&self, key: &str, on: bool) {
         let ckey = crate::data::cstring(key);

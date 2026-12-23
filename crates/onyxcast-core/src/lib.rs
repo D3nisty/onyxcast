@@ -25,6 +25,7 @@ mod destinations;
 mod engine;
 pub use engine::{Handle, handle_at};
 mod mixer;
+mod multiview;
 mod overlay;
 mod profile;
 mod recommend;
@@ -60,6 +61,7 @@ pub use mixer::{
     GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, TRACK_COUNT, Tracks,
     db_to_meter, fader_to_db, fader_to_multiplier,
 };
+pub use multiview::{BigPictures, MULTIVIEW_COUNTS, MultiviewColors, MultiviewSettings};
 pub use onyxcast_i18n::{Language, LanguageSetting};
 pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
@@ -111,6 +113,10 @@ pub use vertical::{Picture, VerticalSettings};
 pub type SceneId = u64;
 /// Identifies a source in a scene for as long as the core runs.
 pub type ItemId = u64;
+
+/// The Multiview panel's view among the projectors, whose own ids start at
+/// 1 (see [`Command::AttachProjector`]).
+pub const MULTIVIEW_PANEL: u64 = 0;
 
 /// Requests from the UI to the core. Handled one at a time, in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -289,6 +295,21 @@ pub enum Command {
     },
     /// Drops the projector's display; answered with [`Event::ProjectorClosed`].
     CloseProjector(u64),
+    /// What every multiview shows and what clicks in it do.
+    SetMultiview(MultiviewSettings),
+    /// The theme's colours for it.
+    SetMultiviewColors(MultiviewColors),
+    /// Shows a scene in the multiview or leaves it out. Saved with the
+    /// scene, as OBS does.
+    SetSceneInMultiview(SceneId, bool),
+    /// A click at `x`, `y` (physical pixels) in the multiview of projector
+    /// `id`, or the second one of a double click.
+    MultiviewClick {
+        id: u64,
+        x: i32,
+        y: i32,
+        double: bool,
+    },
     /// Adds an empty scene and makes it current.
     AddScene,
     RemoveScene(SceneId),
@@ -814,6 +835,8 @@ pub struct SceneInfo {
     pub name: String,
     /// Its "Switch to scene" hotkey, an accelerator like `"Ctrl+F1"`.
     pub hotkey: Option<String>,
+    /// Whether the multiview shows it.
+    pub multiview: bool,
 }
 
 /// A source of the current scene as the UI lists it.

@@ -36,6 +36,7 @@ mod layouts;
 mod levels;
 mod library;
 mod live;
+mod multiview;
 mod notices;
 mod now_playing;
 mod platforms;
@@ -149,6 +150,8 @@ pub(crate) struct Shell {
     selection: Cell<Option<onyxcast_core::Rect>>,
     /// The Vertical preview panel.
     vertical: vertical_preview::VerticalPreview,
+    /// The Multiview panel.
+    multiview: multiview::Panel,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
     /// The status line notice's clock.
@@ -364,6 +367,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
         vertical: vertical_preview::VerticalPreview::default(),
+        multiview: multiview::Panel::default(),
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
@@ -733,6 +737,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     services::bind_app(shell, app);
     browser_docks::bind_app(shell, app, host);
     vertical_preview::bind_app(app, host);
+    multiview::bind_app(app, host);
     properties::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
@@ -903,6 +908,8 @@ pub(crate) fn apply_theme(shell: &Shell, resolved: Resolved) {
     shell.commands.send(Command::SetSafeAreaColor([
         guides.r, guides.g, guides.b, guides.a,
     ]));
+    let colors = multiview::colors(&resolved.tokens);
+    shell.commands.send(Command::SetMultiviewColors(colors));
     if let Some(problem) = theming::report(&resolved) {
         shell.notice(&problem);
     }
@@ -984,6 +991,7 @@ fn apply(shell: &Shell, event: Event) {
             set_safe_areas(shell, safe_areas);
             let locked = shell.settings.borrow().lock_preview;
             set_lock_preview(shell, locked);
+            multiview::start(shell);
             docking::update_preview(shell);
             projectors::restore(shell);
         }
@@ -1001,6 +1009,7 @@ fn apply(shell: &Shell, event: Event) {
                 .map(|s| SceneRow {
                     id: s.id as i32,
                     name: s.name.into(),
+                    multiview: s.multiview,
                 })
                 .collect();
             shell

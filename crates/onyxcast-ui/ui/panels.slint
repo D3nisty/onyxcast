@@ -9,6 +9,7 @@ import { Choice, SyncedField } from "properties.slint";
 import { PreviewArea } from "preview_area.slint";
 import { TwitchActionsPanel } from "twitch.slint";
 import { VerticalPanel } from "vertical.slint";
+import { MultiviewPanel } from "multiview.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
@@ -2743,6 +2744,10 @@ export component PanelContent inherits Rectangle {
         chrome: false;
     }
     if root.panel.kind == PanelKind.vertical-preview: VerticalPanel {
+        width: parent.width;
+        height: parent.height;
+    }
+    if root.panel.kind == PanelKind.multiview: MultiviewPanel {
         width: parent.width;
         height: parent.height;
     }

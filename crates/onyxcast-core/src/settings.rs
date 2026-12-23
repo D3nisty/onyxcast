@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioChannel, AudioState};
+use crate::{AudioChannel, AudioState, MultiviewSettings};
 pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
@@ -113,6 +113,9 @@ pub struct Settings {
     /// (`docs/concept.md` §5.16).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub projectors: Vec<ProjectorSettings>,
+    /// The multiview, in its panel and in projectors.
+    #[serde(skip_serializing_if = "MultiviewSettings::is_default")]
+    pub multiview: MultiviewSettings,
     /// Where the main window was at the last exit, opened there again
     /// (`docs/concept.md` §5.2). `None` until the first exit.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,6 +201,8 @@ pub enum ProjectorTarget {
     Scene(String),
     /// A source, by name, at its own size.
     Source(String),
+    /// All scenes with the program and studio mode's preview.
+    Multiview,
 }
 
 impl ProjectorTarget {
@@ -208,6 +213,7 @@ impl ProjectorTarget {
             Self::Preview => tr!("Preview"),
             Self::Scene(_) => tr!("Scene"),
             Self::Source(_) => tr!("Source"),
+            Self::Multiview => tr!("Multiview"),
         }
     }
 
@@ -215,7 +221,7 @@ impl ProjectorTarget {
     pub fn name(&self) -> Option<&str> {
         match self {
             Self::Scene(name) | Self::Source(name) => Some(name),
-            Self::Program | Self::Preview => None,
+            Self::Program | Self::Preview | Self::Multiview => None,
         }
     }
 }
@@ -236,6 +242,10 @@ pub enum ProjectorKind {
 #[serde(default)]
 pub struct ProjectorSettings {
     pub kind: ProjectorKind,
+    /// The multiview. Not a kind: a version that doesn't know the kind
+    /// couldn't read the settings at all; so it opens the program.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub multiview: bool,
     /// The scene's or source's name; empty for the program and preview.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
@@ -254,6 +264,9 @@ pub struct ProjectorSettings {
 impl ProjectorSettings {
     /// What it shows; `None` if a scene or source has no name.
     pub fn target(&self) -> Option<ProjectorTarget> {
+        if self.multiview {
+            return Some(ProjectorTarget::Multiview);
+        }
         let name = || (!self.name.is_empty()).then(|| self.name.clone());
         Some(match self.kind {
             ProjectorKind::Program => ProjectorTarget::Program,
@@ -266,13 +279,14 @@ impl ProjectorSettings {
     /// Settings for a projector of `target`, placed nowhere yet.
     pub fn for_target(target: &ProjectorTarget) -> Self {
         let kind = match target {
-            ProjectorTarget::Program => ProjectorKind::Program,
+            ProjectorTarget::Program | ProjectorTarget::Multiview => ProjectorKind::Program,
             ProjectorTarget::Preview => ProjectorKind::Preview,
             ProjectorTarget::Scene(_) => ProjectorKind::Scene,
             ProjectorTarget::Source(_) => ProjectorKind::Source,
         };
         Self {
             kind,
+            multiview: *target == ProjectorTarget::Multiview,
             name: target.name().unwrap_or_default().to_owned(),
             ..Self::default()
         }
@@ -897,6 +911,7 @@ impl Default for Settings {
             recent_sources: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),
+            multiview: MultiviewSettings::default(),
             main_window: None,
             mini_window: None,
         }

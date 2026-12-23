@@ -1,6 +1,6 @@
 //! Projectors (`docs/concept.md` §5.16): the program, studio mode's
-//! preview, a scene or a source in a window of its own, windowed or
-//! fullscreen on a monitor, as in OBS.
+//! preview, a scene, a source or the multiview in a window of its own,
+//! windowed or fullscreen on a monitor, as in OBS.
 //!
 //! Each projector is a native window ([`ProjectorWindow`]) with a libobs
 //! display of its own on the core thread. Windows open without taking the
@@ -67,6 +67,11 @@ impl Projectors {
         let open = self.open.borrow();
         let p = open.iter().find(|p| p.id == id)?;
         Some((p.placement.clone(), p.on_top))
+    }
+
+    /// Whether projector `id` shows the multiview.
+    pub(crate) fn is_multiview(&self, id: u64) -> bool {
+        (self.open.borrow().iter()).any(|p| p.id == id && p.target == ProjectorTarget::Multiview)
     }
 }
 
@@ -445,6 +450,11 @@ fn on_event(shell: &Shell, id: u64, event: ProjectorEvent) {
             minimized,
         } => resized(shell, id, (width, height), !minimized),
         ProjectorEvent::Moved => save(shell),
+        ProjectorEvent::Click { at, double } => {
+            if shell.projectors.is_multiview(id) {
+                crate::multiview::click(shell, id, at, double);
+            }
+        }
         ProjectorEvent::Close => close(shell, id),
         ProjectorEvent::Escape => {
             if matches!(
@@ -573,6 +583,10 @@ mod tests {
         assert_eq!(
             title(&ProjectorTarget::Source("Cam".into()), true),
             "Fullscreen Projector (Source) - Cam"
+        );
+        assert_eq!(
+            title(&ProjectorTarget::Multiview, false),
+            "Windowed Projector (Multiview)"
         );
     }
 

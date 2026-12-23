@@ -181,7 +181,10 @@ mod tests {
         for panel in PanelId::ALL {
             let open = !matches!(
                 panel,
-                PanelId::Transitions | PanelId::TwitchActions | PanelId::VerticalPreview
+                PanelId::Transitions
+                    | PanelId::TwitchActions
+                    | PanelId::VerticalPreview
+                    | PanelId::Multiview
             );
             assert_eq!(streaming.is_open(panel), open, "{panel:?}");
         }

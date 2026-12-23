@@ -199,6 +199,8 @@ pub enum PanelId {
     TwitchActions,
     /// The second, upright picture (`crate::vertical_preview`).
     VerticalPreview,
+    /// All scenes as small live pictures (`crate::multiview`).
+    Multiview,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -279,7 +281,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -292,9 +294,10 @@ impl PanelId {
         Self::Transitions,
         Self::TwitchActions,
         Self::VerticalPreview,
+        Self::Multiview,
     ];
 
-    const NAMES: [&'static str; 12] = [
+    const NAMES: [&'static str; 13] = [
         "preview",
         "scenes",
         "sources",
@@ -307,6 +310,7 @@ impl PanelId {
         "transitions",
         "twitch-actions",
         "vertical-preview",
+        "multiview",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -403,6 +407,7 @@ impl PanelId {
             Self::Transitions => tr!("Transitions").into(),
             Self::TwitchActions => tr!("Twitch Actions").into(),
             Self::VerticalPreview => tr!("Vertical preview").into(),
+            Self::Multiview => tr!("Multiview").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -443,7 +448,8 @@ impl PanelId {
             | Self::Scenes
             | Self::Sources
             | Self::Transitions
-            | Self::VerticalPreview => "Production",
+            | Self::VerticalPreview
+            | Self::Multiview => "Production",
             Self::Mixer => "Audio",
             Self::Controls | Self::Stats => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",
@@ -459,11 +465,19 @@ impl PanelId {
     pub fn min_size(self) -> (f32, f32) {
         match self {
             Self::Preview => (320.0, 200.0),
+            // Below that the names in the pictures can't be read.
+            Self::Multiview => (240.0, 160.0),
             // Go live, Record, the replay buffer, the virtual camera, the
             // status and the output line.
             Self::Controls => (220.0, 280.0),
             _ => (180.0, 140.0),
         }
+    }
+
+    /// A picture that is meant to be seen beside the others, not as a tab
+    /// over them.
+    fn is_extra_picture(self) -> bool {
+        matches!(self, Self::VerticalPreview | Self::Multiview)
     }
 
     /// Where [`Layout::open`] puts the panel when it is reopened.
@@ -867,11 +881,12 @@ impl Layout {
     /// main window's dock area; `category` gives a panel's library category.
     ///
     /// Docked: a reopened preview goes along the top, the vertical one along
-    /// the right, both to be seen beside the others. Any other panel joins
-    /// the largest group with a panel of its category as a tab, else splits
-    /// the largest group in two where both halves keep their panels'
-    /// [`PanelId::min_size`] (the preview's group only if it is the only
-    /// one), else becomes a tab of the largest group but the preview's.
+    /// the right and the multiview along the bottom, all to be seen beside
+    /// the others. Any other panel joins the largest group with a panel of
+    /// its category as a tab, else splits the largest group in two where
+    /// both halves keep their panels' [`PanelId::min_size`] (the preview's
+    /// group only if it is the only one), else becomes a tab of the largest
+    /// group but the preview's.
     /// Grid: free cells of at least the panel's minimum size, else the same
     /// steps on the boxes.
     pub fn show(&mut self, panel: PanelId, area: Rect, category: &dyn Fn(PanelId) -> String) {
@@ -883,7 +898,7 @@ impl Layout {
         }
         match self.arrange {
             Arrange::Grid => self.show_grid(panel, area, category),
-            Arrange::Docked if matches!(panel, PanelId::Preview | PanelId::VerticalPreview) => {
+            Arrange::Docked if panel == PanelId::Preview || panel.is_extra_picture() => {
                 self.insert(Tabs::new([panel]), Target::Edge(panel.reopen_zone()));
             }
             Arrange::Docked => {
@@ -997,7 +1012,7 @@ impl Layout {
         // A box of the same category.
         let kind = category(panel);
         let same = order.iter().copied().find(|&i| {
-            panel != PanelId::VerticalPreview
+            !panel.is_extra_picture()
                 && !has_preview(&self.grid[i])
                 && self.grid[i].group.tabs.iter().any(|&p| category(p) == kind)
         });
@@ -3872,6 +3887,22 @@ mod tests {
         assert!(matches!(group, Some(Node::Tabs(tabs)) if tabs.tabs == [VerticalPreview]));
         let back = Layout::from_toml(&layout.to_toml()).unwrap();
         assert!(back.is_open(VerticalPreview));
+    }
+
+    #[test]
+    fn multiview_panel_in_layout_files() {
+        assert_eq!(Multiview.key(), "multiview");
+        assert_eq!(PanelId::from_key("multiview"), Some(Multiview));
+        let mut layout = streaming();
+        assert!(!layout.is_open(Multiview), "in no layout by default");
+        layout.open(Multiview);
+        let Some(GroupRef::Docked(path)) = layout.find(Multiview) else {
+            panic!("not docked");
+        };
+        let group = node_at(layout.root.as_ref().unwrap(), &path);
+        assert!(matches!(group, Some(Node::Tabs(tabs)) if tabs.tabs == [Multiview]));
+        let back = Layout::from_toml(&layout.to_toml()).unwrap();
+        assert!(back.is_open(Multiview));
     }
 
     /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a

@@ -144,6 +144,8 @@ struct SceneEntry {
     /// "Switch to scene" hotkey; kept here, so a rename keeps it.
     hotkey: Option<String>,
     vertical: vertical::Layout,
+    /// Whether the multiview shows it.
+    multiview: bool,
 }
 
 struct ItemEntry {
@@ -283,6 +285,8 @@ struct Engine<'a> {
     browser_docks: std::collections::HashMap<String, browser_docks::BrowserDock>,
     /// Open projectors and their views.
     projectors: Vec<projectors::Projector>,
+    multiview: crate::MultiviewSettings,
+    multiview_colors: crate::MultiviewColors,
     program_enabled: bool,
     /// In studio mode, the scene that is live (`current` is the one being
     /// edited); `None` outside studio mode.
@@ -468,6 +472,8 @@ impl<'a> Engine<'a> {
             source_view: None,
             browser_docks: std::collections::HashMap::new(),
             projectors: Vec::new(),
+            multiview: crate::MultiviewSettings::default(),
+            multiview_colors: crate::MultiviewColors::default(),
             program_enabled: true,
             program: None,
             studio: false,
@@ -687,6 +693,10 @@ impl<'a> Engine<'a> {
             C::ResizeProjector { id, width, height } => self.resize_projector(id, width, height),
             C::SetProjectorEnabled { id, enabled } => self.set_projector_enabled(id, enabled),
             C::CloseProjector(id) => self.close_projector(id),
+            C::SetMultiview(settings) => self.set_multiview(settings),
+            C::SetMultiviewColors(colors) => self.set_multiview_colors(colors),
+            C::SetSceneInMultiview(id, on) => self.set_scene_in_multiview(id, on),
+            C::MultiviewClick { id, x, y, double } => self.multiview_click(id, (x, y), double),
             C::SetPreviewBackground(rgb) => {
                 self.preview_background = rgb;
                 if let Some(preview) = &self.preview {
@@ -698,6 +708,7 @@ impl<'a> Engine<'a> {
                 if let Some(view) = &self.vertical_view {
                     view.display.set_background(rgb);
                 }
+                self.set_multiview_background(rgb);
             }
             C::SetSafeAreas(shown) => {
                 self.safe_areas = shown;
@@ -1193,6 +1204,7 @@ impl<'a> Engine<'a> {
             items: Vec::new(),
             hotkey: None,
             vertical: vertical::Layout::default(),
+            multiview: true,
         });
         Some(id)
     }
@@ -1390,6 +1402,7 @@ impl<'a> Engine<'a> {
                     id: s.id,
                     name: s.name.clone(),
                     hotkey: s.hotkey.clone(),
+                    multiview: s.multiview,
                 })
                 .collect(),
             current: self.current,
@@ -1875,6 +1888,7 @@ impl<'a> Engine<'a> {
         if let Some(view) = &self.source_view {
             view.set_source(None);
         }
+        self.empty_projectors();
         self.scenes.clear();
         self.ctx.wait_for_destroyed();
         self.collection = name;
@@ -1954,6 +1968,7 @@ impl<'a> Engine<'a> {
                 id: scene_id,
                 hotkey: file.scene_hotkeys.get(&name).cloned(),
                 name,
+                multiview: multiview::shown(&scene),
                 scene,
                 items,
                 vertical: vertical::Layout::default(),
@@ -2741,6 +2756,7 @@ mod interact;
 mod isolated;
 mod item_transitions;
 mod monitoring;
+mod multiview;
 mod projectors;
 mod recording;
 mod remote;

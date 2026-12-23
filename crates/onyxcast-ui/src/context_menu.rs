@@ -25,8 +25,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use onyxcast_core::{
-    Arrange, AudioId, CameraLayout, Command, FilterOwner, ItemId, ItemTransform, NativeWindow,
-    Order, ProjectorTarget, SceneId, Transform, make_popup, monitors, work_area,
+    Arrange, AudioId, BigPictures, CameraLayout, Command, FilterOwner, ItemId, ItemTransform,
+    MULTIVIEW_COUNTS, MultiviewSettings, NativeWindow, Order, ProjectorTarget, SceneId, Transform,
+    make_popup, monitors, work_area,
 };
 use onyxcast_i18n::tr;
 use slint::platform::WindowEvent;
@@ -88,6 +89,7 @@ pub(crate) enum ProjectorFor {
     Preview,
     Scene(SceneId),
     Source(ItemId),
+    Multiview,
 }
 
 /// What picking a menu entry does.
@@ -149,6 +151,9 @@ pub(crate) enum Action {
     ArrangeVertical(ItemId, Arrange),
     ResetVertical,
     VerticalSettings,
+    /// What every multiview shows (`crate::multiview`).
+    SetMultiview(MultiviewSettings),
+    SceneInMultiview(SceneId, bool),
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -520,8 +525,71 @@ pub(crate) fn vertical_menu(selected: Option<(ItemId, Option<bool>)>, locked: bo
     entries
 }
 
-/// A scene's menu; `index` is its place among `count` scenes.
-pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> {
+/// What the multiview's menu, in the panel and in a projector, has of its
+/// own.
+pub(crate) fn multiview_entries(now: MultiviewSettings) -> Vec<Entry> {
+    let set = |text: &str, change: MultiviewSettings| {
+        Entry::new(text, "", Action::SetMultiview(change)).checked(change == now)
+    };
+    let big = BigPictures::ALL
+        .into_iter()
+        .map(|big| {
+            let text = match big {
+                BigPictures::Above => tr!("Above the scenes"),
+                BigPictures::Below => tr!("Below the scenes"),
+                BigPictures::Left => tr!("Left of the scenes"),
+                BigPictures::Right => tr!("Right of the scenes"),
+                BigPictures::None => tr!("Don't show"),
+            };
+            set(text, MultiviewSettings { big, ..now })
+        })
+        .collect();
+    let scenes = MULTIVIEW_COUNTS
+        .into_iter()
+        .map(|scenes| {
+            set(
+                &tr!("Up to {0}", scenes),
+                MultiviewSettings { scenes, ..now },
+            )
+        })
+        .collect();
+    let toggle = |text: &str, on: bool, change: MultiviewSettings| {
+        Entry::new(text, "", Action::SetMultiview(change)).checked(on)
+    };
+    vec![
+        Entry::submenu(tr!("Program and preview"), icon::PROJECTOR, big),
+        Entry::submenu(tr!("Number of scenes"), icon::GRID, scenes),
+        toggle(
+            tr!("Show names"),
+            now.names,
+            MultiviewSettings {
+                names: !now.names,
+                ..now
+            },
+        ),
+        toggle(
+            tr!("Click switches scenes"),
+            now.click,
+            MultiviewSettings {
+                click: !now.click,
+                ..now
+            },
+        ),
+        toggle(
+            tr!("Double click goes live in studio mode"),
+            now.double_click,
+            MultiviewSettings {
+                double_click: !now.double_click,
+                ..now
+            },
+        )
+        .enabled(now.click),
+    ]
+}
+
+/// A scene's menu; `index` is its place among `count` scenes, `multiview`
+/// whether it is in the multiview.
+pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize, multiview: bool) -> Vec<Entry> {
     vec![
         Entry::new(tr!("Rename"), icon::RENAME, Action::RenameScene(id)),
         Entry::new(tr!("Duplicate"), icon::COPY, Action::DuplicateScene(id)),
@@ -536,6 +604,12 @@ pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize) -> Vec<Entry> 
         )
         .enabled(index + 1 < count),
         Entry::separator(),
+        Entry::new(
+            tr!("Show in the multiview"),
+            icon::GRID,
+            Action::SceneInMultiview(id, !multiview),
+        )
+        .checked(multiview),
         Entry::new(
             tr!("Automatic scene switching…"),
             icon::SWITCHER,
@@ -602,9 +676,9 @@ pub(crate) fn projector_submenu(
 }
 
 /// The projector submenus a preview menu ends with: the program, and in
-/// studio mode the preview as well.
+/// studio mode the preview as well; and the multiview.
 pub(crate) fn preview_projectors(studio: bool, monitors: &[ScreenLabel]) -> Vec<Entry> {
-    if studio {
+    let mut entries = if studio {
         vec![
             projector_submenu(tr!("Preview projector"), ProjectorFor::Preview, monitors),
             projector_submenu(tr!("Program projector"), ProjectorFor::Program, monitors),
@@ -615,7 +689,13 @@ pub(crate) fn preview_projectors(studio: bool, monitors: &[ScreenLabel]) -> Vec<
             ProjectorFor::Program,
             monitors,
         )]
-    }
+    };
+    entries.push(projector_submenu(
+        tr!("Multiview projector"),
+        ProjectorFor::Multiview,
+        monitors,
+    ));
+    entries
 }
 
 /// A projector window's own menu: fullscreen on a monitor (`fullscreen`:
@@ -828,6 +908,8 @@ enum Subject {
     Preview,
     /// The vertical preview.
     Vertical,
+    /// The Multiview panel.
+    Multiview,
     Source(ItemId),
     Scene(SceneId),
     Audio(AudioId),
@@ -987,6 +1069,13 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     app.on_scene_menu(subject_menu(Subject::Scene));
     app.on_source_menu(subject_menu(Subject::Source));
     app.on_audio_menu(subject_menu(Subject::Audio));
+    app.on_multiview_menu(move |x, y| {
+        defer(move |shell| {
+            if let Some(anchor) = click_anchor(shell, host, (x, y)) {
+                open(shell, Subject::Multiview, anchor);
+            }
+        });
+    });
     app.on_transition_menu(move |x, y| {
         defer(move |shell| {
             if let Some(anchor) = click_anchor(shell, host, (x, y)) {
@@ -1123,6 +1212,14 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                 app.get_lock_preview(),
             )
         }
+        Subject::Multiview => with_projectors(
+            multiview_entries(shell.settings.borrow().multiview),
+            vec![projector_submenu(
+                tr!("Projector"),
+                ProjectorFor::Multiview,
+                &monitor_labels(),
+            )],
+        ),
         Subject::Source(id) => with_projectors(
             source_entries(source_facts(shell, id)?, false),
             vec![projector_submenu(
@@ -1134,8 +1231,9 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
         Subject::Scene(id) => {
             let id32 = i32::try_from(id).ok()?;
             let index = shell.scenes.iter().position(|s| s.id == id32)?;
+            let multiview = shell.scenes.row_data(index)?.multiview;
             with_projectors(
-                scene_menu(id, index, shell.scenes.row_count()),
+                scene_menu(id, index, shell.scenes.row_count(), multiview),
                 vec![projector_submenu(
                     tr!("Projector"),
                     ProjectorFor::Scene(id),
@@ -1153,7 +1251,12 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                 crate::projectors::Placement::Fullscreen { monitor, .. } => Some(monitor),
                 crate::projectors::Placement::Windowed => None,
             };
-            projector_menu(id, &monitor_labels(), fullscreen, on_top)
+            let own = projector_menu(id, &monitor_labels(), fullscreen, on_top);
+            if shell.projectors.is_multiview(id) {
+                with_projectors(multiview_entries(shell.settings.borrow().multiview), own)
+            } else {
+                own
+            }
         }
         Subject::Transitions => {
             let app = shell.main.global::<App>();
@@ -1779,6 +1882,8 @@ fn run(shell: &Shell, action: Action) {
         Action::VerticalSettings => {
             crate::settings_window::open_at(shell, crate::settings_window::Scroll::Vertical);
         }
+        Action::SetMultiview(settings) => crate::multiview::set(shell, settings),
+        Action::SceneInMultiview(id, on) => send(Command::SetSceneInMultiview(id, on)),
         Action::StudioMode(on) => crate::set_studio_mode(shell, on),
         Action::SafeAreas(on) => crate::set_safe_areas(shell, on),
         Action::Screenshot => shell.commands.send(Command::Screenshot),
@@ -1853,6 +1958,7 @@ fn projector_target(shell: &Shell, what: ProjectorFor) -> Option<ProjectorTarget
     Some(match what {
         ProjectorFor::Program => ProjectorTarget::Program,
         ProjectorFor::Preview => ProjectorTarget::Preview,
+        ProjectorFor::Multiview => ProjectorTarget::Multiview,
         ProjectorFor::Scene(id) => {
             ProjectorTarget::Scene(current_name(shell, RenameTarget::Scene(id))?)
         }
@@ -2300,12 +2406,12 @@ mod tests {
     #[test]
     fn scene_menu_entries() {
         let enabled = |index, count| {
-            (scene_menu(3, index, count).iter())
+            (scene_menu(3, index, count, true).iter())
                 .map(|e| e.enabled)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            labels(&scene_menu(3, 0, 2)),
+            labels(&scene_menu(3, 0, 2, true)),
             [
                 "Rename",
                 "Duplicate",
@@ -2314,21 +2420,28 @@ mod tests {
                 "Move up",
                 "Move down",
                 "",
+                "Show in the multiview",
                 "Automatic scene switching…"
             ]
         );
         // The last scene can't be removed or moved, but it can be copied.
-        let switching = [false, true];
+        let others = [false, true, true];
         assert_eq!(enabled(0, 1)[..6], [true, true, false, false, false, false]);
         assert_eq!(enabled(0, 3)[..6], [true, true, true, false, false, true]);
         assert_eq!(enabled(2, 3)[..6], [true, true, true, false, true, false]);
-        assert_eq!(enabled(0, 1)[6..], switching);
+        assert_eq!(enabled(0, 1)[6..], others);
+        for on in [false, true] {
+            let menu = scene_menu(3, 0, 2, on);
+            let entry = find(&menu, "Show in the multiview");
+            assert_eq!(entry.checked, Some(on));
+            assert_eq!(entry.action, Some(Action::SceneInMultiview(3, !on)));
+        }
         assert_eq!(
-            scene_menu(3, 1, 3)[1].action,
+            scene_menu(3, 1, 3, true)[1].action,
             Some(Action::DuplicateScene(3))
         );
         assert_eq!(
-            scene_menu(3, 1, 3)[4].action,
+            scene_menu(3, 1, 3, true)[4].action,
             Some(Action::MoveScene(3, Order::Up))
         );
     }
@@ -2404,13 +2517,54 @@ mod tests {
             ["Windowed"]
         );
         // The preview: the program, and in studio mode the preview first.
-        assert_eq!(labels(&preview_projectors(false, &monitors)), ["Projector"]);
+        assert_eq!(
+            labels(&preview_projectors(false, &monitors)),
+            ["Projector", "Multiview projector"]
+        );
         let studio = preview_projectors(true, &monitors);
-        assert_eq!(labels(&studio), ["Preview projector", "Program projector"]);
+        assert_eq!(
+            labels(&studio),
+            [
+                "Preview projector",
+                "Program projector",
+                "Multiview projector"
+            ]
+        );
+        assert_eq!(
+            studio[2].submenu[2].action,
+            Some(Action::OpenProjector(ProjectorFor::Multiview, None))
+        );
         assert_eq!(
             studio[0].submenu[0].action,
             Some(Action::OpenProjector(ProjectorFor::Preview, Some(0)))
         );
+    }
+
+    #[test]
+    fn multiview_menu_changes_one_thing_each() {
+        let now = MultiviewSettings::default();
+        let entries = multiview_entries(now);
+        let big = &find(&entries, "Program and preview").submenu;
+        assert_eq!(find(big, "Above the scenes").checked, Some(true));
+        assert_eq!(
+            find(big, "Left of the scenes").action,
+            Some(Action::SetMultiview(MultiviewSettings {
+                big: BigPictures::Left,
+                ..now
+            }))
+        );
+        let scenes = &find(&entries, "Number of scenes").submenu;
+        assert_eq!(find(scenes, "Up to 8").checked, Some(true));
+        assert_eq!(scenes.len(), 4);
+        assert_eq!(find(&entries, "Show names").checked, Some(true));
+        // Without clicks there is no double click either.
+        let entries = multiview_entries(MultiviewSettings {
+            click: false,
+            ..now
+        });
+        let double = find(&entries, "Double click goes live in studio mode");
+        assert!(!double.enabled);
+        assert_eq!(double.checked, Some(true));
     }
 
     #[test]
@@ -2472,16 +2626,17 @@ mod tests {
     #[test]
     fn keys_skip_separators_and_disabled_rows() {
         // Rename, Duplicate, Remove (off), separator, Move up (off), Move
-        // down (off), separator, Automatic scene switching.
-        let entries = scene_menu(3, 0, 1);
+        // down (off), separator, Show in the multiview, Automatic scene
+        // switching.
+        let entries = scene_menu(3, 0, 1, true);
         assert_eq!(step(&entries, None, 1), Some(0));
         assert_eq!(step(&entries, Some(1), 1), Some(7));
-        let entries = scene_menu(3, 0, 2);
+        let entries = scene_menu(3, 0, 2, true);
         assert_eq!(step(&entries, Some(2), 1), Some(5));
         // Wraps around.
-        assert_eq!(step(&entries, Some(7), 1), Some(0));
-        assert_eq!(step(&entries, Some(0), -1), Some(7));
-        assert_eq!(step(&entries, None, -1), Some(7));
+        assert_eq!(step(&entries, Some(8), 1), Some(0));
+        assert_eq!(step(&entries, Some(0), -1), Some(8));
+        assert_eq!(step(&entries, None, -1), Some(8));
         assert_eq!(step(&disabled(entries.clone()), None, 1), None);
         assert_eq!(step(&[], None, 1), None);
         // In a submenu: Order of the top-most source, Move to top and Move

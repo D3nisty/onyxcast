@@ -5,6 +5,8 @@
 export struct SceneRow {
     id: int,
     name: string,
+    // The multiview shows it.
+    multiview: bool,
 }
 
 // A quick transition button: its id and label ("Fade 300 ms").
@@ -87,7 +89,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, multiview, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -654,6 +656,11 @@ export global App {
     // Asks first, then arranges the scene automatically again.
     callback reset-vertical();
     callback open-vertical-settings();
+    // The Multiview panel (src/multiview.rs): where it is, and a click at x, y
+    // (both in physical pixels) or the second one of a double click.
+    callback multiview-geometry(int, int, int, int);
+    callback multiview-click(int, int, /* double */ bool);
+    callback multiview-menu(length, length);
     callback set-source-visible(int, bool);
     // OBS's padlock: a locked source can't be moved or resized in the preview.
     callback set-source-locked(int, bool);
