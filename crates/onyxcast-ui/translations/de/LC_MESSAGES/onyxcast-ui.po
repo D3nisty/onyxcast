@@ -197,7 +197,7 @@ msgid "the encoders don't get going"
 msgstr "die Encoder kommen nicht in Gang"
 
 #: crates/onyxcast-core/src/engine/enhanced.rs:280
-#: crates/onyxcast-core/src/enhanced.rs:375
+#: crates/onyxcast-core/src/enhanced.rs:363
 msgid "Twitch says: {0}"
 msgstr "Twitch sagt: {0}"
 
@@ -875,35 +875,35 @@ msgstr "der Encoder ist fehlgeschlagen"
 msgid "an error occurred"
 msgstr "ein Fehler ist aufgetreten"
 
-#: crates/onyxcast-core/src/enhanced.rs:367
+#: crates/onyxcast-core/src/enhanced.rs:355
 msgid "Twitch's answer can't be read"
 msgstr "die Antwort von Twitch ist nicht lesbar"
 
-#: crates/onyxcast-core/src/enhanced.rs:376
+#: crates/onyxcast-core/src/enhanced.rs:364
 msgid "Twitch doesn't offer it for this PC or this channel"
 msgstr "Twitch bietet es für diesen PC oder diesen Kanal nicht an"
 
-#: crates/onyxcast-core/src/enhanced.rs:380
+#: crates/onyxcast-core/src/enhanced.rs:368
 msgid "Twitch asks for more qualities than possible"
 msgstr "Twitch verlangt mehr Qualitäten als möglich"
 
-#: crates/onyxcast-core/src/enhanced.rs:397
+#: crates/onyxcast-core/src/enhanced.rs:385
 msgid "Twitch's answer names no server"
 msgstr "in der Antwort von Twitch steht kein Server"
 
-#: crates/onyxcast-core/src/enhanced.rs:403
+#: crates/onyxcast-core/src/enhanced.rs:391
 msgid "Twitch asks for sound this app can't send"
 msgstr "Twitch verlangt einen Ton, den diese App nicht senden kann"
 
-#: crates/onyxcast-core/src/enhanced.rs:469
+#: crates/onyxcast-core/src/enhanced.rs:457
 msgid "this PC lacks the encoder Twitch asks for ({0})"
 msgstr "diesem PC fehlt der Encoder, den Twitch verlangt ({0})"
 
-#: crates/onyxcast-core/src/enhanced.rs:473
+#: crates/onyxcast-core/src/enhanced.rs:461
 msgid "Twitch asks for a picture this app can't send"
 msgstr "Twitch verlangt ein Bild, das diese App nicht senden kann"
 
-#: crates/onyxcast-core/src/enhanced.rs:486
+#: crates/onyxcast-core/src/enhanced.rs:474
 msgid "Twitch asks for a frame rate this app can't make from {0} FPS"
 msgstr "Twitch verlangt eine Bildrate, die diese App aus {0} FPS nicht machen kann"
 
