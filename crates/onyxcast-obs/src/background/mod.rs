@@ -165,7 +165,7 @@ impl Shared {
 
     /// The worker's life: waits for pictures until told to stop.
     fn work(&self) {
-        below_normal_priority();
+        crate::speech::below_normal_priority();
         let mut segmenter: Option<Segmenter> = None;
         loop {
             let (job, after) = {
@@ -208,14 +208,6 @@ impl Shared {
             desk.spent += started.elapsed().as_secs_f64();
         }
     }
-}
-
-fn below_normal_priority() {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-    };
-    // SAFETY: a pseudo handle to this very thread, always valid.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
 // --- The GPU side ------------------------------------------------------------------

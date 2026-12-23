@@ -27,6 +27,11 @@ unsafe extern "C" fn handler(
         return;
     }
 
+    // SAFETY: libobs passes a NUL-terminated format.
+    if says_captions(unsafe { CStr::from_ptr(format) }.to_bytes()) {
+        return;
+    }
+
     let mut text = sys::dstr {
         array: std::ptr::null_mut(),
         len: 0,
@@ -41,5 +46,26 @@ unsafe extern "C" fn handler(
             log::log!(target: "libobs", level, "{}", message.trim_end());
             sys::bfree(text.array.cast());
         }
+    }
+}
+
+/// libobs logs every caption it sends (at debug level): what the streamer
+/// said isn't for the log.
+fn says_captions(format: &[u8]) -> bool {
+    [&b"Caption text"[..], b"Sending caption"]
+        .iter()
+        .any(|start| format.starts_with(start))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captions_stay_out_of_the_log() {
+        // As in libobs 33.0.3's obs-output.c.
+        assert!(says_captions(b"Caption text: %s"));
+        assert!(says_captions(b"Sending caption: %f \"%s\""));
+        assert!(!says_captions(b"Output '%s': stopping"));
     }
 }
