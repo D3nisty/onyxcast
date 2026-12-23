@@ -7,6 +7,7 @@ pub(crate) mod actions;
 mod api;
 mod catalog;
 mod emotes;
+pub(crate) mod enhanced;
 mod eventsub;
 pub(crate) mod ingests;
 #[cfg(debug_assertions)]
