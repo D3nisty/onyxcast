@@ -55,6 +55,7 @@ Testers unpack the zip anywhere and start `Onyxcast.exe`; the README inside expl
 | `onyxcast-plugins` | UI plugins: `plugin.toml` plus a sandboxed Rhai script that describes a panel |
 | `onyxcast-services` | Platform connections: Twitch login, chat, events and channel info; Streamlabs and StreamElements tips |
 | `onyxcast-remote` | Remote control: a server for the obs-websocket 5 protocol |
+| `onyxcast-camera` | Camera control: talks to the camera helper, a separate program ([helpers/sony-camera](helpers/sony-camera/README.md), MIT, built on its own with Sony's camera library) |
 | `onyxcast-ui` | Slint UI: the dock layout model, floating windows, layout presets, mini mode, the embedded native preview, the settings window, global hotkeys, plugin panels and the Chat, Activity and Stream Info panels |
 | `onyxcast` | The application binary |
 | `onyxcast-launcher` | `Onyxcast.exe` at the top of a tester package: starts `bin\64bit\onyxcast.exe` without a console |

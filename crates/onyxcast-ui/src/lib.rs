@@ -17,6 +17,9 @@ slint::include_modules!();
 mod add_source;
 mod alerts;
 mod browser_docks;
+mod camera;
+mod camera_texts;
+mod camera_window;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
@@ -147,6 +150,7 @@ pub(crate) struct Shell {
     /// The question asked before something is deleted.
     confirm: confirm::Confirm,
     remote: remote::Remote,
+    camera: camera::State,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -351,6 +355,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         projectors: projectors::Projectors::default(),
         confirm: confirm::Confirm::default(),
         remote: remote::Remote::default(),
+        camera: camera::State::default(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -378,6 +383,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     }
     services::start(&shell);
     remote::update(&shell);
+    camera::update(&shell);
     alerts::update_goal(&shell);
     let problems = hotkeys::register(&shell);
     if !problems.is_empty() {
@@ -463,6 +469,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
             let _ = window.hide();
         }
         twitch_actions::stop(shell);
+        camera::stop(shell);
         context_menu::hide_all(shell);
         confirm::close(shell);
         docking::close_windows(shell);
@@ -476,6 +483,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
 pub(crate) trait AppWindow {
     fn app(&self) -> App<'_>;
     fn theme(&self) -> Theme<'_>;
+    fn camera(&self) -> CameraUi<'_>;
     fn sync_color_scheme(&self);
     fn slint_window(&self) -> &slint::Window;
 }
@@ -488,6 +496,9 @@ macro_rules! app_window {
             }
             fn theme(&self) -> Theme<'_> {
                 self.global::<Theme>()
+            }
+            fn camera(&self) -> CameraUi<'_> {
+                self.global::<CameraUi>()
             }
             fn sync_color_scheme(&self) {
                 self.invoke_sync_color_scheme();
@@ -511,6 +522,7 @@ app_window!(
     InteractWindow,
     BrowserDockWindow,
     TwitchWindow,
+    CameraWindow,
     ContextMenu,
     RenameWindow,
     ConfirmWindow
@@ -546,6 +558,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.services.actions.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.camera.dialog.window.borrow() {
             f(window);
         }
         self.menus.each_window(&f);
@@ -589,6 +604,7 @@ impl Shell {
         destinations::plan_changed(self);
         // The connections' status lines.
         services::refresh_texts(self);
+        camera::refresh_texts(self);
         // The settings window's lists and search results.
         settings_window::refresh_texts(self);
     }
@@ -615,6 +631,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     let app = window.app();
     let main = shell.main.global::<App>();
     bind_app(shell, &app, host);
+    camera::bind(shell, &window.camera());
     app.set_engine_ready(main.get_engine_ready());
     app.set_scene_empty(main.get_scene_empty());
     app.set_engine_error(main.get_engine_error());
@@ -951,6 +968,7 @@ fn apply(shell: &Shell, event: Event) {
             program,
         } => {
             hotkeys::scenes_changed(shell, &scenes);
+            camera::scenes_changed(shell, &scenes, program.or(current));
             let program = program.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_program_scene(program));
             let rows: Vec<SceneRow> = scenes

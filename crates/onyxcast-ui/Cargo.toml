@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 log = "0.4.35"
+onyxcast-camera.workspace = true
 onyxcast-core.workspace = true
 onyxcast-i18n.workspace = true
 onyxcast-themes.workspace = true

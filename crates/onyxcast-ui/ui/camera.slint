@@ -1,0 +1,1014 @@
+// The Camera panel and its dialog (docs/concept.md §5.26): remote control of
+// cameras through the camera helper. Rust (src/camera.rs) says what there is
+// to show; everything a camera lacks is simply not in the models.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Chip, FormRow, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+
+// One of the camera's settings.
+export struct CameraSetting {
+    id: string,
+    label: string,
+    value: string,
+    // What the camera takes now, and which of it is set (-1: none of it).
+    options: [string],
+    current: int,
+    writable: bool,
+    // A range instead of a list; `fraction` is where the value is in it.
+    ranged: bool,
+    fraction: float,
+}
+
+export struct CameraPresetRow {
+    id: string,
+    name: string,
+    // When it is applied by itself; or empty.
+    detail: string,
+}
+
+// A saved camera, or one a search found.
+export struct CameraRow {
+    id: string,
+    name: string,
+    detail: string,
+    // It needs the user, e.g. a wrong password.
+    problem: bool,
+    // A found one that is saved already.
+    saved: bool,
+}
+
+// What the panel shows, in every window that has one.
+export global CameraUi {
+    // "setup": there is nothing to control yet.
+    in property <bool> setup: true;
+    in property <[string]> cameras;
+    in property <int> camera: -1;
+    // How the connection is, e.g. "Connected" or what is wrong.
+    in property <string> status;
+    // What to do about it.
+    in property <string> hint;
+    in property <bool> problem;
+    in property <bool> can-retry;
+    in property <bool> connected;
+    // Battery and cards.
+    in property <string> supplies;
+    in property <string> warning;
+
+    in property <bool> has-record;
+    in property <bool> recording;
+    in property <string> recording-text;
+    in property <bool> has-autofocus;
+    in property <bool> can-autofocus;
+    in property <bool> autofocus;
+    in property <bool> has-focus-drive;
+    in property <bool> can-focus;
+    in property <bool> has-zoom;
+    in property <bool> can-zoom;
+    // -1 out, 0 still, 1 in.
+    in property <int> zooming;
+
+    in property <[CameraSetting]> settings;
+    // Needed less often: folded until asked for.
+    in property <[CameraSetting]> more;
+    in property <bool> show-more;
+    in property <[CameraPresetRow]> presets;
+    in property <string> applying;
+    in property <bool> can-save;
+
+    callback select(int);
+    // Opens the dialog's list of cameras, or the first steps.
+    callback open();
+    callback retry();
+    callback step(string, int);
+    callback choose(string, int);
+    // While a slider moves, and where it was let go.
+    callback sliding(string, float);
+    callback slide(string, float);
+    callback record();
+    callback hold-autofocus();
+    callback focus-by(int);
+    callback zoom(int);
+    callback toggle-more();
+    callback apply-preset(string);
+    callback new-preset();
+    callback edit-preset(string);
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+component Heading inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    font-weight: 600;
+    overflow: elide;
+}
+
+// A label with controls: beside them where there is room, else above.
+component Labelled inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> wide;
+    spacing: 2px;
+    if !root.wide: Heading {
+        text: root.label;
+        accessible-role: none;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        if root.wide: VerticalLayout {
+            alignment: start;
+            Text {
+                width: 112px;
+                height: Theme.control-height;
+                text: root.label;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+        @children
+    }
+}
+
+// One setting: a step down and up its list, and the list itself.
+component SettingRow inherits VerticalLayout {
+    in property <CameraSetting> data;
+    in-out property <float> fraction;
+    in property <bool> wide;
+    spacing: 2px;
+
+    Labelled {
+        label: root.data.label;
+        wide: root.wide;
+        VerticalLayout {
+            alignment: start;
+            Button {
+                icon: Icons.collapse;
+                text: @tr("{}: previous value", root.data.label);
+                tooltip: self.text;
+                enabled: root.data.writable;
+                clicked => {
+                    CameraUi.step(root.data.id, -1);
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            if root.data.writable && !root.data.ranged: Choice {
+                label: root.data.label;
+                options: root.data.options;
+                current: root.data.current;
+                max-rows: 8;
+                chosen(i) => {
+                    CameraUi.choose(root.data.id, i);
+                }
+            }
+            // The camera decides this one by itself, or it is a range.
+            if !root.data.writable || root.data.ranged: Rectangle {
+                height: Theme.control-height;
+                min-width: 40px;
+                border-radius: Theme.radius-sm;
+                border-width: Theme.hairline;
+                border-color: Theme.border;
+                background: Theme.bg-app;
+                opacity: root.data.writable ? 1 : 0.6;
+                accessible-role: text;
+                accessible-label: root.data.label + ": " + root.data.value;
+                Text {
+                    x: Theme.space-sm;
+                    width: parent.width - 2 * Theme.space-sm;
+                    text: root.data.value;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-md;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            Button {
+                icon: Icons.submenu;
+                text: @tr("{}: next value", root.data.label);
+                tooltip: self.text;
+                enabled: root.data.writable;
+                clicked => {
+                    CameraUi.step(root.data.id, 1);
+                }
+            }
+        }
+    }
+    if root.data.ranged && root.data.writable: Slider {
+        label: root.data.label;
+        value-text: root.data.value;
+        value <=> root.fraction;
+        changed(v) => {
+            CameraUi.sliding(root.data.id, v);
+        }
+        released => {
+            CameraUi.slide(root.data.id, self.value);
+        }
+    }
+}
+
+component PresetRow inherits HorizontalLayout {
+    in property <CameraPresetRow> data;
+    spacing: Theme.space-xs;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+        Button {
+            min-width: 40px;
+            text: root.data.name;
+            enabled: CameraUi.connected;
+            clicked => {
+                CameraUi.apply-preset(root.data.id);
+            }
+        }
+        if root.data.detail != "": Hint {
+            text: root.data.detail;
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        Button {
+            icon: Icons.edit;
+            text: @tr("Edit preset “{}”…", root.data.name);
+            tooltip: self.text;
+            flat: true;
+            clicked => {
+                CameraUi.edit-preset(root.data.id);
+            }
+        }
+    }
+}
+
+export component CameraPanel inherits Panel {
+    title: @tr("CAMERA");
+    property <bool> wide: root.width >= 300px;
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-sm;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    if CameraUi.cameras.length > 1: Choice {
+                        label: @tr("Camera");
+                        options: CameraUi.cameras;
+                        current: CameraUi.camera;
+                        chosen(i) => {
+                            CameraUi.select(i);
+                        }
+                    }
+                    if CameraUi.cameras.length <= 1: Text {
+                        height: Theme.control-height;
+                        text: CameraUi.cameras.length == 1 ? CameraUi.cameras[0] : @tr("No camera yet");
+                        color: Theme.fg-primary;
+                        font-size: Theme.size-md;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    Button {
+                        icon: Icons.settings;
+                        text: @tr("Cameras…");
+                        tooltip: self.text;
+                        flat: true;
+                        clicked => {
+                            CameraUi.open();
+                        }
+                    }
+                }
+            }
+
+            if CameraUi.setup: Hint {
+                text: @tr("Controls Sony cameras over USB or the network: exposure, focus, white balance and recording, with presets for your scenes.");
+            }
+            if CameraUi.setup: HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: @tr("Set up a camera…");
+                    primary: true;
+                    clicked => {
+                        CameraUi.open();
+                    }
+                }
+            }
+
+            if CameraUi.status != "": Text {
+                text: CameraUi.status;
+                color: CameraUi.problem ? Theme.live : Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+            if CameraUi.hint != "": Hint {
+                text: CameraUi.hint;
+            }
+            if CameraUi.can-retry: HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: @tr("Try again now");
+                    clicked => {
+                        CameraUi.retry();
+                    }
+                }
+            }
+            if CameraUi.supplies != "": Hint {
+                text: CameraUi.supplies;
+            }
+            if CameraUi.warning != "": Text {
+                text: CameraUi.warning;
+                color: Theme.rec;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+
+            if CameraUi.has-record || CameraUi.has-autofocus: HorizontalLayout {
+                spacing: Theme.space-xs;
+                if CameraUi.has-record: Button {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    icon: Icons.record;
+                    show-text: true;
+                    text: CameraUi.recording-text;
+                    full-text: @tr("Record in the camera");
+                    toggle: true;
+                    checked: CameraUi.recording;
+                    tone: CameraUi.recording ? "rec" : "";
+                    clicked => {
+                        CameraUi.record();
+                    }
+                }
+                if CameraUi.has-autofocus: Button {
+                    text: @tr("AF");
+                    full-text: @tr("Hold autofocus");
+                    tooltip: @tr("Autofocus on until you click again, like the camera's AF-ON button");
+                    toggle: true;
+                    checked: CameraUi.autofocus;
+                    enabled: CameraUi.can-autofocus || CameraUi.autofocus;
+                    clicked => {
+                        CameraUi.hold-autofocus();
+                    }
+                }
+            }
+
+            for setting[i] in CameraUi.settings: SettingRow {
+                data: setting;
+                fraction <=> setting.fraction;
+                wide: root.wide;
+            }
+
+            if CameraUi.has-focus-drive: Labelled {
+                label: @tr("Focus by hand");
+                wide: root.wide;
+                for by in [-7, -1, 1, 7]: Button {
+                    horizontal-stretch: 1;
+                    min-width: 26px;
+                    text: by == -7 ? "«" : by == -1 ? "‹" : by == 1 ? "›" : "»";
+                    full-text: by == -7 ? @tr("Focus much nearer") : by == -1 ? @tr("Focus a little nearer") : by == 1 ? @tr("Focus a little farther") : @tr("Focus much farther");
+                    tooltip: @tr("{} (in manual focus)", self.full-text);
+                    enabled: CameraUi.can-focus;
+                    clicked => {
+                        CameraUi.focus-by(by);
+                    }
+                }
+            }
+
+            if CameraUi.has-zoom: Labelled {
+                label: @tr("Zoom");
+                wide: root.wide;
+                Button {
+                    horizontal-stretch: 1;
+                    icon: Icons.zoom-out;
+                    text: @tr("Zoom out until stopped");
+                    tooltip: self.text;
+                    toggle: true;
+                    checked: CameraUi.zooming < 0;
+                    enabled: CameraUi.can-zoom;
+                    clicked => {
+                        CameraUi.zoom(CameraUi.zooming < 0 ? 0 : -1);
+                    }
+                }
+                Button {
+                    horizontal-stretch: 1;
+                    icon: Icons.stop;
+                    text: @tr("Stop zooming");
+                    tooltip: self.text;
+                    enabled: CameraUi.can-zoom;
+                    clicked => {
+                        CameraUi.zoom(0);
+                    }
+                }
+                Button {
+                    horizontal-stretch: 1;
+                    icon: Icons.zoom-in;
+                    text: @tr("Zoom in until stopped");
+                    tooltip: self.text;
+                    toggle: true;
+                    checked: CameraUi.zooming > 0;
+                    enabled: CameraUi.can-zoom;
+                    clicked => {
+                        CameraUi.zoom(CameraUi.zooming > 0 ? 0 : 1);
+                    }
+                }
+            }
+
+            if CameraUi.more.length > 0: HorizontalLayout {
+                alignment: start;
+                Button {
+                    icon: CameraUi.show-more ? Icons.submenu-open : Icons.submenu;
+                    show-text: true;
+                    text: @tr("More settings");
+                    flat: true;
+                    toggle: true;
+                    checked: CameraUi.show-more;
+                    clicked => {
+                        CameraUi.toggle-more();
+                    }
+                }
+            }
+            if CameraUi.show-more: VerticalLayout {
+                spacing: Theme.space-sm;
+                for setting[i] in CameraUi.more: SettingRow {
+                    data: setting;
+                    fraction <=> setting.fraction;
+                    wide: root.wide;
+                }
+            }
+
+            if CameraUi.presets.length > 0 || CameraUi.can-save: Heading {
+                text: @tr("Presets");
+            }
+            if CameraUi.applying != "": Hint {
+                text: @tr("Applying “{}”…", CameraUi.applying);
+            }
+            for preset in CameraUi.presets: PresetRow {
+                data: preset;
+            }
+            if CameraUi.can-save: HorizontalLayout {
+                alignment: start;
+                Button {
+                    icon: Icons.add;
+                    show-text: true;
+                    text: @tr("Save as preset…");
+                    clicked => {
+                        CameraUi.new-preset();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Paragraph inherits Text {
+    color: Theme.fg-primary;
+    font-size: Theme.size-md;
+    wrap: word-wrap;
+}
+
+component CameraListRow inherits Rectangle {
+    in property <CameraRow> data;
+    border-radius: Theme.radius-md;
+    background: Theme.bg-panel;
+    accessible-role: list-item;
+    accessible-label: root.data.name + ", " + root.data.detail;
+    HorizontalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.data.name;
+                color: Theme.fg-primary;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            Hint {
+                text: root.data.detail;
+                color: root.data.problem ? Theme.live : Theme.fg-muted;
+                accessible-role: none;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                @children
+            }
+        }
+    }
+}
+
+// The dialog: the conditions to agree to, the cameras, one camera's data,
+// its fingerprint, and a preset.
+export component CameraWindow inherits Window {
+    // "terms", "cameras", "camera", "fingerprint" or "preset".
+    in property <string> form;
+    in property <string> problem;
+    in property <bool> busy;
+
+    in-out property <bool> agreed;
+
+    in property <[CameraRow]> saved;
+    in property <[CameraRow]> found;
+    in property <bool> searching;
+    // What the last search came to, where the list doesn't say it.
+    in property <string> search-note;
+    in property <string> helper-status;
+    in property <bool> helper-problem;
+    in-out property <string> helper-path;
+    in-out property <bool> show-help;
+
+    // One camera.
+    in property <bool> editing;
+    in property <bool> network;
+    in-out property <string> name;
+    in-out property <string> address;
+    in property <[string]> models;
+    in-out property <int> model: -1;
+    in-out property <bool> login;
+    in-out property <string> user;
+    in-out property <string> password;
+    in property <bool> password-stored;
+
+    in property <string> fingerprint;
+    // The camera had another one before.
+    in property <bool> fingerprint-changed;
+
+    in property <string> values;
+    in property <[string]> scenes;
+    in-out property <int> scene;
+    in property <bool> can-update;
+
+    callback agree();
+    callback search();
+    callback add-found(string);
+    callback add-address();
+    callback edit(string);
+    callback remove(string);
+    callback browse-helper();
+    callback set-helper(string);
+    callback save-camera();
+    callback confirm-fingerprint();
+    callback save-preset();
+    callback update-preset();
+    callback delete-preset();
+    callback back();
+
+    title: root.form == "preset" ? @tr("Camera Preset") : root.form == "terms" ? @tr("Before You Connect a Camera") : root.form == "fingerprint" ? @tr("Is This Your Camera?") : root.form == "camera" ? @tr("Camera") : @tr("Cameras");
+    preferred-width: 480px;
+    preferred-height: 520px;
+    min-width: 280px;
+    min-height: 220px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Puts the cursor where typing starts; Rust calls it once the window is
+    // shown and when the form changes.
+    public function focus-first() {
+        scroll.content-y = 0px;
+        if root.form == "preset" || root.form == "camera" {
+            name-field.focus-input();
+        } else {
+            keys.focus();
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            scroll := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: content.preferred-height;
+                content := VerticalLayout {
+                    width: scroll.visible-width;
+                    padding-right: 12px;
+                    spacing: Theme.space-sm;
+                    alignment: start;
+
+                    // --- The conditions --------------------------------------
+                    if root.form == "terms": VerticalLayout {
+                        spacing: Theme.space-sm;
+                        Paragraph {
+                            text: @tr("Onyxcast controls the camera through Sony's Camera Remote SDK. Sony neither made Onyxcast nor supports it, and its licence asks you to know two things first:");
+                        }
+                        Paragraph {
+                            font-weight: 600;
+                            text: @tr("1. The camera's warranty");
+                        }
+                        Paragraph {
+                            text: @tr("According to Sony, a camera that is controlled by a program like this one is no longer covered by the manufacturer's warranty. Exceptions are Australia, New Zealand, the Philippines, South Africa and Iraq. This is about Sony's own warranty; what the law or your shop owes you is a different matter that Onyxcast can't judge.");
+                        }
+                        Paragraph {
+                            font-weight: 600;
+                            text: @tr("2. Forbidden uses");
+                        }
+                        Paragraph {
+                            text: @tr("You must not use it for weapons, for transporting explosives or chemical or biological weapons, or for military purposes such as intelligence, surveillance and reconnaissance.");
+                        }
+                        Hint {
+                            text: @tr("Until you agree, Onyxcast neither searches for cameras nor connects to one. Everything else in Onyxcast works without this.");
+                        }
+                        Toggle {
+                            text: @tr("I understand both points and agree");
+                            checked <=> root.agreed;
+                        }
+                    }
+
+                    // --- The cameras -----------------------------------------
+                    if root.form == "cameras": VerticalLayout {
+                        spacing: Theme.space-sm;
+                        Heading {
+                            text: @tr("Your cameras");
+                        }
+                        if root.saved.length == 0: Hint {
+                            text: @tr("None yet. Search for one, or add it by its address.");
+                        }
+                        for camera in root.saved: CameraListRow {
+                            data: camera;
+                            Button {
+                                icon: Icons.edit;
+                                text: @tr("Edit {}…", camera.name);
+                                tooltip: self.text;
+                                flat: true;
+                                clicked => {
+                                    root.edit(camera.id);
+                                }
+                            }
+                            Button {
+                                icon: Icons.remove;
+                                text: @tr("Remove {}…", camera.name);
+                                tooltip: self.text;
+                                flat: true;
+                                clicked => {
+                                    root.remove(camera.id);
+                                }
+                            }
+                        }
+
+                        Heading {
+                            text: @tr("Add a camera");
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            alignment: start;
+                            Button {
+                                icon: Icons.search;
+                                show-text: true;
+                                text: root.searching ? @tr("Searching…") : @tr("Search");
+                                enabled: !root.searching && !root.helper-problem;
+                                clicked => {
+                                    root.search();
+                                }
+                            }
+                            Button {
+                                text: @tr("By address…");
+                                enabled: !root.helper-problem;
+                                clicked => {
+                                    root.add-address();
+                                }
+                            }
+                        }
+                        for camera in root.found: CameraListRow {
+                            data: camera;
+                            Button {
+                                text: camera.saved ? @tr("Added") : @tr("Add");
+                                full-text: @tr("Add {}", camera.name);
+                                enabled: !camera.saved;
+                                clicked => {
+                                    root.add-found(camera.id);
+                                }
+                            }
+                        }
+                        if root.search-note != "": Hint {
+                            text: root.search-note;
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                icon: root.show-help ? Icons.submenu-open : Icons.submenu;
+                                show-text: true;
+                                text: @tr("What to set on the camera");
+                                flat: true;
+                                toggle: true;
+                                checked: root.show-help;
+                                clicked => {
+                                    root.show-help = !root.show-help;
+                                }
+                            }
+                        }
+                        if root.show-help: VerticalLayout {
+                            spacing: Theme.space-sm;
+                            Hint {
+                                text: @tr("USB: set the camera's USB connection mode to “Remote Shooting” (older cameras: “PC Remote”), then plug it in. Windows also needs the USB driver that comes with Sony's Camera Remote SDK; Onyxcast doesn't install it.");
+                            }
+                            Hint {
+                                text: @tr("Over USB a camera can either stream its picture (webcam mode) or be controlled, not both. The picture therefore usually comes over HDMI and a capture card.");
+                            }
+                            Hint {
+                                text: @tr("Network: camera and PC must be in the same network. In the camera's network menu, turn on “Remote Shooting” under the remote shooting function, and pair it there or allow connecting without pairing. Its address is in the Wi-Fi information.");
+                            }
+                            Hint {
+                                text: @tr("Newer cameras ask for a user name and password. You find both, and the fingerprint, in the camera's network menu under access authentication.");
+                            }
+                            Hint {
+                                text: @tr("Windows Firewall may ask whether the camera helper may use the network. A search needs that; over USB you can refuse.");
+                            }
+                        }
+
+                        Heading {
+                            text: @tr("Camera helper");
+                        }
+                        Hint {
+                            text: root.helper-status;
+                            color: root.helper-problem ? Theme.live : Theme.fg-muted;
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            TextField {
+                                label: @tr("Camera helper program");
+                                placeholder: @tr("Next to Onyxcast");
+                                text <=> root.helper-path;
+                                accepted(text) => {
+                                    root.set-helper(text);
+                                }
+                            }
+                            Button {
+                                text: @tr("Browse…");
+                                clicked => {
+                                    root.browse-helper();
+                                }
+                            }
+                        }
+                    }
+
+                    // --- One camera, or a preset ------------------------------
+                    // The name always exists, so Rust can focus it.
+                    VerticalLayout {
+                        visible: root.form == "camera" || root.form == "preset";
+                        height: self.visible ? self.preferred-height : 0px;
+                        FormRow {
+                            label: @tr("Name");
+                            label-width: 110px;
+                            name-field := TextField {
+                                label: @tr("Name");
+                                enabled: root.form == "camera" || root.form == "preset";
+                                text <=> root.name;
+                                accepted => {
+                                    if root.form == "preset" {
+                                        root.save-preset();
+                                    } else if root.form == "camera" {
+                                        root.save-camera();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.form == "camera" && root.network: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        FormRow {
+                            label: @tr("IP address");
+                            label-width: 110px;
+                            TextField {
+                                label: @tr("IP address");
+                                placeholder: "192.168.0.20";
+                                text <=> root.address;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            VerticalLayout {
+                                alignment: start;
+                                Text {
+                                    width: 110px;
+                                    height: Theme.control-height;
+                                    text: @tr("Model");
+                                    color: Theme.fg-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: start;
+                                Choice {
+                                    label: @tr("Model");
+                                    options: root.models;
+                                    current: root.model;
+                                    max-rows: 8;
+                                    chosen(i) => {
+                                        root.model = i;
+                                    }
+                                }
+                            }
+                        }
+                        Toggle {
+                            text: @tr("The camera asks for a user name and password");
+                            checked <=> root.login;
+                        }
+                        if root.login: FormRow {
+                            label: @tr("User name");
+                            label-width: 110px;
+                            TextField {
+                                label: @tr("User name");
+                                text <=> root.user;
+                            }
+                        }
+                        if root.login: FormRow {
+                            label: @tr("Password");
+                            label-width: 110px;
+                            TextField {
+                                label: @tr("Password");
+                                password: true;
+                                placeholder: root.password-stored ? @tr("•••••••• (stored; type to replace)") : @tr("Not set");
+                                text <=> root.password;
+                                accepted => {
+                                    root.save-camera();
+                                }
+                            }
+                        }
+                        if root.login: Hint {
+                            text: @tr("Both are in the camera's network menu under access authentication. The password is kept in the Windows Credential Manager. After several wrong ones the camera refuses for a while.");
+                        }
+                    }
+
+                    // --- The fingerprint --------------------------------------
+                    if root.form == "fingerprint": VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if root.fingerprint-changed: Paragraph {
+                            color: Theme.live;
+                            text: @tr("The camera's fingerprint is not the one you confirmed before. That is normal after the camera was reset; otherwise somebody else may be answering at this address.");
+                        }
+                        Paragraph {
+                            text: @tr("Compare this fingerprint with the one the camera shows in its network menu under access authentication. Only if they are the same is it really your camera, and only then does it get the password.");
+                        }
+                        Rectangle {
+                            border-radius: Theme.radius-sm;
+                            background: Theme.bg-panel;
+                            VerticalLayout {
+                                padding: Theme.space-sm;
+                                Text {
+                                    text: root.fingerprint;
+                                    color: Theme.fg-primary;
+                                    font-family: Theme.family-mono;
+                                    font-size: Theme.size-md;
+                                    wrap: char-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // --- A preset ---------------------------------------------
+                    if root.form == "preset": VerticalLayout {
+                        spacing: Theme.space-sm;
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            VerticalLayout {
+                                alignment: start;
+                                Text {
+                                    width: 110px;
+                                    height: Theme.control-height;
+                                    text: @tr("Apply when live");
+                                    color: Theme.fg-muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: start;
+                                Choice {
+                                    label: @tr("Apply when this scene goes on air");
+                                    options: root.scenes;
+                                    current: root.scene;
+                                    max-rows: 8;
+                                    chosen(i) => {
+                                        root.scene = i;
+                                    }
+                                }
+                            }
+                        }
+                        Hint {
+                            text: @tr("With a scene chosen, the preset is applied by itself whenever that scene goes on air. A hotkey for it can be set in Settings → Hotkeys.");
+                        }
+                        Heading {
+                            text: @tr("It sets");
+                        }
+                        Hint {
+                            text: root.values;
+                        }
+                        if root.editing: HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            alignment: start;
+                            Button {
+                                text: @tr("Take the camera's settings");
+                                min-width: 40px;
+                                enabled: root.can-update;
+                                clicked => {
+                                    root.update-preset();
+                                }
+                            }
+                            Button {
+                                icon: Icons.remove;
+                                text: @tr("Delete preset…");
+                                tooltip: self.text;
+                                clicked => {
+                                    root.delete-preset();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.problem != "": Text {
+                text: root.problem;
+                color: Theme.live;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: end;
+                Button {
+                    text: root.form == "cameras" ? @tr("Close") : @tr("Cancel");
+                    clicked => {
+                        root.back();
+                    }
+                }
+                if root.form == "terms": Button {
+                    text: @tr("Agree");
+                    primary: true;
+                    enabled: root.agreed;
+                    clicked => {
+                        root.agree();
+                    }
+                }
+                if root.form == "camera": Button {
+                    text: root.busy ? @tr("Asking the camera…") : root.editing ? @tr("Save") : @tr("Connect");
+                    primary: true;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.save-camera();
+                    }
+                }
+                if root.form == "fingerprint": Button {
+                    text: @tr("They are the same");
+                    primary: true;
+                    clicked => {
+                        root.confirm-fingerprint();
+                    }
+                }
+                if root.form == "preset": Button {
+                    text: @tr("Save");
+                    primary: true;
+                    clicked => {
+                        root.save-preset();
+                    }
+                }
+            }
+        }
+    }
+}

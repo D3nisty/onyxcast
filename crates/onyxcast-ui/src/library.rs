@@ -264,7 +264,7 @@ mod tests {
         );
         assert_eq!(
             categories[0].panels,
-            [Preview, Scenes, Sources, Transitions]
+            [Preview, Scenes, Sources, Transitions, Camera]
         );
 
         let new = add(&mut categories);
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn panels_shift_within_their_category() {
         let all: Vec<PanelId> = (PanelId::ALL.into_iter())
-            .filter(|&p| p != Transitions)
+            .filter(|&p| !matches!(p, Transitions | Camera))
             .collect();
         let mut categories = arrange(&[], &all);
         assert!(shift(&mut categories, Sources, -1));
@@ -326,7 +326,7 @@ mod tests {
         // Its panels first, then the unplaced ones of that category.
         assert_eq!(
             back[0].panels,
-            [Chat, Preview, Scenes, Sources, Transitions]
+            [Chat, Preview, Scenes, Sources, Transitions, Camera]
         );
         assert_eq!(back.iter().filter(|c| c.name == "Production").count(), 1);
         // What the UI sends back (the shown name) finds the key.

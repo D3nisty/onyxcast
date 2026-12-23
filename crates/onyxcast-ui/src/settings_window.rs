@@ -1480,12 +1480,13 @@ fn save(shell: &Shell) {
     // Hotkeys: saved now, registered when the window closes.
     {
         let mut settings = shell.settings.borrow_mut();
-        crate::hotkeys::store(shell, w, &mut settings.hotkeys);
+        crate::hotkeys::store(shell, w, &mut settings);
         settings.alerts = alerts;
         settings.goal = goal;
     }
     shell.save_settings();
     crate::alerts::update_goal(shell);
+    crate::camera::hotkeys_changed(shell);
     crate::remote::set_port(shell, port);
     let streaming = *shell.live.stream.borrow() != StreamState::Idle;
     let message = if streaming {
@@ -1683,6 +1684,8 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::TwitchMarker => crate::twitch_actions::marker(shell, ""),
         HotkeyAction::TwitchClip => crate::twitch_actions::clip(shell),
         HotkeyAction::TwitchShoutout => crate::twitch_actions::shoutout_last_raider(shell),
+        HotkeyAction::CameraAutofocus => crate::camera::hold_autofocus(shell),
+        HotkeyAction::CameraRecord => crate::camera::record(shell),
     }
 }
 

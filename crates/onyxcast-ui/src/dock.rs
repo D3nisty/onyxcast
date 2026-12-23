@@ -197,6 +197,7 @@ pub enum PanelId {
     Transitions,
     /// Markers, clips, ads, raids, polls and predictions (§5.22).
     TwitchActions,
+    Camera,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -277,7 +278,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -289,9 +290,10 @@ impl PanelId {
         Self::StreamInfo,
         Self::Transitions,
         Self::TwitchActions,
+        Self::Camera,
     ];
 
-    const NAMES: [&'static str; 11] = [
+    const NAMES: [&'static str; 12] = [
         "preview",
         "scenes",
         "sources",
@@ -303,6 +305,7 @@ impl PanelId {
         "stream-info",
         "transitions",
         "twitch-actions",
+        "camera",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -398,6 +401,7 @@ impl PanelId {
             Self::StreamInfo => tr!("Stream Info").into(),
             Self::Transitions => tr!("Transitions").into(),
             Self::TwitchActions => tr!("Twitch Actions").into(),
+            Self::Camera => tr!("Camera").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -434,7 +438,9 @@ impl PanelId {
     /// The panel library's heading for this panel.
     pub fn category(self) -> &'static str {
         match self {
-            Self::Preview | Self::Scenes | Self::Sources | Self::Transitions => "Production",
+            Self::Preview | Self::Scenes | Self::Sources | Self::Transitions | Self::Camera => {
+                "Production"
+            }
             Self::Mixer => "Audio",
             Self::Controls | Self::Stats => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",
@@ -3842,6 +3848,15 @@ mod tests {
         let back = Layout::from_toml(&layout.to_toml()).unwrap();
         assert!(back.is_open(TwitchActions));
         assert_eq!(back.floating.len(), 1);
+    }
+
+    #[test]
+    fn camera_panel_in_layout_files() {
+        use PanelId::Camera;
+        assert_eq!(Camera.key(), "camera");
+        assert_eq!(PanelId::from_key("camera"), Some(Camera));
+        assert_eq!(Camera.category(), "Production");
+        assert!(!streaming().is_open(Camera), "in no layout by default");
     }
 
     /// Plugin panels save as `plugin:<id>`; a layout drops the panel of a

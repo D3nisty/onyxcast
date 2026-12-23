@@ -7,6 +7,7 @@ import { Theme } from "theme.slint";
 import { Button, Chip, GateRow, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
 import { TwitchActionsPanel } from "twitch.slint";
+import { CameraPanel } from "camera.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 
@@ -2720,6 +2721,11 @@ export component PanelContent inherits Rectangle {
         }
     }
     if root.panel.kind == PanelKind.twitch-actions: TwitchActionsPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+    }
+    if root.panel.kind == PanelKind.camera: CameraPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;

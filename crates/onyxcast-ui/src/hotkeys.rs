@@ -10,8 +10,8 @@ use std::cell::{Cell, RefCell};
 use std::str::FromStr;
 
 use onyxcast_core::{
-    Accelerator, AudioChannel, Command, GlobalHotkeys, HotkeyAction, HotkeyGroup, HotkeySettings,
-    QuickTransition, SceneId, SceneInfo, TransitionState,
+    Accelerator, AudioChannel, CameraPreset, Command, GlobalHotkeys, HotkeyAction, HotkeyGroup,
+    HotkeySettings, QuickTransition, SceneId, SceneInfo, Settings, TransitionState,
 };
 use onyxcast_i18n::tr;
 use slint::Model;
@@ -26,6 +26,8 @@ pub(crate) enum Binding {
     Scene(SceneId),
     /// Runs a quick transition (by id).
     Quick(u32),
+    /// Applies a camera preset (by id).
+    CameraPreset(String),
 }
 
 /// The hotkeys as last registered, and the settings window's rows.
@@ -46,7 +48,7 @@ pub(crate) struct State {
 }
 
 /// Every bound hotkey: the app's actions, then the scenes and the quick
-/// transitions of the collection.
+/// transitions of the collection, and the camera presets.
 fn bound(shell: &Shell) -> Vec<(Binding, String)> {
     let settings = shell.settings.borrow();
     let actions = (HotkeyAction::ALL.into_iter())
@@ -56,7 +58,9 @@ fn bound(shell: &Shell) -> Vec<(Binding, String)> {
     let transition = shell.transition.borrow();
     let quick = (transition.iter().flat_map(|t| &t.quick))
         .filter_map(|q| Some((Binding::Quick(q.id), q.hotkey.clone()?)));
-    actions.chain(scenes).chain(quick).collect()
+    let presets = (settings.camera.presets.iter())
+        .filter_map(|p| Some((Binding::CameraPreset(p.id.clone()), p.hotkey.clone()?)));
+    actions.chain(scenes).chain(quick).chain(presets).collect()
 }
 
 /// Stops every hotkey until [`register`] (the settings window is open).
@@ -103,9 +107,10 @@ pub(crate) fn register(shell: &Shell) -> Vec<String> {
     problems
 }
 
-/// Registers again if the collection's hotkeys changed (a scene's or a
-/// quick transition's hotkey, a new collection), unless paused.
-fn refresh(shell: &Shell) {
+/// Registers again if hotkeys changed outside the settings window (a
+/// scene's or a quick transition's hotkey, a new collection, a camera
+/// preset that is gone), unless paused.
+pub(crate) fn refresh(shell: &Shell) {
     if shell.hotkey_state.paused.get() || bound(shell) == *shell.hotkey_state.registered.borrow() {
         return;
     }
@@ -137,26 +142,33 @@ fn run_id(shell: &Shell, id: u32) {
 
 /// Does what the hotkey does.
 pub(crate) fn run(shell: &Shell, binding: &Binding) {
-    match *binding {
-        Binding::Action(action) => crate::settings_window::run_hotkey(shell, action),
-        Binding::Scene(id) => switch_scene(shell, id),
+    match binding {
+        Binding::Action(action) => crate::settings_window::run_hotkey(shell, *action),
+        Binding::Scene(id) => switch_scene(shell, *id),
         Binding::Quick(id) => {
             log::info!("hotkey: quick transition {id}");
-            shell.commands.send(Command::QuickTransition(id));
+            shell.commands.send(Command::QuickTransition(*id));
         }
+        Binding::CameraPreset(id) => crate::camera::apply_preset(shell, id),
     }
 }
 
 /// Every hotkey there is, bound or not, with its name for remote control:
-/// the same in every language, a scene's with the scene's name.
+/// the same in every language, a scene's and a camera preset's with its name.
 pub(crate) fn named(shell: &Shell) -> Vec<(String, Binding)> {
     let scenes = shell.hotkey_state.scenes.borrow();
     let transition = shell.transition.borrow();
     let quick = transition.iter().flat_map(|t| &t.quick);
+    let settings = shell.settings.borrow();
+    let presets = settings.camera.presets.iter().map(|p| {
+        let name = format!("camera_preset.{}", p.name);
+        (name, Binding::CameraPreset(p.id.clone()))
+    });
     (HotkeyAction::ALL.into_iter())
         .map(|a| (a.key().to_owned(), Binding::Action(a)))
         .chain((scenes.iter()).map(|s| (format!("scene.{}", s.name), Binding::Scene(s.id))))
         .chain(quick.map(|q| (format!("quick_transition.{}", q.id), Binding::Quick(q.id))))
+        .chain(presets)
         .collect()
 }
 
@@ -232,6 +244,28 @@ fn entries(
     list
 }
 
+/// [`entries`] with the camera presets, after the app's own actions.
+fn all_entries(shell: &Shell) -> Vec<Entry> {
+    let settings = shell.settings.borrow();
+    let scenes = shell.hotkey_state.scenes.borrow();
+    let transition = shell.transition.borrow();
+    let mut list = entries(&settings.hotkeys, &scenes, transition.as_ref());
+    let general = list.iter().take_while(|e| e.group == HotkeyGroup::General);
+    let at = general.count();
+    let presets = settings.camera.presets.iter().map(preset_entry);
+    list.splice(at..at, presets);
+    list
+}
+
+fn preset_entry(preset: &CameraPreset) -> Entry {
+    Entry {
+        binding: Binding::CameraPreset(preset.id.clone()),
+        group: HotkeyGroup::General,
+        label: tr!("Camera preset: {0}", preset.name),
+        value: preset.hotkey.clone().unwrap_or_default(),
+    }
+}
+
 fn quick_entry(state: &TransitionState, quick: &QuickTransition) -> Entry {
     let name = crate::transition::quick_label(state, &quick.transition, quick.duration_ms);
     Entry {
@@ -286,13 +320,8 @@ fn show_rows(shell: &Shell, w: &SettingsWindow, rows: Vec<HotkeyRow>) {
 
 /// Fills the list from the settings and the collection.
 pub(crate) fn fill(shell: &Shell, w: &SettingsWindow) {
-    let list = {
-        let settings = shell.settings.borrow();
-        let scenes = shell.hotkey_state.scenes.borrow();
-        let transition = shell.transition.borrow();
-        w.set_scenes_go_live(settings.hotkeys.scenes_go_live);
-        entries(&settings.hotkeys, &scenes, transition.as_ref())
-    };
+    w.set_scenes_go_live(shell.settings.borrow().hotkeys.scenes_go_live);
+    let list = all_entries(shell);
     let mut rows: Vec<HotkeyRow> = (list.iter())
         .map(|e| HotkeyRow {
             label: e.label.as_str().into(),
@@ -319,12 +348,7 @@ pub(crate) fn fill(shell: &Shell, w: &SettingsWindow) {
 /// picked gets its label in the filter field anew, so the field never
 /// keeps the old language's text (QA F51).
 pub(crate) fn refresh_texts(shell: &Shell, w: &SettingsWindow) {
-    let list = {
-        let settings = shell.settings.borrow();
-        let scenes = shell.hotkey_state.scenes.borrow();
-        let transition = shell.transition.borrow();
-        entries(&settings.hotkeys, &scenes, transition.as_ref())
-    };
+    let list = all_entries(shell);
     let bindings = shell.hotkey_state.rows.borrow().clone();
     let mut rows: Vec<HotkeyRow> = shell.hotkey_rows.iter().collect();
     for ((row, binding), entry) in rows.iter_mut().zip(&bindings).zip(&list) {
@@ -381,9 +405,11 @@ pub(crate) fn search_started(shell: &Shell, w: &SettingsWindow) {
     }
 }
 
-/// Takes the list into the settings (the app's actions) and sends the
-/// collection's changed hotkeys to the core, which saves them there.
-pub(crate) fn store(shell: &Shell, w: &SettingsWindow, hotkeys: &mut HotkeySettings) {
+/// Takes the list into the settings (the app's actions and the camera
+/// presets) and sends the collection's changed hotkeys to the core, which
+/// saves them there.
+pub(crate) fn store(shell: &Shell, w: &SettingsWindow, settings: &mut Settings) {
+    let hotkeys = &mut settings.hotkeys;
     hotkeys.scenes_go_live = w.get_scenes_go_live();
     let scenes = shell.hotkey_state.scenes.borrow();
     let transition = shell.transition.borrow();
@@ -395,20 +421,29 @@ pub(crate) fn store(shell: &Shell, w: &SettingsWindow, hotkeys: &mut HotkeySetti
         let value = (shell.hotkey_rows.row_data(i))
             .map(|r| r.value.to_string())
             .filter(|v| !v.is_empty());
-        match *binding {
-            Binding::Action(action) => hotkeys.set(action, value),
+        match binding {
+            Binding::Action(action) => hotkeys.set(*action, value),
+            Binding::CameraPreset(id) => {
+                let mut presets = settings.camera.presets.iter_mut();
+                if let Some(preset) = presets.find(|p| p.id == *id) {
+                    preset.hotkey = value;
+                }
+            }
             Binding::Scene(id) => {
-                let old = scenes.iter().find(|s| s.id == id).map(|s| s.hotkey.clone());
+                let old = scenes
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .map(|s| s.hotkey.clone());
                 if old.is_some_and(|old| old != value) {
-                    shell.commands.send(Command::SetSceneHotkey(id, value));
+                    shell.commands.send(Command::SetSceneHotkey(*id, value));
                 }
             }
             Binding::Quick(id) => {
-                let old = quick.iter().find(|q| q.id == id).map(|q| q.hotkey.clone());
+                let old = quick.iter().find(|q| q.id == *id).map(|q| q.hotkey.clone());
                 if old.is_some_and(|old| old != value) {
                     shell
                         .commands
-                        .send(Command::SetQuickTransitionHotkey(id, value));
+                        .send(Command::SetQuickTransitionHotkey(*id, value));
                 }
             }
         }
