@@ -46,6 +46,7 @@ mod properties;
 mod raid_history;
 mod remote;
 mod scene_switch;
+mod selective;
 mod services;
 mod settings_window;
 mod shoutouts;
@@ -658,6 +659,8 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_current_scene(main.get_current_scene());
     app.set_studio_mode(main.get_studio_mode());
     app.set_safe_areas(main.get_safe_areas());
+    app.set_recording_view_used(main.get_recording_view_used());
+    app.set_recording_view(main.get_recording_view());
     app.set_lock_preview(main.get_lock_preview());
     app.set_switcher_on(main.get_switcher_on());
     app.set_switcher_status(main.get_switcher_status());
@@ -754,6 +757,10 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_set_studio_mode(|on| defer(move |shell| set_studio_mode(shell, on)));
     app.on_set_safe_areas(|on| defer(move |shell| set_safe_areas(shell, on)));
+    app.on_set_recording_view({
+        let commands = commands.clone();
+        move |on| commands.send(Command::SetRecordingView(on))
+    });
     app.on_set_lock_preview(|on| defer(move |shell| set_lock_preview(shell, on)));
     app.on_set_switcher(|on| defer(move |shell| scene_switch::switch(shell, on)));
     app.on_show_switcher(|| defer(scene_switch::open));
@@ -1033,6 +1040,7 @@ fn apply(shell: &Shell, event: Event) {
                         locked: s.locked,
                         has_video: s.has_video,
                         isolated: s.record_separately,
+                        shown_in: s.shown_in.map_or("", selective::name).into(),
                         camera: s.visible && s.kind == Some(onyxcast_core::SourceKind::Camera),
                         has_vertical: s.vertical.is_some(),
                         vertical: s.vertical == Some(true),
@@ -1181,6 +1189,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::BandwidthTest(state) => wizard::test_changed(shell, state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
+        Event::RecordingView { used, shown } => selective::view_changed(shell, used, shown),
         Event::Vertical(picture) => vertical_preview::picture_changed(shell, picture),
         Event::VerticalSelectionRect(rect) => vertical_preview::selection_rect(shell, rect),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),

@@ -1101,6 +1101,7 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
     w.set_alerts_enabled(if a.enabled { "on" } else { "off" }.into());
     w.set_alert_duration(a.duration_secs.to_string().into());
     w.set_alert_position(position_name(a.position).into());
+    w.set_alert_shown_in(crate::selective::name(a.shown_in).into());
     w.set_alert_follows(a.follows);
     w.set_alert_subs(a.subs);
     w.set_alert_gifts(a.gifts);
@@ -1137,6 +1138,7 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
     w.set_goal_target(g.target.to_string().into());
     w.set_goal_current(g.current.to_string().into());
     w.set_goal_position(position_name(g.position).into());
+    w.set_goal_shown_in(crate::selective::name(g.shown_in).into());
 }
 
 /// Reads the alert and goal fields, noting each wrong one in `bad`.
@@ -1162,6 +1164,7 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
             d.duration_secs,
         ),
         position: position_from(&w.get_alert_position()),
+        shown_in: crate::selective::from_name(&w.get_alert_shown_in()).unwrap_or_default(),
         image: bad.take(file(w.get_alert_image(), tr!("Alert image")), None),
         sound: match w.get_alert_sound_kind().as_str() {
             "none" => AlertSound::None,
@@ -1218,6 +1221,7 @@ fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalS
         target,
         current,
         position: position_from(&w.get_goal_position()),
+        shown_in: crate::selective::from_name(&w.get_goal_shown_in()).unwrap_or_default(),
     };
     (alerts, goal)
 }
