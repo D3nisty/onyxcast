@@ -94,15 +94,30 @@ impl Context {
 unsafe fn render_source(
     source: *mut sys::obs_source_t,
     own: (u32, u32),
+    size: (u32, u32),
+) -> Result<Screenshot, Error> {
+    // SAFETY: the caller holds the graphics context and a live source.
+    unsafe {
+        render_to_screenshot(size, || {
+            sys::gs_ortho(0.0, own.0 as f32, 0.0, own.1 as f32, -100.0, 100.0);
+            crate::selective::render_revealed(source);
+        })
+    }
+}
+
+/// What `draw` draws on black, copied from the GPU. Call with the graphics
+/// context entered.
+pub(crate) unsafe fn render_to_screenshot(
     (width, height): (u32, u32),
+    draw: impl FnOnce(),
 ) -> Result<Screenshot, Error> {
     let black = sys::vec4 {
         __bindgen_anon_1: sys::vec4__bindgen_ty_1 {
             ptr: [0.0, 0.0, 0.0, 1.0],
         },
     };
-    // SAFETY: the caller holds the graphics context and a live source; the
-    // target is checked for null and destroyed before returning.
+    // SAFETY: the caller holds the graphics context; the target is checked
+    // for null and destroyed before returning.
     unsafe {
         let target = sys::gs_texrender_create(sys::GS_RGBA, sys::GS_ZS_NONE);
         if target.is_null() {
@@ -110,8 +125,7 @@ unsafe fn render_source(
         }
         let result = if sys::gs_texrender_begin(target, width, height) {
             sys::gs_clear(sys::GS_CLEAR_COLOR, &black, 0.0, 0);
-            sys::gs_ortho(0.0, own.0 as f32, 0.0, own.1 as f32, -100.0, 100.0);
-            crate::selective::render_revealed(source);
+            draw();
             sys::gs_texrender_end(target);
             copy_texture(sys::gs_texrender_get_texture(target))
         } else {

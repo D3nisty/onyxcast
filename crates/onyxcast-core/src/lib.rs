@@ -25,8 +25,10 @@ mod collections;
 mod destinations;
 mod engine;
 mod enhanced;
+mod guests;
 pub use engine::{Handle, handle_at};
 mod mixer;
+mod multiview;
 mod overlay;
 mod profile;
 mod recommend;
@@ -63,11 +65,16 @@ pub use enhanced::{
     EnhancedService, EnhancedSettings, MAX_ENHANCED_KBPS, MAX_QUALITIES, MIN_ENHANCED_KBPS,
     StreamQuality,
 };
+pub use guests::{
+    GuestInfo, GuestLink, GuestOptions, GuestQuality, GuestSettings, GuestSound, MAX_NEW_GUESTS,
+    clean_guest_name,
+};
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
     GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, TRACK_COUNT, Tracks,
     db_to_meter, fader_to_db, fader_to_multiplier,
 };
+pub use multiview::{BigPictures, MULTIVIEW_COUNTS, MultiviewColors, MultiviewSettings};
 pub use onyxcast_i18n::{Language, LanguageSetting};
 pub use onyxcast_obs::ChildGuard;
 pub use onyxcast_obs::version as libobs_version;
@@ -121,6 +128,10 @@ pub use vertical::{Picture, VerticalSettings};
 pub type SceneId = u64;
 /// Identifies a source in a scene for as long as the core runs.
 pub type ItemId = u64;
+
+/// The Multiview panel's view among the projectors, whose own ids start at
+/// 1 (see [`Command::AttachProjector`]).
+pub const MULTIVIEW_PANEL: u64 = 0;
 
 /// Requests from the UI to the core. Handled one at a time, in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -303,6 +314,21 @@ pub enum Command {
     },
     /// Drops the projector's display; answered with [`Event::ProjectorClosed`].
     CloseProjector(u64),
+    /// What every multiview shows and what clicks in it do.
+    SetMultiview(MultiviewSettings),
+    /// The theme's colours for it.
+    SetMultiviewColors(MultiviewColors),
+    /// Shows a scene in the multiview or leaves it out. Saved with the
+    /// scene, as OBS does.
+    SetSceneInMultiview(SceneId, bool),
+    /// A click at `x`, `y` (physical pixels) in the multiview of projector
+    /// `id`, or the second one of a double click.
+    MultiviewClick {
+        id: u64,
+        x: i32,
+        y: i32,
+        double: bool,
+    },
     /// Adds an empty scene and makes it current.
     AddScene,
     RemoveScene(SceneId),
@@ -358,9 +384,26 @@ pub enum Command {
         alerts: ShownIn,
         goal: ShownIn,
     },
-    /// Places the current scene's cameras (Video Capture Devices) in a
-    /// layout; the bottom-most one is the main camera.
+    /// Places the current scene's cameras (Video Capture Devices and
+    /// guests) in a layout; the bottom-most one is the main camera.
     ArrangeCameras(CameraLayout),
+    /// Invites guests (§5.32), each with a link of their own, into the
+    /// current scene or a new one; several are placed side by side.
+    /// Answered with [`Event::Guests`], or a notice if it failed.
+    AddGuests {
+        names: Vec<String>,
+        options: GuestOptions,
+        new_scene: bool,
+    },
+    SetGuestOptions {
+        /// [`GuestInfo::id`].
+        id: String,
+        options: GuestOptions,
+    },
+    /// Gives a guest another link; the old one stops working.
+    NewGuestLink(String),
+    /// Removes a guest from every scene; the link stops working.
+    RemoveGuest(String),
     StartRecording,
     StopRecording,
     /// Pauses (`true`) or resumes the recording. The replay buffer and the
@@ -841,6 +884,8 @@ pub struct SceneInfo {
     pub name: String,
     /// Its "Switch to scene" hotkey, an accelerator like `"Ctrl+F1"`.
     pub hotkey: Option<String>,
+    /// Whether the multiview shows it.
+    pub multiview: bool,
 }
 
 /// A source of the current scene as the UI lists it.
@@ -868,6 +913,8 @@ pub struct SourceInfo {
     /// Which pictures it is in; `None` for a source that can't be in one
     /// only: one without a picture, and a scene.
     pub shown_in: Option<ShownIn>,
+    /// Somebody invited by a link ([`Command::AddGuests`]).
+    pub guest: bool,
     /// Whether it shows in the vertical picture; `None` while that is off,
     /// and for a source without a picture.
     pub vertical: Option<bool>,
@@ -1123,6 +1170,8 @@ pub enum Event {
     /// after [`Event::Sources`] and when a source was moved, resized or
     /// cropped (after a drag, not during it).
     Transforms(Vec<ItemTransform>),
+    /// The collection's guests, whenever one comes, goes or changes.
+    Guests(Vec<GuestInfo>),
     Recording(RecordingState),
     Replay(ReplayState),
     VirtualCamera(VirtualCameraState),

@@ -185,6 +185,8 @@ mod tests {
                     | PanelId::TwitchActions
                     | PanelId::VerticalPreview
                     | PanelId::Camera
+                    | PanelId::Multiview
+                    | PanelId::Guests
             );
             assert_eq!(streaming.is_open(panel), open, "{panel:?}");
         }

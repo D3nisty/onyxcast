@@ -28,6 +28,12 @@ use crate::{
     StreamQuality, StreamState,
 };
 
+/// Seconds the encoders get to stop before a destination connects again,
+/// however short the profile's delay is. libobs starts the output only once
+/// they have, and doesn't try a second time if they hadn't: the stream would
+/// stay "reconnecting" for good.
+const ENCODERS_STOP: u32 = 1;
+
 /// The running stream.
 pub(super) struct Stream {
     /// The profile it started with, whose keys it uses.
@@ -625,8 +631,8 @@ impl Engine<'_> {
             output.set_audio_encoder(opus.as_ref().unwrap_or(&stream.audio), 0);
         }
         output.set_service(&service);
-        let wait = settings.reconnect_delay_secs;
-        let wait = tracks.as_ref().map_or(wait, |_| wait.max(TRACKS_STOP));
+        let stop = tracks.as_ref().map_or(ENCODERS_STOP, |_| TRACKS_STOP);
+        let wait = settings.reconnect_delay_secs.max(stop);
         output.set_reconnect(settings.reconnect_retries, wait);
         let delay = settings.delay();
         output.set_delay(delay, settings.delay_preserve);

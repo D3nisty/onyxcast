@@ -5,6 +5,8 @@
 export struct SceneRow {
     id: int,
     name: string,
+    // The multiview shows it.
+    multiview: bool,
 }
 
 // A quick transition button: its id and label ("Fade 300 ms").
@@ -26,11 +28,21 @@ export struct SourceRow {
     isolated: bool,
     // "both", "stream" or "recording"; empty if it has no choice.
     shown-in: string,
-    // A video capture device.
+    // A video capture device or a guest.
     camera: bool,
     // There is a vertical picture and it can be in it; and whether it is.
     has-vertical: bool,
     vertical: bool,
+}
+
+// Somebody in the scene through a link (docs/concept.md §5.32).
+export struct GuestRow {
+    id: string,
+    name: string,
+    // The scenes they are in, or what is wrong.
+    detail: string,
+    // This PC has their link, so it can be copied.
+    has-link: bool,
 }
 
 // One property of the selected source (docs/concept.md §5.2). `kind`:
@@ -89,7 +101,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -664,6 +676,20 @@ export global App {
     // Asks first, then arranges the scene automatically again.
     callback reset-vertical();
     callback open-vertical-settings();
+    // The Multiview panel (src/multiview.rs): where it is, and a click at x, y
+    // (both in physical pixels) or the second one of a double click.
+    callback multiview-geometry(int, int, int, int);
+    callback multiview-click(int, int, /* double */ bool);
+    callback multiview-menu(length, length);
+    // The Guests panel (src/guests.rs), by GuestRow.id. A link is a secret:
+    // it is asked for only when it is copied or shown.
+    in property <[GuestRow]> guests;
+    callback guest-invite();
+    pure callback guest-link(string) -> string;
+    callback guest-copied();
+    callback guest-edit(string);
+    callback guest-new-link(string);
+    callback guest-remove(string);
     callback set-source-visible(int, bool);
     // OBS's padlock: a locked source can't be moved or resized in the preview.
     callback set-source-locked(int, bool);

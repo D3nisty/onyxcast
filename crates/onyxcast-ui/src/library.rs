@@ -270,7 +270,9 @@ mod tests {
                 Sources,
                 Transitions,
                 VerticalPreview,
-                Camera
+                Camera,
+                Multiview,
+                Guests
             ]
         );
 
@@ -300,7 +302,7 @@ mod tests {
     #[test]
     fn panels_shift_within_their_category() {
         let all: Vec<PanelId> = (PanelId::ALL.into_iter())
-            .filter(|&p| !matches!(p, Transitions | VerticalPreview | Camera))
+            .filter(|p| ![Transitions, VerticalPreview, Camera, Multiview, Guests].contains(p))
             .collect();
         let mut categories = arrange(&[], &all);
         assert!(shift(&mut categories, Sources, -1));
@@ -340,7 +342,9 @@ mod tests {
                 Sources,
                 Transitions,
                 VerticalPreview,
-                Camera
+                Camera,
+                Multiview,
+                Guests
             ]
         );
         assert_eq!(back.iter().filter(|c| c.name == "Production").count(), 1);

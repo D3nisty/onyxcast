@@ -425,6 +425,7 @@ pub(crate) fn close_windows(shell: &Shell) {
     drop(dock.preview.borrow_mut().take());
     crate::browser_docks::drop_views(shell);
     drop(shell.vertical.view.borrow_mut().take());
+    crate::multiview::drop_view(shell);
     let floats = std::mem::take(&mut *dock.floats.borrow_mut());
     for entry in floats {
         let _ = entry.window.hide();
@@ -648,10 +649,11 @@ fn sync_floats(shell: &Shell) {
         close
     };
     for entry in closing {
-        // Browser docks and the vertical preview leave a window before it
+        // Browser docks and the other pictures leave a window before it
         // closes.
         crate::browser_docks::move_home(shell, Host::Float(entry.id));
         crate::vertical_preview::move_home(shell, Host::Float(entry.id));
+        crate::multiview::move_home(shell, Host::Float(entry.id));
         let _ = entry.window.hide();
     }
 
@@ -1577,6 +1579,7 @@ pub(crate) fn update_preview(shell: &Shell) {
     update_preview_view(shell);
     crate::browser_docks::update(shell);
     crate::vertical_preview::update(shell);
+    crate::multiview::update(shell);
 }
 
 fn update_preview_view(shell: &Shell) {
@@ -1725,6 +1728,8 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::TwitchActions => PanelKind::TwitchActions,
         PanelId::VerticalPreview => PanelKind::VerticalPreview,
         PanelId::Camera => PanelKind::Camera,
+        PanelId::Multiview => PanelKind::Multiview,
+        PanelId::Guests => PanelKind::Guests,
         PanelId::Plugin(_) => PanelKind::Plugin,
         PanelId::Browser(_) => PanelKind::Browser,
     };
@@ -1747,6 +1752,8 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::TwitchActions => PanelId::TwitchActions,
         PanelKind::VerticalPreview => PanelId::VerticalPreview,
         PanelKind::Camera => PanelId::Camera,
+        PanelKind::Multiview => PanelId::Multiview,
+        PanelKind::Guests => PanelId::Guests,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)

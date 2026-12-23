@@ -668,6 +668,11 @@ export component ListFrame inherits Rectangle {
             0px);
     }
 
+    // The same for the row at `index` of a list that has only `ListRow`s.
+    public function reveal-row(index: int) {
+        root.reveal(Theme.space-xs + index * Theme.row-height + scroll.content-y, Theme.row-height);
+    }
+
     scroll := ScrollView {
         VerticalLayout {
             padding: Theme.space-xs;

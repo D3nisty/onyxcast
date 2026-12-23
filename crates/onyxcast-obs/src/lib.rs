@@ -48,6 +48,7 @@ mod modules;
 mod move_plan;
 mod move_transition;
 mod multitrack;
+mod multiview;
 mod objects;
 mod pc_report;
 mod process;
@@ -92,10 +93,12 @@ pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instanc
 pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use item_transitions::ItemTurn;
 pub use locale::user_ui_language;
+pub use logging::keep_out_of_logs;
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use move_transition::{MOVE_TRANSITION, MoveTransitionTexts};
 pub use multitrack::{EncoderGroup, TrackPicture};
+pub use multiview::{Multiview, Tile, TilePicture, window_scale};
 pub use objects::{
     AsSource, AudioActivityWatch, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats,
     OutputStopped, Reconnects, Rect, Scene, SceneItem, Service, Source, Transform, align,

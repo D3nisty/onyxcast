@@ -31,6 +31,7 @@ mod emotes;
 mod enhanced;
 mod filters;
 mod fonts;
+mod guests;
 mod hotkeys;
 mod i18n;
 mod ingests;
@@ -40,6 +41,7 @@ mod layouts;
 mod levels;
 mod library;
 mod live;
+mod multiview;
 mod notices;
 mod now_playing;
 mod platforms;
@@ -154,6 +156,10 @@ pub(crate) struct Shell {
     selection: Cell<Option<onyxcast_core::Rect>>,
     /// The Vertical preview panel.
     vertical: vertical_preview::VerticalPreview,
+    /// The Multiview panel.
+    multiview: multiview::Panel,
+    /// The Guests panel and its dialog.
+    guests: guests::State,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
     /// The status line notice's clock.
@@ -371,6 +377,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
         vertical: vertical_preview::VerticalPreview::default(),
+        multiview: multiview::Panel::default(),
+        guests: guests::State::default(),
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
@@ -492,6 +500,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.browser_docks.window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.guests.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.properties_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -553,6 +564,7 @@ app_window!(
     WizardWindow,
     InteractWindow,
     BrowserDockWindow,
+    GuestWindow,
     TwitchWindow,
     CameraWindow,
     ContextMenu,
@@ -587,6 +599,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.browser_docks.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.guests.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.properties_window.borrow() {
@@ -638,6 +653,7 @@ impl Shell {
         // The default transitions' names ("Cut" → "Schnitt").
         transition::refresh_texts(self);
         scene_switch::refresh_texts(self);
+        guests::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
         destinations::plan_changed(self);
@@ -756,6 +772,8 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     services::bind_app(shell, app);
     browser_docks::bind_app(shell, app, host);
     vertical_preview::bind_app(app, host);
+    multiview::bind_app(app, host);
+    guests::bind_app(shell, app);
     properties::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
@@ -930,6 +948,8 @@ pub(crate) fn apply_theme(shell: &Shell, resolved: Resolved) {
     shell.commands.send(Command::SetSafeAreaColor([
         guides.r, guides.g, guides.b, guides.a,
     ]));
+    let colors = multiview::colors(&resolved.tokens);
+    shell.commands.send(Command::SetMultiviewColors(colors));
     if let Some(problem) = theming::report(&resolved) {
         shell.notice(&problem);
     }
@@ -1011,6 +1031,7 @@ fn apply(shell: &Shell, event: Event) {
             set_safe_areas(shell, safe_areas);
             let locked = shell.settings.borrow().lock_preview;
             set_lock_preview(shell, locked);
+            multiview::start(shell);
             docking::update_preview(shell);
             projectors::restore(shell);
         }
@@ -1029,6 +1050,7 @@ fn apply(shell: &Shell, event: Event) {
                 .map(|s| SceneRow {
                     id: s.id as i32,
                     name: s.name.into(),
+                    multiview: s.multiview,
                 })
                 .collect();
             shell
@@ -1062,7 +1084,8 @@ fn apply(shell: &Shell, event: Event) {
                         has_video: s.has_video,
                         isolated: s.record_separately,
                         shown_in: s.shown_in.map_or("", selective::name).into(),
-                        camera: s.visible && s.kind == Some(onyxcast_core::SourceKind::Camera),
+                        camera: s.visible
+                            && (s.guest || s.kind == Some(onyxcast_core::SourceKind::Camera)),
                         has_vertical: s.vertical.is_some(),
                         vertical: s.vertical == Some(true),
                     })
@@ -1205,6 +1228,7 @@ fn apply(shell: &Shell, event: Event) {
             hotkeys::transition_changed(shell);
         }
         Event::FileTransitionAdded(_) => transition::added(shell),
+        Event::Guests(list) => guests::show(shell, list),
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
         Event::Switcher(state) => scene_switch::show(shell, *state),
         Event::Pc(pc) => wizard::pc_checked(shell, pc),

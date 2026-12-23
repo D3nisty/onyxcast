@@ -28,6 +28,8 @@ cargo test -p onyxcast-core --test multistream -- --ignored    # several destina
 cargo test -p onyxcast-core --test vertical -- --ignored    # the vertical picture, streamed and recorded; GPU
 cargo test -p onyxcast-core --test selective_recording -- --ignored    # sources only in the stream or the recording; GPU
 cargo test -p onyxcast-core --test enhanced -- --ignored    # several qualities at once, on local RTMP servers; GPU
+cargo test -p onyxcast-core --test multiview -- --ignored    # the multiview's clicks and which scenes run for it; GPU
+ONYXCAST_GUEST_MOCK=http://127.0.0.1:8198 cargo test -p onyxcast-core --test guests -- --ignored    # guests by link, against a page of the test's own; GPU
 cargo test -p onyxcast-core --test remote -- --ignored    # what remote control sees and does; GPU
 cargo test -p onyxcast-core --test scene_switching -- --ignored    # automatic scene switching; GPU
 ```

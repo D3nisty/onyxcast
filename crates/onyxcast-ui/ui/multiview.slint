@@ -1,0 +1,61 @@
+// The Multiview panel (docs/concept.md §5.16): every scene as a small live
+// picture, drawn by libobs. A click switches; see src/multiview.rs.
+
+import { Theme } from "theme.slint";
+import { PreviewArea } from "preview_area.slint";
+import { App } from "app.slint";
+
+export component MultiviewPanel inherits Rectangle {
+    // Where the mouse went down last: a double click doesn't say.
+    property <int> press-x;
+    property <int> press-y;
+
+    border-width: Theme.hairline;
+    border-color: Theme.preview-frame;
+    background: Theme.preview-background;
+
+    // A new instance (e.g. after moving to another window) reports at once.
+    init => {
+        area.geometry-changed();
+    }
+
+    area := PreviewArea {
+        x: 1px;
+        y: 1px;
+        width: root.width - 2px;
+        height: root.height - 2px;
+        enabled: App.engine-ready;
+        // The Scenes panel does the same with the keyboard.
+        accessible-role: groupbox;
+        accessible-label: @tr("Multiview");
+        accessible-description: @tr("Every scene as a small live picture. Click one to switch to it.");
+        geometry-changed => {
+            App.multiview-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
+        }
+        mouse(action, x, y, free, crop) => {
+            if action == "press" {
+                root.press-x = x;
+                root.press-y = y;
+                App.multiview-click(x, y, false);
+            }
+        }
+        double-clicked => {
+            App.multiview-click(root.press-x, root.press-y, true);
+        }
+        context-menu(x, y, wx, wy) => {
+            App.multiview-menu(wx, wy);
+        }
+        key(name, shift) => { false }
+
+        // The pictures lie over it.
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: App.engine-error != "" ? @tr("libobs could not start:\n{}", App.engine-error) : App.engine-ready ? @tr("Multiview") : @tr("Starting libobs…");
+            color: App.engine-error != "" ? Theme.rec : Theme.fg-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

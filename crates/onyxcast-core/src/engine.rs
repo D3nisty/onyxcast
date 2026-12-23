@@ -113,6 +113,7 @@ pub(crate) fn run(
                 engine.sync_selective();
                 engine.sync_vertical();
                 engine.sync_projectors();
+                engine.sync_guests();
                 engine.send_selection();
             }
             Some(Message::AudioActivity) => engine.sync_scene_audio(),
@@ -121,6 +122,7 @@ pub(crate) fn run(
                 engine.sync_selective();
                 engine.sync_vertical();
                 engine.sync_projectors();
+                engine.sync_guests();
                 engine.send_selection();
             }
             Some(Message::Shutdown) => break,
@@ -136,6 +138,9 @@ pub(crate) fn run(
     }
     drop(audio_watch);
     engine.shutdown();
+    if let Some(folder) = &config.plugin_config_dir {
+        crate::guests::forget_visited(folder);
+    }
 }
 
 struct SceneEntry {
@@ -147,6 +152,8 @@ struct SceneEntry {
     /// "Switch to scene" hotkey; kept here, so a rename keeps it.
     hotkey: Option<String>,
     vertical: vertical::Layout,
+    /// Whether the multiview shows it.
+    multiview: bool,
 }
 
 struct ItemEntry {
@@ -164,6 +171,8 @@ struct ItemEntry {
     shown_in: ShownIn,
     /// A scene in a scene.
     is_scene: bool,
+    /// Which guest it is, if it is one.
+    guest: Option<crate::guests::Note>,
     item: SceneItem,
     source: Source,
 }
@@ -183,6 +192,7 @@ impl ItemEntry {
             locked: item.is_locked(),
             vertical: None,
             shown_in: selective::mark_of(&source),
+            guest: guests::note(&source),
             item,
             source,
         }
@@ -295,6 +305,9 @@ struct Engine<'a> {
     browser_docks: std::collections::HashMap<String, browser_docks::BrowserDock>,
     /// Open projectors and their views.
     projectors: Vec<projectors::Projector>,
+    multiview: crate::MultiviewSettings,
+    multiview_colors: crate::MultiviewColors,
+    guests: guests::Guests,
     program_enabled: bool,
     /// In studio mode, the scene that is live (`current` is the one being
     /// edited); `None` outside studio mode.
@@ -391,6 +404,9 @@ impl<'a> Engine<'a> {
             *folder = std::path::absolute(&*folder).unwrap_or_else(|_| folder.clone());
         }
 
+        if let Some(folder) = &config.plugin_config_dir {
+            crate::guests::forget_visited(folder);
+        }
         let ctx = Context::startup(StartupOptions {
             module_config_dir: config.plugin_config_dir.clone(),
             locale: config.locale.clone(),
@@ -487,6 +503,9 @@ impl<'a> Engine<'a> {
             source_view: None,
             browser_docks: std::collections::HashMap::new(),
             projectors: Vec::new(),
+            multiview: crate::MultiviewSettings::default(),
+            multiview_colors: crate::MultiviewColors::default(),
+            guests: guests::Guests::default(),
             program_enabled: true,
             program: None,
             studio: false,
@@ -710,6 +729,10 @@ impl<'a> Engine<'a> {
             C::ResizeProjector { id, width, height } => self.resize_projector(id, width, height),
             C::SetProjectorEnabled { id, enabled } => self.set_projector_enabled(id, enabled),
             C::CloseProjector(id) => self.close_projector(id),
+            C::SetMultiview(settings) => self.set_multiview(settings),
+            C::SetMultiviewColors(colors) => self.set_multiview_colors(colors),
+            C::SetSceneInMultiview(id, on) => self.set_scene_in_multiview(id, on),
+            C::MultiviewClick { id, x, y, double } => self.multiview_click(id, (x, y), double),
             C::SetPreviewBackground(rgb) => {
                 self.preview_background = rgb;
                 if let Some(preview) = &self.preview {
@@ -721,6 +744,7 @@ impl<'a> Engine<'a> {
                 if let Some(view) = &self.vertical_view {
                     view.display.set_background(rgb);
                 }
+                self.set_multiview_background(rgb);
             }
             C::SetSafeAreas(shown) => {
                 self.safe_areas = shown;
@@ -747,6 +771,14 @@ impl<'a> Engine<'a> {
             C::SetOverlayShownIn { alerts, goal } => self.set_overlay_shown_in(alerts, goal),
             C::SetRecordingView(on) => self.set_recording_view(on),
             C::ArrangeCameras(layout) => self.arrange_cameras(layout),
+            C::AddGuests {
+                names,
+                options,
+                new_scene,
+            } => self.add_guests(&names, options, new_scene),
+            C::SetGuestOptions { id, options } => self.set_guest_options(&id, options),
+            C::NewGuestLink(id) => self.new_guest_link(&id),
+            C::RemoveGuest(id) => self.remove_guest(&id),
             C::SetAudioHidden(id, hidden) => self.set_audio_hidden(id, hidden),
             C::PasteTransform(id, transform) => self.paste_transform(id, transform),
             C::PasteFilters { from, to } => self.paste_filters(&from, to),
@@ -1210,6 +1242,7 @@ impl<'a> Engine<'a> {
             items: Vec::new(),
             hotkey: None,
             vertical: vertical::Layout::default(),
+            multiview: true,
         });
         Some(id)
     }
@@ -1407,6 +1440,7 @@ impl<'a> Engine<'a> {
                     id: s.id,
                     name: s.name.clone(),
                     hotkey: s.hotkey.clone(),
+                    multiview: s.multiview,
                 })
                 .collect(),
             current: self.current,
@@ -1560,6 +1594,7 @@ impl<'a> Engine<'a> {
                         has_video: i.source.has_video(),
                         record_separately: i.source.private_flag(isolated::FLAG),
                         shown_in: i.can_be_selective().then_some(i.shown_in),
+                        guest: i.guest.is_some(),
                         vertical: i.vertical.filter(|_| vertical).map(|p| p.visible),
                     })
                     .collect()
@@ -1659,17 +1694,20 @@ impl<'a> Engine<'a> {
     }
 
     fn publish_properties(&self) {
-        let properties =
-            self.selected
-                .and_then(|id| self.find_item(id))
-                .map(|e| SourceProperties {
-                    item: e.id,
-                    name: e.name.clone(),
-                    type_name: e.type_name.clone(),
-                    has_video: e.source.has_video(),
-                    crop: e.source.has_video().then(|| e.item.crop()),
-                    properties: e.source.properties(),
-                });
+        let properties = self.selected.and_then(|id| self.find_item(id)).map(|e| {
+            let mut properties = e.source.properties();
+            if e.guest.is_some() {
+                properties.retain(|p| !guests::is_hidden_property(&p.name));
+            }
+            SourceProperties {
+                item: e.id,
+                name: e.name.clone(),
+                type_name: e.type_name.clone(),
+                has_video: e.source.has_video(),
+                crop: e.source.has_video().then(|| e.item.crop()),
+                properties,
+            }
+        });
         self.emit(Event::Properties(properties));
     }
 
@@ -1899,6 +1937,8 @@ impl<'a> Engine<'a> {
         if let Some(view) = &self.source_view {
             view.set_source(None);
         }
+        self.empty_projectors();
+        self.close_guests();
         self.scenes.clear();
         self.ctx.wait_for_destroyed();
         self.collection = name;
@@ -1937,9 +1977,10 @@ impl<'a> Engine<'a> {
 
     /// Creates the file's sources and scenes and shows its current scene.
     fn load_collection(&mut self, file: CollectionFile) -> Result<(), String> {
+        let with_guests = self.with_guests(&file.sources);
         let sources = self
             .ctx
-            .load_sources(&file.sources)
+            .load_sources(&with_guests)
             .map_err(|e| e.to_string())?;
         let mut scenes: Vec<Scene> = sources.iter().filter_map(Source::as_scene).collect();
         // Also the ones that are only in a group, which the app doesn't list.
@@ -1982,6 +2023,7 @@ impl<'a> Engine<'a> {
                 id: scene_id,
                 hotkey: file.scene_hotkeys.get(&name).cloned(),
                 name,
+                multiview: multiview::shown(&scene),
                 scene,
                 items,
                 vertical: vertical::Layout::default(),
@@ -2038,6 +2080,7 @@ impl<'a> Engine<'a> {
             // Not saved first: its file is about to go.
             self.open_collection(next);
         }
+        self.forget_guests(&collections.file(name));
         match collections.delete(name) {
             Ok(()) => self.notice(tr!("Scene collection “{0}” deleted", name)),
             Err(err) => self.notice(tr!("Could not delete “{0}”: {1}", name, err)),
@@ -2064,6 +2107,7 @@ impl<'a> Engine<'a> {
             .filter_map(|s| Some((s.name.clone(), s.hotkey.clone()?)))
             .collect();
         let sources = with_scene_hotkeys(&self.ctx.save_sources(&mixer), &hotkeys);
+        let sources = crate::guests::without_links(&sources);
         let order: Vec<String> = self.scenes.iter().map(|s| s.name.clone()).collect();
         let current = self.current_scene().map(|s| s.name.as_str());
         let program = self.live_scene().map(|s| s.name.as_str());
@@ -2788,10 +2832,12 @@ mod editing;
 mod enhanced;
 mod file_transitions;
 mod filters;
+mod guests;
 mod interact;
 mod isolated;
 mod item_transitions;
 mod monitoring;
+mod multiview;
 mod projectors;
 mod recording;
 mod remote;

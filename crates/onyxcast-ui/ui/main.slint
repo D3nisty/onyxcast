@@ -5,7 +5,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Lamp, MeterBar } from "widgets.slint";
-import { App, AudioRow, BrowserDockData, GroupItem, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, QuickTransitionRow, RaidRow, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TwitchChoice, TwitchPanelData } from "app.slint";
+import { App, AudioRow, BrowserDockData, GroupItem, GuestRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, QuickTransitionRow, RaidRow, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TwitchChoice, TwitchPanelData } from "app.slint";
 import { DockGroup, Splitter } from "dock.slint";
 import { PauseRecordingButton } from "panels.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
@@ -15,6 +15,7 @@ import { AddSourceWindow } from "add_source.slint";
 import { FilterChoiceRow, FilterRow, FiltersWindow } from "filters.slint";
 import { InteractWindow } from "interact.slint";
 import { BrowserDockWindow } from "browser_dock.slint";
+import { GuestWindow } from "guests.slint";
 import { TransitionWindow } from "transition.slint";
 import { ItemTransitionsWindow } from "item_transitions.slint";
 import { WizardRow, WizardWindow } from "wizard.slint";
@@ -26,7 +27,7 @@ import { SceneSwitchWindow, SwitchRuleRow, TurnRow } from "scene_switch.slint";
 import { UiLanguage } from "language.slint";
 import { DestinationRow, Destinations } from "destinations.slint";
 
-export { Theme, CameraPresetRow, CameraRow, CameraSetting, CameraUi, CameraWindow, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, DestinationRow, Destinations, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, ItemTransitionsWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, RaidRow, SceneRow, SceneSwitchWindow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, SwitchRuleRow, TabItem, TransitionWindow, TurnRow, TwitchChoice, TwitchPanelData, TwitchWindow, UiLanguage, WizardRow, WizardWindow }
+export { Theme, CameraPresetRow, CameraRow, CameraSetting, CameraUi, CameraWindow, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, DestinationRow, Destinations, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, ItemTransitionsWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, RaidRow, SceneRow, SceneSwitchWindow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, SwitchRuleRow, TabItem, TransitionWindow, TurnRow, TwitchChoice, TwitchPanelData, TwitchWindow, UiLanguage, WizardRow, WizardWindow, GuestRow, GuestWindow }
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {

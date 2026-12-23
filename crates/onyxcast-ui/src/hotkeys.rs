@@ -471,6 +471,7 @@ mod tests {
             id,
             name: name.into(),
             hotkey: hotkey.map(Into::into),
+            multiview: true,
         }
     }
 

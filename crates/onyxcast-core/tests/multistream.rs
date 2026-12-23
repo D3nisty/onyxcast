@@ -351,6 +351,30 @@ fn several_destinations() {
     app.until("cancelled", |a| a.stream == StreamState::Idle);
     assert!(cancelled.elapsed() < Duration::from_secs(3));
 
+    // --- "At once" still leaves the encoders the time to stop -----------------------
+    // libobs gives up for good when it tries again before they have.
+    profile.stream.delay_secs = 0;
+    profile.stream.reconnect_delay_secs = 0;
+    app.core.send(Command::ApplyProfile {
+        name: PROFILE.into(),
+        profile: Box::new(profile.clone()),
+    });
+    app.core.send(Command::StartStreaming);
+    app.until("live again", |a| a.is_live(MAIN_DESTINATION));
+    for _ in 0..3 {
+        let mains = main.publishers().len();
+        main.drop_connections();
+        app.until("connected at once", |_| main.publishers().len() > mains);
+        app.gets_video("the main one is back", &main);
+    }
+    app.core.send(Command::StopStreaming);
+    app.until("over", |a| a.stream == StreamState::Idle);
+    profile.stream.delay_secs = 3;
+    app.core.send(Command::ApplyProfile {
+        name: PROFILE.into(),
+        profile: Box::new(profile.clone()),
+    });
+
     // --- A delayed stream to two: each gets it that much later ---------------------
     let (mains, thirds) = (main.publishers().len(), third.publishers().len());
     app.core.send(Command::StartStreaming);

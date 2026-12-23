@@ -10,6 +10,8 @@ import { PreviewArea } from "preview_area.slint";
 import { TwitchActionsPanel } from "twitch.slint";
 import { VerticalPanel } from "vertical.slint";
 import { CameraPanel } from "camera.slint";
+import { MultiviewPanel } from "multiview.slint";
+import { GuestsPanel } from "guests.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
@@ -432,9 +434,25 @@ export component ScenesPanel inherits Panel {
         }
     }
 
-    ListFrame {
+    // The selected row's place, which the list scrolls to when it changes.
+    property <int> shown-row: -1;
+    changed shown-row => {
+        list.reveal-row(root.shown-row);
+    }
+
+    list := ListFrame {
         vertical-stretch: 1;
-        for scene in root.scenes: ListRow {
+        for scene[i] in root.scenes: ListRow {
+            init => {
+                if self.selected {
+                    root.shown-row = i;
+                }
+            }
+            changed selected => {
+                if self.selected {
+                    root.shown-row = i;
+                }
+            }
             text: scene.name;
             selected: scene.id == root.current-scene;
             clicked => {
@@ -800,9 +818,25 @@ export component SourcesPanel inherits Panel {
         }
     }
 
-    ListFrame {
+    // The selected row's place, which the list scrolls to when it changes.
+    property <int> shown-row: -1;
+    changed shown-row => {
+        list.reveal-row(root.shown-row);
+    }
+
+    list := ListFrame {
         vertical-stretch: 1;
-        for source in root.sources: ListRow {
+        for source[i] in root.sources: ListRow {
+            init => {
+                if self.selected {
+                    root.shown-row = i;
+                }
+            }
+            changed selected => {
+                if self.selected {
+                    root.shown-row = i;
+                }
+            }
             text: source.name;
             dimmed: !source.visible;
             selected: source.id == root.selected-source;
@@ -2796,6 +2830,14 @@ export component PanelContent inherits Rectangle {
         width: parent.width;
         height: parent.height;
         chrome: false;
+    }
+    if root.panel.kind == PanelKind.multiview: MultiviewPanel {
+        width: parent.width;
+        height: parent.height;
+    }
+    if root.panel.kind == PanelKind.guests: GuestsPanel {
+        width: parent.width;
+        height: parent.height;
     }
     if root.panel.kind == PanelKind.browser: BrowserDockPanel {
         width: parent.width;

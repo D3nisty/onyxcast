@@ -1,0 +1,387 @@
+// The Guests panel and its dialog (docs/concept.md §5.32): people who join
+// the scene through a link. Rust (src/guests.rs) has the guests; a link is
+// only asked for when it is copied or shown, as it is a secret.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, TextField, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { App, GuestRow } from "app.slint";
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.fg-primary;
+    font-size: Theme.size-md;
+}
+
+// Copies a guest's link without showing it.
+component CopyLink inherits Button {
+    in property <GuestRow> guest;
+    icon: Icons.copy;
+    text: @tr("Copy the link for {}", root.guest.name);
+    tooltip: self.text;
+    enabled: root.guest.has-link;
+    clicked => {
+        clipboard.text = App.guest-link(root.guest.id);
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
+        App.guest-copied();
+    }
+    clipboard := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        single-line: true;
+        accessible-role: none;
+    }
+}
+
+component GuestLine inherits Rectangle {
+    in property <GuestRow> guest;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg-app;
+    accessible-role: list-item;
+    accessible-label: root.guest.name + ", " + root.guest.detail;
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        padding-left: Theme.space-sm;
+        spacing: 2px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                min-width: 0px;
+                text: root.guest.name;
+                color: Theme.fg-primary;
+                font-size: Theme.size-md;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Text {
+                min-width: 0px;
+                text: root.guest.detail;
+                color: root.guest.has-link ? Theme.fg-muted : Theme.live;
+                font-size: Theme.size-sm;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            CopyLink {
+                guest: root.guest;
+                flat: true;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: Icons.reset;
+                text: @tr("New link for {}…", root.guest.name);
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.guest-new-link(root.guest.id);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: Icons.settings;
+                text: @tr("Picture and sound of {}…", root.guest.name);
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.guest-edit(root.guest.id);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: Icons.remove;
+                text: @tr("Remove {}…", root.guest.name);
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.guest-remove(root.guest.id);
+                }
+            }
+        }
+    }
+}
+
+export component GuestsPanel inherits Panel {
+    title: @tr("GUESTS");
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    icon: Icons.add;
+                    text: @tr("Invite guests…");
+                    show-text: true;
+                    enabled: App.engine-ready;
+                    clicked => {
+                        App.guest-invite();
+                    }
+                }
+            }
+            for guest in App.guests: GuestLine {
+                guest: guest;
+            }
+            if App.guests.length == 0: Hint {
+                text: @tr("A guest opens a link in the browser, without an account, and is a source in your scene.");
+            }
+        }
+    }
+}
+
+// Inviting guests, or changing one (`editing`); after inviting, their links.
+export component GuestWindow inherits Window {
+    in property <bool> editing;
+    // The guest being changed.
+    in property <string> guest-name;
+    // 0: the form. 1: waiting for the new guests. 2: their links.
+    in property <int> stage;
+    // The new guests' names, one field each.
+    in property <[string]> names;
+    property <int> count: root.names.length;
+    callback choose-count(int);
+    callback name-edited(int, string);
+    // Into a scene of their own instead of the current one.
+    in-out property <bool> new-scene;
+    // Indices into the lists below (Rust's order).
+    in-out property <int> quality;
+    in-out property <int> sound;
+    in-out property <bool> hide-ip;
+    // The new guests, in stage 2.
+    in property <[GuestRow]> invited;
+    callback ok();
+    callback close-window();
+
+    title: root.editing ? @tr("Guest · {}", root.guest-name) : @tr("Invite guests");
+    preferred-width: 440px;
+    preferred-height: 520px;
+    min-width: 280px;
+    min-height: 200px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            if root.stage < 2: form := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, fields.preferred-height);
+                fields := VerticalLayout {
+                    width: form.visible-width;
+                    padding-right: 12px;
+                    spacing: Theme.space-xs;
+                    alignment: start;
+
+                    if !root.editing: Hint {
+                        text: @tr("Every guest gets a link. It opens in the browser, asks for the camera and brings the guest into your scene, through the service VDO.Ninja.");
+                    }
+                    if !root.editing: Label {
+                        text: @tr("Number of guests");
+                    }
+                    if !root.editing: Choice {
+                        label: @tr("Number of guests");
+                        options: ["1", "2", "3", "4"];
+                        current: root.count - 1;
+                        enabled: root.stage == 0;
+                        chosen(i) => {
+                            root.choose-count(i + 1);
+                        }
+                    }
+                    if !root.editing: Label {
+                        text: root.count == 1 ? @tr("Name") : @tr("Names");
+                    }
+                    for name[i] in root.names: TextField {
+                        text: name;
+                        placeholder: root.count == 1 ? @tr("Guest") : @tr("Guest {}", i + 1);
+                        label: self.placeholder;
+                        enabled: root.stage == 0;
+                        edited(text) => {
+                            root.name-edited(i, text);
+                        }
+                        accepted => {
+                            root.ok();
+                        }
+                    }
+                    if !root.editing: Toggle {
+                        text: root.count == 1 ? @tr("In a new scene") : @tr("Side by side in a new scene");
+                        checked <=> root.new-scene;
+                    }
+
+                    Label {
+                        text: @tr("Picture quality");
+                    }
+                    Choice {
+                        label: @tr("Picture quality");
+                        options: [@tr("High (1080p, up to 6 Mbit/s)"), @tr("Medium (720p, up to 2.5 Mbit/s)"), @tr("Low (360p, up to 0.8 Mbit/s)")];
+                        current: root.quality;
+                        enabled: root.stage != 1;
+                        chosen(i) => {
+                            root.quality = i;
+                        }
+                    }
+                    Hint {
+                        text: root.editing ? @tr("The camera's size changes when the guest opens the link again; copy it anew for that.") : @tr("Every guest needs that much of your download.");
+                    }
+
+                    Label {
+                        text: @tr("Sound");
+                    }
+                    Choice {
+                        label: @tr("Sound");
+                        options: [@tr("A channel in the mixer"), @tr("Part of the desktop sound"), @tr("Off")];
+                        current: root.sound;
+                        enabled: root.stage != 1;
+                        chosen(i) => {
+                            root.sound = i;
+                        }
+                    }
+                    Hint {
+                        text: root.sound == 0 ? @tr("You can mute the guest like any channel, and hear them on the monitoring device. Use headphones, or your mic picks them up.") : root.sound == 1 ? @tr("Windows plays the guest, so the stream has them through Desktop Audio.") : @tr("For guests you hear in a call already, in Discord say. Otherwise they are on stream twice.");
+                    }
+
+                    Toggle {
+                        text: @tr("Hide my IP address from the guest");
+                        checked <=> root.hide-ip;
+                    }
+                    Hint {
+                        text: @tr("Goes through a relay server of the service, which can cost quality.");
+                    }
+                    if !root.editing: Hint {
+                        text: @tr("Guests don't see or hear you or each other here. Talk with them in a call, in Discord say.");
+                    }
+                }
+            }
+
+            if root.stage == 2: links := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, list.preferred-height);
+                list := VerticalLayout {
+                    width: links.visible-width;
+                    padding-right: 12px;
+                    spacing: Theme.space-xs;
+                    alignment: start;
+                    Hint {
+                        text: @tr("Send each guest their own link. Whoever has it can also watch that guest, so treat it like a password. You find it again in the Guests panel.");
+                    }
+                    for guest in root.invited: VerticalLayout {
+                        property <bool> shown;
+                        spacing: 2px;
+                        Label {
+                            text: guest.name;
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 40px;
+                                height: Theme.control-height;
+                                border-radius: Theme.radius-sm;
+                                border-width: Theme.hairline;
+                                border-color: Theme.border;
+                                background: Theme.bg-panel;
+                                accessible-role: text;
+                                accessible-label: @tr("Link for {}", guest.name);
+                                accessible-value: shown ? App.guest-link(guest.id) : "";
+                                Text {
+                                    x: Theme.space-sm;
+                                    width: parent.width - 2 * Theme.space-sm;
+                                    height: parent.height;
+                                    text: shown ? App.guest-link(guest.id) : "••••••••••••";
+                                    color: shown ? Theme.fg-primary : Theme.fg-muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+                            }
+                            Button {
+                                icon: Icons.view;
+                                text: @tr("Show or hide the link");
+                                tooltip: self.text;
+                                toggle: true;
+                                checked: shown;
+                                clicked => {
+                                    shown = !shown;
+                                }
+                            }
+                            CopyLink {
+                                guest: guest;
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                alignment: end;
+                if root.stage < 2: Button {
+                    text: @tr("Cancel");
+                    clicked => {
+                        root.close-window();
+                    }
+                }
+                Button {
+                    text: root.stage == 2 ? @tr("Done") : root.editing ? @tr("OK") : @tr("Invite");
+                    primary: true;
+                    enabled: root.stage != 1;
+                    clicked => {
+                        if root.stage == 2 {
+                            root.close-window();
+                        } else {
+                            root.ok();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
