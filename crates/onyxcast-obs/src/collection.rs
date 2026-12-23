@@ -13,6 +13,34 @@ use crate::context::Context;
 use crate::data::cstring;
 use crate::{Error, Source};
 
+/// Takes the app's own [`crate::WITHHELD_FILTER`], which OBS doesn't know,
+/// out of saved sources.
+///
+/// # Safety
+/// `sources` is live, or null.
+unsafe fn leave_out_withheld(sources: *mut sys::obs_data_array_t) {
+    let (filters_key, id_key) = (cstring("filters"), cstring("id"));
+    // SAFETY: per the contract; every item and array taken out is a new
+    // reference to the saved data itself, released here.
+    unsafe {
+        for i in 0..sys::obs_data_array_count(sources) {
+            let source = sys::obs_data_array_item(sources, i);
+            let filters = sys::obs_data_get_array(source, filters_key.as_ptr());
+            for n in (0..sys::obs_data_array_count(filters)).rev() {
+                let filter = sys::obs_data_array_item(filters, n);
+                let id = sys::obs_data_get_string(filter, id_key.as_ptr());
+                let own = crate::objects::owned_str(id) == crate::WITHHELD_FILTER;
+                sys::obs_data_release(filter);
+                if own {
+                    sys::obs_data_array_erase(filters, n);
+                }
+            }
+            sys::obs_data_array_release(filters);
+            sys::obs_data_release(source);
+        }
+    }
+}
+
 impl Context {
     /// Saves every public source, scene and group except `exclude` (the
     /// app's own global audio sources, for instance) and the scenes of a
@@ -47,6 +75,8 @@ impl Context {
             filter.groups = true;
             let param = (&raw mut filter).cast::<c_void>();
             let groups = sys::obs_save_sources_filtered(Some(keep), param);
+            leave_out_withheld(sources);
+            leave_out_withheld(groups);
             let data = sys::obs_data_create();
             sys::obs_data_set_array(data, sources_key.as_ptr(), sources);
             sys::obs_data_set_array(data, groups_key.as_ptr(), groups);

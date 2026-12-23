@@ -62,7 +62,8 @@ impl Context {
 
 impl Context {
     /// `source` by itself on black, at the size `size` makes of its
-    /// own. Waits for the GPU like [`Self::screenshot`].
+    /// own, also if the stream doesn't show it. Waits for the GPU like
+    /// [`Self::screenshot`].
     pub fn screenshot_of(
         &self,
         source: &dyn AsSource,
@@ -110,7 +111,7 @@ unsafe fn render_source(
         let result = if sys::gs_texrender_begin(target, width, height) {
             sys::gs_clear(sys::GS_CLEAR_COLOR, &black, 0.0, 0);
             sys::gs_ortho(0.0, own.0 as f32, 0.0, own.1 as f32, -100.0, 100.0);
-            sys::obs_source_video_render(source);
+            crate::selective::render_revealed(source);
             sys::gs_texrender_end(target);
             copy_texture(sys::gs_texrender_get_texture(target))
         } else {

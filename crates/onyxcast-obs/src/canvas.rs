@@ -92,12 +92,21 @@ impl Context {
     /// Creates a canvas of `size` (see [`canvas_size`]) with the main
     /// one's frame rate and colours.
     pub fn create_canvas(&self, name: &str, size: (u32, u32)) -> Result<Canvas, Error> {
+        self.new_canvas(name, Some(canvas_size(size)))
+    }
+
+    /// Creates a canvas just like the main one: its size, the size its
+    /// output is scaled to, frame rate and colours.
+    pub fn create_main_like_canvas(&self, name: &str) -> Result<Canvas, Error> {
+        self.new_canvas(name, None)
+    }
+
+    fn new_canvas(&self, name: &str, size: Option<(u32, u32)>) -> Result<Canvas, Error> {
         let failed = || Error::CreateFailed {
             kind: "canvas",
             id: name.into(),
         };
         let cname = cstring(name);
-        let (width, height) = canvas_size(size);
         // SAFETY: a plain C struct of numbers and a pointer, for which all
         // zeroes is a valid value.
         let mut ovi: sys::obs_video_info = unsafe { std::mem::zeroed() };
@@ -107,10 +116,12 @@ impl Context {
             if !sys::obs_get_video_info(&mut ovi) {
                 return Err(failed());
             }
-            ovi.base_width = width;
-            ovi.base_height = height;
-            ovi.output_width = width;
-            ovi.output_height = height;
+            if let Some((width, height)) = size {
+                ovi.base_width = width;
+                ovi.base_height = height;
+                ovi.output_width = width;
+                ovi.output_height = height;
+            }
             sys::obs_canvas_create(cname.as_ptr(), &mut ovi, sys::EPHEMERAL as u32)
         };
         let canvas = Canvas {

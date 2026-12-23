@@ -106,8 +106,9 @@ impl Context {
 }
 
 impl Source {
-    /// The source's filters, in the order they run; without the app's own
-    /// voice activation ([`crate::VoiceGate`]), which the user doesn't manage.
+    /// The source's filters, in the order they run; without the app's own,
+    /// which the user doesn't manage: the voice activation
+    /// ([`crate::VoiceGate`]) and [`crate::WITHHELD_FILTER`].
     pub fn filters(&self) -> Vec<Source> {
         unsafe extern "C" fn collect(
             _: *mut sys::obs_source_t,
@@ -118,8 +119,9 @@ impl Source {
             // is a live filter lent for the callback.
             unsafe {
                 let list = &mut *param.cast::<Vec<Source>>();
+                let own = [crate::VOICE_GATE_FILTER, crate::WITHHELD_FILTER];
                 if let Some(filter) = Source::from_borrowed(child)
-                    && filter.full_type_id() != crate::VOICE_GATE_FILTER
+                    && !own.contains(&filter.full_type_id().as_str())
                 {
                     list.push(filter);
                 }
