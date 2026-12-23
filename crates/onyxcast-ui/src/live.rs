@@ -65,7 +65,8 @@ pub(crate) struct Live {
     last_stream_bytes: Cell<Option<(u64, Instant)>>,
     last_recording_bytes: Cell<Option<(u64, Instant)>>,
     pub(crate) destinations: crate::destinations::Destinations,
-
+    /// The qualities the stream goes out in, if they are several.
+    pub(crate) qualities: RefCell<Vec<onyxcast_core::StreamQuality>>,
     pub(crate) stream: RefCell<StreamState>,
     stream_timer: Timer,
 }
@@ -87,6 +88,7 @@ impl Live {
             last_stream_bytes: Cell::new(None),
             last_recording_bytes: Cell::new(None),
             destinations: Default::default(),
+            qualities: RefCell::default(),
             stream: RefCell::new(StreamState::Idle),
             stream_timer: Timer::default(),
         }
@@ -492,6 +494,9 @@ pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
         lines.extend(crate::destinations::stat_lines(shell, &stats.destinations));
     } else if let Some(s) = &stats.stream {
         lines.extend(output_lines(tr!("Stream"), s, stream_kbps, false));
+    }
+    if stats.stream.is_some() {
+        lines.extend(crate::enhanced::stat_lines(shell));
     }
     if let Some(s) = &stats.recording {
         lines.extend(output_lines(tr!("Recording"), s, recording_kbps, false));

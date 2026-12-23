@@ -432,6 +432,9 @@ export global App {
     in property <string> stream-time: "00:00:00";
     // Short stream health for status lines, e.g. "6012 kb/s · 0 dropped".
     in property <string> stream-health;
+    // Twitch Enhanced Broadcasting: the qualities it sends and their
+    // bitrates, e.g. "1080p60 6000 · 720p60 3000 kb/s"; empty with one.
+    in property <string> stream-qualities;
     // The running stream's destinations; empty with only the main one.
     in property <[DestinationStatus]> destinations;
     callback start-destination(string);

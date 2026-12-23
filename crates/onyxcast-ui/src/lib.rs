@@ -25,6 +25,7 @@ mod dock;
 mod docking;
 mod draw;
 mod emotes;
+mod enhanced;
 mod filters;
 mod fonts;
 mod hotkeys;
@@ -281,6 +282,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| DEFAULT_COLLECTION.to_owned());
     config.scenes_dir = Some(collections.dir().to_path_buf());
     config.collection = collection.clone();
+    enhanced::configure(&mut config, &settings);
     let recordings_dir = config.recordings_dir.clone();
     // The chat on stream; the Chat source type needs it before libobs loads scenes.
     let chat_feed = Arc::new(chat_overlay::ChatFeed::default());
@@ -1122,6 +1124,7 @@ fn apply(shell: &Shell, event: Event) {
             live::stream_changed(shell, state);
         }
         Event::Destinations(list) => destinations::changed(shell, list),
+        Event::Qualities(list) => enhanced::changed(shell, list),
         Event::Mixer(entries) => {
             // Remember mute and faders for the next start.
             let changed = {

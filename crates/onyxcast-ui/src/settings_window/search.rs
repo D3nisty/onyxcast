@@ -164,6 +164,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Stream, STREAM, tr_noop!("Stream key / token"), "key", &["key", "token", "password", "secret", "bearer", "credential"]),
     entry(Tab::Stream, STREAM, tr_noop!("Reconnect"), "reconnect", &["retry", "retries", "auto reconnect", "connection", "dropped"]),
     entry(Tab::Stream, STREAM, tr_noop!("Stream delay"), "delay", &["delay", "latency", "preserve cut point", "seconds late"]),
+    entry(Tab::Stream, STREAM, tr_noop!("Enhanced Broadcasting"), "enhanced", &["twitch", "multitrack", "multitrack video", "several qualities", "multiple encodes", "transcoding", "transcodes", "quality options", "simulcast", "mehrere qualitäten", "qualität", "auflösungen"]),
     entry(Tab::Stream, DESTINATIONS, tr_noop!("Further destinations"), "destinations", &["Add destination", "multistream", "multistreaming", "multi stream", "simulcast", "restream", "several platforms", "second platform", "youtube", "kick", "twitch", "tiktok", "mehrere plattformen", "gleichzeitig"]),
     // Output
     entry(Tab::Output, ENCODER, tr_noop!("Video encoder"), "encoder", &["nvenc", "x264", "gpu", "cpu", "hardware", "software", "nvidia", "codec"]),
