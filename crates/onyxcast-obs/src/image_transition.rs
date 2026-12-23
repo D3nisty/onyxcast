@@ -193,14 +193,14 @@ pub fn image_transition_settings(file: &str) -> Data {
 
 /// Whether libobs reads `file` as a GIF. It goes by the name: a GIF called
 /// anything else is a still.
-fn is_gif(file: &str) -> bool {
+pub(crate) fn is_gif(file: &str) -> bool {
     let end = file.len().saturating_sub(4);
     file.get(end..)
         .is_some_and(|e| e.eq_ignore_ascii_case(".gif"))
 }
 
 /// The GIF `file`; `None` if it isn't there or libobs can't load it.
-fn gif_file(file: &str) -> Option<Gif> {
+pub(crate) fn gif_file(file: &str) -> Option<Gif> {
     read_gif(&std::fs::read(file).ok()?)
 }
 

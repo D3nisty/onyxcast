@@ -233,6 +233,8 @@ impl Source {
 
     /// Applies new settings (merged into the current ones).
     pub fn update(&self, settings: &Data) {
+        let clean = crate::pictures::checked_update(self, settings);
+        let settings = clean.as_ref().unwrap_or(settings);
         let _updating = crate::image_transition::before_update(self, settings);
         // SAFETY: source and settings are live; libobs copies the settings.
         unsafe { sys::obs_source_update(self.as_ptr(), settings.as_ptr()) };

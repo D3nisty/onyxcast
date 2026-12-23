@@ -135,6 +135,14 @@ export component Choice inherits VerticalLayout {
     // (QA F56).
     in property <bool> floating;
     callback open-floating(length, length);
+    // The list has opened: where the box starts in the window and how tall
+    // it is with the list, for a form that scrolls it into view.
+    callback opened(length, length);
+    changed height => {
+        if root.open && !root.floating {
+            root.opened(root.absolute-position.y, root.height);
+        }
+    }
 
     spacing: 2px;
 

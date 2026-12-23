@@ -350,6 +350,8 @@ impl Context {
 
     /// Creates an input source, e.g. `monitor_capture`.
     pub fn create_source(&self, id: &str, name: &str, settings: &Data) -> Result<Source, Error> {
+        let clean = crate::pictures::checked(id, settings, "");
+        let settings = clean.as_ref().unwrap_or(settings);
         let (cid, cname) = (cstring(id), cstring(name));
         // SAFETY: libobs is running; strings and settings are valid for the
         // call. A null hotkey data pointer is allowed.
@@ -376,6 +378,8 @@ impl Context {
         name: &str,
         settings: &Data,
     ) -> Result<Source, Error> {
+        let clean = crate::pictures::checked(id, settings, "");
+        let settings = clean.as_ref().unwrap_or(settings);
         let (cid, cname) = (cstring(id), cstring(name));
         // SAFETY: libobs is running; strings and settings are valid for the call.
         let raw = unsafe {

@@ -52,6 +52,7 @@ mod multitrack;
 mod multiview;
 mod objects;
 mod pc_report;
+mod pictures;
 mod process;
 mod projector;
 mod properties;
@@ -108,6 +109,7 @@ pub use objects::{
     formatted_file_name,
 };
 pub use pc_report::{GamingReport, GpuReport, PcReport, WindowsReport, pc_report};
+pub use pictures::PictureProblem;
 pub use process::{is_process_out_of_reach, is_process_running, running_programs};
 pub use projector::{ProjectorEvent, ProjectorWindow};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};

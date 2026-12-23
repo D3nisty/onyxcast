@@ -2,15 +2,16 @@
 //! time and reports every change as an event.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 use onyxcast_i18n::{tr, trc};
 use onyxcast_obs::{
     AsSource, AudioActivityWatch, AudioSettings, BackgroundTexts, Canvas, Context, CpuUsage, Crop,
-    Data, Display, Encoder, NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene,
-    SceneItem, Source, StartupOptions, VideoSettings, VolMeter, outstanding_allocations,
+    Data, Display, Encoder, NativeWindow, Order, Output, PictureProblem, PropertyValue, Rect,
+    RuntimePaths, Scene, SceneItem, Source, StartupOptions, VideoSettings, VolMeter,
+    outstanding_allocations,
 };
 
 use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
@@ -97,6 +98,7 @@ pub(crate) fn run(
 
     // The first event, and the first look if it is on.
     engine.run_switcher();
+    engine.tell_picture_problems();
     loop {
         let msg = if let Some(interval) = engine.poll_interval() {
             match rx.recv_timeout(interval) {
@@ -142,6 +144,7 @@ pub(crate) fn run(
         }
         engine.show_remote(false);
         engine.sync_captions();
+        engine.tell_picture_problems();
     }
     drop(audio_watch);
     engine.shutdown();
@@ -1000,6 +1003,26 @@ impl<'a> Engine<'a> {
         (own.into_iter().chain(self.remote.look_in()))
             .chain(self.switching.look_in())
             .min()
+    }
+
+    /// Says which pictures libobs can't show as they are.
+    fn tell_picture_problems(&self) {
+        for problem in self.ctx.take_picture_problems() {
+            let name = |file: &str| {
+                let name = Path::new(file).file_name();
+                name.map_or_else(|| file.to_owned(), |n| n.to_string_lossy().into_owned())
+            };
+            self.notice(match problem {
+                PictureProblem::Damaged(file) => tr!(
+                    "“{0}” is damaged and can't be shown; choose another file",
+                    name(&file)
+                ),
+                PictureProblem::AnimatedWebp(file) => tr!(
+                    "“{0}” is an animated WebP, which can't be shown here; save it as a GIF",
+                    name(&file)
+                ),
+            });
+        }
     }
 
     fn poll(&mut self) {

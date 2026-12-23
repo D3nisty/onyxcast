@@ -618,10 +618,11 @@ export component TwitchWindow inherits Window {
     }
 
     // Scrolls just enough to show what has the keyboard: it starts at `top`
-    // in the window and is `size` tall.
+    // in the window and is `size` tall. What is taller than the room shows
+    // its start.
     function reveal(top: length, size: length) {
         scroll.content-y = clamp(
-            scroll.content-y - (top - scroll.absolute-position.y + size > scroll.visible-height ? top - scroll.absolute-position.y + size - scroll.visible-height : min(top - scroll.absolute-position.y, 0px)),
+            scroll.content-y - (top - scroll.absolute-position.y + size > scroll.visible-height ? top - scroll.absolute-position.y + min(size - scroll.visible-height, 0px) : min(top - scroll.absolute-position.y, 0px)),
             min(0px, scroll.visible-height - scroll.content-height),
             0px);
     }
@@ -846,6 +847,9 @@ export component TwitchWindow inherits Window {
                             current: root.duration;
                             chosen(i) => {
                                 root.duration = i;
+                            }
+                            opened(top, size) => {
+                                root.reveal(top, size);
                             }
                         }
                     }

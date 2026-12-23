@@ -503,15 +503,15 @@ fn vertical_picture() {
             .iter()
             .any(|n| n.starts_with("Recording part saved"))
     });
-    // The vertical file is cut at a keyframe of its own, a little later.
-    app.wait(Duration::from_millis(2500));
+    // At once: the vertical file is cut at a keyframe of its own, which may
+    // only come after the pause.
     app.core.send(Command::SetRecordingPaused(true));
     app.until("paused", |a| {
         matches!(a.recording, RecordingState::Paused { .. })
     });
     app.wait(Duration::from_millis(500));
     app.core.send(Command::SetRecordingPaused(false));
-    app.wait(Duration::from_secs(1));
+    app.wait(Duration::from_secs(5));
     app.core.send(Command::StopRecording);
     app.until("recorded", |a| a.recording == RecordingState::Idle);
     assert!(

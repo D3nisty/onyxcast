@@ -124,6 +124,7 @@ impl Context {
                 sys::obs_data_array_push_back_array(sources, groups);
                 sys::obs_data_array_release(groups);
             }
+            crate::pictures::clean_saved(sources);
             sys::obs_load_sources(sources, Some(collect), (&raw mut loaded).cast::<c_void>());
             sys::obs_data_array_release(sources);
             sys::obs_data_release(data);
