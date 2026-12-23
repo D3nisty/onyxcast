@@ -18,6 +18,7 @@
 
 #![cfg(windows)]
 
+mod camera_settings;
 mod chime;
 mod collections;
 mod destinations;
@@ -36,6 +37,7 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use camera_settings::{CameraPreset, CameraSettings, SavedCamera};
 pub use chime::default_alert_sound;
 pub use collections::{
     Collections, DEFAULT_COLLECTION, ExportReport, ObsAudioDevice, ObsBrowserDock, ObsCollection,
@@ -53,6 +55,7 @@ pub use mixer::{
     db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use onyxcast_i18n::{Language, LanguageSetting};
+pub use onyxcast_obs::ChildGuard;
 pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,

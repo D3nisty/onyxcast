@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioChannel, AudioState};
+use crate::{AudioChannel, AudioState, CameraSettings};
 pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
@@ -87,6 +87,8 @@ pub struct Settings {
     /// Windows Credential Manager, never here.
     #[serde(skip_serializing_if = "RemoteSettings::is_default")]
     pub remote: RemoteSettings,
+    #[serde(skip_serializing_if = "CameraSettings::is_default")]
+    pub camera: CameraSettings,
     /// The settings window: its last tab and its Service list
     /// (`docs/concept.md` §5.5).
     #[serde(skip_serializing_if = "SettingsWindowSettings::is_default")]
@@ -602,6 +604,8 @@ pub struct HotkeySettings {
     pub twitch_marker: Option<String>,
     pub twitch_clip: Option<String>,
     pub twitch_shoutout: Option<String>,
+    pub camera_autofocus: Option<String>,
+    pub camera_record: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -631,6 +635,10 @@ pub enum HotkeyAction {
     TwitchClip,
     /// Gives whoever raided last a shoutout.
     TwitchShoutout,
+    /// The Camera panel's camera holds autofocus, or lets go.
+    CameraAutofocus,
+    /// Starts or stops the recording on that camera's card.
+    CameraRecord,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -665,7 +673,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -685,6 +693,8 @@ impl HotkeyAction {
         Self::TwitchMarker,
         Self::TwitchClip,
         Self::TwitchShoutout,
+        Self::CameraAutofocus,
+        Self::CameraRecord,
     ];
 
     pub fn label(self) -> &'static str {
@@ -710,6 +720,8 @@ impl HotkeyAction {
             Self::TwitchMarker => tr!("Set a Twitch stream marker"),
             Self::TwitchClip => tr!("Create a Twitch clip"),
             Self::TwitchShoutout => tr!("Shoutout to the last raider"),
+            Self::CameraAutofocus => tr!("Camera: hold/release autofocus"),
+            Self::CameraRecord => tr!("Camera: start/stop recording in the camera"),
         }
     }
 
@@ -738,6 +750,8 @@ impl HotkeyAction {
             Self::TwitchMarker => "twitch_marker",
             Self::TwitchClip => "twitch_clip",
             Self::TwitchShoutout => "twitch_shoutout",
+            Self::CameraAutofocus => "camera_autofocus",
+            Self::CameraRecord => "camera_record",
         }
     }
 
@@ -775,6 +789,8 @@ impl HotkeySettings {
             HotkeyAction::TwitchMarker => &self.twitch_marker,
             HotkeyAction::TwitchClip => &self.twitch_clip,
             HotkeyAction::TwitchShoutout => &self.twitch_shoutout,
+            HotkeyAction::CameraAutofocus => &self.camera_autofocus,
+            HotkeyAction::CameraRecord => &self.camera_record,
         }
     }
 
@@ -794,6 +810,8 @@ impl HotkeySettings {
             HotkeyAction::TwitchMarker => &mut self.twitch_marker,
             HotkeyAction::TwitchClip => &mut self.twitch_clip,
             HotkeyAction::TwitchShoutout => &mut self.twitch_shoutout,
+            HotkeyAction::CameraAutofocus => &mut self.camera_autofocus,
+            HotkeyAction::CameraRecord => &mut self.camera_record,
         }
     }
 
@@ -843,6 +861,7 @@ impl Default for Settings {
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),
+            camera: CameraSettings::default(),
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
             recent_sources: Vec::new(),
@@ -916,6 +935,33 @@ impl Settings {
 mod tests {
     use super::*;
     use crate::Tracks;
+
+    /// Cameras come back as they were saved, and files without any stay so.
+    #[test]
+    fn cameras_in_the_file() {
+        use crate::{CameraPreset, SavedCamera};
+        let text = toml::to_string(&Settings::default()).unwrap();
+        assert!(!text.contains("camera"), "{text}");
+        let mut settings = Settings::default();
+        settings.camera.terms = 1;
+        settings.camera.cameras.push(SavedCamera {
+            id: "c1".into(),
+            name: "Desk".into(),
+            ..SavedCamera::default()
+        });
+        settings.camera.presets.push(CameraPreset {
+            id: "p1".into(),
+            camera: "c1".into(),
+            scene: Some("Talk".into()),
+            values: [("aperture".into(), "2.8".into())].into(),
+            ..CameraPreset::default()
+        });
+        let text = toml::to_string(&settings).unwrap();
+        let read: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(read.camera, settings.camera);
+        let read: Settings = toml::from_str("[camera]\nterms = 1\n").unwrap();
+        assert_eq!((read.camera.terms, read.camera.cameras.len()), (1, 0));
+    }
 
     /// A browser dock's address is read (from older files) but never
     /// written: it belongs in the Credential Manager.
