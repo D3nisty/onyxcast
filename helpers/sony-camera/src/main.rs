@@ -29,16 +29,18 @@ pub enum Message {
 const GOODBYE: Duration = Duration::from_secs(3);
 
 const USAGE: &str = "\
-Usage: onyxcast-sony-camera [--simulate] | --version
+Usage: onyxcast-sony-camera [--simulate[=FILE]] | --version
 
 Onyxcast starts this program itself. It speaks JSON lines on stdin and stdout.
 
-  --simulate   simulated cameras instead of real ones; no library needed
+  --simulate   simulated cameras instead of real ones; no library needed.
+               What is written to FILE makes trouble (see src/sim.rs)
   --version    print the version, and the library's";
 
 fn main() {
     quiet_errors();
     let mut simulate = false;
+    let mut control = std::env::var_os("ONYXCAST_CAMERA_SIM_CONTROL").map(PathBuf::from);
     for argument in std::env::args().skip(1) {
         match argument.as_str() {
             "--simulate" => simulate = true,
@@ -48,9 +50,13 @@ fn main() {
                 println!("{} (library: {library})", env!("CARGO_PKG_VERSION"));
                 return;
             }
-            _ => {
-                eprintln!("{USAGE}");
-                std::process::exit(2);
+            other => {
+                let Some(file) = other.strip_prefix("--simulate=") else {
+                    eprintln!("{USAGE}");
+                    std::process::exit(2);
+                };
+                simulate = true;
+                control = Some(file.into());
             }
         }
     }
@@ -71,7 +77,6 @@ fn main() {
     });
 
     if simulate {
-        let control = std::env::var_os("ONYXCAST_CAMERA_SIM_CONTROL").map(PathBuf::from);
         return serve(sim::Sim::new(news, control), &messages);
     }
     #[cfg(feature = "sdk")]

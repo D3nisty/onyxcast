@@ -6,8 +6,8 @@
 //! colour temperature needs its white balance, and moving the focus needs
 //! manual focus. ISO 25600 is offered but never taken.
 //!
-//! The file named by `ONYXCAST_CAMERA_SIM_CONTROL` makes trouble while the
-//! program runs. It holds one word: `unplug` (the cameras are gone until the
+//! The file named by `--simulate=FILE` or `ONYXCAST_CAMERA_SIM_CONTROL` makes
+//! trouble while the program runs. It holds one word: `unplug` (the cameras are gone until the
 //! file says something else), `reconnect` (a short interruption the library
 //! handles itself), `empty` (searches find nothing), `overheat`, `crash` and
 //! `hang`.
