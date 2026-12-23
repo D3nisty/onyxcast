@@ -9,7 +9,6 @@
 
 #![cfg(all(windows, debug_assertions))]
 
-#[allow(dead_code)]
 mod rtmp;
 
 use std::io::{Read, Write};

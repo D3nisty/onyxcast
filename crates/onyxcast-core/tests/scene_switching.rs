@@ -9,7 +9,6 @@
 
 #![cfg(windows)]
 
-#[allow(dead_code)] // the multistream test uses the rest
 mod rtmp;
 
 use std::path::Path;
