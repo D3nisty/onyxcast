@@ -1,6 +1,6 @@
 // A stand-in for Twitch's ingest servers, for testing the setup wizard, the
-// upload test and "Automatic (nearest)" without an account
-// (docs/concept.md §5.28). Nothing leaves this PC.
+// upload test, "Automatic (nearest)" (docs/concept.md §5.28) and Enhanced
+// Broadcasting (§5.29) without an account. Nothing leaves this PC.
 //
 //   node tools/ingest-mock.mjs [--port 8094] [--mbit N]
 //
@@ -17,8 +17,19 @@
 //   ?up=N            and is there again
 //   ?list=ok|fail    whether the server list answers
 //   ?refuse=0|1      publishing is refused, as with a wrong stream key
+//   ?answer=...      what the question for the qualities gets:
+//                      ok|warning  up to four of them (with a warning)
+//                      error       a refusal with a reason
+//                      fail        HTTP 503
+//                      slow        nothing for 20 s
+//                      unknown     an encoder that doesn't exist
+//                      gone        a server that isn't there (port 19354)
+//   ?encoder=nvenc|x264   which encoder it asks for
+//   ?drop=0|1        a stream with several qualities is dropped at once
 // GET /mock/log lists the streams that came in: which server, whether the
-// key had Twitch's test flag (the key itself is not shown) and how much came.
+// key had Twitch's test flag (the key itself is not shown), how much came and
+// how many pictures and keyframes each quality had. GET /mock/asked shows the
+// last question for the qualities, without the key.
 //
 // The RTMP side follows Adobe's RTMP 1.0 and AMF0 specifications, as the one
 // in crates/onyxcast-core/tests/rtmp does.
@@ -36,8 +47,16 @@ const port = option("--port", 8094);
 const first = 19351;
 const names = ["Mock: Frankfurt", "Mock: Amsterdam", "Mock: Paris"];
 
-const state = { mbit: option("--mbit", 0), list: "ok", refuse: false };
+const state = {
+  mbit: option("--mbit", 0),
+  list: "ok",
+  refuse: false,
+  answer: "ok",
+  encoder: "nvenc",
+  drop: false,
+};
 const log = [];
+let asked = null;
 
 // --- RTMP -----------------------------------------------------------------------
 
@@ -172,6 +191,20 @@ function values(body) {
   return out;
 }
 
+/** Counts a video message for its quality; returns which one it is. Track 0 is
+ * a plain FLV tag, the others come as Enhanced RTMP's "one track". */
+function count(tracks, body) {
+  const enhanced = (body[0] & 0x80) !== 0;
+  if (body.length < 7) return 0;
+  const track = enhanced && (body[0] & 15) === 6 ? body[6] : 0;
+  const header = enhanced ? (body[1] & 15) === 0 : body[1] === 0;
+  tracks[track] ??= { pictures: 0, keyframes: 0 };
+  if (header) return track;
+  tracks[track].pictures++;
+  if (((body[0] >> 4) & 7) === 1) tracks[track].keyframes++;
+  return track;
+}
+
 async function serve(socket, server) {
   const reader = new Reader(socket);
   const hello = await reader.take(1537);
@@ -183,6 +216,10 @@ async function serve(socket, server) {
     const { kind, stream, body } = await message(reader, chunks);
     if (entry) entry.megabytes = Math.round(reader.total / 1e4) / 100;
     if (kind === 1) chunks.size = body.readUInt32BE();
+    if (kind === 9 && entry && count(entry.qualities, body) > 0 && state.drop) {
+      socket.destroy();
+      return;
+    }
     if (kind !== 20) continue;
     const [name, transaction, , key] = values(body);
     if (name === "connect") {
@@ -195,7 +232,8 @@ async function serve(socket, server) {
       send(socket, 20, 0, command("_result", transaction, 1));
     } else if (name === "publish") {
       const test = /[?&]bandwidthtest=true(&|$)/.test(key ?? "");
-      entry = { server, at: new Date().toISOString(), test, refused: state.refuse, open: true };
+      const at = new Date().toISOString();
+      entry = { server, at, test, refused: state.refuse, open: true, qualities: [] };
       log.push(entry);
       console.log(`${server}: ${test ? "an upload test" : "a LIVE stream (no test flag)"}`);
       const answer = entry;
@@ -242,6 +280,78 @@ const ingest = (name, i) => ({
   priority: i + 1,
 });
 
+/** The answer to GetClientConfiguration: qualities as high as the question's
+ * picture, half the frame rate for the small ones above 30 FPS. */
+function qualities(question) {
+  const { canvases, maximum_video_tracks, maximum_aggregate_bitrate } = question.preferences;
+  const { width, height, framerate } = canvases[0];
+  const nvenc = state.encoder !== "x264";
+  const type = state.answer === "unknown" ? "nobody_h264" : nvenc ? "obs_nvenc_h264_tex" : "obs_x264";
+  const heights = [height, 720, 480, 360].filter((h, i) => i === 0 || h < height);
+  const bitrates = { 720: 3000, 480: 1200, 360: 600 };
+  let left = maximum_aggregate_bitrate ?? Infinity;
+  const tracks = [];
+  for (const [i, h] of heights.slice(0, maximum_video_tracks ?? 4).entries()) {
+    const bitrate = i === 0 ? Math.min(6000, Math.round((height * height) / 194)) : bitrates[h];
+    if (bitrate > left && i > 0) continue;
+    left -= bitrate;
+    const half = i > 1 && framerate.numerator / framerate.denominator > 30;
+    tracks.push({
+      type,
+      width: Math.round((width * h) / height / 2) * 2,
+      height: h,
+      framerate: { ...framerate, denominator: framerate.denominator * (half ? 2 : 1) },
+      gpu_scale_type: "OBS_SCALE_BICUBIC",
+      colorspace: "VIDEO_CS_709",
+      range: "VIDEO_RANGE_PARTIAL",
+      format: "VIDEO_FORMAT_NV12",
+      settings: {
+        rate_control: "CBR",
+        bitrate,
+        keyint_sec: 2,
+        profile: i === 0 ? "high" : "main",
+        bf: 2,
+        preset: nvenc ? "p4" : "veryfast",
+      },
+      canvas_index: 0,
+    });
+  }
+  const warning = state.answer === "warning";
+  return {
+    meta: { service: "IVS", schema_version: "2025-01-25", config_id: "mock" },
+    status: warning
+      ? { result: "warning", html_en_us: "This is only the <b>mock</b>." }
+      : { result: "success" },
+    ingest_endpoints: [
+      {
+        protocol: "RTMP",
+        url_template: `rtmp://${HOST}:${first + (state.answer === "gone" ? 3 : 0)}/app/{stream_key}`,
+        authentication: "v1_made_up_by_the_mock",
+      },
+    ],
+    encoder_configurations: tracks,
+    audio_configurations: {
+      live: [{ codec: "aac", track_id: 0, channels: 2, settings: { bitrate: 160 } }],
+    },
+  };
+}
+
+/** Takes the question for the qualities and answers as `state` says. */
+async function configuration(request, answer) {
+  const parts = [];
+  for await (const part of request) parts.push(part);
+  const question = JSON.parse(Buffer.concat(parts).toString());
+  asked = { ...question, authentication: "(not shown)" };
+  console.log("asked for the qualities");
+  if (state.answer === "slow") await new Promise((done) => setTimeout(done, 20_000));
+  if (state.answer === "fail") return answer(503, { error: "Service Unavailable" });
+  if (state.answer === "error") {
+    const status = { result: "error", html_en_us: "Not for this channel, says the <b>mock</b>." };
+    return answer(200, { meta: { config_id: "mock" }, status });
+  }
+  answer(200, qualities(question));
+}
+
 createServer((request, response) => {
   const url = new URL(request.url, `http://${HOST}`);
   const answer = (status, body) => {
@@ -253,13 +363,21 @@ createServer((request, response) => {
     // The last one's port has no server.
     return answer(200, { ingests: [...names, "Mock: not there"].map(ingest) });
   }
+  if (url.pathname === "/api/v3/GetClientConfiguration" && request.method === "POST") {
+    configuration(request, answer).catch(() => answer(400, { error: "Bad Request" }));
+    return;
+  }
   if (url.pathname === "/mock/log") return answer(200, log);
+  if (url.pathname === "/mock/asked") return answer(200, asked);
   if (url.pathname === "/mock/set") {
     for (const [key, value] of url.searchParams) {
       const server = servers[Number(value) - 1];
       if (key === "mbit") state.mbit = Number(value) || 0;
       else if (key === "list") state.list = value;
       else if (key === "refuse") state.refuse = value === "1";
+      else if (key === "answer") state.answer = value;
+      else if (key === "encoder") state.encoder = value;
+      else if (key === "drop") state.drop = value === "1";
       else if (key === "down" && server) down(server);
       else if (key === "up" && server) up(server);
       else return answer(400, { error: `unknown: ${key}=${value}` });
