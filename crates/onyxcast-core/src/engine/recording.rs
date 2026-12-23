@@ -256,6 +256,7 @@ impl Engine<'_> {
             recording.since += now.duration_since(at);
         }
         log::info!("recording {}", if paused { "paused" } else { "resumed" });
+        self.pause_subtitles(paused);
         self.emit_recording_state();
     }
 
@@ -289,12 +290,17 @@ impl Engine<'_> {
             return;
         };
         let mut finished = Vec::new();
-        while let Some(next) = recording.output.next_file() {
+        let mut begun = Vec::new();
+        while let Some((next, frames)) = recording.output.next_file_at() {
             let next = PathBuf::from(next.replace('/', "\\"));
+            begun.push((next.clone(), frames));
             finished.push(std::mem::replace(&mut recording.path, next));
         }
         if finished.is_empty() {
             return;
+        }
+        for (path, frames) in begun {
+            self.split_subtitles(&path, frames);
         }
         for path in finished {
             self.notice(tr!("Recording part saved to {0}", path.display()));

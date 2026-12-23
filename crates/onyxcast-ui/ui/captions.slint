@@ -1,0 +1,54 @@
+// The Captions panel (docs/concept.md §5.29): switches the live captions,
+// says how they are doing, and shows what was said last.
+
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, Toggle } from "widgets.slint";
+import { App } from "app.slint";
+
+export component CaptionsPanel inherits Panel {
+    title: @tr("CAPTIONS");
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Toggle {
+            horizontal-stretch: 1;
+            text: @tr("Live captions");
+            checked <=> App.captions-on;
+            toggled => {
+                App.set-captions(self.checked);
+            }
+        }
+        Button {
+            flat: true;
+            icon: Icons.settings;
+            text: @tr("Caption settings");
+            clicked => {
+                App.show-captions-settings();
+            }
+        }
+    }
+    Text {
+        text: App.captions-status;
+        color: App.captions-failed ? Theme.live : App.captions-listening ? Theme.fg-primary : Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 0px;
+        clip: true;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-app;
+        // From the top until it is full, then the newest words stay in view.
+        words := Text {
+            x: Theme.space-sm;
+            y: min(Theme.space-xs, parent.height - self.height - Theme.space-xs);
+            width: parent.width - 2 * Theme.space-sm;
+            height: self.preferred-height;
+            text: App.captions-text;
+            color: Theme.fg-primary;
+            font-size: Theme.size-md;
+            wrap: word-wrap;
+        }
+    }
+}

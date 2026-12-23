@@ -1724,6 +1724,7 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::Transitions => PanelKind::Transitions,
         PanelId::TwitchActions => PanelKind::TwitchActions,
         PanelId::VerticalPreview => PanelKind::VerticalPreview,
+        PanelId::Captions => PanelKind::Captions,
         PanelId::Plugin(_) => PanelKind::Plugin,
         PanelId::Browser(_) => PanelKind::Browser,
     };
@@ -1745,6 +1746,7 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::Transitions => PanelId::Transitions,
         PanelKind::TwitchActions => PanelId::TwitchActions,
         PanelKind::VerticalPreview => PanelId::VerticalPreview,
+        PanelKind::Captions => PanelId::Captions,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)

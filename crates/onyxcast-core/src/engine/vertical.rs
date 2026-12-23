@@ -211,9 +211,9 @@ fn role(kind: Option<SourceKind>) -> Role {
     match kind {
         Some(K::Camera) => Role::Camera,
         Some(K::Color) => Role::Color,
-        Some(K::Image | K::Browser | K::Text | K::Chat | K::NowPlaying | K::PngTuber) => {
-            Role::Decoration
-        }
+        Some(
+            K::Image | K::Browser | K::Text | K::Chat | K::Captions | K::NowPlaying | K::PngTuber,
+        ) => Role::Decoration,
         _ => Role::Content,
     }
 }

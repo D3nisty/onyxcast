@@ -8,7 +8,7 @@ use rhai::{Dynamic, FLOAT, INT, Map};
 use serde_json::Value;
 
 /// The source kinds `add_source` takes (`onyxcast_core::SourceKind::id`).
-pub const SOURCE_KINDS: [&str; 16] = [
+pub const SOURCE_KINDS: [&str; 17] = [
     "display",
     "window",
     "game",
@@ -22,6 +22,7 @@ pub const SOURCE_KINDS: [&str; 16] = [
     "audio_output",
     "app_audio",
     "chat",
+    "captions",
     "now_playing",
     "pngtuber",
     "vtube_studio",

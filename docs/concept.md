@@ -67,7 +67,7 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 | `onyxcast-core` | Owns the app state. Handles commands (`SwitchScene`, `StartStream`, …), publishes events, saves and loads profiles and scene collections, and manages hotkeys and settings. **Doesn't depend on the UI.** | `-obs`, `-remote`, `-i18n` |
 | `onyxcast-themes` | Parses and validates `theme.toml`, resolves inheritance, watches theme files for hot reload, and maps tokens to a flat `Theme` struct. | – |
 | `onyxcast-plugins` | UI plugins: reads `plugin.toml`, runs the Rhai script in a sandbox, turns `render()` into widgets and handlers into actions (§7.2). Knows nothing about Slint or the core. | – |
-| `onyxcast-services` | Platform connections (§5.6): Twitch login, chat, events and channel info; YouTube and Kick chat and events; Streamlabs and StreamElements tips. Each connection runs on its own thread and reports `ServiceEvent`s. Knows nothing about libobs or Slint. | `-i18n` |
+| `onyxcast-services` | Platform connections (§5.6): Twitch login, chat, events and channel info; YouTube and Kick chat and events; Streamlabs and StreamElements tips; the download of the speech recognition (§5.29). Each connection runs on its own thread and reports `ServiceEvent`s. Knows nothing about libobs or Slint. | `-i18n` |
 | `onyxcast-remote` | Remote control (§5.25): a server that speaks the obs-websocket 5 protocol, and the model of the app its clients see. Knows nothing about libobs, the core or Slint. | – |
 | `onyxcast-i18n` | Translations (§5.17): the language setting, `tr!`/`trc!`/`trn!` over the embedded `.po` catalogs, the `.po` reader/writer and the text extractor for `cargo xtask i18n`. | – |
 | `onyxcast-ui` | Slint components and panels, the docking model, layout presets, mini mode and the plugin panels. Embeds the preview HWND. Holds the translation catalogs (`translations/`). | `-core`, `-themes`, `-plugins`, `-remote`, `-services`, `-i18n` |
@@ -242,6 +242,8 @@ Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, 
 **Twitch Actions** (`PanelId::TwitchActions`, layout key `twitch-actions`, category Community) has the Twitch quick actions (§5.22). It is in the panel library only, too.
 
 **Vertical preview** (`PanelId::VerticalPreview`, layout key `vertical-preview`, category Production) shows and arranges the second, upright picture ("The vertical picture", §5). In the library only; opened, it docks along the right side instead of becoming a tab over the scenes and sources.
+
+**Captions** (`PanelId::Captions`, layout key `captions`, category Live) switches the live captions and shows what was said last (§5.29). In the library only.
 
 **Shared editors** (`ui/properties.slint`, used by Properties, Settings, Filters and the transition row): the inline drop-down (`Choice`) opens below itself inside the layout, showing every entry up to 10 rows (QA F45), and opens scrolled to the chosen entry (in the middle where the list allows; a binding on the list's `content-y`, which the first wheel turn or drag replaces). In a short panel the layout shrinks the open list (down to two rows) instead of letting it run past the panel's bottom, but the panel's other lists (the scene list, the quick transitions) give up their room first; the rest scrolls (wheel or drag), so every entry can be reached. A form in a `ScrollView` sizes its content by its preferred height (the Settings window does since F45): Slint's default content height is the content's minimum, which gave an open list only two rows. A one-line field that follows a value (`SyncedField`) shows that value again when it loses the focus, and takes a new value while it still shows the old one, so a refused or unapplied text never stays behind looking real. The multi-line text field accepts a value set by a screen reader or UI automation (`accessible-action-set-value`), as the one-line fields do. A property slider tells screen readers its value with the property's unit ("8 px"), and every slider row keeps the same room for the unit, so the number fields line up whatever the unit. The Add Source list gives the kind's name the room it needs and elides the grey description first.
 
@@ -692,6 +694,33 @@ Tested with libobs (`cargo test -p onyxcast-core --test vertical -- --ignored`):
 
 **Testing without an account** (debug builds only): `tools/ingest-mock.mjs` plays the server list and three RTMP servers on this PC, and says of each stream whether it had the test flag. Start Onyxcast with `ONYXCAST_INGEST_MOCK=http://127.0.0.1:8094`.
 
+### 5.29 Live captions
+What the streamer says as text, in German or English: written down on this PC, off by default, free. The words go to up to three places, each with its own switch: **into the picture** (the Live Captions source), **with the stream** as closed captions viewers turn on themselves, and **next to the recording** as `.srt`.
+
+**Speech recognition:** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, with ONNX Runtime, MIT) and Banafo's Kroko streaming models (CC BY-SA), on the processor with one thread. Why this one:
+
+| Way | Verdict |
+|---|---|
+| Windows' `SpeechRecognizer` (WinRT) | Hears only the default microphone, not our channel after its filters and mute; dictation works online |
+| SAPI 5 dictation | Local, but only for languages Windows has a recogniser for; no punctuation, many errors in our German test |
+| whisper.cpp | Not made for running speech: it goes over the same seconds again and again, so more delay or more load |
+| Vosk | Local and streaming, but older models without punctuation |
+| **sherpa-onnx with Kroko** | Streaming, with punctuation. Measured with synthetic voices on a Ryzen 7 5800X: 1 of 84 words wrong in German, none of 87 in English; a word shows about 0.9 s after it begins (1.5 s at most); 5 to 7 % of one core while someone speaks |
+
+- **Nothing is there until asked for.** Settings → Captions → **Download** gets the library (9 MB) and the language's model (71 MB) from their projects, with progress and Cancel. The addresses and SHA-256 sums are in `onyxcast-services/src/speech.rs`; the files go to `%APPDATA%\Onyxcast\speech`. They are read and compared again before every use, because the library ends the whole program over some damaged files. The library is loaded at run time (`onyxcast-obs/src/speech.rs`): Onyxcast builds and starts without it.
+- **While off** there is no thread, no audio callback and no memory for it. On, the model takes about 140 MB; loading it takes some seconds. Once used, the library stays loaded until Onyxcast ends (50 to 110 MB were left after switching off).
+- **Never logged.** Neither words nor the hidden words get into a log, also not at trace level; `Caption`'s `Debug` prints only counts.
+
+**How it works:** an audio callback on the chosen mixer channel (`onyxcast-obs/src/audio_tap.rs`; after its filters, nothing while muted) feeds the listening thread (`onyxcast-core/src/captions/listener.rs`). It makes captions, one per stretch of speech between two pauses, whose last word may still grow. **Hidden words** are blanked out first (`hidden.rs`; `*` stands for any letters), so nothing else ever sees them; the last word is held back until the next one begins, as it might become a hidden one. The words go into a `CaptionFeed`, from which everything else reads:
+
+- **The Live Captions source** (`onyxcast_captions`, `onyxcast-ui/src/caption_source.rs`): font, size, colours, a box behind each line, how many lines and how long they stay. It is a source like any other, so it has its own place in the vertical picture. It draws only when something changes. After a change to its settings it shows a sample for four seconds if nobody is speaking.
+- **Closed captions** (`captions/stream.rs`): CEA-608/708 in the H.264 stream through `obs_output_output_caption_text2`, two lines of 32 characters, to every destination and later by its stream delay. libobs puts them only into B-frames, so **WHIP carries none**. Whether viewers see a CC button is up to the platform.
+- **Subtitles** (`captions/file.rs`): `<recording>.srt`, without the paused time, and a new file for each split. Replays, separate recordings and the vertical file get none.
+
+**Controls:** the Captions panel, Settings → Captions and the hotkey **Live captions on/off**. Without the model, the panel's switch opens the settings and the hotkey says what is missing.
+
+**Testing:** `tools/speech-mock.mjs <folder>` plays the download servers in debug builds (`ONYXCAST_SPEECH_MOCK=http://127.0.0.1:8093`). `crates/onyxcast-core/tests/captions.rs` runs speech from WAV files through everything; its head says which files it needs. No test opens a microphone.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -892,3 +921,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-22 | **YouTube and Kick chat** (§5.6) beside Twitch's in the Chat and Activity panels, over their official APIs with the user's own apps. Kick is write-only without a tunnel, since its undocumented WebSocket is ruled out by its terms. A message goes to one chosen platform; nothing from them reaches the picture. Plugin API 5 names the platform. |
 | 2026-12-20 | Interface size (§3, 100–200 % for every window), the alert volume as a slider, and **Application Audio Capture** (only a window's or game's sound) as a source kind (`app_audio` for plugins). |
 | 2026-12-22 | **Setup wizard** (§5.28): opens once on a fresh install, never in front of a fullscreen app, and changes nothing before Apply. Recommendations are a pure function with a reason for each setting. The **upload test** exists only for Twitch, whose `?bandwidthtest=true` keeps it from viewers; a test key can't be made without that flag, and other services take a typed-in rate. **Automatic (nearest)** picks Twitch's server by connection time, and a stream whose server can't be reached goes to the next one. |
+| 2026-12-23 | **Live captions** (§5.29) made on this PC with sherpa-onnx and the Kroko models, downloaded on a click and never part of the package: Windows' own recognition is online or poor, and Whisper isn't made for running speech. In the picture, as closed captions and as `.srt`, each with its own switch. |

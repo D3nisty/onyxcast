@@ -494,6 +494,47 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "captions": Rectangle {
+        // Words appear one after the other on two lines.
+        for line[row] in [
+            { words: [0.16, 0.1, 0.22, 0.13] },
+            { words: [0.12, 0.2, 0.15] },
+        ]: caption-line := Rectangle {
+            property <int> before: row * 4;
+            property <float> said: clamp(root.t * 9 - self.before, 0, line.words.length);
+            visible: self.said > 0;
+            x: root.w * 0.12;
+            y: root.h * (0.56 + 0.18 * row);
+            width: root.w * 0.76;
+            height: root.h * 0.15;
+            border-radius: 3px;
+            background: #000000B0;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 6px;
+                alignment: start;
+                for word[i] in line.words: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: root.w * word;
+                        height: 7px;
+                        border-radius: 3px;
+                        background: white.with-alpha(0.9 * clamp(caption-line.said - i, 0, 1));
+                    }
+                }
+            }
+        }
+        Glyph {
+            x: (root.w - self.width) / 2;
+            y: root.h * 0.16;
+            width: 36px;
+            height: 36px;
+            text: Icons.mic;
+            font-size: 26px;
+            color: root.t < 0.8 ? Theme.meter-green : Theme.fg-muted;
+        }
+    }
+
     if root.kind == "now_playing": Rectangle {
         // A song card with its cover.
         Rectangle {

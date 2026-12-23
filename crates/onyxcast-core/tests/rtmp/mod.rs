@@ -6,11 +6,13 @@
 // Every test uses some of it.
 #![allow(dead_code)]
 
+mod closed_captions;
+
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What one publisher sent.
 #[derive(Debug, Clone, Default)]
@@ -27,6 +29,8 @@ pub struct Publisher {
     pub steady: bool,
     /// The video's width and height, from the H.264 header.
     pub size: Option<(u32, u32)>,
+    /// The closed captions in the video, and when each came.
+    pub captions: Vec<(Instant, String)>,
     /// Still connected.
     pub open: bool,
 }
@@ -487,6 +491,9 @@ fn serve(mut socket: &TcpStream, state: &Mutex<State>, me: usize, refuse: bool) 
                         publisher.headers = video_header && audio_header;
                     }
                     publisher.video += 1;
+                    for text in closed_captions::texts(&body[5..]) {
+                        publisher.captions.push((Instant::now(), text));
+                    }
                 }
                 publisher.steady &= message.time.saturating_add(200) >= last_time;
                 last_time = last_time.max(message.time);

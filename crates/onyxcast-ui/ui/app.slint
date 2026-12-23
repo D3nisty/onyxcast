@@ -87,7 +87,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, captions, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -400,6 +400,15 @@ export global App {
     in property <string> switcher-status;
     callback set-switcher(bool);
     callback show-switcher();
+    // Live captions (src/captions.rs): the switch, how they are doing, and
+    // the last words.
+    in-out property <bool> captions-on;
+    in property <string> captions-status;
+    in property <bool> captions-failed;
+    in property <bool> captions-listening;
+    in property <string> captions-text;
+    callback set-captions(bool);
+    callback show-captions-settings();
     // The scene the audience sees: the program in studio mode.
     out property <int> live-scene: root.studio-mode ? root.program-scene : root.current-scene;
     callback studio-transition();

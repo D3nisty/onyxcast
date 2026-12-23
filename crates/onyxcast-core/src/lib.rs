@@ -19,6 +19,7 @@
 #![cfg(windows)]
 
 mod bandwidth;
+mod captions;
 mod chime;
 mod collections;
 mod destinations;
@@ -43,6 +44,10 @@ use std::time::{Duration, Instant};
 pub use bandwidth::{
     BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestError, BandwidthTestState, TWITCH,
     is_twitch_ingest,
+};
+pub use captions::{
+    Caption, CaptionConfig, CaptionFeed, CaptionLanguage, CaptionSettings, CaptionState,
+    CaptionWord, SpeechFiles, SpeechFinder, caption_channel,
 };
 pub use chime::default_alert_sound;
 pub use collections::{
@@ -94,7 +99,7 @@ pub use settings::{
     ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
     UI_SCALE_MAX, UI_SCALE_MIN, WindowSettings, app_dir, default_device,
 };
-pub use sources::{CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
+pub use sources::{CAPTIONS_SOURCE, CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{
     OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
     load_stream_services, parse_stream_services, services_file, with_builtin_services,
@@ -585,6 +590,9 @@ pub enum Command {
     /// with the replay buffer on; starting one of them cancels the test.
     StartBandwidthTest(Box<BandwidthTest>),
     CancelBandwidthTest,
+    /// Live captions on, off or otherwise (`docs/concept.md` §5.29). The
+    /// same settings again start them anew after they failed.
+    SetCaptions(CaptionSettings),
     /// Asks what the PC has; answered with [`Event::Pc`].
     CheckPc,
     PressItemTransitionButton {
@@ -984,6 +992,8 @@ impl Command {
                 "SetItemTransitionProperty {{ item: {item}, turn: {turn:?}, name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
             ),
+            // What somebody doesn't want to be read isn't logged either.
+            Self::SetCaptions(settings) => format!("SetCaptions {{ {} }}", settings.for_log()),
             // A rule can name what the user has open.
             Self::Switcher(SwitcherChange::Save(rule)) => {
                 format!("Switcher(Save(rule {}))", rule.id)
@@ -1115,6 +1125,11 @@ pub enum Event {
     Pc(PcInfo),
     /// The upload test ([`Command::StartBandwidthTest`]) got on or ended.
     BandwidthTest(BandwidthTestState),
+    /// What the live captions are doing.
+    Captions(CaptionState),
+    /// There is something new in the [`CaptionFeed`]. What it is isn't said
+    /// here: events can end up in a log, speech must not.
+    CaptionsChanged,
     Stats(Stats),
     /// The scene collection now in use.
     Collection(String),
@@ -1188,6 +1203,8 @@ pub struct CoreConfig {
     /// The locale plugins show their texts in, e.g. `"de-DE"`
     /// (`docs/concept.md` §5.17).
     pub locale: String,
+    /// The live captions and what they need from the app.
+    pub captions: CaptionConfig,
 }
 
 impl Default for CoreConfig {
@@ -1212,6 +1229,7 @@ impl Default for CoreConfig {
                 .unwrap_or_default(),
             frame_sources: Vec::new(),
             locale: "en-US".into(),
+            captions: CaptionConfig::default(),
             mixer_filters: appdata.map(|d| d.join("Onyxcast").join("mixer-filters.json")),
         }
     }
@@ -1250,6 +1268,8 @@ pub(crate) enum Message {
     Command(Command),
     /// Some source's audio turned on or off (libobs signals it).
     AudioActivity,
+    /// The captions have new words, or their recognition changed state.
+    Captions,
     Remote(engine::RemoteCall),
     Shutdown,
 }

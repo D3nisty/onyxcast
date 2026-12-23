@@ -1,5 +1,5 @@
 //! Drawing for the sources Onyxcast paints itself (chat, Now Playing,
-//! PNGTuber): straight-alpha RGBA canvases, shapes and text from the
+//! PNGTuber, captions): straight-alpha RGBA canvases, shapes and text from the
 //! Windows fonts.
 
 use std::collections::HashMap;
@@ -33,6 +33,11 @@ pub(crate) struct Fonts {
 }
 
 impl Fonts {
+    /// Whether Windows has the font `file`.
+    pub(crate) fn has(&self, file: &str) -> bool {
+        self.dir.join(file).is_file()
+    }
+
     fn load(&self, file: &str) -> Option<fontdue::Font> {
         let bytes = std::fs::read(self.dir.join(file)).ok()?;
         let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok();
@@ -107,17 +112,32 @@ pub(crate) struct Ink {
 /// Rasterised glyphs, by (font, char, size in tenths of a pixel).
 #[derive(Default)]
 pub(crate) struct Glyphs {
+    /// Asked before the usual fonts, bold or not.
+    own: Option<fontdue::Font>,
     cache: HashMap<(usize, char, u32), (fontdue::Metrics, Vec<u8>)>,
 }
 
+/// The cache's number for a font chosen with [`Glyphs::use_font`].
+const OWN: usize = usize::MAX;
+
 impl Glyphs {
+    /// Draws with this font file from now on; `None`: with Segoe UI.
+    /// Characters it lacks still come from the usual fonts.
+    pub(crate) fn use_font(&mut self, file: Option<&str>) {
+        self.own = file.and_then(|file| fonts().load(file));
+        self.cache.clear();
+    }
+
     pub(crate) fn glyph(
         &mut self,
         ch: char,
         bold: bool,
         px: f32,
     ) -> Option<&(fontdue::Metrics, Vec<u8>)> {
-        let (index, font) = font_for(fonts(), ch, bold)?;
+        let own = (self.own.as_ref())
+            .filter(|f| f.lookup_glyph_index(ch) != 0)
+            .map(|f| (OWN, f));
+        let (index, font) = own.or_else(|| font_for(fonts(), ch, bold))?;
         let key = (index, ch, (px * 10.0) as u32);
         Some(
             self.cache
@@ -146,10 +166,8 @@ impl Glyphs {
         clip: (f32, f32),
     ) {
         let px = ink.px;
-        let Some(metrics) = fonts()
-            .first()
-            .and_then(|(_, f)| f.horizontal_line_metrics(px))
-        else {
+        let font = (self.own.as_ref()).or_else(|| fonts().first().map(|(_, f)| f));
+        let Some(metrics) = font.and_then(|f| f.horizontal_line_metrics(px)) else {
             return;
         };
         let baseline = top + (line_h - (metrics.ascent - metrics.descent)) / 2.0 + metrics.ascent;

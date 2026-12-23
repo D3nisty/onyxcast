@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioChannel, AudioState};
+use crate::{AudioChannel, AudioState, CaptionSettings};
 pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
@@ -90,6 +90,9 @@ pub struct Settings {
     /// Windows Credential Manager, never here.
     #[serde(skip_serializing_if = "RemoteSettings::is_default")]
     pub remote: RemoteSettings,
+    /// Live captions (`docs/concept.md` §5.29).
+    #[serde(skip_serializing_if = "CaptionSettings::is_default")]
+    pub captions: CaptionSettings,
     /// The settings window: its last tab and its Service list
     /// (`docs/concept.md` §5.5).
     #[serde(skip_serializing_if = "SettingsWindowSettings::is_default")]
@@ -639,6 +642,7 @@ pub struct HotkeySettings {
     pub twitch_clip: Option<String>,
     pub twitch_shoutout: Option<String>,
     pub toggle_scene_switcher: Option<String>,
+    pub toggle_captions: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -670,6 +674,8 @@ pub enum HotkeyAction {
     TwitchShoutout,
     /// The master switch of the automatic scene switching.
     ToggleSceneSwitcher,
+    /// Live captions on or off.
+    ToggleCaptions,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -704,7 +710,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -725,6 +731,7 @@ impl HotkeyAction {
         Self::TwitchClip,
         Self::TwitchShoutout,
         Self::ToggleSceneSwitcher,
+        Self::ToggleCaptions,
     ];
 
     pub fn label(self) -> &'static str {
@@ -751,6 +758,7 @@ impl HotkeyAction {
             Self::TwitchClip => tr!("Create a Twitch clip"),
             Self::TwitchShoutout => tr!("Shoutout to the last raider"),
             Self::ToggleSceneSwitcher => tr!("Automatic scene switching on/off"),
+            Self::ToggleCaptions => tr!("Live captions on/off"),
         }
     }
 
@@ -780,6 +788,7 @@ impl HotkeyAction {
             Self::TwitchClip => "twitch_clip",
             Self::TwitchShoutout => "twitch_shoutout",
             Self::ToggleSceneSwitcher => "toggle_scene_switcher",
+            Self::ToggleCaptions => "toggle_captions",
         }
     }
 
@@ -819,6 +828,7 @@ impl HotkeySettings {
             HotkeyAction::TwitchClip => &self.twitch_clip,
             HotkeyAction::TwitchShoutout => &self.twitch_shoutout,
             HotkeyAction::ToggleSceneSwitcher => &self.toggle_scene_switcher,
+            HotkeyAction::ToggleCaptions => &self.toggle_captions,
         }
     }
 
@@ -839,6 +849,7 @@ impl HotkeySettings {
             HotkeyAction::TwitchClip => &mut self.twitch_clip,
             HotkeyAction::TwitchShoutout => &mut self.twitch_shoutout,
             HotkeyAction::ToggleSceneSwitcher => &mut self.toggle_scene_switcher,
+            HotkeyAction::ToggleCaptions => &mut self.toggle_captions,
         }
     }
 
@@ -891,6 +902,7 @@ impl Default for Settings {
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),
+            captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
             wizard_pending: false,
