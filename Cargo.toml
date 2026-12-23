@@ -6,7 +6,7 @@ exclude = ["helpers/sony-camera"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0-beta.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["D3nisty"]
