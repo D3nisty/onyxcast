@@ -22,6 +22,7 @@ onyxcast-plugins = { path = "crates/onyxcast-plugins" }
 onyxcast-services = { path = "crates/onyxcast-services" }
 onyxcast-i18n = { path = "crates/onyxcast-i18n" }
 onyxcast-remote = { path = "crates/onyxcast-remote" }
+onyxcast-camera = { path = "crates/onyxcast-camera" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

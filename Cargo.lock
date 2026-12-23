@@ -3542,6 +3542,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "onyxcast-camera"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde_json",
+]
+
+[[package]]
 name = "onyxcast-core"
 version = "0.1.0"
 dependencies = [
@@ -3636,6 +3644,7 @@ version = "0.1.0"
 dependencies = [
  "fontdue",
  "log",
+ "onyxcast-camera",
  "onyxcast-core",
  "onyxcast-i18n",
  "onyxcast-plugins",
