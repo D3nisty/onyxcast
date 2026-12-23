@@ -28,6 +28,7 @@ mod mixer;
 mod overlay;
 mod profile;
 mod recommend;
+mod selective;
 mod settings;
 mod sources;
 mod stream_services;
@@ -87,6 +88,7 @@ pub use profile::{
     VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use recommend::{Advised, Choice, Facts, Purpose, Recommendation, recommend};
+pub use selective::ShownIn;
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
@@ -133,6 +135,10 @@ pub enum Command {
     /// Shows or hides the safe-area guides over the preview's canvas
     /// (`docs/concept.md` §3.3). Never on studio mode's program view.
     SetSafeAreas(bool),
+    /// Makes the preview show the recording's picture instead of the
+    /// stream's. Only while something is in one of them only; see
+    /// [`Event::RecordingView`].
+    SetRecordingView(bool),
     /// Lock Preview: sources can still be selected, but not moved or
     /// resized with the mouse or the arrow keys.
     SetPreviewLocked(bool),
@@ -334,6 +340,16 @@ pub enum Command {
     /// recording, e.g. each camera for editing later). Saved with the
     /// source; applies at once while recording.
     SetRecordSeparately(ItemId, bool),
+    /// Which pictures a source is in, in every scene: the stream's, the
+    /// recording's or both. Saved with the source. The recording then gets
+    /// a picture and an encoder of its own; a file that runs already without
+    /// one keeps showing what the stream shows.
+    SetShownIn(ItemId, ShownIn),
+    /// The same for the alerts and the goal bar (both while they are off).
+    SetOverlayShownIn {
+        alerts: ShownIn,
+        goal: ShownIn,
+    },
     /// Places the current scene's cameras (Video Capture Devices) in a
     /// layout; the bottom-most one is the main camera.
     ArrangeCameras(CameraLayout),
@@ -838,6 +854,9 @@ pub struct SourceInfo {
     pub has_video: bool,
     /// Also recorded to a file of its own ([`Command::SetRecordSeparately`]).
     pub record_separately: bool,
+    /// Which pictures it is in; `None` for a source that can't be in one
+    /// only: one without a picture, and a scene.
+    pub shown_in: Option<ShownIn>,
     /// Whether it shows in the vertical picture; `None` while that is off,
     /// and for a source without a picture.
     pub vertical: Option<bool>,
@@ -1149,6 +1168,13 @@ pub enum Event {
     /// The vertical picture was turned on or off or has another size; also
     /// sent at start.
     Vertical(Option<VerticalPicture>),
+    /// Whether the stream and the recording show different things (`used`),
+    /// and whether the preview shows the recording's picture; sent when it
+    /// changes and at start.
+    RecordingView {
+        used: bool,
+        shown: bool,
+    },
     /// [`Event::SelectionRect`] in the vertical picture.
     VerticalSelectionRect(Option<Rect>),
     /// A projector's display is gone, asked for or because its scene or

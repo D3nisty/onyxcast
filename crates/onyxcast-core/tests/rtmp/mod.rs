@@ -1,7 +1,8 @@
 //! A minimal RTMP server on 127.0.0.1 for the streaming tests: it takes
 //! publishers (handshake, connect, createStream, publish), counts their
-//! video and audio messages and can refuse or drop them. Nothing is kept
-//! or played. Written from Adobe's RTMP 1.0 and AMF0 specifications.
+//! video and audio messages and can refuse or drop them. Nothing is
+//! played, and only kept if asked for ([`RtmpServer::keep`]). Written from
+//! Adobe's RTMP 1.0, AMF0 and FLV specifications.
 
 // Every test uses some of it.
 #![allow(dead_code)]
@@ -35,6 +36,8 @@ pub struct Publisher {
 struct State {
     publishers: Vec<Publisher>,
     sockets: Vec<TcpStream>,
+    /// Where the media goes, if it is kept.
+    file: Option<std::fs::File>,
 }
 
 pub struct RtmpServer {
@@ -104,6 +107,15 @@ impl RtmpServer {
     /// The latest publisher's video messages.
     pub fn video(&self) -> usize {
         self.publishers().last().map_or(0, |p| p.video)
+    }
+
+    /// Writes what the next publisher sends to `path`, as an FLV file; call
+    /// it before one connects.
+    pub fn keep(&self, path: &std::path::Path) {
+        let mut file = std::fs::File::create(path).unwrap();
+        // Audio and video; the header is 9 bytes, the tag before is 0.
+        file.write_all(b"FLV\x01\x05\0\0\0\x09\0\0\0\0").unwrap();
+        lock(&self.state).file = Some(file);
     }
 
     /// From now on, publishing is answered with "bad name", as a platform
@@ -433,6 +445,18 @@ fn serve(mut socket: &TcpStream, state: &Mutex<State>, me: usize, refuse: bool) 
     loop {
         let message = chunks.next()?;
         let body = &message.body;
+        if matches!(message.kind, 8 | 9)
+            && let Some(file) = &mut lock(state).file
+        {
+            let length = u32::try_from(body.len()).unwrap();
+            let time = message.time.to_be_bytes();
+            let mut tag = vec![message.kind];
+            tag.extend_from_slice(&length.to_be_bytes()[1..]);
+            tag.extend_from_slice(&[time[1], time[2], time[3], time[0], 0, 0, 0]);
+            tag.extend_from_slice(body);
+            tag.extend_from_slice(&(length + 11).to_be_bytes());
+            file.write_all(&tag)?;
+        }
         match message.kind {
             1 if body.len() >= 4 => {
                 chunks.size = u32::from_be_bytes(body[..4].try_into().unwrap()) as usize;

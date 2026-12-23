@@ -22,6 +22,10 @@ impl Engine<'_> {
     /// The preview renders the current scene itself in studio mode, and the
     /// program (the main view) otherwise.
     pub(super) fn update_preview_source(&self) {
+        if self.has_recording_view() {
+            // `sync_selective` follows.
+            return;
+        }
         if let Some(preview) = &self.preview {
             let scene = (self.studio)
                 .then(|| self.current_scene())

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use onyxcast_i18n::{tr, trc};
 use onyxcast_obs::{
-    AsSource, AudioActivityWatch, AudioSettings, BackgroundTexts, Context, CpuUsage, Crop, Data,
-    Display, Encoder, NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene,
+    AsSource, AudioActivityWatch, AudioSettings, BackgroundTexts, Canvas, Context, CpuUsage, Crop,
+    Data, Display, Encoder, NativeWindow, Order, Output, PropertyValue, Rect, RuntimePaths, Scene,
     SceneItem, Source, StartupOptions, VideoSettings, VolMeter, outstanding_allocations,
 };
 
@@ -19,10 +19,10 @@ use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, VideoEncoder, VideoProfile};
 use crate::vertical::{Picture, Placement};
 use crate::{
-    AUDIO_DISABLED, AlertView, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig,
-    Event, GATE_MAX_DB, GATE_MIN_DB, Gate, GateMeter, ItemId, ItemTransform, Message, Meter,
-    MouseAction, RecordingState, SceneId, SceneInfo, SourceInfo, SourceKind, SourceProperties,
-    Stats, StreamState, Tracks, TransformChange,
+    AUDIO_DISABLED, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event,
+    GATE_MAX_DB, GATE_MIN_DB, Gate, GateMeter, ItemId, ItemTransform, Message, Meter, MouseAction,
+    RecordingState, SceneId, SceneInfo, ShownIn, SourceInfo, SourceKind, SourceProperties, Stats,
+    StreamState, Tracks, TransformChange,
 };
 
 const NVENC: &str = "obs_nvenc_h264_tex";
@@ -110,6 +110,7 @@ pub(crate) fn run(
             Some(Message::Command(command)) => {
                 log::debug!("command: {}", command.for_log());
                 engine.handle(command);
+                engine.sync_selective();
                 engine.sync_vertical();
                 engine.sync_projectors();
                 engine.send_selection();
@@ -117,6 +118,7 @@ pub(crate) fn run(
             Some(Message::AudioActivity) => engine.sync_scene_audio(),
             Some(Message::Remote(call)) => {
                 engine.remote_call(call);
+                engine.sync_selective();
                 engine.sync_vertical();
                 engine.sync_projectors();
                 engine.send_selection();
@@ -125,6 +127,7 @@ pub(crate) fn run(
             None => {}
         }
         if engine.run_switcher() {
+            engine.sync_selective();
             engine.sync_vertical();
             engine.sync_projectors();
             engine.send_selection();
@@ -157,6 +160,10 @@ struct ItemEntry {
     locked: bool,
     /// Its place in the vertical picture; `None` until it needs one.
     vertical: Option<Placement>,
+    /// The source's, the same for all its items.
+    shown_in: ShownIn,
+    /// A scene in a scene.
+    is_scene: bool,
     item: SceneItem,
     source: Source,
 }
@@ -170,10 +177,12 @@ impl ItemEntry {
             name: source.name(),
             kind: SourceKind::from_type_id(&type_id),
             missing_plugin: type_name.is_none(),
+            is_scene: type_id == "scene",
             type_name: type_name.unwrap_or(type_id),
             visible: item.is_visible(),
             locked: item.is_locked(),
             vertical: None,
+            shown_in: selective::mark_of(&source),
             item,
             source,
         }
@@ -198,6 +207,9 @@ struct Recording {
     _video: Encoder,
     /// One per recorded track.
     audio: Vec<Encoder>,
+    /// The recording's own picture, if that is what it records. It goes
+    /// after its encoder.
+    canvas: Option<Canvas>,
 }
 
 /// A source in the mixer: a global one (desktop audio, mic) or an audio
@@ -297,12 +309,14 @@ struct Engine<'a> {
     bandwidth: Option<bandwidth::Run>,
     /// The vertical picture's canvas while that is on. It holds the
     /// scenes' sources, so it goes before them.
-    vertical: Option<vertical::Vertical>,
+    vertical: Option<second::SecondPicture>,
     /// The canvas size the scenes' vertical placements are for.
     vertical_size: (u32, u32),
     /// The transition and length the last scene switch used, for the
-    /// vertical picture to do the same.
+    /// vertical and the recording's picture to do the same.
     vertical_through: std::cell::Cell<Option<(usize, u32)>>,
+    /// The recording's own picture; before the scenes like the vertical one.
+    selective: selective::Selective,
     scenes: Vec<SceneEntry>,
     current: Option<SceneId>,
     /// The selected source of the current scene.
@@ -404,6 +418,7 @@ impl<'a> Engine<'a> {
         ctx.register_move_transition(&transitions::move_texts());
         ctx.register_image_transition(&file_transitions::image_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
+        ctx.register_withheld();
         ctx.register_background_filter(&BackgroundTexts {
             name: tr!("Background removal"),
             mode: tr!("Background"),
@@ -481,6 +496,7 @@ impl<'a> Engine<'a> {
             vertical: None,
             vertical_size: (0, 0),
             vertical_through: std::cell::Cell::new(None),
+            selective: Default::default(),
             scenes: Vec::new(),
             current: None,
             selected: None,
@@ -535,6 +551,7 @@ impl<'a> Engine<'a> {
         engine.open_collection(config.collection.clone());
         engine.publish_vertical();
         engine.apply_vertical();
+        engine.sync_selective();
         engine.publish_mixer();
         engine.emit(Event::Recording(RecordingState::Idle));
         engine.emit(Event::Stream(StreamState::Idle));
@@ -720,6 +737,9 @@ impl<'a> Engine<'a> {
             C::DuplicateScene(id) => self.duplicate_scene(id),
             C::SetSourceLocked(id, locked) => self.set_source_locked(id, locked),
             C::SetRecordSeparately(id, on) => self.set_record_separately(id, on),
+            C::SetShownIn(id, shown_in) => self.set_shown_in(id, shown_in),
+            C::SetOverlayShownIn { alerts, goal } => self.set_overlay_shown_in(alerts, goal),
+            C::SetRecordingView(on) => self.set_recording_view(on),
             C::ArrangeCameras(layout) => self.arrange_cameras(layout),
             C::SetAudioHidden(id, hidden) => self.set_audio_hidden(id, hidden),
             C::PasteTransform(id, transform) => self.paste_transform(id, transform),
@@ -812,22 +832,8 @@ impl<'a> Engine<'a> {
                 }
             }
             C::DeleteCollection(name) => self.delete_collection(&name),
-            C::ShowAlert(alert) => {
-                if let Some(overlay) = self.vertical.as_mut().and_then(|v| v.overlay()) {
-                    overlay.show_alert(alert.clone().map(AlertView::silent));
-                }
-                if let Some(overlay) = &mut self.overlay {
-                    overlay.show_alert(alert);
-                }
-            }
-            C::SetGoal(goal) => {
-                if let Some(overlay) = self.vertical.as_mut().and_then(|v| v.overlay()) {
-                    overlay.set_goal(goal.clone());
-                }
-                if let Some(overlay) = &mut self.overlay {
-                    overlay.set_goal(goal);
-                }
-            }
+            C::ShowAlert(alert) => self.show_alert(alert),
+            C::SetGoal(goal) => self.set_goal(goal),
             C::SelectSource(id) => self.select(id),
             C::ShowFilters(owner) => self.show_filters(owner),
             C::AddFilter(id) => self.add_filter(&id),
@@ -937,6 +943,7 @@ impl<'a> Engine<'a> {
             || self.stats_wanted
             || self.selected.is_some()
             || self.vertical_waits()
+            || self.selective.waits()
     }
 
     /// How long to wait for the next command before looking around;
@@ -962,6 +969,7 @@ impl<'a> Engine<'a> {
         self.poll_stream();
         self.poll_bandwidth_test();
         self.poll_vertical();
+        self.poll_selective();
         self.send_stats();
         self.send_selection();
         if self
@@ -1048,6 +1056,7 @@ impl<'a> Engine<'a> {
                 let selected = self.selected.and_then(|id| self.find_item(id));
                 display.set_selection(selected.map(|e| &e.item));
                 self.preview = Some(display);
+                self.recording_view_lost();
                 self.update_preview_source();
             }
             Err(err) => self.notice(tr!("Preview unavailable: {0}", err)),
@@ -1100,8 +1109,9 @@ impl<'a> Engine<'a> {
             ));
             return;
         }
-        // libobs would give the second canvas back wrong.
+        // libobs would give the other canvases back wrong.
         self.drop_vertical();
+        self.drop_selective();
         match self.ctx.reset_video(&wanted) {
             Ok(()) => {
                 let old = (self.video.base_width, self.video.base_height);
@@ -1542,6 +1552,7 @@ impl<'a> Engine<'a> {
                         locked: i.locked,
                         has_video: i.source.has_video(),
                         record_separately: i.source.private_flag(isolated::FLAG),
+                        shown_in: i.can_be_selective().then_some(i.shown_in),
                         vertical: i.vertical.filter(|_| vertical).map(|p| p.visible),
                     })
                     .collect()
@@ -1789,6 +1800,11 @@ impl<'a> Engine<'a> {
             .iter()
             .rev()
             .filter(|i| i.source.has_video())
+            // What can't be seen there is only grabbed once it is selected.
+            .filter(|i| match picture {
+                Picture::Horizontal => self.selective.sees(i.shown_in),
+                Picture::Vertical => i.shown_in.in_stream(),
+            })
             .filter_map(|i| Some((i.id, shown(i)?)))
             .find(|(_, r)| x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height)
             .map(|(id, rect)| (id, rect, None))
@@ -1862,6 +1878,7 @@ impl<'a> Engine<'a> {
         self.drag = None;
         self.select(None);
         self.drop_transitions();
+        self.clear_selective();
         self.clear_vertical();
         self.current = None;
         self.program = None;
@@ -1918,6 +1935,10 @@ impl<'a> Engine<'a> {
             .load_sources(&file.sources)
             .map_err(|e| e.to_string())?;
         let mut scenes: Vec<Scene> = sources.iter().filter_map(Source::as_scene).collect();
+        // Also the ones that are only in a group, which the app doesn't list.
+        for source in &sources {
+            selective::mark_of(source);
+        }
         drop(sources);
         if scenes.is_empty() {
             return Err(tr!("it has no scenes").into());
@@ -2254,7 +2275,7 @@ impl<'a> Engine<'a> {
             return;
         }
         self.cancel_bandwidth_test();
-        match self.create_recording() {
+        match self.start_file(Self::create_recording) {
             Ok(recording) => {
                 log::info!("recording to {}", recording.path.display());
                 self.recording = Some(recording);
@@ -2264,13 +2285,18 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn create_recording(&self) -> Result<Recording, String> {
+    /// Records `canvas`, or the main picture, with x264 if `software`.
+    fn create_recording(
+        &self,
+        canvas: Option<&Canvas>,
+        software: bool,
+    ) -> Result<Recording, String> {
         let dir = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
         std::fs::create_dir_all(&dir)
             .map_err(|e| tr!("cannot create {0}: {1}", dir.display(), e))?;
         let extension = self.profile.recording.format.extension();
         let path = recording::first_path(&dir, extension);
-        let (video, audio) = self.file_encoders("Recording")?;
+        let (video, audio) = self.file_encoders("Recording", canvas, software)?;
         let err = |e: onyxcast_obs::Error| e.to_string();
         let mut output = self
             .ctx
@@ -2298,19 +2324,30 @@ impl<'a> Engine<'a> {
             vertical,
             _video: video,
             audio,
+            canvas: canvas.and_then(Canvas::new_ref),
         })
     }
 
     /// Encoders for files (recordings, replays): constant quality from the
     /// profile, and AAC at 192 kbit/s for each of the profile's recording
     /// tracks, in track order. Named `{what} Video` and `{what} Audio <n>`.
-    fn file_encoders(&self, what: &str) -> Result<(Encoder, Vec<Encoder>), String> {
-        let (encoder_id, video_settings) = self.file_video_settings(Picture::Horizontal);
+    /// For `canvas` instead of the main picture if given.
+    fn file_encoders(
+        &self,
+        what: &str,
+        canvas: Option<&Canvas>,
+        software: bool,
+    ) -> Result<(Encoder, Vec<Encoder>), String> {
+        let (encoder_id, video_settings) = self.file_video_settings(Picture::Horizontal, software);
         let err = |e: onyxcast_obs::Error| e.to_string();
-        let video = self
-            .ctx
-            .create_video_encoder(encoder_id, &format!("{what} Video"), &video_settings)
-            .map_err(err)?;
+        let name = format!("{what} Video");
+        let video = match canvas {
+            Some(canvas) => {
+                (self.ctx).create_canvas_encoder(canvas, encoder_id, &name, &video_settings)
+            }
+            None => (self.ctx).create_video_encoder(encoder_id, &name, &video_settings),
+        }
+        .map_err(err)?;
         let audio = file_tracks(self.profile.recording.tracks)
             .into_iter()
             .map(|track| {
@@ -2327,10 +2364,14 @@ impl<'a> Engine<'a> {
     }
 
     /// The video encoder and its settings for files: constant quality from
-    /// the profile.
-    fn file_video_settings(&self, picture: Picture) -> (&'static str, Data) {
+    /// the profile; with x264 whatever that says if `software`.
+    fn file_video_settings(&self, picture: Picture, software: bool) -> (&'static str, Data) {
         let quality = i64::from(self.profile.recording.quality);
-        let encoder_id = self.encoder_id_for(picture);
+        let encoder_id = if software {
+            X264
+        } else {
+            self.encoder_id_for(picture)
+        };
         let settings = if encoder_id == NVENC {
             Data::new()
                 .set_string("rate_control", "CQP")
@@ -2405,6 +2446,7 @@ impl<'a> Engine<'a> {
         self.emit(Event::Recording(RecordingState::Idle));
         self.apply_video();
         self.apply_vertical();
+        self.sync_selective();
     }
 
     // --- Stats --------------------------------------------------------------
@@ -2463,6 +2505,7 @@ impl<'a> Engine<'a> {
         }
         self.vertical_view = None;
         self.vertical = None;
+        self.drop_selective();
         self.ctx.set_output_source(OVERLAY_CHANNEL, None);
         self.overlay = None;
         self.program_view = None;
@@ -2747,6 +2790,8 @@ mod remote;
 pub(crate) use remote::Call as RemoteCall;
 mod replay;
 mod screenshot;
+mod second;
+mod selective;
 mod streaming;
 mod studio;
 mod switching;

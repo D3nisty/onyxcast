@@ -10,23 +10,17 @@
 //! libobs' canvases rather than an `obs_view_t`: only scenes made on a
 //! canvas have a size and coordinates of their own.
 
-use std::time::{Duration, Instant};
-
 use onyxcast_i18n::tr;
-use onyxcast_obs::{
-    ActiveSource, AsSource, Canvas, IMAGE_TRANSITION, NativeWindow, Rect, Scene, SceneItem, Source,
-    Transform,
-};
+use onyxcast_obs::{AsSource, IMAGE_TRANSITION, NativeWindow, Rect, SceneItem};
 
-use super::{Engine, ItemEntry, SceneEntry, transitions};
-use crate::overlay::{OVERLAY_CHANNEL, Overlay};
+use super::second::{End, SecondPicture, Through, Wanted};
+use super::transitions::{self, CUT, FADE};
+use super::{Engine, ItemEntry, SceneEntry};
+use crate::overlay::Overlay;
 use crate::vertical::{
     Laid, Picture, Placement, Role, SavedItem, SavedLayouts, SavedScene, first_layout,
 };
 use crate::{Event, ItemId, SceneId, SourceKind, VerticalPicture};
-
-const FADE: &str = "fade_transition";
-const CUT: &str = "cut_transition";
 
 /// What a scene remembers about its vertical version, besides its items'
 /// placements.
@@ -37,172 +31,6 @@ pub(super) struct Layout {
     /// The sources the automatic layout was made for, and whether each had
     /// a size by then (a camera gets its when it has started).
     laid: Vec<(ItemId, bool)>,
-}
-
-/// The canvas and what is on it. Fields drop in order: everything on the
-/// canvas goes before it.
-pub(super) struct Vertical {
-    /// The scene it shows, kept active; see [`ActiveSource`].
-    shown: Option<(SceneId, Option<ActiveSource>)>,
-    /// The scenes a running transition leaves.
-    leaving: Vec<ActiveSource>,
-    /// On channel 0 while it runs, and when its time is up.
-    transition: Option<(Source, Instant)>,
-    overlay: Option<Overlay>,
-    scenes: Vec<VerticalScene>,
-    canvas: Canvas,
-    size: (u32, u32),
-}
-
-/// The vertical version of a scene: the sources that show in it.
-struct VerticalScene {
-    id: SceneId,
-    scene: Scene,
-    items: Vec<VerticalItem>,
-}
-
-struct VerticalItem {
-    id: ItemId,
-    item: SceneItem,
-    /// Where `item` was put.
-    placed: Transform,
-}
-
-impl Drop for Vertical {
-    fn drop(&mut self) {
-        // The canvas may live on for a moment in a display or an output.
-        self.clear();
-        self.canvas.set_channel(OVERLAY_CHANNEL, None);
-    }
-}
-
-impl Vertical {
-    pub(super) fn canvas(&self) -> &Canvas {
-        &self.canvas
-    }
-
-    pub(super) fn overlay(&mut self) -> Option<&mut Overlay> {
-        self.overlay.as_mut()
-    }
-
-    fn scene(&self, id: SceneId) -> Option<&VerticalScene> {
-        self.scenes.iter().find(|s| s.id == id)
-    }
-
-    /// Lets go of the scenes.
-    fn clear(&mut self) {
-        self.end_transition();
-        self.canvas.set_channel(0, None);
-        self.shown = None;
-        self.scenes.clear();
-    }
-
-    /// Puts the scene the transition moves to on the canvas itself.
-    fn end_transition(&mut self) {
-        let Some((transition, _)) = self.transition.take() else {
-            return;
-        };
-        let shown = self.shown.as_ref().and_then(|(id, _)| self.scene(*id));
-        self.canvas
-            .set_channel(0, shown.map(|s| &s.scene as &dyn AsSource));
-        transition.transition_finish();
-        transition.transition_clear();
-        self.leaving.clear();
-    }
-
-    /// Shows scene `id`, through `transition` over `ms` if given.
-    fn show(&mut self, id: Option<SceneId>, through: Option<(Source, u32)>) {
-        if self.shown.as_ref().map(|(id, _)| *id) == id {
-            return;
-        }
-        self.end_transition();
-        let old = self.shown.take();
-        let Some(new) = id.and_then(|id| self.scene(id)) else {
-            self.canvas.set_channel(0, None);
-            return;
-        };
-        let active = new.scene.as_source().as_ref().and_then(ActiveSource::new);
-        let from = old.as_ref().and_then(|(id, _)| self.scene(*id));
-        if let (Some(from), Some((transition, ms))) = (from, through) {
-            transition.transition_set(Some(&from.scene));
-            self.canvas.set_channel(0, Some(&transition));
-            if transition.transition_start(ms.max(1), &new.scene) {
-                // A little later, so its last picture is the new scene.
-                let end = Instant::now() + Duration::from_millis(u64::from(ms) + 50);
-                self.shown = Some((new.id, active));
-                self.transition = Some((transition, end));
-                self.leaving.extend(old.and_then(|(_, active)| active));
-                return;
-            }
-            transition.transition_clear();
-        }
-        self.canvas.set_channel(0, Some(&new.scene));
-        self.shown = Some((new.id, active));
-    }
-
-    /// Makes `id`'s vertical version hold just what `wanted` says, bottom
-    /// first.
-    fn sync_scene(&mut self, id: SceneId, wanted: &[(ItemId, &Source, Transform)]) {
-        let index = match self.scenes.iter().position(|s| s.id == id) {
-            Some(index) => index,
-            None => match self.canvas.create_scene(&format!("vertical {id}")) {
-                Ok(scene) => {
-                    self.scenes.push(VerticalScene {
-                        id,
-                        scene,
-                        items: Vec::new(),
-                    });
-                    self.scenes.len() - 1
-                }
-                Err(err) => {
-                    log::warn!("no vertical version of a scene: {err}");
-                    return;
-                }
-            },
-        };
-        let VerticalScene { scene, items, .. } = &mut self.scenes[index];
-        // Hidden sources are taken out rather than hidden: libobs carries
-        // out hiding what has sound while it mixes the scene, and it never
-        // mixes these.
-        items.retain(|i| {
-            let stays = wanted.iter().any(|(id, ..)| *id == i.id);
-            if !stays {
-                i.item.remove();
-            }
-            stays
-        });
-        let mut place = 0;
-        for &(id, source, transform) in wanted {
-            let at = match items.iter().position(|i| i.id == id) {
-                Some(at) => at,
-                None => match scene.add(source) {
-                    Ok(item) => {
-                        item.set_transform(&transform);
-                        items.push(VerticalItem {
-                            id,
-                            item,
-                            placed: transform,
-                        });
-                        items.len() - 1
-                    }
-                    Err(err) => {
-                        log::debug!("a source is missing in the vertical picture: {err}");
-                        continue;
-                    }
-                },
-            };
-            if items[at].placed != transform {
-                items[at].item.set_transform(&transform);
-                items[at].placed = transform;
-            }
-            if at != place {
-                let entry = items.remove(at);
-                entry.item.set_position(place);
-                items.insert(place, entry);
-            }
-            place += 1;
-        }
-    }
 }
 
 /// What the automatic layout does with a source.
@@ -313,7 +141,7 @@ impl Engine<'_> {
             || self.stream.as_ref().is_some_and(|s| s.has_vertical())
     }
 
-    fn create_vertical(&self, size: (u32, u32)) -> Result<Vertical, String> {
+    fn create_vertical(&self, size: (u32, u32)) -> Result<SecondPicture, String> {
         let canvas = self
             .ctx
             .create_canvas("Onyxcast vertical", size)
@@ -321,15 +149,7 @@ impl Engine<'_> {
         let overlay = Overlay::on_canvas(&self.ctx, &canvas, size, self.overlay.as_ref())
             .map_err(|e| log::warn!("no alerts or goal bar in the vertical picture: {e}"))
             .ok();
-        Ok(Vertical {
-            shown: None,
-            leaving: Vec::new(),
-            transition: None,
-            overlay,
-            scenes: Vec::new(),
-            canvas,
-            size,
-        })
+        Ok(SecondPicture::new(canvas, size, overlay))
     }
 
     /// Removes the canvas; the layouts stay with the scenes.
@@ -366,7 +186,7 @@ impl Engine<'_> {
     /// or a source is still to tell its size.
     pub(super) fn vertical_waits(&self) -> bool {
         self.vertical.as_ref().is_some_and(|v| {
-            v.transition.is_some()
+            v.waits()
                 || (self.scenes.iter())
                     .any(|s| !s.vertical.manual && s.vertical.laid.iter().any(|(_, sized)| !sized))
         })
@@ -376,9 +196,7 @@ impl Engine<'_> {
         let Some(vertical) = &mut self.vertical else {
             return;
         };
-        if (vertical.transition.as_ref()).is_some_and(|(_, end)| *end <= Instant::now()) {
-            vertical.end_transition();
-        }
+        vertical.poll();
         if self.vertical_waits() {
             self.sync_vertical();
         }
@@ -415,8 +233,7 @@ impl Engine<'_> {
         }
         let changed = self.plan_vertical();
         let live = self.live_scene().map(|s| s.id);
-        let shown = |v: &Vertical| v.shown.as_ref().map(|(id, _)| *id);
-        let through = (self.vertical.as_ref().and_then(shown) != live)
+        let through = (self.vertical.as_ref().and_then(SecondPicture::shows) != live)
             .then_some(through)
             .flatten()
             .and_then(|(index, ms)| self.vertical_transition(index, ms));
@@ -424,21 +241,21 @@ impl Engine<'_> {
             return;
         };
         for scene in &self.scenes {
-            let wanted: Vec<(ItemId, &Source, Transform)> = (scene.items.iter())
+            let wanted: Vec<Wanted> = (scene.items.iter())
                 .filter_map(|i| {
                     let place = i.vertical.filter(|p| p.visible)?;
-                    (i.source.has_video()).then_some((i.id, &i.source, place.transform))
+                    (i.source.has_video()).then_some(Wanted {
+                        id: i.id,
+                        source: &i.source,
+                        transform: place.transform,
+                        like: None,
+                    })
                 })
                 .collect();
-            vertical.sync_scene(scene.id, &wanted);
+            vertical.sync_scene(scene.id, &wanted, |_| None);
         }
         vertical.show(live, through);
-        let gone = |s: &VerticalScene| !self.scenes.iter().any(|e| e.id == s.id);
-        if vertical.scenes.iter().any(gone) {
-            // It may be the one a transition leaves.
-            vertical.end_transition();
-            vertical.scenes.retain(|s| !gone(s));
-        }
+        vertical.keep(|id| self.scenes.iter().any(|s| s.id == id));
         self.sync_vertical_view();
         if changed {
             self.publish_sources();
@@ -447,10 +264,10 @@ impl Engine<'_> {
     }
 
     /// A transition for the vertical picture like the main one's `index`,
-    /// and its length; `None` to switch at once. The ones that bring a
+    /// and when it is over; `None` to switch at once. The ones that bring a
     /// picture or video of their own are made for the wide picture and
     /// become a fade.
-    fn vertical_transition(&self, index: usize, ms: u32) -> Option<(Source, u32)> {
+    fn vertical_transition(&self, index: usize, ms: u32) -> Option<Through> {
         let size = self.vertical.as_ref()?.size;
         let used = self.transitions.get(index)?;
         let kind = used.type_id();
@@ -462,7 +279,7 @@ impl Engine<'_> {
             && kind != IMAGE_TRANSITION
             && let Some(copy) = used.copy_transition(size)
         {
-            return Some((copy, ms));
+            return Some((copy, ms, End::after(ms, None)));
         }
         let ms = if fixed {
             transitions::DEFAULT_DURATION_MS
@@ -470,7 +287,7 @@ impl Engine<'_> {
             ms
         };
         let fade = (self.ctx).create_transition(FADE, "Vertical fade", size);
-        fade.ok().map(|fade| (fade, ms))
+        fade.ok().map(|fade| (fade, ms, End::after(ms, None)))
     }
 
     // --- The view -----------------------------------------------------------
