@@ -300,15 +300,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let recordings_dir = config.recordings_dir.clone();
     // The chat on stream; the Chat source type needs it before libobs loads scenes.
     let chat_feed = Arc::new(chat_overlay::ChatFeed::default());
-    config
-        .frame_sources
-        .push(chat_overlay::source_type(chat_feed.clone()));
-    config.frame_sources.push(now_playing::source_type());
-    config.frame_sources.push(pngtuber::source_type());
     let captions = captions::Captions::new(settings_path.as_deref());
-    config
-        .frame_sources
-        .push(caption_source::source_type(captions.feed()));
+    config.frame_sources = frame_sources(chat_feed.clone(), captions.feed());
     config.captions = captions.config(&settings.captions);
 
     let core = Core::spawn(config, move |event| {
@@ -676,6 +669,20 @@ impl Shell {
         settings_window::refresh_texts(self);
         wizard::refresh_texts(self);
     }
+}
+
+/// The source types Onyxcast draws itself, with their texts in the UI's
+/// language.
+pub(crate) fn frame_sources(
+    chat: Arc<chat_overlay::ChatFeed>,
+    captions: Arc<onyxcast_core::CaptionFeed>,
+) -> Vec<onyxcast_core::FrameSourceType> {
+    vec![
+        chat_overlay::source_type(chat),
+        now_playing::source_type(),
+        pngtuber::source_type(),
+        caption_source::source_type(captions),
+    ]
 }
 
 /// A Slint window's native handle, once winit has created it.

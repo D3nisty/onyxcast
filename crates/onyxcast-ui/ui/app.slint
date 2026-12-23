@@ -227,6 +227,8 @@ export struct ChatAccount {
     chat: string,
     connected: bool,
     waiting: bool,
+    // The login didn't work; what is stored can be deleted.
+    failed: bool,
     page: bool,
     stored: bool,
     opens: bool,
@@ -303,6 +305,7 @@ export struct TwitchPanelData {
     needs-login: bool,
     // The new clip: being made or failed, or its link.
     clip-state: string,
+    clip-failed: bool,
     clip-url: string,
     // A raid waiting to start, with its countdown.
     raid-state: string,
@@ -428,6 +431,8 @@ export global App {
     in property <string> captions-text;
     callback set-captions(bool);
     callback show-captions-settings();
+    // Opens the page of the speech "engine" or "model" in the browser.
+    callback captions-page(string);
     // The scene the audience sees: the program in studio mode.
     out property <int> live-scene: root.studio-mode ? root.program-scene : root.current-scene;
     callback studio-transition();

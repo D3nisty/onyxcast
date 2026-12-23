@@ -281,6 +281,7 @@ pub fn decimal(value: f64, places: usize) -> String {
 /// next argument, `{0}` a given one, `{n}` the count, `{{` and `}}` braces.
 /// A placeholder without an argument stays as it is.
 pub fn format(text: &str, args: &[&dyn Display], n: Option<i64>) -> String {
+    let n = n.map(|n| integer_in(language(), n));
     let mut out = String::with_capacity(text.len() + 16);
     let mut next = 0;
     let mut rest = text;
@@ -405,9 +406,36 @@ macro_rules! trn {
     }};
 }
 
+/// A whole number with the language's thousands separators: "12,345", in
+/// German "12.345".
+pub fn integer_in(language: Language, value: i64) -> String {
+    let separator = match language {
+        Language::English => ',',
+        Language::German => '.',
+    };
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::from(if value < 0 { "-" } else { "" });
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(separator);
+        }
+        out.push(digit);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_numbers_in_groups_of_three() {
+        assert_eq!(integer_in(Language::English, 0), "0");
+        assert_eq!(integer_in(Language::German, 999), "999");
+        assert_eq!(integer_in(Language::German, 1234), "1.234");
+        assert_eq!(integer_in(Language::English, 1_234_567), "1,234,567");
+        assert_eq!(integer_in(Language::English, -12_345), "-12,345");
+    }
 
     #[test]
     fn decimals_in_the_language_s_way() {

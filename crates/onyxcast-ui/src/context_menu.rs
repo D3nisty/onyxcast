@@ -567,6 +567,7 @@ pub(crate) fn multiview_entries(now: MultiviewSettings) -> Vec<Entry> {
         .into_iter()
         .map(|big| {
             let text = match big {
+                BigPictures::Auto => tr!("Automatic"),
                 BigPictures::Above => tr!("Above the scenes"),
                 BigPictures::Below => tr!("Below the scenes"),
                 BigPictures::Left => tr!("Left of the scenes"),
@@ -2615,7 +2616,7 @@ mod tests {
         let now = MultiviewSettings::default();
         let entries = multiview_entries(now);
         let big = &find(&entries, "Program and preview").submenu;
-        assert_eq!(find(big, "Above the scenes").checked, Some(true));
+        assert_eq!(find(big, "Automatic").checked, Some(true));
         assert_eq!(
             find(big, "Left of the scenes").action,
             Some(Action::SetMultiview(MultiviewSettings {

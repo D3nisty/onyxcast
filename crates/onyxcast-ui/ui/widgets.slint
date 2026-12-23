@@ -167,6 +167,7 @@ export component Button inherits Rectangle {
     property <bool> elided: !root.icon-only && root.text != "" && content.preferred-width > root.width + 0.5px;
     property <string> tip: root.tooltip != "" ? root.tooltip : root.elided ? (root.full-text != "" ? root.full-text : root.text) : "";
     property <color> fill: root.tone == "live" ? Theme.live : root.tone == "rec" ? Theme.rec : root.primary ? Theme.accent : transparent;
+    property <color> on-fill: root.tone == "live" ? Theme.fg-on-live : root.tone == "rec" ? Theme.fg-on-rec : Theme.fg-on-accent;
     property <bool> filled: root.tone != "" || root.primary;
 
     height: Theme.control-height;
@@ -225,14 +226,14 @@ export component Button inherits Rectangle {
         if root.icon != "": Text {
             text: root.icon;
             font-family: Theme.family-icon;
-            color: root.filled ? Theme.fg-on-accent : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
+            color: root.filled ? root.on-fill : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
             font-size: root.icon-size;
             vertical-alignment: center;
             accessible-role: none;
         }
         if !root.icon-only: Text {
             text: root.text;
-            color: root.filled ? Theme.fg-on-accent : Theme.fg-primary;
+            color: root.filled ? root.on-fill : Theme.fg-primary;
             font-size: Theme.size-md;
             font-weight: root.filled ? 600 : 500;
             vertical-alignment: center;
@@ -274,6 +275,7 @@ export component Lamp inherits Rectangle {
     in property <bool> pending;
 
     property <color> tint: root.tone == "rec" ? Theme.rec : Theme.live;
+    property <color> on-tint: root.tone == "rec" ? Theme.fg-on-rec : Theme.fg-on-live;
 
     height: Theme.control-height;
     min-width: row.min-width + 2 * Theme.space-md;
@@ -292,7 +294,7 @@ export component Lamp inherits Rectangle {
             text: root.icon;
             font-family: Theme.family-icon;
             font-size: Theme.size-md;
-            color: root.on ? Theme.fg-on-accent : root.pending ? root.tint : Theme.fg-muted.with-alpha(0.7);
+            color: root.on ? root.on-tint : root.pending ? root.tint : Theme.fg-muted.with-alpha(0.7);
             vertical-alignment: center;
         }
         Text {
@@ -300,7 +302,7 @@ export component Lamp inherits Rectangle {
             font-size: Theme.size-sm;
             font-weight: 700;
             letter-spacing: 1px;
-            color: root.on ? Theme.fg-on-accent : root.pending ? root.tint : Theme.fg-muted;
+            color: root.on ? root.on-tint : root.pending ? root.tint : Theme.fg-muted;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -308,7 +310,7 @@ export component Lamp inherits Rectangle {
             text: root.detail;
             font-family: Theme.family-mono;
             font-size: Theme.size-sm;
-            color: root.on ? Theme.fg-on-accent : Theme.fg-muted;
+            color: root.on ? root.on-tint : Theme.fg-muted;
             vertical-alignment: center;
         }
     }
@@ -1008,6 +1010,35 @@ export component HotkeyField inherits Rectangle {
         font-size: Theme.size-md;
         vertical-alignment: center;
         overflow: elide;
+    }
+}
+
+// A form row whose label goes above the field in a narrow window, so the
+// field has the whole width.
+export component StackingRow inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> stacked;
+    // A long label takes a second line instead of being cut short.
+    in property <bool> wrap-label;
+    spacing: Theme.space-xs;
+    if root.stacked && root.label != "": Text {
+        text: root.label;
+        color: Theme.fg-muted;
+        font-size: Theme.size-md;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        if !root.stacked: Text {
+            width: 150px;
+            text: root.label;
+            color: Theme.fg-muted;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            wrap: root.wrap-label ? word-wrap : no-wrap;
+            overflow: elide;
+        }
+        @children
     }
 }
 

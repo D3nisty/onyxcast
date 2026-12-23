@@ -123,6 +123,12 @@ const MODELS: [Model; 2] = [
     },
 ];
 
+/// The page about the speech model for language `key`, with its licence.
+pub fn speech_model_page(key: &str) -> Option<String> {
+    let (page, _) = model(key)?.url.split_once("/resolve/")?;
+    Some(page.to_owned())
+}
+
 fn model(key: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.key == key)
 }

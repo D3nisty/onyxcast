@@ -184,6 +184,9 @@ fn monitoring_is_chosen_saved_and_held_off() {
 /// The mixer's entry of `channel` now; asks for a fresh list.
 #[track_caller]
 fn entry_now(core: &Core, rx: &mpsc::Receiver<Event>, channel: AudioChannel) -> AudioInfo {
-    core.send(Command::SetLocale("en-US".into()));
+    core.send(Command::SetLocale {
+        locale: "en-US".into(),
+        kinds: Vec::new(),
+    });
     entry(rx, Some(channel), |_| true)
 }

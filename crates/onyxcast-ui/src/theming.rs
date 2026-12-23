@@ -175,6 +175,18 @@ impl Themes {
     }
 }
 
+/// The text colour on a button or lamp in `fill`: the theme's own for
+/// coloured buttons while it reads well, else its darkest or lightest one.
+fn text_on(t: &Tokens, fill: onyxcast_themes::Color) -> onyxcast_themes::Color {
+    if t.fg_on_accent.contrast(fill) >= 3.0 {
+        t.fg_on_accent
+    } else if t.bg_app.contrast(fill) > t.fg_primary.contrast(fill) {
+        t.bg_app
+    } else {
+        t.fg_primary
+    }
+}
+
 /// Copies a theme's tokens into one window's `Theme` global.
 pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_dark(t.scheme == Scheme::Dark);
@@ -187,6 +199,8 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_accent(color(t.accent));
     g.set_live(color(t.live));
     g.set_rec(color(t.rec));
+    g.set_fg_on_live(color(text_on(t, t.live)));
+    g.set_fg_on_rec(color(text_on(t, t.rec)));
     g.set_border(color(t.border));
     g.set_focus(color(t.focus));
 

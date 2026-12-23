@@ -137,6 +137,11 @@ struct State {
 }
 
 impl Services {
+    /// What the chat source shows.
+    pub(crate) fn feed(&self) -> Arc<ChatFeed> {
+        self.feed.clone()
+    }
+
     /// `cache_dir`: where downloaded emotes and badges are kept
     /// (`%APPDATA%\Onyxcast\cache\emotes`).
     pub(crate) fn new(feed: Arc<ChatFeed>, cache_dir: Option<PathBuf>) -> Self {

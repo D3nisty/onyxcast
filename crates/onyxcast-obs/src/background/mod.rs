@@ -20,6 +20,7 @@ mod net;
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -765,12 +766,27 @@ impl Context {
     /// a scene collection is loaded.
     pub fn register_background_filter(&self, texts: &BackgroundTexts<'_>) {
         // libobs is running while `self` lives.
-        register(texts);
+        set_texts(texts);
+        register();
+    }
+
+    /// Changes the filter's texts, after the UI's language did.
+    pub fn set_background_texts(&self, texts: &BackgroundTexts<'_>) {
+        set_texts(texts);
     }
 }
 
-fn register(texts: &BackgroundTexts<'_>) {
-    let texts = Box::into_raw(Box::new(Texts {
+/// The texts in use. libobs keeps the pointers it gets, so texts are never
+/// freed: a language change leaves the old ones behind.
+static TEXTS: AtomicPtr<Texts> = AtomicPtr::new(std::ptr::null_mut());
+
+fn texts() -> Option<&'static Texts> {
+    // SAFETY: null or a leaked box from `set_texts`, never changed or freed.
+    unsafe { TEXTS.load(Ordering::Acquire).as_ref() }
+}
+
+fn set_texts(texts: &BackgroundTexts<'_>) {
+    let texts = Box::leak(Box::new(Texts {
         name: cstring(texts.name),
         mode: cstring(texts.mode),
         remove: cstring(texts.remove),
@@ -782,6 +798,10 @@ fn register(texts: &BackgroundTexts<'_>) {
         rate: cstring(texts.rate),
         info: cstring(texts.info),
     }));
+    TEXTS.store(texts, Ordering::Release);
+}
+
+fn register() {
     let id = Box::leak(cstring(BACKGROUND_FILTER).into_boxed_c_str());
     let info = sys::obs_source_info {
         id: id.as_ptr(),
@@ -794,23 +814,15 @@ fn register(texts: &BackgroundTexts<'_>) {
         get_defaults2: Some(get_defaults),
         update: Some(update),
         video_render: Some(video_render),
-        type_data: texts.cast(),
-        free_type_data: Some(free_type_data),
         ..Default::default()
     };
     // SAFETY: libobs is running (the caller's contract); info is copied.
-    // The id is leaked; texts is freed by free_type_data.
+    // The id is leaked.
     unsafe { sys::obs_register_source_s(&info, std::mem::size_of::<sys::obs_source_info>()) };
 }
 
-unsafe extern "C" fn get_name(type_data: *mut c_void) -> *const c_char {
-    // SAFETY: type_data is the Texts registered with this type.
-    unsafe { (*type_data.cast::<Texts>()).name.as_ptr() }
-}
-
-unsafe extern "C" fn free_type_data(type_data: *mut c_void) {
-    // SAFETY: made by Box::into_raw in `register`; libobs frees it once.
-    drop(unsafe { Box::from_raw(type_data.cast::<Texts>()) });
+unsafe extern "C" fn get_name(_type_data: *mut c_void) -> *const c_char {
+    texts().map_or(c"Background removal".as_ptr(), |t| t.name.as_ptr())
 }
 
 unsafe extern "C" fn get_defaults(_type_data: *mut c_void, settings: *mut sys::obs_data_t) {
@@ -831,11 +843,13 @@ unsafe extern "C" fn get_defaults(_type_data: *mut c_void, settings: *mut sys::o
 
 unsafe extern "C" fn get_properties(
     _data: *mut c_void,
-    type_data: *mut c_void,
+    _type_data: *mut c_void,
 ) -> *mut sys::obs_properties_t {
-    // SAFETY: type_data is our Texts; libobs takes the new properties.
+    let Some(texts) = texts() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: libobs takes the new properties; the texts are never freed.
     unsafe {
-        let texts = &*type_data.cast::<Texts>();
         let props = sys::obs_properties_create();
         let mode = sys::obs_properties_add_list(
             props,

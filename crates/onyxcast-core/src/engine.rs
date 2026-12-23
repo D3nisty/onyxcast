@@ -449,25 +449,9 @@ impl<'a> Engine<'a> {
         ctx.register_image_transition(&file_transitions::image_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
         ctx.register_withheld();
-        ctx.register_background_filter(&BackgroundTexts {
-            name: tr!("Background removal"),
-            mode: tr!("Background"),
-            remove: trc!("background", "Transparent"),
-            blur: trc!("background", "Blurred"),
-            strength: tr!("Blur strength"),
-            threshold: tr!("Cut closer to the person"),
-            softness: tr!("Edge softness"),
-            smoothing: tr!("Smooth out flicker"),
-            rate: tr!("Updates per second"),
-            info: tr!(
-                "Keeps who is in front of the camera and hides what is behind them, without a green screen. Good light helps. More updates per second follow movement better but take more of the processor."
-            ),
-        });
-        ctx.register_spout_source(
-            tr!("VTube Studio"),
-            tr!("Sender"),
-            tr!("Automatic (VTube Studio first)"),
-        );
+        ctx.register_background_filter(&background_texts());
+        let [name, sender, automatic] = spout_texts();
+        ctx.register_spout_source(name, sender, automatic);
         log::info!(
             "plugins: {} loaded, {} skipped (need the OBS frontend), {} failed",
             report.loaded.len(),
@@ -656,15 +640,22 @@ impl<'a> Engine<'a> {
             C::SetVerticalEnabled(enabled) => self.set_vertical_enabled(enabled),
             C::DetachVertical => self.vertical_view = None,
             C::SetStudioMode(on) => self.set_studio_mode(on),
-            C::SetLocale(locale) => {
+            C::SetLocale { locale, kinds } => {
                 if let Err(err) = self.ctx.set_locale(&locale) {
                     log::warn!("locale {locale}: {err}");
                 }
+                for kind in &kinds {
+                    self.ctx.set_frame_source_texts(kind);
+                }
+                self.ctx.set_background_texts(&background_texts());
+                let [name, sender, automatic] = spout_texts();
+                self.ctx.set_spout_texts(name, sender, automatic);
                 // What the UI shows of these is in the new language now
                 // (channel names, "plugin missing", property labels).
                 self.publish_mixer();
                 self.publish_sources();
                 self.publish_properties();
+                self.publish_filters();
                 self.ctx
                     .set_move_transition_texts(&transitions::move_texts());
                 self.ctx
@@ -2884,6 +2875,33 @@ mod switching;
 mod transitions;
 mod vertical;
 mod virtualcam;
+
+/// The background removal filter's texts in the UI language.
+fn background_texts() -> BackgroundTexts<'static> {
+    BackgroundTexts {
+        name: tr!("Background removal"),
+        mode: tr!("Background"),
+        remove: trc!("background", "Transparent"),
+        blur: trc!("background", "Blurred"),
+        strength: tr!("Blur strength"),
+        threshold: tr!("Cut closer to the person"),
+        softness: tr!("Edge softness"),
+        smoothing: tr!("Smooth out flicker"),
+        rate: tr!("Updates per second"),
+        info: tr!(
+            "Keeps who is in front of the camera and hides what is behind them, without a green screen. Good light helps. More updates per second follow movement better but take more of the processor."
+        ),
+    }
+}
+
+/// The VTube Studio source's name, its setting and the automatic choice.
+fn spout_texts() -> [&'static str; 3] {
+    [
+        tr!("VTube Studio"),
+        tr!("Sender"),
+        tr!("Automatic (VTube Studio first)"),
+    ]
+}
 
 #[cfg(test)]
 mod tests {

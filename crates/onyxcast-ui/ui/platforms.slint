@@ -3,7 +3,7 @@
 // message goes, and the accounts in the settings (src/platforms.rs).
 
 import { Theme } from "theme.slint";
-import { Button, FormRow, Icons, TextField } from "widgets.slint";
+import { Button, Icons, StackingRow, TextField } from "widgets.slint";
 import { App, ChatAccount } from "app.slint";
 
 // Short enough to stand before every message; the platforms' logos are
@@ -95,6 +95,8 @@ export component PlatformAccount inherits VerticalLayout {
     in property <string> platform;
     in property <ChatAccount> account;
     in property <string> guide;
+    // Labels above the fields, for a narrow window.
+    in property <bool> stacked;
     in-out property <string> client-id;
     in-out property <string> client-secret;
     // The login page's button, e.g. "Open google.com/device".
@@ -110,7 +112,8 @@ export component PlatformAccount inherits VerticalLayout {
         font-size: Theme.size-sm;
         wrap: word-wrap;
     }
-    FormRow {
+    StackingRow {
+        stacked: root.stacked;
         label: @tr("{} Client ID", root.name);
         TextField {
             label: @tr("{} Client ID", root.name);
@@ -121,7 +124,8 @@ export component PlatformAccount inherits VerticalLayout {
             }
         }
     }
-    FormRow {
+    StackingRow {
+        stacked: root.stacked;
         label: @tr("{} client secret", root.name);
         TextField {
             label: @tr("{} client secret", root.name);
@@ -139,7 +143,8 @@ export component PlatformAccount inherits VerticalLayout {
             }
         }
     }
-    FormRow {
+    StackingRow {
+        stacked: root.stacked;
         label: root.name;
         VerticalLayout {
             horizontal-stretch: 1;
@@ -187,7 +192,7 @@ export component PlatformAccount inherits VerticalLayout {
                 App.account-connect(root.platform);
             }
         }
-        if root.account.connected || root.account.waiting: Button {
+        if root.account.connected || root.account.waiting || (root.account.failed && root.account.stored): Button {
             text: root.account.page ? @tr("Cancel") : @tr("Disconnect");
             clicked => {
                 App.account-disconnect(root.platform);

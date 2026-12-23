@@ -38,8 +38,7 @@ pub(crate) fn select(language: Language) -> &'static str {
 impl Shell {
     /// Changes the language setting, saves it and shows the UI in the new
     /// language right away. Texts the core sent earlier (an open notice)
-    /// stay in the old one; plugin texts (source properties) change the
-    /// next time they are shown.
+    /// stay in the old one.
     pub(crate) fn set_language(&self, setting: LanguageSetting) {
         let changed = {
             let mut settings = self.settings.borrow_mut();
@@ -55,7 +54,10 @@ impl Shell {
             return;
         }
         let locale = select(language);
-        self.commands.send(Command::SetLocale(locale.to_owned()));
+        self.commands.send(Command::SetLocale {
+            locale: locale.to_owned(),
+            kinds: crate::frame_sources(self.services.feed(), self.captions.feed()),
+        });
         self.refresh_texts();
     }
 }

@@ -203,8 +203,13 @@ pub enum Command {
     /// [`Command::StudioTransition`] sends it live. Off, what is live stays.
     SetStudioMode(bool),
     /// The locale plugins show their texts in (property names, list
-    /// items), e.g. `"de-DE"` (`docs/concept.md` §5.17).
-    SetLocale(String),
+    /// items), e.g. `"de-DE"` (`docs/concept.md` §5.17), and the app's own
+    /// source types ([`CoreConfig::frame_sources`]) with their texts in
+    /// that language.
+    SetLocale {
+        locale: String,
+        kinds: Vec<FrameSourceType>,
+    },
     /// Sends the preview's scene live through the current transition.
     StudioTransition,
     /// Which source the Interact window works with (a browser source), or

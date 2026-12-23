@@ -251,8 +251,22 @@ export component TwitchActionsPanel inherits Panel {
                 }
             }
 
-            if App.twitch-panel.clip-state != "": Hint {
-                text: App.twitch-panel.clip-state;
+            if App.twitch-panel.clip-state != "": HorizontalLayout {
+                spacing: Theme.space-xs;
+                Hint {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: App.twitch-panel.clip-state;
+                }
+                if App.twitch-panel.clip-failed: Button {
+                    icon: Icons.close;
+                    text: @tr("Hide this message");
+                    tooltip: self.text;
+                    flat: true;
+                    clicked => {
+                        App.twitch-dismiss("clip");
+                    }
+                }
             }
             if App.twitch-panel.clip-url != "": ClipLink {
                 url: App.twitch-panel.clip-url;

@@ -320,12 +320,24 @@ impl Context {
         crate::custom::register(kind);
     }
 
+    /// Changes a registered type's name and labels to those of `kind`,
+    /// after the UI's language changed. Its settings stay the same ones.
+    pub fn set_frame_source_texts(&self, kind: &crate::FrameSourceType) {
+        crate::custom::set_texts(kind);
+    }
+
     /// Registers the Spout2 receiver (VTube Studio and other senders),
     /// with its name, its sender setting's label and the text for picking
     /// a sender automatically, in the UI's language.
     pub fn register_spout_source(&self, name: &str, sender_label: &str, automatic: &str) {
         // libobs is running while `self` lives.
-        crate::spout::register(name, sender_label, automatic);
+        crate::spout::set_texts(name, sender_label, automatic);
+        crate::spout::register();
+    }
+
+    /// Changes the Spout2 receiver's texts, after the UI's language did.
+    pub fn set_spout_texts(&self, name: &str, sender_label: &str, automatic: &str) {
+        crate::spout::set_texts(name, sender_label, automatic);
     }
 
     /// Registered encoder ids, e.g. `obs_nvenc_h264_tex`, `obs_x264`.

@@ -246,6 +246,9 @@ pub fn recommend(facts: &Facts) -> Recommendation {
             (None, Purpose::VirtualCamera) => {
                 tr!("What video calls can show; more would only cost power.").into()
             }
+            (None, _) if pc.nvenc && refresh > 61 => {
+                tr!("Your whole canvas at 60 pictures a second, smooth in every player.").into()
+            }
             (None, _) if pc.nvenc => tr!("Your whole canvas, as smooth as your monitor.").into(),
             (None, _) => tr!("What your processor can encode next to a game.").into(),
         },

@@ -183,7 +183,7 @@ fn link_text(link: &ChatLink) -> String {
             tr!("the chat is interrupted; trying again ({0})", reason)
         }
         ChatLink::QuotaUsed { until } => tr!(
-            "the daily quota is used up; the chat comes back at {0}",
+            "today's requests for the chat are used up (Google limits them per day); it comes back at {0}. Your stream goes on.",
             clock(*until)
         ),
         ChatLink::Unavailable { reason } => tr!("no chat: {0}", reason),
@@ -366,6 +366,7 @@ fn account(
         connected,
         // A login or an attempt that Cancel stops.
         waiting: !connected && !matches!(connection, Connection::Off | Connection::Failed { .. }),
+        failed: matches!(connection, Connection::Failed { .. }),
         page: matches!(connection, Connection::Authorizing { .. }),
         stored,
         opens: connected && service == Service::YouTube && opens(link),

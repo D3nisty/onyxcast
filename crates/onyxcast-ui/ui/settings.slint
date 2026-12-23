@@ -15,7 +15,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, FormRow, HotkeyField, Icons, ListRow, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, FormRow, HotkeyField, Icons, ListRow, Slider, StackingRow, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
@@ -119,35 +119,6 @@ component PickerRow inherits HorizontalLayout {
         }
     }
     @children
-}
-
-// A form row whose label goes above the field in a narrow window, so the
-// field has the whole width.
-component StackingRow inherits VerticalLayout {
-    in property <string> label;
-    in property <bool> stacked;
-    // A long label takes a second line instead of being cut short.
-    in property <bool> wrap-label;
-    spacing: Theme.space-xs;
-    if root.stacked && root.label != "": Text {
-        text: root.label;
-        color: Theme.fg-muted;
-        font-size: Theme.size-md;
-        overflow: elide;
-    }
-    HorizontalLayout {
-        spacing: Theme.space-sm;
-        if !root.stacked: Text {
-            width: 150px;
-            text: root.label;
-            color: Theme.fg-muted;
-            font-size: Theme.size-md;
-            vertical-alignment: center;
-            wrap: root.wrap-label ? word-wrap : no-wrap;
-            overflow: elide;
-        }
-        @children
-    }
 }
 
 // A tab in the list on the left: its icon, and its name unless `compact`.
@@ -2187,7 +2158,8 @@ export component SettingsWindow inherits Window {
                     Hint {
                         text: @tr("Twitch: chat, activity and the stream title. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.");
                     }
-                    client-id-row := FormRow {
+                    client-id-row := StackingRow {
+                        stacked: root.language-stacked;
                         label: @tr("Twitch Client ID");
                         TextField {
                             placeholder: @tr("Not set: Twitch is off");
@@ -2200,7 +2172,8 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-                    twitch-row := FormRow {
+                    twitch-row := StackingRow {
+                        stacked: root.language-stacked;
                         label: @tr("Twitch");
                         Text {
                             horizontal-stretch: 1;
@@ -2242,6 +2215,7 @@ export component SettingsWindow inherits Window {
                     }
                     Gap { }
                     youtube-rows := PlatformAccount {
+                        stacked: root.language-stacked;
                         platform: "youtube";
                         account: App.youtube-account;
                         client-id <=> root.youtube-client-id;
@@ -2254,6 +2228,7 @@ export component SettingsWindow inherits Window {
                     }
                     Gap { }
                     kick-rows := PlatformAccount {
+                        stacked: root.language-stacked;
                         platform: "kick";
                         account: App.kick-account;
                         client-id <=> root.kick-client-id;
@@ -2875,6 +2850,27 @@ export component SettingsWindow inherits Window {
                             text: @tr("Delete the speech model");
                             clicked => {
                                 root.captions-delete();
+                            }
+                        }
+                    }
+                    // The licence wants the makers' pages with their names.
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.space-xs;
+                        Button {
+                            flat: true;
+                            show-text: true;
+                            text: @tr("Page of {}", "sherpa-onnx");
+                            clicked => {
+                                App.captions-page("engine");
+                            }
+                        }
+                        Button {
+                            flat: true;
+                            show-text: true;
+                            text: @tr("Page of {}", "Kroko");
+                            clicked => {
+                                App.captions-page("model");
                             }
                         }
                     }

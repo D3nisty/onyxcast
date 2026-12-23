@@ -443,6 +443,7 @@ impl Data {
             prediction_change: barred(TwitchAction::Prediction),
             needs_login: self.missing_scope(),
             clip_state: clip_state.into(),
+            clip_failed: matches!(self.clip, Clip::Failed(_)),
             clip_url: clip_url.into(),
             raid_state: raid_state.unwrap_or_default().into(),
             ad_state: self.ad_state(now).into(),

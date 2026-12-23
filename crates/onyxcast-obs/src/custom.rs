@@ -6,9 +6,10 @@
 //! finished frames to, from any thread; the graphics thread uploads the
 //! newest one to a texture and draws it.
 
+use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use onyxcast_obs_sys as sys;
 
@@ -92,7 +93,7 @@ impl SettingsView<'_> {
 }
 
 /// One setting of a frame source type, as shown in Properties.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Setting {
     /// A whole number with a slider.
     Int {
@@ -150,6 +151,13 @@ pub struct FrameSourceType {
     pub create: Arc<Create>,
 }
 
+/// Two are the same if the user sees the same.
+impl PartialEq for FrameSourceType {
+    fn eq(&self, other: &Self) -> bool {
+        (self.id, self.name) == (other.id, other.name) && self.settings == other.settings
+    }
+}
+
 impl std::fmt::Debug for FrameSourceType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FrameSourceType")
@@ -162,9 +170,27 @@ impl std::fmt::Debug for FrameSourceType {
 /// What libobs keeps for a registered type (`type_data`); lives until
 /// libobs frees it at shutdown.
 struct TypeData {
+    id: &'static str,
+    create: Arc<Create>,
+}
+
+/// A type's name and settings as libobs shows them.
+struct Shown {
     name: CString,
     settings: Vec<(Setting, CString, CString, CString)>,
-    create: Arc<Create>,
+}
+
+/// What each registered type shows now, by its id. libobs keeps the
+/// pointers it gets, so these are never freed: a language change leaves the
+/// old ones behind.
+static SHOWN: LazyLock<Mutex<HashMap<&'static str, &'static Shown>>> =
+    LazyLock::new(Mutex::default);
+
+impl TypeData {
+    fn shown(&self) -> Option<&'static Shown> {
+        let shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.get(self.id).copied()
+    }
 }
 
 /// One instance (`data` in the callbacks). libobs may update it on one
@@ -185,9 +211,8 @@ struct Texture {
 // which libobs lets one thread hold at a time; the Mutex orders access.
 unsafe impl Send for Texture {}
 
-/// Registers `kind` with libobs. Call after startup, before sources of the
-/// type are created or loaded.
-pub(crate) fn register(kind: &FrameSourceType) {
+/// Shows `kind`'s name and labels from now on.
+pub(crate) fn set_texts(kind: &FrameSourceType) {
     let settings = (kind.settings.iter())
         .map(|s| {
             let (name, label, suffix) = match s {
@@ -217,9 +242,19 @@ pub(crate) fn register(kind: &FrameSourceType) {
             (s.clone(), cstring(name), cstring(label), cstring(suffix))
         })
         .collect();
-    let type_data = Box::into_raw(Box::new(TypeData {
+    let shown = Box::leak(Box::new(Shown {
         name: cstring(kind.name),
         settings,
+    }));
+    (SHOWN.lock().unwrap_or_else(PoisonError::into_inner)).insert(kind.id, shown);
+}
+
+/// Registers `kind` with libobs. Call after startup, before sources of the
+/// type are created or loaded.
+pub(crate) fn register(kind: &FrameSourceType) {
+    set_texts(kind);
+    let type_data = Box::into_raw(Box::new(TypeData {
+        id: kind.id,
         create: kind.create.clone(),
     }));
     // libobs keeps a pointer to the id: it lives as long as the program.
@@ -250,7 +285,8 @@ pub(crate) fn register(kind: &FrameSourceType) {
 
 unsafe extern "C" fn get_name(type_data: *mut c_void) -> *const c_char {
     // SAFETY: type_data is the TypeData registered with this type.
-    unsafe { (*type_data.cast::<TypeData>()).name.as_ptr() }
+    let kind = unsafe { &*type_data.cast::<TypeData>() };
+    (kind.shown()).map_or(c"".as_ptr(), |shown| shown.name.as_ptr())
 }
 
 unsafe extern "C" fn free_type_data(type_data: *mut c_void) {
@@ -261,7 +297,9 @@ unsafe extern "C" fn free_type_data(type_data: *mut c_void) {
 unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::obs_data_t) {
     // SAFETY: type_data is our TypeData; settings is live for the call.
     unsafe {
-        let kind = &*type_data.cast::<TypeData>();
+        let Some(kind) = (*type_data.cast::<TypeData>()).shown() else {
+            return;
+        };
         for (setting, name, _, suffix) in &kind.settings {
             match setting {
                 Setting::Int { default, .. } => {
@@ -290,7 +328,9 @@ unsafe extern "C" fn get_properties(
 ) -> *mut sys::obs_properties_t {
     // SAFETY: type_data is our TypeData; libobs takes the new properties.
     unsafe {
-        let kind = &*type_data.cast::<TypeData>();
+        let Some(kind) = (*type_data.cast::<TypeData>()).shown() else {
+            return std::ptr::null_mut();
+        };
         let props = sys::obs_properties_create();
         for (setting, name, label, suffix) in &kind.settings {
             match setting {

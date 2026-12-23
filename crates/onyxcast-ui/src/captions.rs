@@ -210,6 +210,18 @@ pub(crate) fn show(shell: &Shell) {
 pub(crate) fn bind_app(app: &App) {
     app.on_set_captions(|on| defer(move |shell| switch(shell, on)));
     app.on_show_captions_settings(|| defer(open_settings));
+    app.on_captions_page(|page| {
+        defer(move |shell| {
+            let language = settings(shell).language();
+            let url = match page.as_str() {
+                "engine" => Some("https://github.com/k2-fsa/sherpa-onnx".to_owned()),
+                _ => onyxcast_services::speech_model_page(language.key()),
+            };
+            if !url.is_some_and(|url| crate::services::open_browser(&url)) {
+                shell.notice(tr!("could not open the browser"));
+            }
+        });
+    });
 }
 
 /// A new window's `App` gets what the main one has.

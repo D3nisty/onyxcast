@@ -44,6 +44,9 @@ fn picks(state: &TransitionState) -> Vec<(String, Pick)> {
     named.chain(unused).collect()
 }
 
+/// The Move transition's type.
+const MOVE: &str = "onyxcast_move_transition";
+
 /// The default transitions' English names (OBS names a new collection's
 /// transitions so) and their types: shown in the UI language, while the
 /// collection keeps the English name (QA N13).
@@ -69,6 +72,13 @@ fn display_name_in(language: Language, state: &TransitionState, name: &str) -> S
         .find(|(k, n)| Some(*k) == kind && *n == name)
     {
         Some((_, english)) => onyxcast_i18n::translate_in(language, "", english).to_owned(),
+        // Named after its type in the language Onyxcast had then.
+        None if kind == Some(MOVE)
+            && (Language::ALL.iter())
+                .any(|&l| onyxcast_i18n::translate_in(l, "", "Move") == name) =>
+        {
+            onyxcast_i18n::translate_in(language, "", "Move").to_owned()
+        }
         None => name.to_owned(),
     }
 }
@@ -428,6 +438,16 @@ mod tests {
         assert_eq!(german(&state, "Fade"), "Überblendung");
         assert_eq!(german(&state, "Slow fade"), "Slow fade");
         assert_eq!(display_name_in(Language::English, &state, "Cut"), "Cut");
+        // Move is named in the language Onyxcast had when it was added.
+        for name in ["Move", "Bewegen"] {
+            state.list[0].name = name.into();
+            state.list[0].kind = MOVE.into();
+            assert_eq!(
+                german(&state, name),
+                onyxcast_i18n::translate_in(Language::German, "", "Move")
+            );
+            assert_eq!(display_name_in(Language::English, &state, name), "Move");
+        }
         // Only the default name of its own type: a slide called "Fade"
         // is the user's name.
         state.list[0].kind = "slide_transition".into();

@@ -14,8 +14,10 @@ pub const MULTIVIEW_COUNTS: [u32; 4] = [4, 8, 16, 25];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BigPictures {
-    /// Above the scenes.
+    /// Above or left of the scenes, whichever fills the view better.
     #[default]
+    Auto,
+    /// Above the scenes.
     Above,
     Below,
     Left,
@@ -25,7 +27,8 @@ pub enum BigPictures {
 }
 
 impl BigPictures {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Auto,
         Self::Above,
         Self::Below,
         Self::Left,
@@ -54,7 +57,7 @@ pub struct MultiviewSettings {
 impl Default for MultiviewSettings {
     fn default() -> Self {
         Self {
-            big: BigPictures::Above,
+            big: BigPictures::Auto,
             scenes: 8,
             names: true,
             click: true,
@@ -229,6 +232,16 @@ fn arrange(space: Space, big: BigPictures, bigs: usize, scenes: usize) -> (Vec<R
             Vec::new(),
         );
     }
+    if big == BigPictures::Auto {
+        let above = arrange(space, BigPictures::Above, bigs, scenes);
+        let left = arrange(space, BigPictures::Left, bigs, scenes);
+        // By a hair doesn't count: above is what people know from OBS.
+        return if covered(&left) > covered(&above) * 1.05 {
+            left
+        } else {
+            above
+        };
+    }
     let stacked = matches!(big, BigPictures::Above | BigPictures::Below);
     let first = matches!(big, BigPictures::Above | BigPictures::Left);
     let half = |length: f32| (length - gap) / 2.0;
@@ -266,6 +279,13 @@ fn arrange(space: Space, big: BigPictures, bigs: usize, scenes: usize) -> (Vec<R
         place(large, bigs, at_large, gap),
         place(small, scenes, at_small, gap),
     )
+}
+
+/// How much of the view an arrangement's pictures cover, in pixels.
+fn covered((large, small): &(Vec<Rect>, Vec<Rect>)) -> f32 {
+    (large.iter().chain(small))
+        .map(|&(_, _, w, h)| w as f32 * h as f32)
+        .sum()
 }
 
 /// The multiview's pictures now: the big ones first (the preview before
@@ -408,6 +428,23 @@ mod tests {
         assert!(program.0 < scene.0);
         let (program, scene) = at(BigPictures::Right);
         assert!(program.0 > scene.0);
+    }
+
+    #[test]
+    fn automatic_uses_the_room_there_is() {
+        let at = |size, big| {
+            let settings = MultiviewSettings {
+                big,
+                ..Default::default()
+            };
+            tiles(&settings, Space { size, ..HD }, &scenes(4, 1, None))
+        };
+        let auto = |size| at(size, BigPictures::Auto);
+        // A wide, low panel: beside the scenes; a normal or a high one: above.
+        assert_eq!(auto((1400, 300)), at((1400, 300), BigPictures::Left));
+        assert_eq!(auto((1920, 1080)), at((1920, 1080), BigPictures::Above));
+        assert_eq!(auto((400, 900)), at((400, 900), BigPictures::Above));
+        assert_eq!(MultiviewSettings::default().big, BigPictures::Auto);
     }
 
     #[test]
