@@ -3615,6 +3615,7 @@ dependencies = [
  "data-encoding",
  "image",
  "log",
+ "miniz_oxide 0.9.1",
  "onyxcast-i18n",
  "ring",
  "rustls",

@@ -15,6 +15,7 @@ mod link;
 #[cfg(debug_assertions)]
 mod mock;
 mod net;
+mod speech;
 mod tips;
 mod twitch;
 mod youtube;
@@ -33,6 +34,7 @@ pub use kick::{KICK_PORT, KICK_REDIRECT, KICK_WEBHOOK, Kick};
 pub use link::ChatLink;
 #[cfg(debug_assertions)]
 pub use mock::{secrets as mock_secrets, visit as visit_mock};
+pub use speech::{DownloadHandle, SpeechDownload, SpeechPaths, SpeechStore};
 pub use twitch::Twitch;
 pub use twitch::actions::{
     AD_LENGTHS, ActionError, AdClock, AdPhase, AdSchedule, Blocked, NewPoll, POLL_LIMITS,
