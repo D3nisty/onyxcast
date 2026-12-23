@@ -274,14 +274,44 @@ fn guide(kind: SourceKind) -> Guide {
     }
 }
 
-/// Every kind, by category, as the dialog lists them.
+/// The place of "Guest" after the kinds: not one of them, as adding it
+/// opens the dialog that makes the link (`crate::guests`).
+const GUEST: usize = SourceKind::ALL.len();
+
+/// Every kind and "Guest", by category, as the dialog lists them.
 pub(crate) fn rows() -> Vec<SourceKindRow> {
-    let mut kinds: Vec<(usize, SourceKind)> = SourceKind::ALL.into_iter().enumerate().collect();
-    kinds.sort_by_key(|&(index, kind)| (guide(kind).category, index));
-    kinds
-        .into_iter()
-        .map(|(index, kind)| row(index, kind))
-        .collect()
+    let mut rows: Vec<(Category, SourceKindRow)> = (SourceKind::ALL.into_iter().enumerate())
+        .map(|(index, kind)| (guide(kind).category, row(index, kind)))
+        .chain([(Category::Camera, guest_row())])
+        .collect();
+    rows.sort_by_key(|(category, row)| (*category, row.index));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+fn guest_row() -> SourceKindRow {
+    let steps: Vec<SharedString> = [
+        tr!("Add it, and copy the link it makes."),
+        tr!("Send the link to your guest, who opens it and allows the camera."),
+        tr!("Place the guest in the preview; the sound is in the Mixer."),
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let category: SharedString = Category::Camera.name().into();
+    SourceKindRow {
+        index: GUEST as i32,
+        id: "guest".into(),
+        label: tr!("Guest").into(),
+        hint: tr!("somebody joins by a link").into(),
+        category: category.clone(),
+        heading: category,
+        description: tr!(
+            "Somebody elsewhere, with their camera and microphone. They open a link in the browser and need no account. The free service VDO.Ninja connects you."
+        )
+        .into(),
+        steps: ModelRc::new(VecModel::from(steps)),
+        tip: tr!("Up to four guests can be invited at once, side by side in a new scene.").into(),
+    }
 }
 
 fn row(index: usize, kind: SourceKind) -> SourceKindRow {
@@ -416,6 +446,11 @@ pub(crate) fn open(shell: &Shell) {
 }
 
 fn add(shell: &Shell, index: i32) {
+    if index == GUEST as i32 {
+        close(shell);
+        // Once this window is gone, so the question belongs to the main one.
+        return defer(crate::guests::invite);
+    }
     let Some(&kind) = SourceKind::ALL.get(usize::try_from(index).unwrap_or(usize::MAX)) else {
         return;
     };
@@ -569,10 +604,11 @@ mod tests {
     #[test]
     fn every_kind_is_listed_once_by_category() {
         let rows = rows();
-        assert_eq!(rows.len(), SourceKind::ALL.len());
+        // And "Guest".
+        assert_eq!(rows.len(), SourceKind::ALL.len() + 1);
         let mut seen: Vec<i32> = rows.iter().map(|r| r.index).collect();
         seen.sort_unstable();
-        assert_eq!(seen, (0..SourceKind::ALL.len() as i32).collect::<Vec<_>>());
+        assert_eq!(seen, (0..=SourceKind::ALL.len() as i32).collect::<Vec<_>>());
         // Each category's kinds come together.
         let mut headings: Vec<SharedString> = rows.iter().map(|r| r.category.clone()).collect();
         headings.dedup();
@@ -609,6 +645,7 @@ mod tests {
         assert_eq!(found("").len(), rows.len());
         assert!(found("webcam").contains(&"camera".into()));
         assert!(found("spotify").contains(&"now_playing".into()));
+        assert!(found("vdo.ninja").contains(&"guest".into()));
         assert!(found("zzz").is_empty());
     }
 }

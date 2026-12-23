@@ -1,8 +1,35 @@
 //! Routes libobs' own log output (`blog`) to the `log` crate, target `libobs`.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, c_char, c_int, c_void};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use onyxcast_obs_sys as sys;
+
+static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn secrets() -> MutexGuard<'static, Vec<String>> {
+    SECRETS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Leaves `secret` out of everything libobs and its plugins log from now
+/// on, e.g. a web page's own messages with its address in them.
+pub fn keep_out_of_logs(secret: &str) {
+    let mut secrets = secrets();
+    if !secret.is_empty() && !secrets.iter().any(|s| s == secret) {
+        secrets.push(secret.to_owned());
+    }
+}
+
+fn redacted(message: &str) -> Cow<'_, str> {
+    let mut message = Cow::Borrowed(message);
+    for secret in secrets().iter().filter(|s| !s.is_empty()) {
+        if message.contains(secret) {
+            message = Cow::Owned(message.replace(secret, "<secret>"));
+        }
+    }
+    message
+}
 
 /// Installs the handler. libobs keeps one global handler, so this is
 /// idempotent and the handler stays installed for the life of the process.
@@ -38,8 +65,25 @@ unsafe extern "C" fn handler(
         sys::dstr_vprintf(&mut text, format, args);
         if !text.array.is_null() {
             let message = CStr::from_ptr(text.array).to_string_lossy();
-            log::log!(target: "libobs", level, "{}", message.trim_end());
+            log::log!(target: "libobs", level, "{}", redacted(message.trim_end()));
             sys::bfree(text.array.cast());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secrets_stay_out() {
+        keep_out_of_logs("s3cretStream");
+        keep_out_of_logs("s3cretStream");
+        keep_out_of_logs("");
+        assert_eq!(
+            redacted("page https://x/#view=s3cretStream&a (s3cretStream)"),
+            "page https://x/#view=<secret>&a (<secret>)"
+        );
+        assert_eq!(redacted("nothing here"), "nothing here");
     }
 }

@@ -10,6 +10,7 @@ import { PreviewArea } from "preview_area.slint";
 import { TwitchActionsPanel } from "twitch.slint";
 import { VerticalPanel } from "vertical.slint";
 import { MultiviewPanel } from "multiview.slint";
+import { GuestsPanel } from "guests.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
@@ -2748,6 +2749,10 @@ export component PanelContent inherits Rectangle {
         height: parent.height;
     }
     if root.panel.kind == PanelKind.multiview: MultiviewPanel {
+        width: parent.width;
+        height: parent.height;
+    }
+    if root.panel.kind == PanelKind.guests: GuestsPanel {
         width: parent.width;
         height: parent.height;
     }

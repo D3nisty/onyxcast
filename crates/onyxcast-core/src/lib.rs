@@ -23,6 +23,7 @@ mod chime;
 mod collections;
 mod destinations;
 mod engine;
+mod guests;
 pub use engine::{Handle, handle_at};
 mod mixer;
 mod multiview;
@@ -55,6 +56,10 @@ pub use destinations::{
     Destination, DestinationInfo, DestinationState, DestinationStats, MAIN_DESTINATION,
     MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,
     main_destination_name, store_destination_key, unsuitable, upload_warning,
+};
+pub use guests::{
+    GuestInfo, GuestLink, GuestOptions, GuestQuality, GuestSettings, GuestSound, MAX_NEW_GUESTS,
+    clean_guest_name,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
@@ -355,9 +360,26 @@ pub enum Command {
     /// recording, e.g. each camera for editing later). Saved with the
     /// source; applies at once while recording.
     SetRecordSeparately(ItemId, bool),
-    /// Places the current scene's cameras (Video Capture Devices) in a
-    /// layout; the bottom-most one is the main camera.
+    /// Places the current scene's cameras (Video Capture Devices and
+    /// guests) in a layout; the bottom-most one is the main camera.
     ArrangeCameras(CameraLayout),
+    /// Invites guests (§5.29), each with a link of their own, into the
+    /// current scene or a new one; several are placed side by side.
+    /// Answered with [`Event::Guests`], or a notice if it failed.
+    AddGuests {
+        names: Vec<String>,
+        options: GuestOptions,
+        new_scene: bool,
+    },
+    SetGuestOptions {
+        /// [`GuestInfo::id`].
+        id: String,
+        options: GuestOptions,
+    },
+    /// Gives a guest another link; the old one stops working.
+    NewGuestLink(String),
+    /// Removes a guest from every scene; the link stops working.
+    RemoveGuest(String),
     StartRecording,
     StopRecording,
     /// Pauses (`true`) or resumes the recording. The replay buffer and the
@@ -861,6 +883,8 @@ pub struct SourceInfo {
     pub has_video: bool,
     /// Also recorded to a file of its own ([`Command::SetRecordSeparately`]).
     pub record_separately: bool,
+    /// Somebody invited by a link ([`Command::AddGuests`]).
+    pub guest: bool,
     /// Whether it shows in the vertical picture; `None` while that is off,
     /// and for a source without a picture.
     pub vertical: Option<bool>,
@@ -1116,6 +1140,8 @@ pub enum Event {
     /// after [`Event::Sources`] and when a source was moved, resized or
     /// cropped (after a drag, not during it).
     Transforms(Vec<ItemTransform>),
+    /// The collection's guests, whenever one comes, goes or changes.
+    Guests(Vec<GuestInfo>),
     Recording(RecordingState),
     Replay(ReplayState),
     VirtualCamera(VirtualCameraState),

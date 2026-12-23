@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioChannel, AudioState, MultiviewSettings};
+use crate::{AudioChannel, AudioState, GuestSettings, MultiviewSettings};
 pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
@@ -116,6 +116,9 @@ pub struct Settings {
     /// The multiview, in its panel and in projectors.
     #[serde(skip_serializing_if = "MultiviewSettings::is_default")]
     pub multiview: MultiviewSettings,
+    /// Whether guests were agreed to, and how the last ones were set up.
+    #[serde(skip_serializing_if = "GuestSettings::is_default")]
+    pub guests: GuestSettings,
     /// Where the main window was at the last exit, opened there again
     /// (`docs/concept.md` §5.2). `None` until the first exit.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -912,6 +915,7 @@ impl Default for Settings {
             browser_docks: Vec::new(),
             projectors: Vec::new(),
             multiview: MultiviewSettings::default(),
+            guests: GuestSettings::default(),
             main_window: None,
             mini_window: None,
         }

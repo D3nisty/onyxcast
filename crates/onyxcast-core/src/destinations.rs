@@ -117,12 +117,12 @@ pub fn main_destination_name(settings: &StreamSettings) -> String {
 }
 
 /// Whether `id` can name a key: what [`random_id`] makes.
-fn is_valid_id(id: &str) -> bool {
+pub(crate) fn is_valid_id(id: &str) -> bool {
     id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// 64 random bits as hex digits, from std's randomly keyed hasher.
-fn random_id() -> String {
+pub(crate) fn random_id() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u128(

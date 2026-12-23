@@ -1,8 +1,8 @@
 //! Arranging the cameras of a scene in one click ([`crate::CameraLayout`]):
 //! a grid, side by side, the main camera with a row below, or picture in
-//! picture. The cameras are the scene's visible Video Capture Devices; the
-//! bottom-most one in the Sources list is the main camera, so the small
-//! pictures of picture in picture lie on top of it.
+//! picture. The cameras are the scene's visible Video Capture Devices and
+//! guests; the bottom-most one in the Sources list is the main camera, so
+//! the small pictures of picture in picture lie on top of it.
 //!
 //! Each camera is fitted into its box keeping its aspect ratio, centred
 //! (a bounding box, as "Fit to screen" does), after resetting its
@@ -88,7 +88,7 @@ impl Engine<'_> {
         };
         // Bottom-most first: the main camera leads.
         let cameras: Vec<_> = (scene.items.iter())
-            .filter(|i| i.visible && i.kind == Some(SourceKind::Camera))
+            .filter(|i| i.visible && (i.kind == Some(SourceKind::Camera) || i.guest.is_some()))
             .collect();
         if cameras.len() < 2 {
             self.notice(tr!("Add at least two cameras to this scene first"));

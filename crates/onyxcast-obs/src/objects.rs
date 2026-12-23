@@ -373,6 +373,39 @@ impl Source {
         }
     }
 
+    /// A text in the private settings (see [`Self::private_flag`]); empty
+    /// when unset.
+    pub fn private_string(&self, key: &str) -> String {
+        let ckey = crate::data::cstring(key);
+        // SAFETY: as in private_flag.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        NonNull::new(raw).map_or_else(String::new, |raw| {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call; the text
+            // belongs to data and is copied before that goes.
+            unsafe {
+                let text = sys::obs_data_get_string(data.as_ptr(), ckey.as_ptr());
+                if text.is_null() {
+                    String::new()
+                } else {
+                    CStr::from_ptr(text).to_string_lossy().into_owned()
+                }
+            }
+        })
+    }
+
+    /// Sets a text in the private settings.
+    pub fn set_private_string(&self, key: &str, text: &str) {
+        let (ckey, ctext) = (crate::data::cstring(key), crate::data::cstring(text));
+        // SAFETY: as in set_private_flag; libobs copies the text.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        if let Some(raw) = NonNull::new(raw) {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live, key and text valid for the call.
+            unsafe { sys::obs_data_set_string(data.as_ptr(), ckey.as_ptr(), ctext.as_ptr()) };
+        }
+    }
+
     /// Current size in pixels (0×0 for audio-only sources or before the
     /// first frame arrives).
     pub fn size(&self) -> (u32, u32) {

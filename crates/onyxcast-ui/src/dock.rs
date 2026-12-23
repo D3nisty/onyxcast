@@ -201,6 +201,8 @@ pub enum PanelId {
     VerticalPreview,
     /// All scenes as small live pictures (`crate::multiview`).
     Multiview,
+    /// People who join by a link (`crate::guests`).
+    Guests,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -281,7 +283,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -295,9 +297,10 @@ impl PanelId {
         Self::TwitchActions,
         Self::VerticalPreview,
         Self::Multiview,
+        Self::Guests,
     ];
 
-    const NAMES: [&'static str; 13] = [
+    const NAMES: [&'static str; 14] = [
         "preview",
         "scenes",
         "sources",
@@ -311,6 +314,7 @@ impl PanelId {
         "twitch-actions",
         "vertical-preview",
         "multiview",
+        "guests",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -408,6 +412,7 @@ impl PanelId {
             Self::TwitchActions => tr!("Twitch Actions").into(),
             Self::VerticalPreview => tr!("Vertical preview").into(),
             Self::Multiview => tr!("Multiview").into(),
+            Self::Guests => tr!("Guests").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -449,7 +454,8 @@ impl PanelId {
             | Self::Sources
             | Self::Transitions
             | Self::VerticalPreview
-            | Self::Multiview => "Production",
+            | Self::Multiview
+            | Self::Guests => "Production",
             Self::Mixer => "Audio",
             Self::Controls | Self::Stats => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",

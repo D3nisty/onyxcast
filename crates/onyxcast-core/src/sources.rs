@@ -182,7 +182,7 @@ impl SourceKind {
     }
 
     /// The libobs source type id.
-    fn type_id(self) -> &'static str {
+    pub(crate) fn type_id(self) -> &'static str {
         match self {
             SourceKind::Display => "monitor_capture",
             SourceKind::Window => "window_capture",

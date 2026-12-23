@@ -21,7 +21,9 @@ use onyxcast_remote::{
 };
 use serde_json::{Value, json};
 
-use super::{Engine, ItemEntry, Recording, SceneEntry, audio_devices, monitoring, streaming};
+use super::{
+    Engine, ItemEntry, Recording, SceneEntry, audio_devices, guests, monitoring, streaming,
+};
 use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
 use crate::{AudioState, FilterOwner, ItemId, SceneId, SourceKind, StreamState, Tracks, profile};
 
@@ -792,6 +794,7 @@ impl Engine<'_> {
     /// What follows a change of the settings of source `name`, as in
     /// `set_property`.
     fn source_settings_changed(&mut self, name: &str) {
+        self.keep_guest(name);
         let selected = self.selected.and_then(|id| self.find_item(id));
         if selected.is_some_and(|i| i.name == name) {
             self.publish_properties();
@@ -925,7 +928,7 @@ fn remote_input(source: &Source, special: Option<usize>) -> Input {
         kind: source.full_type_id(),
         unversioned_kind: source.type_id(),
         caps: source.output_flags(),
-        settings: source.settings_json(),
+        settings: guests::settings_to_show(source),
         special,
         audio: source.has_audio().then(|| Audio {
             muted: source.is_muted(),

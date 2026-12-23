@@ -27,6 +27,7 @@ mod draw;
 mod emotes;
 mod filters;
 mod fonts;
+mod guests;
 mod hotkeys;
 mod i18n;
 mod ingests;
@@ -152,6 +153,8 @@ pub(crate) struct Shell {
     vertical: vertical_preview::VerticalPreview,
     /// The Multiview panel.
     multiview: multiview::Panel,
+    /// The Guests panel and its dialog.
+    guests: guests::State,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
     /// The status line notice's clock.
@@ -368,6 +371,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         selection: Cell::new(None),
         vertical: vertical_preview::VerticalPreview::default(),
         multiview: multiview::Panel::default(),
+        guests: guests::State::default(),
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
@@ -486,6 +490,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.browser_docks.window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.guests.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.properties_window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -542,6 +549,7 @@ app_window!(
     WizardWindow,
     InteractWindow,
     BrowserDockWindow,
+    GuestWindow,
     TwitchWindow,
     ContextMenu,
     RenameWindow,
@@ -575,6 +583,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.browser_docks.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.guests.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.properties_window.borrow() {
@@ -623,6 +634,7 @@ impl Shell {
         // The default transitions' names ("Cut" → "Schnitt").
         transition::refresh_texts(self);
         scene_switch::refresh_texts(self);
+        guests::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
         destinations::plan_changed(self);
@@ -738,6 +750,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     browser_docks::bind_app(shell, app, host);
     vertical_preview::bind_app(app, host);
     multiview::bind_app(app, host);
+    guests::bind_app(shell, app);
     properties::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
@@ -1042,7 +1055,8 @@ fn apply(shell: &Shell, event: Event) {
                         locked: s.locked,
                         has_video: s.has_video,
                         isolated: s.record_separately,
-                        camera: s.visible && s.kind == Some(onyxcast_core::SourceKind::Camera),
+                        camera: s.visible
+                            && (s.guest || s.kind == Some(onyxcast_core::SourceKind::Camera)),
                         has_vertical: s.vertical.is_some(),
                         vertical: s.vertical == Some(true),
                     })
@@ -1184,6 +1198,7 @@ fn apply(shell: &Shell, event: Event) {
             hotkeys::transition_changed(shell);
         }
         Event::FileTransitionAdded(_) => transition::added(shell),
+        Event::Guests(list) => guests::show(shell, list),
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
         Event::Switcher(state) => scene_switch::show(shell, *state),
         Event::Pc(pc) => wizard::pc_checked(shell, pc),

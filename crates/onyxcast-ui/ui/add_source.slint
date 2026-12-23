@@ -251,6 +251,43 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "guest": Rectangle {
+        // Two people side by side; the second one joins.
+        for i in 2: Rectangle {
+            property <float> here: i == 0 ? 1 : clamp((root.t - 0.2) * 5, 0, 1);
+            x: root.w * (0.08 + i * 0.44);
+            y: root.h * 0.2;
+            width: root.w * 0.4;
+            height: root.h * 0.6;
+            border-radius: 6px;
+            clip: true;
+            background: Theme.bg-panel;
+            border-width: 2px;
+            border-color: i == 1 && self.here > 0 ? Theme.accent : Theme.border;
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height * 0.2;
+                width: parent.height * 0.32;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.fg-muted.with-alpha(parent.here);
+            }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height * 0.58;
+                width: parent.height * 0.66;
+                height: parent.height * 0.6;
+                border-radius: self.width / 2;
+                background: Theme.fg-muted.with-alpha(parent.here);
+            }
+            if i == 1 && root.t < 0.2: Glyph {
+                text: Icons.globe;
+                font-size: parent.height * 0.4;
+                color: Theme.fg-muted;
+            }
+        }
+    }
+
     if root.kind == "image": Rectangle {
         // A picture: hills and a sun.
         Rectangle {

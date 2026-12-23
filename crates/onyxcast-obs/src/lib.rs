@@ -87,6 +87,7 @@ pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instanc
 pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use item_transitions::ItemTurn;
 pub use locale::user_ui_language;
+pub use logging::keep_out_of_logs;
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use move_transition::{MOVE_TRANSITION, MoveTransitionTexts};
