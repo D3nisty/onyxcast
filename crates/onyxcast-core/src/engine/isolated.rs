@@ -126,12 +126,14 @@ impl Engine<'_> {
     ) -> Result<Isolated, String> {
         let name = source.name();
         let path = path_for(main, &name, Path::exists);
-        let (encoder_id, settings) = self.file_video_settings(Picture::Horizontal);
+        let (encoder_id, settings) = self.file_video_settings(Picture::Horizontal, false);
         let output_settings = onyxcast_obs::Data::new().set_string("path", &slashed(&path));
+        // Also what the stream doesn't show, or stops showing meanwhile.
+        let seen = self.ctx.revealed(source).map_err(|e| e.to_string())?;
         let recording = self
             .ctx
             .create_source_recording(
-                source,
+                &seen,
                 &format!("Separate {name}"),
                 encoder_id,
                 &settings,

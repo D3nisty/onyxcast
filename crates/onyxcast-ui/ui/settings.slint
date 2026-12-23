@@ -489,6 +489,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> alerts-enabled: "on";
     in-out property <string> alert-duration: "5";
     in-out property <string> alert-position: "center";
+    // "both", "stream" or "recording"
+    in-out property <string> alert-shown-in: "both";
     in-out property <bool> alert-follows: true;
     in-out property <bool> alert-subs: true;
     in-out property <bool> alert-gifts: true;
@@ -550,6 +552,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> goal-target;
     in-out property <string> goal-current;
     in-out property <string> goal-position: "bottom";
+    in-out property <string> goal-shown-in: "both";
 
     // --- Remote control (src/remote.rs; applies at once) ---------------------------
     in-out property <bool> remote-enabled;
@@ -816,6 +819,9 @@ export component SettingsWindow inherits Window {
         if anchor == "alert-position" {
             return { top: alert-position-row.y, height: alert-position-row.height };
         }
+        if anchor == "alert-shown-in" {
+            return { top: alert-shown-in-row.y, height: alert-shown-in-hint.y + alert-shown-in-hint.height - alert-shown-in-row.y };
+        }
         if anchor == "alert-image" {
             return { top: alert-image-row.y, height: alert-image-row.height };
         }
@@ -829,7 +835,7 @@ export component SettingsWindow inherits Window {
             return { top: alert-monitor-row.y, height: alert-monitor-row.height };
         }
         if anchor == "goal" {
-            return { top: goal-heading.y, height: goal-position-row.y + goal-position-row.height - goal-heading.y };
+            return { top: goal-heading.y, height: goal-shown-in-row.y + goal-shown-in-row.height - goal-heading.y };
         }
         // Hotkeys
         if anchor == "hotkeys" {
@@ -2263,6 +2269,18 @@ export component SettingsWindow inherits Window {
                             value <=> root.alert-position;
                         }
                     }
+                    alert-shown-in-row := StackingRow {
+                        label: @tr("Shown in");
+                        stacked: root.language-stacked;
+                        Choice {
+                            options: ["both", "stream", "recording"];
+                            labels: [@tr("Both"), @tr("Only the stream"), @tr("Only the recording")];
+                            value <=> root.alert-shown-in;
+                        }
+                    }
+                    alert-shown-in-hint := Hint {
+                        text: @tr("With “only”, the recording gets a picture of its own, encoded separately from the stream. That takes some more of the graphics card. The alerts' sound is in both. For sources: right-click one.");
+                    }
                     alert-image-row := FormRow {
                         label: @tr("Image");
                         HorizontalLayout {
@@ -2385,6 +2403,15 @@ export component SettingsWindow inherits Window {
                             options: ["top", "bottom"];
                             labels: [@tr("Top left"), @tr("Bottom left")];
                             value <=> root.goal-position;
+                        }
+                    }
+                    goal-shown-in-row := StackingRow {
+                        label: @tr("Shown in");
+                        stacked: root.language-stacked;
+                        Choice {
+                            options: ["both", "stream", "recording"];
+                            labels: [@tr("Both"), @tr("Only the stream"), @tr("Only the recording")];
+                            value <=> root.goal-shown-in;
                         }
                     }
                 }

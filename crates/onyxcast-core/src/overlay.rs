@@ -8,8 +8,8 @@
 //! engine is involved.
 //!
 //! The UI decides what to show and when (queue, timing); the overlay only
-//! shows what it is told. The vertical picture has a second one, without
-//! the sound.
+//! shows what it is told. The vertical picture and the recording's own have
+//! another one each, without the sound.
 
 use std::path::PathBuf;
 
@@ -70,7 +70,7 @@ const GOAL_BACK: i64 = 0xB000_0000;
 const GOAL_FILL: i64 = 0xFFFF_5C7C;
 
 pub(crate) struct Overlay {
-    /// Keeps the one on the vertical canvas active.
+    /// Keeps the one on a second canvas active.
     active: Option<ActiveSource>,
     scene: Scene,
     // Back to front.
@@ -259,6 +259,14 @@ impl Overlay {
         }
     }
 
+    /// Takes away what an alert that shows now looks like; its sound goes on.
+    pub(crate) fn hide_picture(&self) {
+        let parts = [&self.image, &self.title, &self.message];
+        for part in parts.into_iter().flatten() {
+            part.show(false);
+        }
+    }
+
     /// Shows or updates the goal bar; `None` hides it.
     pub(crate) fn set_goal(&mut self, goal: Option<GoalView>) {
         self.goal = goal;
@@ -319,10 +327,20 @@ impl Overlay {
 }
 
 impl AlertView {
-    /// For the vertical picture, whose sound is the main one's.
+    /// For a second picture, whose sound is the main one's.
     pub(crate) fn silent(self) -> Self {
         Self {
             sound: None,
+            ..self
+        }
+    }
+
+    /// For the main picture if the alerts aren't to be seen there.
+    pub(crate) fn only_sound(self) -> Self {
+        Self {
+            title: String::new(),
+            message: String::new(),
+            image: None,
             ..self
         }
     }

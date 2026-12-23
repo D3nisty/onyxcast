@@ -39,6 +39,11 @@ export component PreviewPanel inherits Rectangle {
     // mode only on the preview side).
     in property <bool> safe-areas;
     callback set-safe-areas(bool);
+    // The stream and the recording show different things, and the preview
+    // shows the recording's picture.
+    in property <bool> recording-view-used;
+    in property <bool> recording-view;
+    callback set-recording-view(bool);
     // Lock Preview: sources can be selected but not moved or resized.
     in property <bool> lock-preview;
     callback set-lock-preview(bool);
@@ -118,6 +123,18 @@ export component PreviewPanel inherits Rectangle {
                     root.set-safe-areas(!root.safe-areas);
                 }
             }
+            // Only while the two pictures differ. A mode too.
+            if root.recording-view-used: Button {
+                flat: !root.recording-view;
+                toggle: true;
+                checked: root.recording-view;
+                icon: Icons.only-recording;
+                text: @tr("Recording's picture");
+                accessible-description: @tr("Show what the recording gets instead of what the stream gets");
+                clicked => {
+                    root.set-recording-view(!root.recording-view);
+                }
+            }
             // A mode too, like OBS's Lock Preview.
             Button {
                 flat: !root.lock-preview;
@@ -166,7 +183,7 @@ export component PreviewPanel inherits Rectangle {
             }
             Text {
                 horizontal-stretch: 1;
-                text: root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
+                text: root.recording-view ? @tr("This is the recording's picture, not the stream's") : root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 vertical-alignment: center;
@@ -802,6 +819,23 @@ export component SourcesPanel inherits Panel {
                 root.selected-source = source.id;
                 root.select-source(source.id);
                 root.source-menu(source.id, mx, my);
+            }
+            // Only in one of the pictures; a click opens the menu that says
+            // so and changes it.
+            if source.shown-in == "stream" || source.shown-in == "recording": VerticalLayout {
+                alignment: center;
+                Button {
+                    height: Theme.row-height - 4px;
+                    width: self.height;
+                    flat: true;
+                    icon: source.shown-in == "stream" ? Icons.only-stream : Icons.only-recording;
+                    text: source.shown-in == "stream" ? @tr("Only in the stream") : @tr("Only in the recording");
+                    clicked => {
+                        root.selected-source = source.id;
+                        root.select-source(source.id);
+                        root.source-menu(source.id, self.absolute-position.x, self.absolute-position.y + self.height);
+                    }
+                }
             }
             // Recorded to a file of its own as well.
             if source.isolated: Text {
@@ -2511,6 +2545,11 @@ export component PanelContent inherits Rectangle {
         safe-areas: App.safe-areas;
         set-safe-areas(on) => {
             App.set-safe-areas(on);
+        }
+        recording-view-used: App.recording-view-used;
+        recording-view: App.recording-view;
+        set-recording-view(on) => {
+            App.set-recording-view(on);
         }
         lock-preview: App.lock-preview;
         set-lock-preview(on) => {

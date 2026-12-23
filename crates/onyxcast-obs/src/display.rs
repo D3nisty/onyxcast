@@ -175,7 +175,8 @@ impl Display {
     }
 
     /// Fits the shown source to the display at its own size (e.g. a browser
-    /// page for interacting) instead of where it sits on the canvas.
+    /// page for interacting) instead of where it sits on the canvas, also
+    /// if the stream doesn't show it.
     pub fn set_source_own_size(&self, own: bool) {
         // SAFETY: the shared state lives as long as self.
         unsafe { (*self.shared).own_size.store(own, Ordering::Relaxed) };
@@ -343,7 +344,9 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
         sys::gs_projection_push();
         sys::gs_ortho(0.0, bw as f32, 0.0, bh as f32, -100.0, 100.0);
         sys::gs_set_viewport(x, y, w, h);
-        if !source.is_null() {
+        if own {
+            crate::selective::render_revealed(source);
+        } else if !source.is_null() {
             sys::obs_source_video_render(source);
         } else if canvas.is_null() {
             sys::obs_render_main_texture();

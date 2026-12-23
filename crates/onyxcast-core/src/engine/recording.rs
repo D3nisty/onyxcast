@@ -133,6 +133,10 @@ impl Recording {
     pub(super) fn has_vertical(&self) -> bool {
         self.vertical.is_some()
     }
+
+    pub(super) fn has_own_picture(&self) -> bool {
+        self.canvas.is_some()
+    }
 }
 
 impl Engine<'_> {
@@ -150,7 +154,7 @@ impl Engine<'_> {
         let canvas = self.vertical.as_ref()?.canvas();
         let start = || -> Result<VerticalFile, onyxcast_obs::Error> {
             let path = isolated::path_for(main, VERTICAL, Path::exists);
-            let (id, settings) = self.file_video_settings(Picture::Vertical);
+            let (id, settings) = self.file_video_settings(Picture::Vertical, false);
             let video =
                 (self.ctx).create_canvas_encoder(canvas, id, "Recording Vertical", &settings)?;
             let settings = output_settings(&path, dir, &self.profile.recording)

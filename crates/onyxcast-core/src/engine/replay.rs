@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{Data, Encoder, Output};
+use onyxcast_obs::{Canvas, Data, Encoder, Output};
 
 use super::{Engine, STOP_TIMEOUT, stop_reason};
 use crate::{Event, ReplayState, profile};
@@ -23,11 +23,17 @@ pub(super) struct Replay {
     _video: Encoder,
     /// One per recorded track: a replay has the recording's tracks.
     _audio: Vec<Encoder>,
+    /// The recording's own picture, if that is what it keeps.
+    canvas: Option<Canvas>,
 }
 
 impl Replay {
     pub(super) fn is_stopping(&self) -> bool {
         self.stop_requested.is_some()
+    }
+
+    pub(super) fn has_own_picture(&self) -> bool {
+        self.canvas.is_some()
     }
 
     /// The file written last.
@@ -52,7 +58,7 @@ impl Engine<'_> {
             return;
         }
         self.cancel_bandwidth_test();
-        match self.create_replay() {
+        match self.start_file(Self::create_replay) {
             Ok(replay) => {
                 log::info!("replay buffer on: {} s", self.profile.recording.replay_secs);
                 self.replay = Some(replay);
@@ -62,11 +68,11 @@ impl Engine<'_> {
         }
     }
 
-    fn create_replay(&self) -> Result<Replay, String> {
+    fn create_replay(&self, canvas: Option<&Canvas>, software: bool) -> Result<Replay, String> {
         let dir = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
         std::fs::create_dir_all(&dir)
             .map_err(|e| tr!("cannot create {0}: {1}", dir.display(), e))?;
-        let (video, audio) = self.file_encoders("Replay")?;
+        let (video, audio) = self.file_encoders("Replay", canvas, software)?;
         let secs = self.profile.recording.replay_secs;
         let settings = Data::new()
             .set_string("directory", &dir.to_string_lossy().replace('\\', "/"))
@@ -91,6 +97,7 @@ impl Engine<'_> {
             saving: None,
             _video: video,
             _audio: audio,
+            canvas: canvas.and_then(Canvas::new_ref),
         })
     }
 
@@ -165,6 +172,7 @@ impl Engine<'_> {
         log::info!("replay buffer off");
         self.emit(Event::Replay(ReplayState::Idle));
         self.apply_video();
+        self.sync_selective();
     }
 
     /// Stops the buffer without saving, before shutting down.

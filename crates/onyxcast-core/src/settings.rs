@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioChannel, AudioState, CameraSettings};
+use crate::{AudioChannel, AudioState, CameraSettings, ShownIn};
 pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
@@ -438,6 +438,9 @@ pub struct AlertSettings {
     /// How long one alert stays, in seconds.
     pub duration_secs: u32,
     pub position: OverlayPosition,
+    /// Who sees them, the stream, the recording or both. The sound is in
+    /// both.
+    pub shown_in: ShownIn,
     /// An image shown above the text (PNG, JPG, GIF).
     pub image: Option<PathBuf>,
     /// The sound played with each alert: `sound = "default"` (the built-in
@@ -462,6 +465,7 @@ impl Default for AlertSettings {
             enabled: true,
             duration_secs: 5,
             position: OverlayPosition::Center,
+            shown_in: ShownIn::Both,
             image: None,
             sound: AlertSound::Default,
             volume: 0.75,
@@ -558,6 +562,8 @@ pub struct GoalSettings {
     pub current: f64,
     /// `Top` or `Bottom` (the bar sits on the left).
     pub position: OverlayPosition,
+    /// Who sees it.
+    pub shown_in: ShownIn,
 }
 
 impl Default for GoalSettings {
@@ -568,6 +574,7 @@ impl Default for GoalSettings {
             target: 10.0,
             current: 0.0,
             position: OverlayPosition::Bottom,
+            shown_in: ShownIn::Both,
         }
     }
 }

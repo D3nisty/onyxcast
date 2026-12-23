@@ -24,6 +24,8 @@ export struct SourceRow {
     has-video: bool,
     // Also recorded to a file of its own.
     isolated: bool,
+    // "both", "stream" or "recording"; empty if it has no choice.
+    shown-in: string,
     // A video capture device.
     camera: bool,
     // There is a vertical picture and it can be in it; and whether it is.
@@ -391,6 +393,11 @@ export global App {
     // The safe-area guides over the preview.
     in property <bool> safe-areas;
     callback set-safe-areas(bool);
+    // The stream and the recording show different things, and the preview
+    // shows the recording's picture.
+    in property <bool> recording-view-used;
+    in property <bool> recording-view;
+    callback set-recording-view(bool);
     // Lock Preview: sources can be selected but not moved or resized.
     in property <bool> lock-preview;
     callback set-lock-preview(bool);

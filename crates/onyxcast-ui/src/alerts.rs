@@ -233,9 +233,15 @@ fn count_towards_goal(shell: &Shell, activity: &Activity) {
     }
 }
 
-/// Sends the goal bar as the settings describe it.
+/// Sends the goal bar as the settings describe it, and first who sees it
+/// and the alerts.
 pub(crate) fn update_goal(shell: &Shell) {
-    let view = goal_view(&shell.settings.borrow().goal);
+    let (seen, view) = {
+        let settings = shell.settings.borrow();
+        let seen = crate::selective::overlay(&settings.alerts, &settings.goal);
+        (seen, goal_view(&settings.goal))
+    };
+    shell.commands.send(seen);
     shell.commands.send(Command::SetGoal(view));
 }
 

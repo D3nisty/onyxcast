@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use onyxcast_core::{
     Arrange, AudioId, CameraLayout, Command, FilterOwner, ItemId, ItemTransform, NativeWindow,
-    Order, ProjectorTarget, SceneId, Transform, make_popup, monitors, work_area,
+    Order, ProjectorTarget, SceneId, ShownIn, Transform, make_popup, monitors, work_area,
 };
 use onyxcast_i18n::tr;
 use slint::platform::WindowEvent;
@@ -75,6 +75,8 @@ mod icon {
     pub(super) const HEADPHONES: &str = "\u{E7F6}";
     /// A filled circle, as the record button.
     pub(super) const RECORD: &str = "\u{E7C8}";
+    /// "Movies", what only the recording has.
+    pub(super) const RECORDING: &str = "\u{E8B2}";
     /// "View all", a grid of squares.
     pub(super) const GRID: &str = "\u{E80A}";
     /// "Lightning bolt": automatic scene switching.
@@ -142,6 +144,10 @@ pub(crate) enum Action {
     OwnTransition,
     /// Records the source to a file of its own as well, or stops it.
     RecordSeparately(ItemId, bool),
+    /// Which pictures the source is in.
+    ShownIn(ItemId, ShownIn),
+    /// Makes the preview show the recording's picture, or the stream's.
+    RecordingView(bool),
     /// Places the scene's cameras in a layout.
     ArrangeCameras(CameraLayout),
     // The vertical picture (`crate::vertical_preview`).
@@ -247,6 +253,8 @@ pub(crate) struct SourceFacts {
     pub(crate) has_video: bool,
     /// It is recorded separately.
     pub(crate) isolated: bool,
+    /// Which pictures it is in; `None` if it can't be in one only.
+    pub(crate) shown_in: Option<ShownIn>,
 }
 
 /// A source's entries, in the Sources list or on the preview (where Delete
@@ -391,6 +399,20 @@ fn editing_entries(source: SourceFacts) -> Vec<Entry> {
             .checked(source.isolated),
         );
     }
+    if let Some(now) = source.shown_in {
+        let choice = |label: &str, shown_in| {
+            Entry::new(label, "", Action::ShownIn(id, shown_in)).checked(now == shown_in)
+        };
+        entries.push(Entry::submenu(
+            tr!("Shown in"),
+            icon::VIEW,
+            vec![
+                choice(tr!("Stream and recording"), ShownIn::Both),
+                choice(tr!("Only in the stream"), ShownIn::Stream),
+                choice(tr!("Only in the recording"), ShownIn::Recording),
+            ],
+        ));
+    }
     entries
 }
 
@@ -413,12 +435,14 @@ pub(crate) fn arrange_cameras(cameras: usize) -> Entry {
 }
 
 /// The preview's menu: the source under the cursor (if any), then the
-/// preview's own modes; `locked` is Lock preview.
+/// preview's own modes; `locked` is Lock preview, `recording` whether it
+/// shows the recording's picture (`None` while that is the stream's too).
 pub(crate) fn preview_menu(
     selected: Option<SourceFacts>,
     studio: bool,
     safe: bool,
     locked: bool,
+    recording: Option<bool>,
 ) -> Vec<Entry> {
     let mut entries = selected.map_or_else(Vec::new, |s| source_entries(s, true));
     if !entries.is_empty() {
@@ -440,6 +464,14 @@ pub(crate) fn preview_menu(
         )
         .checked(safe),
     );
+    entries.extend(recording.map(|on| {
+        Entry::new(
+            tr!("Recording's picture"),
+            icon::RECORDING,
+            Action::RecordingView(!on),
+        )
+        .checked(on)
+    }));
     entries.push(
         Entry::new(
             tr!("Lock preview"),
@@ -1058,6 +1090,7 @@ fn source_facts(shell: &Shell, id: ItemId) -> Option<SourceFacts> {
         transitions_copied: (menus.copied_transitions.get()).is_some_and(|from| from != id),
         has_video: row.has_video,
         isolated: row.isolated,
+        shown_in: crate::selective::from_name(&row.shown_in),
     })
 }
 
@@ -1110,6 +1143,7 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                         studio,
                         app.get_safe_areas(),
                         app.get_lock_preview(),
+                        (app.get_recording_view_used()).then(|| app.get_recording_view()),
                     ),
                 ),
                 preview_projectors(studio, &monitor_labels()),
@@ -1799,6 +1833,8 @@ fn run(shell: &Shell, action: Action) {
         Action::SceneSwitching => crate::scene_switch::open(shell),
         Action::LockSource(id, on) => send(Command::SetSourceLocked(id, on)),
         Action::RecordSeparately(id, on) => send(Command::SetRecordSeparately(id, on)),
+        Action::ShownIn(id, shown_in) => send(Command::SetShownIn(id, shown_in)),
+        Action::RecordingView(on) => send(Command::SetRecordingView(on)),
         Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
         Action::LockPreview(on) => crate::set_lock_preview(shell, on),
         Action::HideAudio(id) => send(Command::SetAudioHidden(id, true)),
@@ -2048,6 +2084,7 @@ mod tests {
             transitions_copied: false,
             has_video: false,
             isolated: false,
+            shown_in: None,
         }
     }
 
@@ -2078,7 +2115,7 @@ mod tests {
 
     #[test]
     fn preview_menu_without_a_source() {
-        let entries = preview_menu(None, false, true, false);
+        let entries = preview_menu(None, false, true, false, None);
         assert_eq!(
             labels(&entries),
             [
@@ -2095,7 +2132,7 @@ mod tests {
         assert_eq!(entries[1].action, Some(Action::SafeAreas(false)));
         assert_eq!(entries[2].checked, Some(false));
         assert_eq!(entries[2].action, Some(Action::LockPreview(true)));
-        let locked = preview_menu(None, false, false, true);
+        let locked = preview_menu(None, false, false, true, None);
         assert_eq!(locked[2].checked, Some(true));
         assert_eq!(locked[2].action, Some(Action::LockPreview(false)));
         assert_eq!(entries[4].action, Some(Action::Screenshot));
@@ -2133,7 +2170,7 @@ mod tests {
 
     #[test]
     fn preview_menu_with_a_source() {
-        let entries = preview_menu(Some(source(1, 3, false)), true, false, false);
+        let entries = preview_menu(Some(source(1, 3, false)), true, false, false, None);
         assert_eq!(
             labels(&entries),
             [
@@ -2160,7 +2197,7 @@ mod tests {
         assert_eq!(find(&entries, "Remove").shortcut, "Del");
         assert_eq!(find(&entries, "Studio mode").checked, Some(true));
         // Interact only for sources that take input.
-        let browser = preview_menu(Some(source(0, 1, true)), false, false, false);
+        let browser = preview_menu(Some(source(0, 1, true)), false, false, false, None);
         assert_eq!(find(&browser, "Interact").action, Some(Action::Interact(7)));
     }
 
@@ -2184,6 +2221,39 @@ mod tests {
         let record = find(&entries, "Record separately");
         assert_eq!(record.checked, Some(true));
         assert_eq!(record.action, Some(Action::RecordSeparately(7, false)));
+    }
+
+    #[test]
+    fn which_pictures_a_source_is_in() {
+        // A scene or a source without a picture has no choice.
+        let entries = source_entries(source(0, 1, false), false);
+        assert!(!entries.iter().any(|e| e.label == "Shown in"));
+        let marked = SourceFacts {
+            has_video: true,
+            shown_in: Some(ShownIn::Stream),
+            ..source(0, 1, false)
+        };
+        let entries = source_entries(marked, false);
+        let menu = &find(&entries, "Shown in").submenu;
+        assert_eq!(
+            labels(menu),
+            [
+                "Stream and recording",
+                "Only in the stream",
+                "Only in the recording"
+            ]
+        );
+        let checked: Vec<_> = menu.iter().map(|e| e.checked).collect();
+        assert_eq!(checked, [Some(false), Some(true), Some(false)]);
+        assert_eq!(menu[2].action, Some(Action::ShownIn(7, ShownIn::Recording)));
+        // The preview offers the recording's picture once there is one.
+        let label = "Recording's picture";
+        let none = preview_menu(None, false, false, false, None);
+        assert!(!none.iter().any(|e| e.label == label));
+        let shown = preview_menu(None, false, false, false, Some(true));
+        let view = find(&shown, label);
+        assert_eq!(view.checked, Some(true));
+        assert_eq!(view.action, Some(Action::RecordingView(false)));
     }
 
     #[test]
@@ -2447,7 +2517,13 @@ mod tests {
 
     #[test]
     fn everything_off_before_the_engine_runs() {
-        let entries = disabled(preview_menu(Some(source(1, 3, true)), false, false, false));
+        let entries = disabled(preview_menu(
+            Some(source(1, 3, true)),
+            false,
+            false,
+            false,
+            None,
+        ));
         assert!(entries.iter().all(|e| !e.selectable()));
         assert!((entries.iter().flat_map(|e| &e.submenu)).all(|e| !e.selectable()));
     }

@@ -17,7 +17,9 @@ use crate::{
 };
 
 /// The transition a new collection starts with, and its length.
-const DEFAULT_TRANSITION: &str = "fade_transition";
+pub(super) const FADE: &str = "fade_transition";
+pub(super) const CUT: &str = "cut_transition";
+const DEFAULT_TRANSITION: &str = FADE;
 pub(super) const DEFAULT_DURATION_MS: u32 = 300;
 /// Longer than this is surely a typo.
 pub(super) const MAX_DURATION_MS: u32 = 20_000;
