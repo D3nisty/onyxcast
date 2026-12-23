@@ -325,6 +325,8 @@ impl Engine<'_> {
         }
         picture.show(live, through);
         picture.keep(|id| self.scenes.iter().any(|s| s.id == id));
+        // One may be used up now.
+        self.prepare_transitions();
     }
 
     /// One stand-in for each withheld source.
