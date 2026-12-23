@@ -30,6 +30,7 @@ use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_w
 use crate::{platforms, services};
 
 mod destinations;
+mod enhanced;
 mod search;
 pub(crate) mod servers;
 mod themes;
@@ -649,6 +650,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     themes::connect(&window);
     destinations::connect(&window);
     servers::connect(&window);
+    enhanced::connect(&window);
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
     crate::remote::connect(&window);
@@ -1261,7 +1263,7 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_reconnect_retries(p.stream.reconnect_retries.to_string().into());
     w.set_reconnect_delay(p.stream.reconnect_delay_secs.to_string().into());
     fill_delay(w, &p.stream);
-
+    enhanced::fill(shell, w, &p.stream.enhanced);
     w.set_encoder(
         match p.encoder.video {
             VideoEncoder::Auto => "auto",
@@ -1370,6 +1372,7 @@ fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
         s.reconnect_delay_secs,
     );
     read_delay(w, s, bad);
+    s.enhanced = enhanced::read(w, bad);
     p.destinations = destinations::read(bad);
     let e = &mut p.encoder;
     e.video_bitrate_kbps = bad.number(

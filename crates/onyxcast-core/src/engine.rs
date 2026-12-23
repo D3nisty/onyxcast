@@ -307,6 +307,10 @@ struct Engine<'a> {
     camera_install: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     stream: Option<streaming::Stream>,
     bandwidth: Option<bandwidth::Run>,
+    /// Asks Twitch for the qualities of Enhanced Broadcasting.
+    enhanced_service: Option<crate::EnhancedService>,
+    /// The user agreed to tell Twitch about this PC.
+    pc_report_allowed: bool,
     /// The vertical picture's canvas while that is on. It holds the
     /// scenes' sources, so it goes before them.
     vertical: Option<second::SecondPicture>,
@@ -493,6 +497,8 @@ impl<'a> Engine<'a> {
             runtime: runtime.clone(),
             stream: None,
             bandwidth: None,
+            enhanced_service: config.enhanced.clone(),
+            pc_report_allowed: config.pc_report_allowed,
             vertical: None,
             vertical_size: (0, 0),
             vertical_through: std::cell::Cell::new(None),
@@ -806,6 +812,7 @@ impl<'a> Engine<'a> {
             C::StopVirtualCamera => self.stop_virtual_camera(),
             C::InstallVirtualCamera => self.install_virtual_camera(),
             C::ApplyProfile { name, profile } => self.apply_profile(name, *profile),
+            C::AllowPcReport(allowed) => self.pc_report_allowed = allowed,
             C::StartStreaming => self.start_stream(),
             C::StopStreaming => self.stop_stream(),
             C::StartDestination(id) => self.start_destination(&id),
@@ -2778,6 +2785,7 @@ mod bandwidth;
 mod browser_docks;
 mod cameras;
 mod editing;
+mod enhanced;
 mod file_transitions;
 mod filters;
 mod interact;

@@ -24,6 +24,7 @@ mod chime;
 mod collections;
 mod destinations;
 mod engine;
+mod enhanced;
 pub use engine::{Handle, handle_at};
 mod mixer;
 mod overlay;
@@ -57,6 +58,10 @@ pub use destinations::{
     Destination, DestinationInfo, DestinationState, DestinationStats, MAIN_DESTINATION,
     MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,
     main_destination_name, store_destination_key, unsuitable, upload_warning,
+};
+pub use enhanced::{
+    EnhancedService, EnhancedSettings, MAX_ENHANCED_KBPS, MAX_QUALITIES, MIN_ENHANCED_KBPS,
+    StreamQuality,
 };
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
@@ -386,6 +391,9 @@ pub enum Command {
         name: String,
         profile: Box<Profile>,
     },
+    /// Whether Twitch may be told what is in this PC, which Enhanced
+    /// Broadcasting needs ([`EnhancedSettings`]).
+    AllowPcReport(bool),
     /// Starts streaming with the current profile and its stored stream
     /// keys: to the main destination and the further ones that are on.
     StartStreaming,
@@ -1125,6 +1133,9 @@ pub enum Event {
     /// The running stream's destinations changed, the main one first;
     /// empty when no stream runs or the profile has only that one.
     Destinations(Vec<DestinationInfo>),
+    /// The qualities the main destination gets, best first as Twitch sent
+    /// them; empty when it gets only one.
+    Qualities(Vec<StreamQuality>),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
     /// The devices desktop audio channels and the mic/aux channels can
@@ -1217,6 +1228,11 @@ pub struct CoreConfig {
     /// The locale plugins show their texts in, e.g. `"de-DE"`
     /// (`docs/concept.md` §5.17).
     pub locale: String,
+    /// Asks Twitch for Enhanced Broadcasting; without it a stream always
+    /// goes out in one quality.
+    pub enhanced: Option<EnhancedService>,
+    /// See [`Command::AllowPcReport`].
+    pub pc_report_allowed: bool,
 }
 
 impl Default for CoreConfig {
@@ -1241,6 +1257,8 @@ impl Default for CoreConfig {
                 .unwrap_or_default(),
             frame_sources: Vec::new(),
             locale: "en-US".into(),
+            enhanced: None,
+            pc_report_allowed: false,
             mixer_filters: appdata.map(|d| d.join("Onyxcast").join("mixer-filters.json")),
         }
     }

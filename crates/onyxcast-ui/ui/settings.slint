@@ -126,8 +126,10 @@ component PickerRow inherits HorizontalLayout {
 component StackingRow inherits VerticalLayout {
     in property <string> label;
     in property <bool> stacked;
+    // A long label takes a second line instead of being cut short.
+    in property <bool> wrap-label;
     spacing: Theme.space-xs;
-    if root.stacked: Text {
+    if root.stacked && root.label != "": Text {
         text: root.label;
         color: Theme.fg-muted;
         font-size: Theme.size-md;
@@ -141,6 +143,7 @@ component StackingRow inherits VerticalLayout {
             color: Theme.fg-muted;
             font-size: Theme.size-md;
             vertical-alignment: center;
+            wrap: root.wrap-label ? word-wrap : no-wrap;
             overflow: elide;
         }
         @children
@@ -392,6 +395,14 @@ export component SettingsWindow inherits Window {
     in property <bool> key-stored;
     in-out property <string> reconnect-retries;
     in-out property <string> reconnect-delay;
+
+    // --- Twitch Enhanced Broadcasting: several qualities at once ---------------------
+    in-out property <bool> enhanced-enabled;
+    // At most this many and this much; empty leaves it to Twitch.
+    in-out property <string> enhanced-qualities;
+    in-out property <string> enhanced-kbps;
+    // The switch was used; turning it on asks for consent the first time.
+    callback enhanced-toggled(bool);
 
     // --- Stream delay ---------------------------------------------------------------
     in-out property <bool> delay-enabled;
@@ -716,6 +727,10 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "delay" {
             return { top: delay-block.y, height: delay-block.height };
+        }
+        if anchor == "enhanced" {
+            // Only there for Twitch; else where the service is chosen.
+            return root.servers-measurable ? { top: enhanced-block.y, height: enhanced-block.height } : { top: service-block.y, height: service-block.height };
         }
         if anchor == "destinations" {
             return { top: destinations-heading.y, height: destination-list.y + destination-list.height - destinations-heading.y };
@@ -1555,7 +1570,8 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                         }
-                        if root.services.length > 1: FormRow {
+                        if root.services.length > 1: StackingRow {
+                            stacked: root.language-stacked;
                             label: "";
                             Toggle {
                                 text: @tr("Show all services");
@@ -1592,7 +1608,8 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                         }
-                        if root.service-index > 0 && !root.own-server: FormRow {
+                        if root.service-index > 0 && !root.own-server: StackingRow {
+                            stacked: root.language-stacked;
                             label: "";
                             Hint {
                                 horizontal-stretch: 1;
@@ -1601,28 +1618,32 @@ export component SettingsWindow inherits Window {
                                 overflow: elide;
                             }
                         }
-                        if root.service-index == 0: FormRow {
+                        if root.service-index == 0: StackingRow {
+                            stacked: root.language-stacked;
                             label: @tr("Server");
                             TextField {
                                 placeholder: @tr("rtmp://…, srt://…, rist://… or a WHIP https://… URL");
                                 text <=> root.server;
                             }
                         }
-                        if root.service-index > 0 && root.own-server: FormRow {
+                        if root.service-index > 0 && root.own-server: StackingRow {
+                            stacked: root.language-stacked;
                             label: @tr("Server");
                             TextField {
                                 placeholder: @tr("rtmps://… from your dashboard");
                                 text <=> root.server;
                             }
                         }
-                        if root.service-index > 0 && root.server-help != "": FormRow {
+                        if root.service-index > 0 && root.server-help != "": StackingRow {
+                            stacked: root.language-stacked;
                             label: "";
                             Hint {
                                 horizontal-stretch: 1;
                                 text: root.server-help;
                             }
                         }
-                        if root.service-hint != "": FormRow {
+                        if root.service-hint != "": StackingRow {
+                            stacked: root.language-stacked;
                             label: "";
                             Hint {
                                 horizontal-stretch: 1;
@@ -1636,7 +1657,8 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-                    key-row := FormRow {
+                    key-row := StackingRow {
+                        stacked: root.language-stacked;
                         label: @tr("Stream key / token");
                         TextField {
                             password: true;
@@ -1653,7 +1675,8 @@ export component SettingsWindow inherits Window {
                     key-hint := Hint {
                         text: @tr("The key is kept in the Windows Credential Manager, never in a file or log. For WHIP it is the bearer token.");
                     }
-                    reconnect-row := FormRow {
+                    reconnect-row := StackingRow {
+                        stacked: root.language-stacked;
                         label: @tr("Reconnect");
                         TextField {
                             text <=> root.reconnect-retries;
@@ -1676,7 +1699,8 @@ export component SettingsWindow inherits Window {
                     // Stream delay (OBS: Advanced → Stream Delay).
                     delay-block := VerticalLayout {
                         spacing: Theme.space-sm;
-                        FormRow {
+                        StackingRow {
+                            stacked: root.language-stacked;
                             label: @tr("Stream delay");
                             Toggle {
                                 text: @tr("Enable stream delay");
@@ -1692,7 +1716,8 @@ export component SettingsWindow inherits Window {
                                 vertical-alignment: center;
                             }
                         }
-                        if root.delay-enabled: FormRow {
+                        if root.delay-enabled: StackingRow {
+                            stacked: root.language-stacked;
                             label: "";
                             Toggle {
                                 text: @tr("Preserve cut point when reconnecting");
@@ -1701,6 +1726,50 @@ export component SettingsWindow inherits Window {
                         }
                         if root.delay-enabled: Hint {
                             text: @tr("Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent.");
+                        }
+                    }
+
+                    enhanced-block := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if root.servers-measurable: StackingRow {
+                            stacked: root.language-stacked;
+                            label: @tr("Enhanced Broadcasting");
+                            wrap-label: true;
+                            Toggle {
+                                text: @tr("Send several qualities at once");
+                                checked <=> root.enhanced-enabled;
+                                toggled => {
+                                    root.enhanced-toggled(self.checked);
+                                }
+                            }
+                        }
+                        if root.servers-measurable: Hint {
+                            text: @tr("Every viewer can then pick a quality, also without Twitch making them. This PC encodes all of them, so it needs a strong graphics card and more upload. Twitch decides which ones when you go live and gets a description of this PC for that: graphics cards, processor, memory and Windows. If it doesn't work, you stream in one quality as usual.");
+                        }
+                        if root.servers-measurable && root.enhanced-enabled: StackingRow {
+                            stacked: root.language-stacked;
+                            label: @tr("At most");
+                            TextField {
+                                placeholder: @tr("Automatic");
+                                text <=> root.enhanced-qualities;
+                            }
+                            Text {
+                                text: @tr("qualities,");
+                                color: Theme.fg-muted;
+                                vertical-alignment: center;
+                            }
+                            TextField {
+                                placeholder: @tr("Automatic");
+                                text <=> root.enhanced-kbps;
+                            }
+                            Text {
+                                text: @tr("kb/s in total");
+                                color: Theme.fg-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.servers-measurable && root.enhanced-enabled: Hint {
+                            text: @tr("Resolution and FPS come from Video, the bitrates from Twitch instead of Output. Recording and replay buffer work as before; further destinations get one quality, which needs one more encoder. With a stream delay, Twitch gets one quality too.");
                         }
                     }
 

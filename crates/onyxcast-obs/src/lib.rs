@@ -21,6 +21,7 @@
 #![cfg(windows)]
 
 mod background;
+mod bpm;
 mod canvas;
 mod child_process;
 mod clock;
@@ -46,7 +47,9 @@ mod meter;
 mod modules;
 mod move_plan;
 mod move_transition;
+mod multitrack;
 mod objects;
+mod pc_report;
 mod process;
 mod projector;
 mod properties;
@@ -92,10 +95,13 @@ pub use locale::user_ui_language;
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use move_transition::{MOVE_TRANSITION, MoveTransitionTexts};
+pub use multitrack::{EncoderGroup, TrackPicture};
 pub use objects::{
     AsSource, AudioActivityWatch, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats,
-    OutputStopped, Rect, Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,
+    OutputStopped, Reconnects, Rect, Scene, SceneItem, Service, Source, Transform, align,
+    formatted_file_name,
 };
+pub use pc_report::{GamingReport, GpuReport, PcReport, WindowsReport, pc_report};
 pub use process::{is_process_out_of_reach, is_process_running, running_programs};
 pub use projector::{ProjectorEvent, ProjectorWindow};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};

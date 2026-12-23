@@ -28,8 +28,21 @@ pub struct Publisher {
     pub steady: bool,
     /// The video's width and height, from the H.264 header.
     pub size: Option<(u32, u32)>,
+    /// The qualities, if it sends several (or else the only one).
+    pub tracks: Vec<Track>,
     /// Still connected.
     pub open: bool,
+}
+
+/// One of a publisher's qualities.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Track {
+    pub size: Option<(u32, u32)>,
+    pub frames: usize,
+    /// When each keyframe shows, in ms.
+    pub keyframes: Vec<u32>,
+    /// Keyframes with Twitch's three metrics messages before the picture.
+    pub metrics: usize,
 }
 
 #[derive(Default)]
@@ -44,6 +57,7 @@ pub struct RtmpServer {
     port: u16,
     state: Arc<Mutex<State>>,
     refuse: Arc<AtomicBool>,
+    one_quality: Arc<AtomicBool>,
     closing: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -58,9 +72,11 @@ impl RtmpServer {
         let port = listener.local_addr().unwrap().port();
         let state = Arc::<Mutex<State>>::default();
         let refuse = Arc::<AtomicBool>::default();
+        let one_quality = Arc::<AtomicBool>::default();
         let closing = Arc::<AtomicBool>::default();
         let thread = std::thread::spawn({
             let (state, refuse, closing) = (state.clone(), refuse.clone(), closing.clone());
+            let one_quality = one_quality.clone();
             move || {
                 for socket in listener.incoming() {
                     if closing.load(Ordering::SeqCst) {
@@ -78,8 +94,10 @@ impl RtmpServer {
                         state.publishers.len() - 1
                     };
                     let (state, refuse) = (state.clone(), refuse.clone());
+                    let one_quality = one_quality.clone();
                     std::thread::spawn(move || {
-                        let _ = serve(&socket, &state, index, refuse.load(Ordering::SeqCst));
+                        let refuse = refuse.load(Ordering::SeqCst);
+                        let _ = serve(&socket, &state, index, refuse, &one_quality);
                         lock(&state).publishers[index].open = false;
                         let _ = socket.shutdown(Shutdown::Both);
                     });
@@ -90,6 +108,7 @@ impl RtmpServer {
             port,
             state,
             refuse,
+            one_quality,
             closing,
             thread: Some(thread),
         }
@@ -122,6 +141,11 @@ impl RtmpServer {
     /// does with a wrong stream key.
     pub fn refuse_keys(&self, refuse: bool) {
         self.refuse.store(refuse, Ordering::SeqCst);
+    }
+
+    /// Drops a publisher as soon as it sends a second quality.
+    pub fn only_one_quality(&self, on: bool) {
+        self.one_quality.store(on, Ordering::SeqCst);
     }
 
     /// Cuts every connection, as a network dropout does.
@@ -425,7 +449,89 @@ fn command(name: &str, transaction: f64, last: Result<f64, (&str, &str)>) -> Vec
     out
 }
 
-fn serve(mut socket: &TcpStream, state: &Mutex<State>, me: usize, refuse: bool) -> io::Result<()> {
+/// A video message's track, whether it is a header, by how many ms its
+/// picture shows later, and the H.264 data. Track 0 comes as a plain FLV
+/// tag, the others as Enhanced RTMP's "one track" (Veovera E-RTMP v2).
+fn video_part(body: &[u8]) -> Option<(usize, bool, u32, &[u8])> {
+    let later = |b: &[u8]| Some(u32::from_be_bytes([0, *b.first()?, *b.get(1)?, *b.get(2)?]));
+    let first = *body.first()?;
+    if first & 0x80 == 0 {
+        let header = *body.get(1)? == 0;
+        return (first & 0x0F == 7 && *body.get(1)? < 2)
+            .then_some(())
+            .and_then(|()| Some((0, header, later(body.get(2..)?)?, body.get(5..)?)));
+    }
+    // One track of several, H.264.
+    if first & 0x0F != 6 || body.get(1)? >> 4 != 0 || body.get(2..6)? != b"avc1" {
+        return None;
+    }
+    let track = usize::from(*body.get(6)?);
+    let rest = body.get(7..)?;
+    match body[1] & 0x0F {
+        0 => Some((track, true, 0, rest)),
+        1 => Some((track, false, later(rest)?, rest.get(3..)?)),
+        3 => Some((track, false, 0, rest)),
+        _ => None,
+    }
+}
+
+/// Whether the picture comes after Twitch's three metrics messages, in the
+/// form MP4 stores H.264 (each unit after its length).
+fn has_metrics(mut data: &[u8]) -> bool {
+    const IDS: [[u8; 4]; 3] = [
+        [0x0a, 0xec, 0xff, 0xe7],
+        [0xca, 0x60, 0xe7, 0x1c],
+        [0xf1, 0xfb, 0xc1, 0xd5],
+    ];
+    let mut found = 0;
+    while let Some(length) = take(&mut data, 4) {
+        let length = u32::from_be_bytes(length.try_into().unwrap()) as usize;
+        let Some(unit) = take(&mut data, length) else {
+            return false;
+        };
+        match unit.first().map_or(0, |b| b & 0x1F) {
+            6 if unit.get(3..7).is_some_and(|id| IDS.iter().any(|i| i == id)) => found += 1,
+            1..=5 => return found == 3,
+            _ => {}
+        }
+    }
+    false
+}
+
+impl Publisher {
+    fn track(&mut self, index: usize) -> &mut Track {
+        if self.tracks.len() <= index {
+            self.tracks.resize_with(index + 1, Track::default);
+        }
+        &mut self.tracks[index]
+    }
+
+    /// Takes a video message in. Returns its track.
+    fn video_message(&mut self, body: &[u8], time: u32) -> usize {
+        let Some((index, header, later, data)) = video_part(body) else {
+            return 0;
+        };
+        let track = self.track(index);
+        if header {
+            track.size = picture_size(data);
+            return index;
+        }
+        track.frames += 1;
+        if body[0] >> 4 & 7 == 1 {
+            track.keyframes.push(time.wrapping_add(later));
+            track.metrics += usize::from(has_metrics(data));
+        }
+        index
+    }
+}
+
+fn serve(
+    mut socket: &TcpStream,
+    state: &Mutex<State>,
+    me: usize,
+    refuse: bool,
+    one_quality: &AtomicBool,
+) -> io::Result<()> {
     socket.set_read_timeout(Some(Duration::from_secs(30)))?;
     // Handshake: version and 1536 bytes each way, then each other's echo.
     let mut hello = [0; 1537];
@@ -456,6 +562,12 @@ fn serve(mut socket: &TcpStream, state: &Mutex<State>, me: usize, refuse: bool) 
             tag.extend_from_slice(body);
             tag.extend_from_slice(&(length + 11).to_be_bytes());
             file.write_all(&tag)?;
+        }
+        if message.kind == 9 {
+            let track = lock(state).publishers[me].video_message(body, message.time);
+            if track > 0 && one_quality.load(Ordering::SeqCst) {
+                return Ok(());
+            }
         }
         match message.kind {
             1 if body.len() >= 4 => {
@@ -500,7 +612,7 @@ fn serve(mut socket: &TcpStream, state: &Mutex<State>, me: usize, refuse: bool) 
             }
             // FLV tags: H.264 has 7 in the low half of the first byte, AAC 10
             // in the high half; a second byte of 0 is the sequence header.
-            9 if body.len() > 2 && body[0] & 0x0F == 7 => {
+            9 if body.len() > 2 && body[0] & 0x8F == 7 => {
                 let publisher = &mut lock(state).publishers[me];
                 if body[1] == 0 {
                     video_header = true;

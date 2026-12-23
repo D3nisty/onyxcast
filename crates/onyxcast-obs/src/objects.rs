@@ -5,13 +5,14 @@
 
 use std::ffi::{CStr, CString, c_void};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use onyxcast_obs_sys as sys;
 
 use crate::context::{current_generation, release_if_alive};
-use crate::{Data, Error};
+use crate::{Data, Error, bpm};
 
 macro_rules! handle {
     ($(#[$meta:meta])* $name:ident, $raw:ty, $release:path) => {
@@ -1121,6 +1122,29 @@ pub struct Output {
     files: Option<FileWatch>,
     /// The thread of [`Output::force_stop_in_background`].
     stopper: Option<std::thread::JoinHandle<()>>,
+    /// Adds the metrics of [`Output::send_metrics`]; freed in Drop.
+    metrics: Option<NonNull<bpm::Injector>>,
+    /// Counts the reconnect signals, once [`Output::count_reconnects`]
+    /// asked for it; freed in Drop.
+    reconnects: Option<NonNull<ReconnectCount>>,
+}
+
+#[derive(Default)]
+struct ReconnectCount {
+    tries: AtomicU32,
+    wait_secs: AtomicU32,
+    connected: AtomicU32,
+}
+
+/// See [`Output::reconnects`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reconnects {
+    /// How often it set out to connect again.
+    pub tries: u32,
+    /// How long it waits before the last of these tries.
+    pub wait: Duration,
+    /// How often it was connected again.
+    pub connected: u32,
 }
 
 /// A reference to an output that a thread holds while it stops it.
@@ -1168,6 +1192,8 @@ impl Output {
             stop_sender,
             files: None,
             stopper: None,
+            metrics: None,
+            reconnects: None,
         })
     }
 
@@ -1242,8 +1268,63 @@ impl Output {
         .unwrap_or(false)
     }
 
-    fn as_ptr(&self) -> *mut sys::obs_output_t {
+    pub(crate) fn as_ptr(&self) -> *mut sys::obs_output_t {
         self.raw.as_ptr()
+    }
+
+    /// Adds performance metrics to every keyframe, which Twitch wants in a
+    /// stream of several qualities (see `bpm.rs`). H.264 only.
+    pub fn send_metrics(&mut self) {
+        if self.metrics.is_none() {
+            // SAFETY: the output is live; Drop detaches and frees it.
+            self.metrics = Some(unsafe { bpm::attach(self.as_ptr()) });
+        }
+    }
+
+    /// The share of frames the encoder furthest behind left out lately, 0.0
+    /// to 1.0. Only known with [`Output::send_metrics`].
+    pub fn skipped_share(&self) -> f32 {
+        // SAFETY: valid until Drop; it is only read here.
+        (self.metrics).map_or(0.0, |m| unsafe { m.as_ref() }.skipped_share())
+    }
+
+    /// From now on [`Output::reconnects`] counts.
+    pub fn count_reconnects(&mut self) {
+        if self.reconnects.is_some() {
+            return;
+        }
+        let count = NonNull::from(Box::leak(Box::<ReconnectCount>::default()));
+        // SAFETY: the output is live; count stays valid until Drop
+        // disconnects the callbacks.
+        unsafe {
+            let handler = sys::obs_output_get_signal_handler(self.as_ptr());
+            sys::signal_handler_connect(
+                handler,
+                c"reconnect".as_ptr(),
+                Some(on_reconnect),
+                count.as_ptr().cast(),
+            );
+            sys::signal_handler_connect(
+                handler,
+                c"reconnect_success".as_ptr(),
+                Some(on_reconnected),
+                count.as_ptr().cast(),
+            );
+        }
+        self.reconnects = Some(count);
+    }
+
+    /// How the output fared after lost connections.
+    pub fn reconnects(&self) -> Reconnects {
+        self.reconnects.map_or_else(Reconnects::default, |count| {
+            // SAFETY: valid until Drop, and atomic.
+            let count = unsafe { count.as_ref() };
+            Reconnects {
+                tries: count.tries.load(Ordering::Acquire),
+                wait: Duration::from_secs(count.wait_secs.load(Ordering::Relaxed).into()),
+                connected: count.connected.load(Ordering::Relaxed),
+            }
+        })
     }
 
     pub fn set_video_encoder(&self, encoder: &Encoder) {
@@ -1477,6 +1558,8 @@ impl Drop for Output {
         let raw = self.as_ptr();
         let sender = self.stop_sender;
         let file_sender = self.files.as_ref().map(|f| f.sender);
+        let metrics = self.metrics.take();
+        let reconnects = self.reconnects.take();
         release_if_alive(self.generation, "Output", || {
             // SAFETY: the output is live; we disconnect exactly what we
             // connected, then drop our reference.
@@ -1496,6 +1579,23 @@ impl Drop for Output {
                         file_sender.cast(),
                     );
                 }
+                if let Some(reconnects) = reconnects {
+                    sys::signal_handler_disconnect(
+                        handler,
+                        c"reconnect".as_ptr(),
+                        Some(on_reconnect),
+                        reconnects.as_ptr().cast(),
+                    );
+                    sys::signal_handler_disconnect(
+                        handler,
+                        c"reconnect_success".as_ptr(),
+                        Some(on_reconnected),
+                        reconnects.as_ptr().cast(),
+                    );
+                }
+                if let Some(metrics) = metrics {
+                    bpm::detach(raw, metrics);
+                }
                 sys::obs_output_release(raw);
             }
         });
@@ -1507,7 +1607,39 @@ impl Drop for Output {
             // SAFETY: created by Box::into_raw in watch_files and freed only here.
             drop(unsafe { Box::from_raw(file_sender) });
         }
+        if let Some(metrics) = metrics {
+            // SAFETY: a leaked Box from bpm::attach, freed only here.
+            drop(unsafe { Box::from_raw(metrics.as_ptr()) });
+        }
+        if let Some(reconnects) = reconnects {
+            // SAFETY: leaked in count_reconnects, freed only here.
+            drop(unsafe { Box::from_raw(reconnects.as_ptr()) });
+        }
     }
+}
+
+unsafe extern "C" fn on_reconnect(data: *mut c_void, cd: *mut sys::calldata_t) {
+    let mut wait = 0i64;
+    // SAFETY: data is the counter of count_reconnects, still connected; cd is
+    // the signal's calldata, whose integers are 64 bits.
+    let count = unsafe {
+        sys::calldata_get_data(
+            cd,
+            c"timeout_sec".as_ptr(),
+            (&raw mut wait).cast(),
+            size_of::<i64>(),
+        );
+        &*data.cast::<ReconnectCount>()
+    };
+    let wait = u32::try_from(wait).unwrap_or_default();
+    count.wait_secs.store(wait, Ordering::Relaxed);
+    count.tries.fetch_add(1, Ordering::Release);
+}
+
+unsafe extern "C" fn on_reconnected(data: *mut c_void, _cd: *mut sys::calldata_t) {
+    // SAFETY: data is the counter of count_reconnects, still connected.
+    let count = unsafe { &*data.cast::<ReconnectCount>() };
+    count.connected.fetch_add(1, Ordering::Relaxed);
 }
 
 unsafe extern "C" fn on_file_changed(data: *mut c_void, cd: *mut sys::calldata_t) {

@@ -1173,6 +1173,12 @@ export component ControlsPanel inherits Panel {
                 font-size: Theme.size-sm;
                 overflow: elide;
             }
+            if root.streaming && App.stream-qualities != "": Text {
+                text: @tr("Qualities: {}", App.stream-qualities);
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
             Rectangle {
                 vertical-stretch: 1;
             }

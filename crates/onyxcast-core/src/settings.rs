@@ -100,6 +100,10 @@ pub struct Settings {
     /// hasn't been in front yet (`docs/concept.md` §5.28).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub wizard_pending: bool,
+    /// The user agreed that Twitch is told what is in this PC, for Enhanced
+    /// Broadcasting (`docs/concept.md` §5.31).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub twitch_pc_report: bool,
     /// The panel library's categories as the user arranged them; empty for
     /// the built-in ones. Panels are named as in layout files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -920,6 +924,7 @@ impl Default for Settings {
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
             wizard_pending: false,
+            twitch_pc_report: false,
             recent_sources: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),
