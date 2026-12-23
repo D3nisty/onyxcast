@@ -32,6 +32,7 @@ mod filters;
 mod fonts;
 mod hotkeys;
 mod i18n;
+mod ingests;
 mod interact;
 mod item_transitions;
 mod layouts;
@@ -40,19 +41,23 @@ mod library;
 mod live;
 mod notices;
 mod now_playing;
+mod platforms;
 mod plugins;
 mod pngtuber;
 mod projectors;
 mod properties;
 mod raid_history;
 mod remote;
+mod scene_switch;
 mod services;
 mod settings_window;
 mod shoutouts;
 mod theming;
 mod transition;
 mod twitch_actions;
+mod vertical_preview;
 mod window_places;
+mod wizard;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -135,12 +140,18 @@ pub(crate) struct Shell {
     transition_window: RefCell<Option<TransitionWindow>>,
     /// The window for a source's own transitions.
     item_transitions: item_transitions::State,
+    /// Automatic scene switching and its window.
+    scene_switch: scene_switch::State,
+    /// The setup wizard (`docs/concept.md` §5.28).
+    wizard: wizard::State,
     /// The selected source, as the core last reported it.
     selected: Cell<Option<u64>>,
     /// The canvas size, for turning preview clicks into canvas pixels.
     canvas: Cell<(u32, u32)>,
     /// Where the selected source is on the canvas, for the preview's cursor.
     selection: Cell<Option<onyxcast_core::Rect>>,
+    /// The Vertical preview panel.
+    vertical: vertical_preview::VerticalPreview,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
     /// The status line notice's clock.
@@ -247,6 +258,10 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         .map(Settings::load)
         .unwrap_or_default();
     let settings_meter_rate = settings.meter_rate;
+    // Asked before the core and the profiles make their files.
+    settings.wizard_pending |= (settings_path.as_deref())
+        .and_then(std::path::Path::parent)
+        .is_some_and(wizard::is_fresh);
     // Before anything shows text: Slint's and our own, and libobs' plugins'.
     config.locale = i18n::select(i18n::resolve(settings.language)).to_owned();
     let profiles =
@@ -347,9 +362,12 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         transition_rows: Rc::new(VecModel::default()),
         transition_window: RefCell::new(None),
         item_transitions: item_transitions::State::default(),
+        scene_switch: scene_switch::State::default(),
+        wizard: wizard::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
+        vertical: vertical_preview::VerticalPreview::default(),
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
@@ -360,6 +378,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     SHELL.set(Some(shell.clone()));
 
     bind_app(&shell, &shell.main.global::<App>(), Host::Main);
+    camera::bind(&shell, &shell.main.camera());
     docking::connect_main(&shell);
     zoom::set_user(shell.settings.borrow().ui_scale_factor());
     apply_chat_text_size(&shell);
@@ -411,6 +430,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     docking::prepare_native(&shell, &shell.main);
     window_places::after_show(&shell);
     docking::start(&shell);
+    ingests::refresh_soon(&shell);
+    wizard::start(&shell, background);
     drop(shell);
     slint::run_event_loop()?;
 
@@ -451,6 +472,12 @@ fn shut_down(core: &RefCell<Option<Core>>) {
             let _ = window.hide();
         }
         if let Some(window) = shell.item_transitions.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
+        if let Some(window) = shell.scene_switch.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
+        if let Some(window) = shell.wizard.window.borrow_mut().take() {
             let _ = window.hide();
         }
         if let Some(window) = shell.filters_window.borrow_mut().take() {
@@ -519,6 +546,8 @@ app_window!(
     FiltersWindow,
     TransitionWindow,
     ItemTransitionsWindow,
+    SceneSwitchWindow,
+    WizardWindow,
     InteractWindow,
     BrowserDockWindow,
     TwitchWindow,
@@ -540,6 +569,12 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.item_transitions.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.scene_switch.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.wizard.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.filters_window.borrow() {
@@ -599,6 +634,7 @@ impl Shell {
         docking::refresh_texts(self);
         // The default transitions' names ("Cut" → "Schnitt").
         transition::refresh_texts(self);
+        scene_switch::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
         destinations::plan_changed(self);
@@ -607,6 +643,7 @@ impl Shell {
         camera::refresh_texts(self);
         // The settings window's lists and search results.
         settings_window::refresh_texts(self);
+        wizard::refresh_texts(self);
     }
 }
 
@@ -640,6 +677,8 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_studio_mode(main.get_studio_mode());
     app.set_safe_areas(main.get_safe_areas());
     app.set_lock_preview(main.get_lock_preview());
+    app.set_switcher_on(main.get_switcher_on());
+    app.set_switcher_status(main.get_switcher_status());
     app.set_hidden_audio(main.get_hidden_audio());
     app.set_chat_text_size(main.get_chat_text_size());
     app.set_program_scene(main.get_program_scene());
@@ -667,6 +706,8 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_properties_crop(main.get_properties_crop());
     app.set_crop_mode(main.get_crop_mode());
     app.set_keep_aspect(main.get_keep_aspect());
+    app.set_vertical_on(main.get_vertical_on());
+    app.set_vertical_shown(main.get_vertical_shown());
     let theme = shell.theme.borrow();
     style_window(window, &theme.tokens);
 }
@@ -709,6 +750,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     services::bind_app(shell, app);
     browser_docks::bind_app(shell, app, host);
+    vertical_preview::bind_app(app, host);
     properties::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
@@ -731,6 +773,8 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_set_studio_mode(|on| defer(move |shell| set_studio_mode(shell, on)));
     app.on_set_safe_areas(|on| defer(move |shell| set_safe_areas(shell, on)));
     app.on_set_lock_preview(|on| defer(move |shell| set_lock_preview(shell, on)));
+    app.on_set_switcher(|on| defer(move |shell| scene_switch::switch(shell, on)));
+    app.on_show_switcher(|| defer(scene_switch::open));
     app.on_unhide_audio(|| defer(unhide_audio));
     app.on_add_source({
         let commands = commands.clone();
@@ -1009,6 +1053,8 @@ fn apply(shell: &Shell, event: Event) {
                         has_video: s.has_video,
                         isolated: s.record_separately,
                         camera: s.visible && s.kind == Some(onyxcast_core::SourceKind::Camera),
+                        has_vertical: s.vertical.is_some(),
+                        vertical: s.vertical == Some(true),
                     })
                     .collect::<Vec<_>>(),
             );
@@ -1024,6 +1070,7 @@ fn apply(shell: &Shell, event: Event) {
             if flipped {
                 docking::update_preview(shell);
             }
+            vertical_preview::selection_changed(shell);
             plugins::event(shell, for_plugins);
         }
         Event::Transforms(items) => {
@@ -1119,6 +1166,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::AudioDevices { desktop, mic } => {
             settings_window::audio_devices_listed(shell, desktop, mic);
+            wizard::devices_listed(shell);
         }
         Event::Stats(stats) => live::stats_changed(shell, &stats),
         Event::Notice(text) => {
@@ -1127,12 +1175,14 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::Collection(name) => {
             plugins::event(shell, HostEvent::Collection(name.clone()));
+            scene_switch::collection_changed(shell, &name);
             settings_window::collection_changed(shell, name);
         }
         Event::Selected(item) => {
             shell.selected.set(item);
             let id = item.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_selected_source(id));
+            vertical_preview::selection_changed(shell);
             context_menu::selection_changed(shell);
             add_source::selection_changed(shell, item);
         }
@@ -1145,8 +1195,13 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::FileTransitionAdded(_) => transition::added(shell),
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
+        Event::Switcher(state) => scene_switch::show(shell, *state),
+        Event::Pc(pc) => wizard::pc_checked(shell, pc),
+        Event::BandwidthTest(state) => wizard::test_changed(shell, state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),
         Event::SelectionRect(rect) => shell.selection.set(rect),
+        Event::Vertical(picture) => vertical_preview::picture_changed(shell, picture),
+        Event::VerticalSelectionRect(rect) => vertical_preview::selection_rect(shell, rect),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),
         Event::ProjectorRenamed { id, target } => projectors::renamed(shell, id, target),
     }

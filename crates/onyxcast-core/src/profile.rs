@@ -10,7 +10,7 @@ use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::destinations::{self, Destination};
-use crate::{TRACK_COUNT, Tracks};
+use crate::{Picture, TRACK_COUNT, Tracks, VerticalSettings};
 
 pub const PROFILE_SCHEMA: u32 = 1;
 pub const DEFAULT_PROFILE: &str = "Default";
@@ -26,6 +26,8 @@ pub struct Profile {
     pub encoder: EncoderSettings,
     pub recording: RecordingSettings,
     pub video: VideoProfile,
+    /// The second, vertical picture.
+    pub vertical: VerticalSettings,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +41,14 @@ pub struct StreamSettings {
     /// is what the stream goes to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// `server` is the nearest one of the service, measured, and gets
+    /// measured again now and then.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_auto: bool,
+    /// Where the stream goes if `server` can't be reached: the next
+    /// nearest ones, best first. Only used for Twitch's servers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_servers: Vec<String>,
     /// How often to reconnect after the connection drops (0 = never).
     pub reconnect_retries: u32,
     /// Seconds between reconnect attempts.
@@ -59,6 +69,8 @@ impl std::fmt::Debug for StreamSettings {
         f.debug_struct("StreamSettings")
             .field("server", &crate::Redacted(&self.server))
             .field("service", &self.service)
+            .field("server_auto", &self.server_auto)
+            .field("other_servers", &self.other_servers.len())
             .field("reconnect_retries", &self.reconnect_retries)
             .field("reconnect_delay_secs", &self.reconnect_delay_secs)
             .field("delay_secs", &self.delay_secs)
@@ -214,6 +226,7 @@ impl Default for Profile {
             encoder: EncoderSettings::default(),
             recording: RecordingSettings::default(),
             video: VideoProfile::default(),
+            vertical: VerticalSettings::default(),
         }
     }
 }
@@ -223,6 +236,8 @@ impl Default for StreamSettings {
         Self {
             server: String::new(),
             service: None,
+            server_auto: false,
+            other_servers: Vec::new(),
             reconnect_retries: 20,
             reconnect_delay_secs: 2,
             delay_secs: 0,
@@ -317,6 +332,17 @@ impl StreamProtocol {
 }
 
 impl Profile {
+    /// The encoder settings streams of `picture` use: the vertical one has
+    /// its own bitrate and may have its own encoder.
+    pub fn encoder_for(&self, picture: Picture) -> EncoderSettings {
+        let mut encoder = self.encoder.clone();
+        if picture == Picture::Vertical {
+            encoder.video = self.vertical.encoder.unwrap_or(encoder.video);
+            encoder.video_bitrate_kbps = self.vertical.video_bitrate_kbps;
+        }
+        encoder
+    }
+
     /// Checks values a user could have typed in. Returns every problem,
     /// joined by "; ".
     pub fn validate(&self) -> Result<(), String> {
@@ -349,6 +375,15 @@ impl Profile {
         );
         for problem in self.destinations.iter().filter_map(Destination::problem) {
             check(false, problem);
+        }
+        for d in &self.destinations {
+            check(
+                !d.enabled || d.picture == Picture::Horizontal || self.vertical.enabled,
+                tr!(
+                    "{0}: it gets the vertical picture, which is off (Settings → Video)",
+                    d.label()
+                ),
+            );
         }
         let e = &self.encoder;
         check(
@@ -413,6 +448,7 @@ impl Profile {
             }
         }
         check((1..=240).contains(&v.fps), tr!("FPS must be 1–240").into());
+        problems.extend(self.vertical.problems());
         problems
     }
 }

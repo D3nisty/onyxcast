@@ -14,7 +14,7 @@ use onyxcast_obs_sys as sys;
 
 use crate::context::{current_generation, release_if_alive};
 use crate::objects::item_rect;
-use crate::{AsSource, SceneItem};
+use crate::{AsSource, Canvas, SceneItem};
 
 /// A native window handle (`HWND`) as a plain number, so it can be sent to
 /// the thread that owns the libobs core.
@@ -39,6 +39,9 @@ pub struct Display {
 struct Shared {
     selection: Mutex<*mut sys::obs_sceneitem_t>,
     source: Mutex<*mut sys::obs_source_t>,
+    /// The canvas shown instead of the main one (one reference to it), or
+    /// null.
+    canvas: Mutex<*mut sys::obs_canvas_t>,
     /// Show the source at its own size (letterboxed) instead of on the canvas.
     own_size: std::sync::atomic::AtomicBool,
     /// Draw the safe-area guides over the canvas.
@@ -74,6 +77,7 @@ impl Display {
         let shared = Box::into_raw(Box::new(Shared {
             selection: Mutex::new(std::ptr::null_mut()),
             source: Mutex::new(std::ptr::null_mut()),
+            canvas: Mutex::new(std::ptr::null_mut()),
             own_size: AtomicBool::new(false),
             safe_areas: AtomicBool::new(false),
             safe_area_color: AtomicU32::new(u32::from_be_bytes(DEFAULT_SAFE_AREA_COLOR)),
@@ -149,6 +153,27 @@ impl Display {
         }
     }
 
+    /// Shows another canvas than the main one, or the main one again with
+    /// `None`. A source from [`Display::set_source`] is laid out on it too.
+    /// Holds the canvas until it is changed.
+    pub fn set_canvas(&self, canvas: Option<&Canvas>) {
+        // SAFETY: the shared state lives as long as self. The canvas (if
+        // any) is live; we take our own reference, and release the old one
+        // once the draw callback can't see it any more.
+        unsafe {
+            let new = canvas.map_or(std::ptr::null_mut(), |c| {
+                sys::obs_canvas_get_ref(c.as_ptr())
+            });
+            let mut current = (*self.shared)
+                .canvas
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let old = std::mem::replace(&mut *current, new);
+            drop(current);
+            sys::obs_canvas_release(old);
+        }
+    }
+
     /// Fits the shown source to the display at its own size (e.g. a browser
     /// page for interacting) instead of where it sits on the canvas.
     pub fn set_source_own_size(&self, own: bool) {
@@ -218,6 +243,9 @@ impl Drop for Display {
                     sys::obs_sceneitem_release(item);
                 }
                 release_shown(*(*shared).source.lock().unwrap_or_else(|e| e.into_inner()));
+                sys::obs_canvas_release(
+                    *(*shared).canvas.lock().unwrap_or_else(|e| e.into_inner()),
+                );
             }
         });
         if destroyed {
@@ -261,18 +289,31 @@ pub(crate) fn letterbox(base: (u32, u32), area: (u32, u32)) -> (i32, i32, i32, i
 /// Draws the main view into the display, scaled to fit. Runs on libobs'
 /// graphics thread with the graphics context entered.
 unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
+    // SAFETY: param is the shared state, which outlives the callback.
+    let shared = unsafe { &*param.cast::<Shared>() };
+    // Held until drawing is done, like the source below.
+    let Ok(canvas_guard) = shared.canvas.lock() else {
+        return;
+    };
+    let canvas = *canvas_guard;
     let mut ovi = MaybeUninit::<sys::obs_video_info>::zeroed();
     // SAFETY: ovi is writable; libobs fills it when video is initialised.
-    if !unsafe { sys::obs_get_video_info(ovi.as_mut_ptr()) } {
+    // The canvas is live while we hold its lock.
+    let known = unsafe {
+        if canvas.is_null() {
+            sys::obs_get_video_info(ovi.as_mut_ptr())
+        } else {
+            sys::obs_canvas_get_video_info(canvas, ovi.as_mut_ptr())
+        }
+    };
+    if !known {
         return;
     }
-    // SAFETY: obs_get_video_info returned true, so ovi is initialised.
+    // SAFETY: the call above returned true, so ovi is initialised.
     let ovi = unsafe { ovi.assume_init() };
     if ovi.base_width == 0 || ovi.base_height == 0 {
         return;
     }
-    // SAFETY: param is the shared state, which outlives the callback.
-    let shared = unsafe { &*param.cast::<Shared>() };
     // Held until drawing is done, so the source can't be released meanwhile.
     let Ok(guard) = shared.source.lock() else {
         return;
@@ -302,10 +343,12 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
         sys::gs_projection_push();
         sys::gs_ortho(0.0, bw as f32, 0.0, bh as f32, -100.0, 100.0);
         sys::gs_set_viewport(x, y, w, h);
-        if source.is_null() {
+        if !source.is_null() {
+            sys::obs_source_video_render(source);
+        } else if canvas.is_null() {
             sys::obs_render_main_texture();
         } else {
-            sys::obs_source_video_render(source);
+            sys::obs_render_canvas_texture(canvas);
         }
         if !own {
             // One preview pixel in canvas pixels, for line widths.

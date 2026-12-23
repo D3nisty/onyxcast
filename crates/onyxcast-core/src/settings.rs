@@ -81,6 +81,9 @@ pub struct Settings {
     /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
     /// in the Windows Credential Manager, never here.
     pub twitch: TwitchSettings,
+    pub youtube: YouTubeSettings,
+    pub kick: KickSettings,
+    pub chat: ChatSettings,
     pub alerts: AlertSettings,
     pub goal: GoalSettings,
     /// Remote control (`docs/concept.md` §5.25). Its password is in the
@@ -93,6 +96,10 @@ pub struct Settings {
     /// (`docs/concept.md` §5.5).
     #[serde(skip_serializing_if = "SettingsWindowSettings::is_default")]
     pub settings_window: SettingsWindowSettings,
+    /// The setup wizard still has to open by itself: a fresh install that
+    /// hasn't been in front yet (`docs/concept.md` §5.28).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wizard_pending: bool,
     /// The panel library's categories as the user arranged them; empty for
     /// the built-in ones. Panels are named as in layout files.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -579,6 +586,35 @@ pub struct TwitchSettings {
     pub auto_shoutout_viewers: u32,
 }
 
+/// YouTube settings that are not secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct YouTubeSettings {
+    /// The OAuth client ID of the user's Google Cloud project; empty turns
+    /// YouTube off. Its client secret is in the Credential Manager.
+    pub client_id: String,
+}
+
+/// Kick settings that are not secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KickSettings {
+    /// The Client ID of the user's Kick app; empty turns Kick off. Its
+    /// client secret is in the Credential Manager.
+    pub client_id: String,
+    /// Chat and events come through the user's own tunnel.
+    pub receive: bool,
+}
+
+/// The Chat panel's settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatSettings {
+    /// The platform chosen for sending ("twitch", "youtube" or "kick");
+    /// empty until the user chooses one.
+    pub target: String,
+}
+
 /// System-wide hotkeys (they work while a game has focus). Each is an
 /// accelerator like `"Ctrl+Shift+F9"`, or `None` for unbound. Scene and
 /// quick transition hotkeys belong to the scene collection instead.
@@ -604,6 +640,7 @@ pub struct HotkeySettings {
     pub twitch_marker: Option<String>,
     pub twitch_clip: Option<String>,
     pub twitch_shoutout: Option<String>,
+    pub toggle_scene_switcher: Option<String>,
     pub camera_autofocus: Option<String>,
     pub camera_record: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
@@ -635,6 +672,8 @@ pub enum HotkeyAction {
     TwitchClip,
     /// Gives whoever raided last a shoutout.
     TwitchShoutout,
+    /// The master switch of the automatic scene switching.
+    ToggleSceneSwitcher,
     /// The Camera panel's camera holds autofocus, or lets go.
     CameraAutofocus,
     /// Starts or stops the recording on that camera's card.
@@ -673,7 +712,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -693,6 +732,7 @@ impl HotkeyAction {
         Self::TwitchMarker,
         Self::TwitchClip,
         Self::TwitchShoutout,
+        Self::ToggleSceneSwitcher,
         Self::CameraAutofocus,
         Self::CameraRecord,
     ];
@@ -720,6 +760,7 @@ impl HotkeyAction {
             Self::TwitchMarker => tr!("Set a Twitch stream marker"),
             Self::TwitchClip => tr!("Create a Twitch clip"),
             Self::TwitchShoutout => tr!("Shoutout to the last raider"),
+            Self::ToggleSceneSwitcher => tr!("Automatic scene switching on/off"),
             Self::CameraAutofocus => tr!("Camera: hold/release autofocus"),
             Self::CameraRecord => tr!("Camera: start/stop recording in the camera"),
         }
@@ -750,6 +791,7 @@ impl HotkeyAction {
             Self::TwitchMarker => "twitch_marker",
             Self::TwitchClip => "twitch_clip",
             Self::TwitchShoutout => "twitch_shoutout",
+            Self::ToggleSceneSwitcher => "toggle_scene_switcher",
             Self::CameraAutofocus => "camera_autofocus",
             Self::CameraRecord => "camera_record",
         }
@@ -759,6 +801,7 @@ impl HotkeyAction {
         match self {
             Self::ToggleMute(_) => HotkeyGroup::Audio,
             Self::Transition => HotkeyGroup::Transitions,
+            Self::ToggleSceneSwitcher => HotkeyGroup::Scenes,
             _ => HotkeyGroup::General,
         }
     }
@@ -789,6 +832,7 @@ impl HotkeySettings {
             HotkeyAction::TwitchMarker => &self.twitch_marker,
             HotkeyAction::TwitchClip => &self.twitch_clip,
             HotkeyAction::TwitchShoutout => &self.twitch_shoutout,
+            HotkeyAction::ToggleSceneSwitcher => &self.toggle_scene_switcher,
             HotkeyAction::CameraAutofocus => &self.camera_autofocus,
             HotkeyAction::CameraRecord => &self.camera_record,
         }
@@ -810,6 +854,7 @@ impl HotkeySettings {
             HotkeyAction::TwitchMarker => &mut self.twitch_marker,
             HotkeyAction::TwitchClip => &mut self.twitch_clip,
             HotkeyAction::TwitchShoutout => &mut self.twitch_shoutout,
+            HotkeyAction::ToggleSceneSwitcher => &mut self.toggle_scene_switcher,
             HotkeyAction::CameraAutofocus => &mut self.camera_autofocus,
             HotkeyAction::CameraRecord => &mut self.camera_record,
         }
@@ -858,12 +903,16 @@ impl Default for Settings {
             safe_areas: false,
             lock_preview: false,
             twitch: TwitchSettings::default(),
+            youtube: YouTubeSettings::default(),
+            kick: KickSettings::default(),
+            chat: ChatSettings::default(),
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),
             camera: CameraSettings::default(),
             settings_window: SettingsWindowSettings::default(),
             library: Vec::new(),
+            wizard_pending: false,
             recent_sources: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),
@@ -1369,6 +1418,7 @@ mod tests {
             "twitch_marker",
             "twitch_clip",
             "twitch_shoutout",
+            "toggle_scene_switcher",
         ] {
             assert!(text.contains(&format!("{key} = \"Ctrl+F")), "{key}: {text}");
         }

@@ -26,6 +26,9 @@ export struct SourceRow {
     isolated: bool,
     // A video capture device.
     camera: bool,
+    // There is a vertical picture and it can be in it; and whether it is.
+    has-vertical: bool,
+    vertical: bool,
 }
 
 // One property of the selected source (docs/concept.md §5.2). `kind`:
@@ -84,7 +87,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, camera, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -182,13 +185,38 @@ export struct ChatToken {
 }
 
 // A chat message (docs/concept.md §5.6). `has-color`: the user chose a
-// name colour.
+// name colour. `platform`: "twitch", "youtube" or "kick".
 export struct ChatLine {
+    platform: string,
     user: string,
     color: color,
     has-color: bool,
     badges: [ChatToken],
     words: [ChatToken],
+}
+
+// A chat platform that is set up. `shown`: its messages are in the Chat
+// panel. `target`: a typed message goes there.
+export struct ChatPlatform {
+    id: string,
+    name: string,
+    shown: bool,
+    target: bool,
+}
+
+// A YouTube or Kick account in the settings. `chat`: a line about its
+// chat. `waiting`: it connects, or waits for the login; `page`: that is
+// approved on a page. `stored`: the client secret is. `opens`, `closes`:
+// the chat can be opened or closed by hand.
+export struct ChatAccount {
+    status: string,
+    chat: string,
+    connected: bool,
+    waiting: bool,
+    page: bool,
+    stored: bool,
+    opens: bool,
+    closes: bool,
 }
 
 // An emote in the picker: its code and, once loaded, its picture
@@ -217,7 +245,9 @@ export struct EmoteInsert {
 }
 
 // One entry of the activity feed. `kind`: "follow", "subscription",
-// "resubscription", "gift", "cheer", "raid" or "tip".
+// "resubscription", "gift", "cheer", "raid" or "tip"; from YouTube
+// "superchat", "membership", "membership_milestone" or "membership_gift";
+// from Kick "kicks".
 export struct ActivityLine {
     kind: string,
     summary: string,
@@ -364,6 +394,12 @@ export global App {
     // Lock Preview: sources can be selected but not moved or resized.
     in property <bool> lock-preview;
     callback set-lock-preview(bool);
+    // Automatic scene switching: its master switch, what it did last (or
+    // is waiting for), and its window.
+    in property <bool> switcher-on;
+    in property <string> switcher-status;
+    callback set-switcher(bool);
+    callback show-switcher();
     // The scene the audience sees: the program in studio mode.
     out property <int> live-scene: root.studio-mode ? root.program-scene : root.current-scene;
     callback studio-transition();
@@ -457,6 +493,19 @@ export global App {
     in property <string> streamelements-status;
     // Oldest first.
     in property <[ChatLine]> chat;
+    // The chats that are set up, and what there is to say about them.
+    in property <[ChatPlatform]> chat-platforms;
+    in property <string> chat-notes: @tr("Twitch is not connected");
+    in property <bool> chat-needs-settings: true;
+    // Where a typed message goes, and whether it can now.
+    in property <string> chat-target: "twitch";
+    in property <string> chat-target-name: "Twitch";
+    in property <bool> chat-can-send;
+    // The target's chat waits to be opened by hand (YouTube).
+    in property <bool> chat-can-open;
+    in property <string> activity-status;
+    in property <ChatAccount> youtube-account;
+    in property <ChatAccount> kick-account;
     // Milliseconds, counting while animated emotes are in the chat.
     in property <int> chat-ms;
     // The Chat panel's text size (Settings → Appearance); 0px follows the theme.
@@ -498,6 +547,11 @@ export global App {
     in property <CropRow> properties-crop;
     // The preview's mouse cursor (see PreviewPanel.cursor), set on hover.
     in property <string> preview-cursor;
+    // The vertical picture is on, the selected source shows in it, and the
+    // mouse cursor over its preview.
+    in property <bool> vertical-on;
+    in property <bool> vertical-shown;
+    in property <string> vertical-cursor;
     // Preview modes: dragging handles crops; corners keep the aspect ratio.
     in-out property <bool> crop-mode;
     in-out property <bool> keep-aspect: true;
@@ -588,6 +642,18 @@ export global App {
     callback crop-source(int, CropRow);
     // Delete or arrow keys in the preview: "delete", "left", "right", "up", "down".
     callback preview-key(string, /* shift */ bool);
+    // The same for the Vertical preview panel (src/vertical_preview.rs).
+    callback vertical-geometry(int, int, int, int);
+    callback vertical-mouse(string, int, int, int, int, /* free */ bool, /* crop */ bool);
+    callback vertical-hover(int, int, int, int);
+    callback vertical-key(string, /* shift */ bool);
+    callback vertical-menu(int, int, int, int, length, length);
+    callback set-vertical-visible(int, bool);
+    // "fit" or "fill".
+    callback arrange-vertical(int, string);
+    // Asks first, then arranges the scene automatically again.
+    callback reset-vertical();
+    callback open-vertical-settings();
     callback set-source-visible(int, bool);
     // OBS's padlock: a locked source can't be moved or resized in the preview.
     callback set-source-locked(int, bool);
@@ -638,7 +704,19 @@ export global App {
     callback plugin-slider(int, string, float);
     callback plugin-input(int, string, string);
     // Platform services.
-    callback send-chat(string);
+    // Sends a message to one platform; false: it wasn't taken, so the text
+    // stays in the input.
+    callback send-chat(/* platform */ string, /* text */ string) -> bool;
+    // Which platform messages go to, and whose are shown.
+    callback chat-choose(string);
+    callback chat-show(string, bool);
+    // Opens YouTube's chat without a stream, or closes it.
+    callback youtube-chat(bool);
+    // The YouTube and Kick accounts, by platform: log in, open the login's
+    // page, log out (or cancel).
+    callback account-connect(string);
+    callback account-page(string);
+    callback account-disconnect(string);
     // The emote picker: shows a tab (0 Twitch, 1 7TV, 2 Recent) filtered
     // by a channel (an index into `emote-groups`, -1 all) and a search;
     // opened (refreshes stale lists); a cell came into view (index, code:

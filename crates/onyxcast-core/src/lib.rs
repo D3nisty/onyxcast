@@ -18,6 +18,7 @@
 
 #![cfg(windows)]
 
+mod bandwidth;
 mod camera_settings;
 mod chime;
 mod collections;
@@ -27,9 +28,12 @@ pub use engine::{Handle, handle_at};
 mod mixer;
 mod overlay;
 mod profile;
+mod recommend;
 mod settings;
 mod sources;
 mod stream_services;
+mod switcher;
+mod vertical;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -37,6 +41,10 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use bandwidth::{
+    BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestError, BandwidthTestState, TWITCH,
+    is_twitch_ingest,
+};
 pub use camera_settings::{CameraPreset, CameraSettings, SavedCamera};
 pub use chime::default_alert_sound;
 pub use collections::{
@@ -67,6 +75,7 @@ pub use onyxcast_obs::{
     set_window_enabled, show_again, started_without_activation, store_secret, user_ui_language,
     utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
+pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn, ListFormat,
     ListItem, Order, Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
@@ -80,6 +89,7 @@ pub use profile::{
     RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings, VideoEncoder,
     VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
+pub use recommend::{Advised, Choice, Facts, Purpose, Recommendation, recommend};
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
@@ -89,9 +99,16 @@ pub use settings::{
 };
 pub use sources::{CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{
-    OwnServer, Recommended, ServiceServer, StreamService, load_stream_services,
-    parse_stream_services, services_file, with_builtin_services,
+    OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
+    load_stream_services, parse_stream_services, services_file, with_builtin_services,
 };
+
+pub use switcher::{
+    Fired, MAX_RULE_SECS, Otherwise, RuleId, RuleProblem, SwitchRule, SwitchWhen, SwitcherChange,
+    SwitcherConfig, SwitcherNames, SwitcherState, rule_problem,
+};
+
+pub use vertical::{Picture, VerticalSettings};
 
 /// Identifies a scene for as long as the core runs.
 pub type SceneId = u64;
@@ -142,6 +159,19 @@ pub enum Command {
     },
     SetProgramEnabled(bool),
     DetachProgram,
+    /// The vertical preview's window (see [`Command::AttachPreview`]). It
+    /// stays empty while the vertical picture is off.
+    AttachVertical {
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    ResizeVertical {
+        width: u32,
+        height: u32,
+    },
+    SetVerticalEnabled(bool),
+    DetachVertical,
     /// Studio mode: selecting a scene only changes the preview, and
     /// [`Command::StudioTransition`] sends it live. Off, what is live stays.
     SetStudioMode(bool),
@@ -295,6 +325,11 @@ pub enum Command {
     },
     RemoveSource(ItemId),
     SetSourceVisible(ItemId, bool),
+    /// Shows or hides a source in the vertical picture only.
+    SetVerticalVisible(ItemId, bool),
+    /// Arranges the vertical version of the current scene anew from the
+    /// horizontal one.
+    ResetVerticalLayout,
     /// Locks or unlocks a source (OBS's padlock): a locked one can be
     /// selected but not moved or resized in the preview. Saved as `locked`.
     SetSourceLocked(ItemId, bool),
@@ -423,7 +458,22 @@ pub enum Command {
         /// Dragging a handle crops instead of resizing (Alt).
         crop: bool,
     },
-    /// Moves a source up or down in its scene's stacking order.
+    /// [`Command::PreviewMouse`] in the vertical preview, in the vertical
+    /// canvas's pixels.
+    VerticalMouse {
+        action: MouseAction,
+        x: f32,
+        y: f32,
+        pixel: f32,
+        free: bool,
+        crop: bool,
+    },
+    /// [`Command::ArrangeSource`] in the vertical picture.
+    ArrangeVertical(ItemId, Arrange),
+    /// [`Command::NudgeSource`] in the vertical picture.
+    NudgeVertical(ItemId, f32, f32),
+    /// Moves a source up or down in its scene's stacking order, in both
+    /// pictures.
     MoveSource(ItemId, Order),
     /// Places a source on the canvas with a preset.
     ArrangeSource(ItemId, Arrange),
@@ -511,6 +561,8 @@ pub enum Command {
     /// Shows a source's own transitions ([`Event::ItemTransitions`]), or
     /// stops (`None`).
     ShowItemTransitions(Option<ItemId>),
+    /// Changes the automatic scene switching of the open collection.
+    Switcher(SwitcherChange),
     /// Gives a source a transition of this type for when it is shown or
     /// hidden, or none.
     SetItemTransition {
@@ -531,6 +583,13 @@ pub enum Command {
         name: String,
         value: PropertyValue,
     },
+    /// Measures the upload to a server that hides the test from viewers
+    /// ([`Event::BandwidthTest`]). Refused while streaming, recording or
+    /// with the replay buffer on; starting one of them cancels the test.
+    StartBandwidthTest(Box<BandwidthTest>),
+    CancelBandwidthTest,
+    /// Asks what the PC has; answered with [`Event::Pc`].
+    CheckPc,
     PressItemTransitionButton {
         item: ItemId,
         turn: ItemTurn,
@@ -571,6 +630,8 @@ pub enum CameraLayout {
 pub enum Arrange {
     /// As large as fits on the canvas, keeping the aspect ratio, centred.
     Fit,
+    /// Covers the canvas, keeping the aspect ratio: the rest is outside.
+    Fill,
     /// Fills the canvas exactly.
     Stretch,
     /// Centred, same size.
@@ -780,6 +841,17 @@ pub struct SourceInfo {
     pub has_video: bool,
     /// Also recorded to a file of its own ([`Command::SetRecordSeparately`]).
     pub record_separately: bool,
+    /// Whether it shows in the vertical picture; `None` while that is off,
+    /// and for a source without a picture.
+    pub vertical: Option<bool>,
+}
+
+/// The vertical picture while it is on (see [`VerticalSettings`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerticalPicture {
+    /// Its canvas, in pixels.
+    pub width: u32,
+    pub height: u32,
 }
 
 /// The recording output's state.
@@ -915,6 +987,10 @@ impl Command {
                 "SetItemTransitionProperty {{ item: {item}, turn: {turn:?}, name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
             ),
+            // A rule can name what the user has open.
+            Self::Switcher(SwitcherChange::Save(rule)) => {
+                format!("Switcher(Save(rule {}))", rule.id)
+            }
             other => format!("{other:?}"),
         }
     }
@@ -1038,6 +1114,10 @@ pub enum Event {
         desktop: Vec<ListItem>,
         mic: Vec<ListItem>,
     },
+    /// What the PC has ([`Command::CheckPc`]).
+    Pc(PcInfo),
+    /// The upload test ([`Command::StartBandwidthTest`]) got on or ended.
+    BandwidthTest(BandwidthTestState),
     Stats(Stats),
     /// The scene collection now in use.
     Collection(String),
@@ -1058,6 +1138,9 @@ pub enum Event {
     /// The transitions asked for with [`Command::ShowItemTransitions`],
     /// sent again when they change; `None` when their source is gone.
     ItemTransitions(Option<ItemTransitions>),
+    /// The automatic scene switching, whenever something about it changes:
+    /// its rules, the names they can use, or which one acted last.
+    Switcher(Box<SwitcherState>),
     /// The canvas size in pixels, at start and when it changes.
     Canvas {
         width: u32,
@@ -1066,6 +1149,11 @@ pub enum Event {
     /// Where the selected source is, in canvas pixels, while it shows in
     /// the preview; sent when it changes (for the mouse cursor there).
     SelectionRect(Option<Rect>),
+    /// The vertical picture was turned on or off or has another size; also
+    /// sent at start.
+    Vertical(Option<VerticalPicture>),
+    /// [`Event::SelectionRect`] in the vertical picture.
+    VerticalSelectionRect(Option<Rect>),
     /// A projector's display is gone, asked for or because its scene or
     /// source was removed (with a notice): its window may go now.
     ProjectorClosed(u64),
@@ -1130,6 +1218,24 @@ impl Default for CoreConfig {
             mixer_filters: appdata.map(|d| d.join("Onyxcast").join("mixer-filters.json")),
         }
     }
+}
+
+/// What the setup wizard shows of the PC, and bases its advice on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PcInfo {
+    /// The graphics cards; the first one renders the video.
+    pub graphics: Vec<String>,
+    /// Whether streams and recordings can be encoded with NVENC.
+    pub nvenc: bool,
+    /// The graphics card can also encode HEVC and AV1.
+    pub hevc: bool,
+    pub av1: bool,
+    pub cpu: String,
+    pub cpu_threads: usize,
+    /// The primary monitor's width, height and refresh rate.
+    pub monitor: Option<(u32, u32, Option<u32>)>,
+    /// Free bytes on the drive with the recordings folder.
+    pub free_disk: Option<u64>,
 }
 
 /// The running core thread. Dropping it shuts the core down and waits for

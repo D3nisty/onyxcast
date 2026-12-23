@@ -31,8 +31,13 @@ pub(crate) struct Alerts {
     timer: Timer,
 }
 
-/// A follow, sub, cheer, raid or tip arrived.
+/// A follow, sub, cheer, raid or tip arrived. YouTube's and Kick's stay out
+/// of the picture, alerts and goal bar alike: Twitch's simulcasting rules
+/// (Terms of Service, section 11) forbid them on the Twitch stream.
 pub(crate) fn activity(shell: &Shell, activity: &Activity) {
+    if activity.service.is_foreign() {
+        return;
+    }
     count_towards_goal(shell, activity);
     let alert = {
         let settings = shell.settings.borrow();
@@ -126,6 +131,12 @@ fn wanted(settings: &AlertSettings, kind: &ActivityKind) -> bool {
         ActivityKind::Cheer { .. } => settings.cheers,
         ActivityKind::Raid { .. } => settings.raids,
         ActivityKind::Tip { .. } => settings.tips,
+        // Only on YouTube and Kick, which get no alerts.
+        ActivityKind::SuperChat { .. }
+        | ActivityKind::Membership { .. }
+        | ActivityKind::MemberMilestone { .. }
+        | ActivityKind::GiftMemberships { .. }
+        | ActivityKind::Kicks { .. } => false,
     }
 }
 
@@ -159,6 +170,11 @@ fn view(
             who
         ),
         ActivityKind::Tip { amount, .. } => tr!("{0} tipped {1}!", who, amount),
+        ActivityKind::SuperChat { .. }
+        | ActivityKind::Membership { .. }
+        | ActivityKind::MemberMilestone { .. }
+        | ActivityKind::GiftMemberships { .. }
+        | ActivityKind::Kicks { .. } => activity.summary(),
     };
     AlertView {
         title: clean(&title, MAX_TITLE),

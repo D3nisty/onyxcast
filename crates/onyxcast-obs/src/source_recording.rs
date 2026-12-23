@@ -14,7 +14,7 @@ use crate::context::{current_generation, release_if_alive};
 use crate::{Context, Data, Encoder, Error, Output, Source};
 
 /// A view that renders one source into its own video pipeline.
-struct SourceView {
+pub(crate) struct SourceView {
     raw: NonNull<sys::obs_view_t>,
     video: NonNull<sys::video_t>,
     size: (u32, u32),
@@ -32,6 +32,97 @@ impl Drop for SourceView {
             sys::obs_view_set_source(raw, 0, ptr::null_mut());
             sys::obs_view_destroy(raw);
         });
+    }
+}
+
+impl SourceView {
+    /// Renders `source` at `size` (its own size if `None`, or the canvas
+    /// size while it has none yet), at the main video's frame rate.
+    pub(crate) fn new(
+        source: &Source,
+        name: &str,
+        size: Option<(u32, u32)>,
+    ) -> Result<Self, Error> {
+        // SAFETY: a plain C struct of numbers and a pointer, for which all
+        // zeroes is a valid value.
+        let mut ovi: sys::obs_video_info = unsafe { std::mem::zeroed() };
+        // SAFETY: libobs is running while `source` can be used; ovi is a
+        // valid out-parameter.
+        let got = unsafe { sys::obs_get_video_info(&mut ovi) };
+        if !got {
+            return Err(Error::CreateFailed {
+                kind: "view",
+                id: name.into(),
+            });
+        }
+        let (width, height) = match size.unwrap_or_else(|| source.size()) {
+            (0, _) | (_, 0) => (ovi.base_width, ovi.base_height),
+            size => size,
+        };
+        let size = (even(width), even(height));
+        ovi.base_width = size.0;
+        ovi.base_height = size.1;
+        ovi.output_width = size.0;
+        ovi.output_height = size.1;
+
+        // SAFETY: libobs is running; the view takes its own reference to
+        // the source (obs_view_set_source), and obs_view_add2 copies ovi.
+        unsafe {
+            let raw = sys::obs_view_create();
+            let Some(raw) = NonNull::new(raw) else {
+                return Err(Error::CreateFailed {
+                    kind: "view",
+                    id: name.into(),
+                });
+            };
+            sys::obs_view_set_source(raw.as_ptr(), 0, source.as_ptr());
+            let video = sys::obs_view_add2(raw.as_ptr(), &mut ovi);
+            let Some(video) = NonNull::new(video) else {
+                sys::obs_view_set_source(raw.as_ptr(), 0, ptr::null_mut());
+                sys::obs_view_destroy(raw.as_ptr());
+                return Err(Error::CreateFailed {
+                    kind: "view video",
+                    id: name.into(),
+                });
+            };
+            Ok(Self {
+                raw,
+                video,
+                size,
+                generation: current_generation(),
+            })
+        }
+    }
+
+    /// A video encoder fed by this view. It must be dropped before it.
+    pub(crate) fn create_encoder(
+        &self,
+        encoder_id: &str,
+        name: &str,
+        settings: &Data,
+    ) -> Result<Encoder, Error> {
+        let (cid, cname) = (
+            crate::data::cstring(encoder_id),
+            crate::data::cstring(&format!("{name} Video")),
+        );
+        // SAFETY: libobs is running; the encoder is attached to the view's
+        // video, which outlives it.
+        let raw = unsafe {
+            let raw = sys::obs_video_encoder_create(
+                cid.as_ptr(),
+                cname.as_ptr(),
+                settings.as_ptr(),
+                ptr::null_mut(),
+            );
+            if !raw.is_null() {
+                sys::obs_encoder_set_video(raw, self.video.as_ptr());
+            }
+            raw
+        };
+        Encoder::from_owned(raw).ok_or_else(|| Error::CreateFailed {
+            kind: "video encoder",
+            id: encoder_id.into(),
+        })
     }
 }
 
@@ -84,78 +175,8 @@ impl Context {
         output_settings: &Data,
         audio: &[Encoder],
     ) -> Result<SourceRecording, Error> {
-        // SAFETY: a plain C struct of numbers and a pointer, for which all
-        // zeroes is a valid value.
-        let mut ovi: sys::obs_video_info = unsafe { std::mem::zeroed() };
-        // SAFETY: libobs is running while `self` lives; ovi is a valid
-        // out-parameter.
-        let got = unsafe { sys::obs_get_video_info(&mut ovi) };
-        if !got {
-            return Err(Error::CreateFailed {
-                kind: "view",
-                id: name.into(),
-            });
-        }
-        let (width, height) = match source.size() {
-            (0, _) | (_, 0) => (ovi.base_width, ovi.base_height),
-            size => size,
-        };
-        let size = (even(width), even(height));
-        ovi.base_width = size.0;
-        ovi.base_height = size.1;
-        ovi.output_width = size.0;
-        ovi.output_height = size.1;
-
-        // SAFETY: libobs is running; the view takes its own reference to
-        // the source (obs_view_set_source), and obs_view_add2 copies ovi.
-        let view = unsafe {
-            let raw = sys::obs_view_create();
-            let Some(raw) = NonNull::new(raw) else {
-                return Err(Error::CreateFailed {
-                    kind: "view",
-                    id: name.into(),
-                });
-            };
-            sys::obs_view_set_source(raw.as_ptr(), 0, source.as_ptr());
-            let video = sys::obs_view_add2(raw.as_ptr(), &mut ovi);
-            let Some(video) = NonNull::new(video) else {
-                sys::obs_view_set_source(raw.as_ptr(), 0, ptr::null_mut());
-                sys::obs_view_destroy(raw.as_ptr());
-                return Err(Error::CreateFailed {
-                    kind: "view video",
-                    id: name.into(),
-                });
-            };
-            SourceView {
-                raw,
-                video,
-                size,
-                generation: current_generation(),
-            }
-        };
-
-        let (cid, cname) = (
-            crate::data::cstring(encoder_id),
-            crate::data::cstring(&format!("{name} Video")),
-        );
-        // SAFETY: libobs is running; the encoder is attached to the view's
-        // video, which lives until `view` drops, after the encoder.
-        let raw = unsafe {
-            let raw = sys::obs_video_encoder_create(
-                cid.as_ptr(),
-                cname.as_ptr(),
-                encoder_settings.as_ptr(),
-                ptr::null_mut(),
-            );
-            if !raw.is_null() {
-                sys::obs_encoder_set_video(raw, view.video.as_ptr());
-            }
-            raw
-        };
-        let video = Encoder::from_owned(raw).ok_or_else(|| Error::CreateFailed {
-            kind: "video encoder",
-            id: encoder_id.into(),
-        })?;
+        let view = SourceView::new(source, name, None)?;
+        let video = view.create_encoder(encoder_id, name, encoder_settings)?;
         let output = self.create_output(output_id, name, output_settings)?;
         output.set_video_encoder(&video);
         for (track, encoder) in audio.iter().enumerate() {

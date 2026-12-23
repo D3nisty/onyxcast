@@ -20,7 +20,8 @@ import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
 import { ColorPicker } from "color_picker.slint";
-import { DestinationList } from "destinations.slint";
+import { DestinationList, Destinations } from "destinations.slint";
+import { PlatformAccount } from "platforms.slint";
 
 // A colour of the theme being edited.
 export struct ThemeColorRow {
@@ -351,6 +352,12 @@ export component SettingsWindow inherits Window {
     in-out property <string> new-collection-name;
     // OBS Studio's collections on this PC, by name.
     in property <[string]> obs-collections;
+    // Twitch: its nearest server is used, and the list can be measured.
+    in-out property <bool> server-auto;
+    in property <bool> servers-measurable;
+    in-out property <bool> servers-measuring;
+    // Below the server list: the address or, on automatic, the server now.
+    in property <string> server-note;
 
     // --- Stream ------------------------------------------------------------------
     in-out property <string> server;
@@ -417,6 +424,13 @@ export component SettingsWindow inherits Window {
     in-out property <string> canvas;
     in-out property <string> output;
     in-out property <string> fps;
+    // The second, vertical picture.
+    in-out property <bool> vertical-enabled;
+    in-out property <string> vertical-size;
+    // "main" for the horizontal picture's encoder, else as `encoder`.
+    in-out property <string> vertical-encoder: "main";
+    in-out property <string> vertical-bitrate;
+    in-out property <bool> vertical-record;
 
     // --- Hotkeys -----------------------------------------------------------------
     in property <[HotkeyRow]> hotkeys;
@@ -460,6 +474,14 @@ export component SettingsWindow inherits Window {
     callback twitch-connect();
     callback twitch-disconnect();
     callback open-activation();
+    // The user's own YouTube and Kick apps; the secret fields stay empty.
+    in-out property <string> youtube-client-id;
+    in-out property <string> youtube-client-secret;
+    in-out property <string> kick-client-id;
+    in-out property <string> kick-client-secret;
+    in-out property <bool> kick-receive;
+    callback apply-platform(/* platform */ string, /* id */ string, /* secret */ string);
+    callback choose-kick-receive(bool);
     // "streamlabs" or "streamelements"; an empty token removes the stored one.
     callback set-tip-token(string, string);
 
@@ -561,6 +583,8 @@ export component SettingsWindow inherits Window {
     callback add-collection(string);
     callback delete-collection();
     callback import-obs(int);
+    callback open-wizard();
+    callback measure-servers();
     callback clear-key();
     callback hotkey-captured(int, string, bool, bool, bool, bool);
     callback hotkey-cleared(int);
@@ -650,6 +674,9 @@ export component SettingsWindow inherits Window {
     // named, so such options point at a block around them.
     pure function span(anchor: string) -> Span {
         // General
+        if anchor == "wizard" {
+            return { top: wizard-heading.y, height: wizard-row.y + wizard-row.height - wizard-heading.y };
+        }
         if anchor == "profile" {
             return { top: profile-heading.y, height: profile-row.y + profile-row.height - profile-heading.y };
         }
@@ -731,6 +758,18 @@ export component SettingsWindow inherits Window {
         if anchor == "fps" {
             return { top: fps-row.y, height: fps-row.height };
         }
+        if anchor == "vertical" {
+            return { top: vertical-heading.y, height: vertical-row.y + vertical-row.height - vertical-heading.y };
+        }
+        if anchor == "vertical-size" {
+            return { top: vertical-size-row.y, height: vertical-size-row.height };
+        }
+        if anchor == "vertical-encoder" {
+            return { top: vertical-encoder-row.y, height: vertical-bitrate-row.y + vertical-bitrate-row.height - vertical-encoder-row.y };
+        }
+        if anchor == "vertical-record" {
+            return { top: vertical-record-row.y, height: vertical-record-row.height };
+        }
         // Audio
         if anchor == "audio" {
             // The heading, and device row `audio-row` below the hint.
@@ -752,6 +791,12 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "auto-shoutout" {
             return { top: auto-shoutout-row.y, height: auto-shoutout-hint.y + auto-shoutout-hint.height - auto-shoutout-row.y };
+        }
+        if anchor == "youtube" {
+            return { top: youtube-rows.y, height: youtube-rows.height };
+        }
+        if anchor == "kick" {
+            return { top: kick-rows.y, height: kick-rows.height };
         }
         if anchor == "streamlabs" {
             return { top: streamlabs-row.y, height: streamlabs-hint.y + streamlabs-hint.height - streamlabs-row.y };
@@ -970,6 +1015,23 @@ export component SettingsWindow inherits Window {
                         root.anchor = "";
                     }
 
+                    wizard-heading := Section {
+                        text: @tr("SETUP");
+                    }
+                    Hint {
+                        text: @tr("A few questions and an upload test, then good settings for this PC. Nothing changes before you agree.");
+                    }
+                    wizard-row := HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Setup wizard…");
+                            clicked => {
+                                root.open-wizard();
+                            }
+                        }
+                    }
+
+                    Gap { }
                     profile-heading := Section {
                         text: @tr("PROFILE");
                     }
@@ -1511,12 +1573,24 @@ export component SettingsWindow inherits Window {
                                     root.choose-server(i);
                                 }
                             }
+                            if root.servers-measurable: VerticalLayout {
+                                alignment: start;
+                                Button {
+                                    icon: Icons.reload;
+                                    text: @tr("Measure servers");
+                                    tooltip: @tr("Measure how far away the servers are, nearest first");
+                                    enabled: !root.servers-measuring;
+                                    clicked => {
+                                        root.measure-servers();
+                                    }
+                                }
+                            }
                         }
                         if root.service-index > 0 && !root.own-server: FormRow {
                             label: "";
                             Hint {
                                 horizontal-stretch: 1;
-                                text: root.server;
+                                text: root.server-note;
                                 wrap: no-wrap;
                                 overflow: elide;
                             }
@@ -1842,6 +1916,64 @@ export component SettingsWindow inherits Window {
                     Hint {
                         text: @tr("Video changes apply when nothing is streaming or recording.");
                     }
+
+                    Gap { }
+                    vertical-heading := Section {
+                        text: @tr("VERTICAL PICTURE");
+                    }
+                    Hint {
+                        text: @tr("A second, upright picture for TikTok, Shorts or Reels at the same time as the normal one. Its sources are those of the scenes, with a place and size of their own: arrange them in the Vertical preview panel.");
+                    }
+                    vertical-row := FormRow {
+                        label: @tr("Vertical picture");
+                        Toggle {
+                            text: @tr("On");
+                            hint: @tr("Vertical picture");
+                            checked <=> root.vertical-enabled;
+                            // The destinations' notes depend on it.
+                            toggled => {
+                                Destinations.edited();
+                            }
+                        }
+                    }
+                    vertical-size-row := FormRow {
+                        label: @tr("Vertical size");
+                        TextField {
+                            label: @tr("Vertical size");
+                            placeholder: "1080x1920";
+                            text <=> root.vertical-size;
+                        }
+                    }
+                    vertical-encoder-row := FormRow {
+                        label: @tr("Vertical encoder");
+                        Choice {
+                            options: ["main", "auto", "nvenc", "x264"];
+                            labels: [@tr("As main"), @tr("Auto"), root.nvenc-available ? @tr("NVENC") : @tr("NVENC (n/a)"), @tr("x264 (CPU)")];
+                            value <=> root.vertical-encoder;
+                        }
+                    }
+                    vertical-bitrate-row := FormRow {
+                        label: @tr("Vertical bitrate");
+                        TextField {
+                            label: @tr("Vertical bitrate");
+                            text <=> root.vertical-bitrate;
+                        }
+                        Text {
+                            text: @tr("kb/s video");
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    vertical-record-row := FormRow {
+                        label: @tr("Vertical recording");
+                        Toggle {
+                            text: @tr("Record it too, to a file of its own");
+                            checked <=> root.vertical-record;
+                        }
+                    }
+                    Hint {
+                        text: @tr("Under Stream, each further destination can get the vertical picture instead of the horizontal one. Both have the same frame rate and sound. While it is on, the PC draws a second picture; it is only encoded while it is streamed or recorded.");
+                    }
                 }
 
                 // Audio -----------------------------------------------------------------
@@ -1926,7 +2058,7 @@ export component SettingsWindow inherits Window {
                         text: @tr("ACCOUNTS");
                     }
                     Hint {
-                        text: @tr("Chat, activity and the stream title come from Twitch. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.");
+                        text: @tr("Twitch: chat, activity and the stream title. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.");
                     }
                     client-id-row := FormRow {
                         label: @tr("Twitch Client ID");
@@ -1981,6 +2113,41 @@ export component SettingsWindow inherits Window {
                     auto-shoutout-hint := Hint {
                         text: @tr("Automatic shoutout after raids: a channel that raids you with at least this many viewers gets a Twitch shoutout at once. Twitch takes one every 2 minutes, so others wait their turn, for 10 minutes at most.");
                     }
+                    Gap { }
+                    youtube-rows := PlatformAccount {
+                        platform: "youtube";
+                        account: App.youtube-account;
+                        client-id <=> root.youtube-client-id;
+                        client-secret <=> root.youtube-client-secret;
+                        page-text: @tr("Open google.com/device");
+                        guide: @tr("YouTube: make a project at console.cloud.google.com, turn on “YouTube Data API v3” there, set up the consent screen and publish it (while it is in “Testing”, Google ends the login after 7 days; later it warns of an unverified app, which is your own), and make an OAuth client of the type “TVs and Limited Input devices”. Paste its client ID and secret here. Google calls the permission “Manage your YouTube account”; Onyxcast only reads your live chat and sends what you type. YouTube's Terms of Service apply. The chat is read while you stream, because Google limits the requests per day. Disconnect deletes the login and the secret.");
+                        apply(id, secret) => {
+                            root.apply-platform("youtube", id, secret);
+                        }
+                    }
+                    Gap { }
+                    kick-rows := PlatformAccount {
+                        platform: "kick";
+                        account: App.kick-account;
+                        client-id <=> root.kick-client-id;
+                        client-secret <=> root.kick-client-secret;
+                        page-text: @tr("Open the Kick login");
+                        guide: @tr("Kick: make an app on kick.com under Settings → Developer (Kick wants two-factor login for that) with the redirect URL http://localhost:41990/kick/callback, and paste its Client ID and secret here. Then you can write in your Kick chat. Disconnect deletes the login and the secret.");
+                        apply(id, secret) => {
+                            root.apply-platform("kick", id, secret);
+                        }
+                        Toggle {
+                            text: @tr("Read the Kick chat through my own tunnel");
+                            checked <=> root.kick-receive;
+                            toggled => {
+                                root.choose-kick-receive(self.checked);
+                            }
+                        }
+                        Hint {
+                            text: @tr("Kick sends chat and events only to a public web address. If you run a tunnel (such as Cloudflare Tunnel or ngrok) to http://127.0.0.1:41990, turn on webhooks in your Kick app and enter the tunnel's address with /kick/webhook at the end. Onyxcast checks Kick's signature on everything that comes in.");
+                        }
+                    }
+                    Gap { }
                     streamlabs-row := FormRow {
                         label: @tr("Streamlabs token");
                         TextField {

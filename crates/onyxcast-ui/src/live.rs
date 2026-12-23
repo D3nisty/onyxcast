@@ -153,6 +153,7 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
         StreamState::Connecting | StreamState::Reconnecting | StreamState::Stopping => {}
     }
     *live.stream.borrow_mut() = state;
+    crate::platforms::stream_changed(shell);
 }
 
 // --- Mixer ------------------------------------------------------------------------

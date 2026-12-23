@@ -1,22 +1,26 @@
 //! Streaming to the main destination and any number of further ones
 //! (`docs/concept.md` §5.5, §5.24).
 //!
-//! One video and one audio encoder feed an output per destination, so more
-//! destinations cost upload, not GPU. Each output connects, reconnects and
-//! ends on its own; the stream is over when the last one has.
+//! One audio encoder and one video encoder per picture (the main one and,
+//! for destinations that want it, the vertical one) feed an output per
+//! destination, so more destinations cost upload, not GPU. Each output
+//! connects, reconnects and ends on its own; the stream is over when the
+//! last one has.
 
 use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{Data, Encoder, Output, Service};
+use onyxcast_obs::{Canvas, Data, Encoder, Output, Service};
 
 use super::{Engine, NVENC, STOP_TIMEOUT, encoder_label, stop_reason};
+use crate::bandwidth::fallback_servers;
 use crate::destinations::{
     Destination, load_destination_key, main_destination_name, upload_warning,
 };
 use crate::profile::{self, StreamProtocol, StreamSettings};
 use crate::{
-    DestinationInfo, DestinationState, DestinationStats, Event, MAIN_DESTINATION, StreamState,
+    DestinationInfo, DestinationState, DestinationStats, Event, MAIN_DESTINATION, Picture,
+    StreamState,
 };
 
 /// The running stream.
@@ -27,6 +31,11 @@ pub(super) struct Stream {
     /// reconnecting); follows the profile while it stays the active one, so
     /// a corrected server counts when its destination is started again.
     settings: StreamSettings,
+    /// Where the main destination went when the profile's server could not
+    /// be reached.
+    fallback: Option<String>,
+    /// The servers still to try for it.
+    fallbacks: Vec<String>,
     destinations: Vec<Destination>,
     /// The main one first, then the profile's in their order.
     targets: Vec<Target>,
@@ -37,6 +46,15 @@ pub(super) struct Stream {
     /// What the UI was last told.
     state: StreamState,
     infos: Vec<DestinationInfo>,
+    main: Feed,
+    /// Made for the first destination that gets the vertical picture, and
+    /// gone with the last.
+    vertical: Option<Feed>,
+    audio: Encoder,
+}
+
+/// A picture's encoder, which all destinations that get it share.
+struct Feed {
     /// Holds the encoders while the destinations come and go. libobs shuts
     /// an encoder down when its last output stops, and an output that was
     /// just connecting then never gets a packet: after a network dropout
@@ -44,9 +62,11 @@ pub(super) struct Stream {
     /// further destination starts.
     keep_alive: Option<Output>,
     video: Encoder,
+    encoder_id: &'static str,
     /// WebRTC can't take B-frames, which an encoder has or hasn't for good.
     b_frames: bool,
-    audio: Encoder,
+    /// What the encoder gets its frames from, if not the main picture.
+    _canvas: Option<Canvas>,
 }
 
 /// A destination of the running stream, itself running or not.
@@ -61,6 +81,7 @@ struct Target {
 
 struct Running {
     output: Output,
+    picture: Picture,
     /// The stream delay it started with; stopping sends the delayed rest
     /// first, so it takes this much longer.
     delay: Duration,
@@ -151,6 +172,28 @@ impl Stream {
             .filter_map(|t| t.running.as_ref().map(|r| (t, r)))
     }
 
+    /// It has been live, and nobody has asked it to stop: a connection that
+    /// is lost for a while doesn't end it.
+    pub(super) fn is_on_air(&self) -> bool {
+        self.live_since.is_some() && !self.stopping
+    }
+
+    /// The destinations that have been live, for judging the connection.
+    pub(super) fn links(&self) -> Vec<crate::switcher::Destination<'_>> {
+        (self.running())
+            .filter(|(_, r)| r.live_since.is_some() && r.stop_requested.is_none())
+            .map(|(target, r)| {
+                let stats = r.output.stats();
+                crate::switcher::Destination {
+                    id: &target.id,
+                    reconnecting: stats.reconnecting,
+                    dropped: stats.dropped_frames,
+                    total: stats.total_frames,
+                }
+            })
+            .collect()
+    }
+
     /// As a whole; see [`overall`].
     pub(super) fn state(&self) -> &StreamState {
         &self.state
@@ -170,14 +213,40 @@ impl Stream {
             .map(|(_, r)| r.output.stats())
     }
 
+    pub(super) fn has_vertical(&self) -> bool {
+        self.vertical.is_some()
+    }
+
     /// Whether the user has several destinations to tell apart.
     fn is_multi(&self) -> bool {
         self.targets.len() > 1
     }
 
+    /// The server for the main destination to go to next, if `code` says
+    /// that the last one couldn't be reached. A refused key would be
+    /// refused everywhere.
+    fn next_server(&mut self, code: i64) -> Option<String> {
+        let unreachable = matches!(code, -1 | -2 | -5);
+        (unreachable && !self.stopping && !self.fallbacks.is_empty())
+            .then(|| self.fallbacks.remove(0))
+    }
+
+    /// Stops encoding the vertical picture when no destination gets it any
+    /// more, `starting` being the one about to run.
+    fn drop_unused_feed(&mut self, starting: Option<&Running>) {
+        let vertical = |r: &Running| r.picture == Picture::Vertical;
+        if !starting.is_some_and(vertical) && !self.running().any(|(_, r)| vertical(r)) {
+            self.vertical = None;
+        }
+    }
+
     /// Takes over the profile's list. What runs goes on, but one that is
     /// no longer in the list stops (and leaves once it has).
     fn set_destinations(&mut self, settings: &StreamSettings, destinations: &[Destination]) {
+        if self.settings.server != settings.server {
+            self.fallback = None;
+            self.fallbacks = fallback_servers(&settings.server, &settings.other_servers);
+        }
         self.settings = settings.clone();
         self.destinations = destinations.to_vec();
         let mut old = std::mem::take(&mut self.targets);
@@ -240,11 +309,12 @@ impl Engine<'_> {
         if self.stream.is_some() {
             return;
         }
+        self.cancel_bandwidth_test();
         let enabled: Vec<String> = (self.profile.destinations.iter())
             .filter(|d| d.enabled)
             .map(|d| d.id.clone())
             .collect();
-        if let Some(warning) = upload_warning(&self.profile.encoder, 1 + enabled.len()) {
+        if let Some(warning) = upload_warning(&self.profile) {
             self.notice(warning);
         }
         let mut stream = match self.create_stream() {
@@ -282,12 +352,46 @@ impl Engine<'_> {
         let settings = &self.profile.stream;
         // Checked before anything is created: no server, no stream.
         let protocol = settings.protocol()?;
-        let enc = &self.profile.encoder;
-        let encoder_id = self.video_encoder_id();
+        let main = self.create_feed(Picture::Horizontal, protocol)?;
+        let audio = self.stream_audio_encoder("ffmpeg_aac", settings)?;
+        let mut stream = Stream {
+            profile_name: self.profile_name.clone(),
+            settings: settings.clone(),
+            fallback: None,
+            fallbacks: fallback_servers(&settings.server, &settings.other_servers),
+            destinations: Vec::new(),
+            targets: Vec::new(),
+            live_since: None,
+            stopping: false,
+            state: StreamState::Connecting,
+            infos: Vec::new(),
+            main,
+            vertical: None,
+            audio,
+        };
+        stream.set_destinations(settings, &self.profile.destinations);
+        Ok(stream)
+    }
+
+    /// The encoder for `picture`, which a destination over `protocol` is
+    /// the first to use.
+    fn create_feed(&self, picture: Picture, protocol: StreamProtocol) -> Result<Feed, String> {
+        let canvas = match picture {
+            Picture::Horizontal => None,
+            Picture::Vertical => Some(
+                (self.vertical.as_ref().and_then(|v| v.canvas().new_ref())).ok_or_else(|| {
+                    tr!("it gets the vertical picture, which is off (Settings → Video)").to_owned()
+                })?,
+            ),
+        };
+        let enc = &self.profile.encoder_for(picture);
+        let encoder_id = self.encoder_id_for(picture);
         // WebRTC has no B-frames.
         let whip = protocol == StreamProtocol::Whip
             || (self.profile.destinations.iter()).any(|d| {
-                d.enabled && StreamProtocol::from_url(&d.server) == Ok(StreamProtocol::Whip)
+                d.enabled
+                    && d.picture == picture
+                    && StreamProtocol::from_url(&d.server) == Ok(StreamProtocol::Whip)
             });
         let b_frames = if whip { 0 } else { 2 };
         let mut video_settings = Data::new()
@@ -304,27 +408,23 @@ impl Engine<'_> {
                 .set_string("x264opts", opts)
         };
         let err = |e: onyxcast_obs::Error| e.to_string();
-        let video = self
-            .ctx
-            .create_video_encoder(encoder_id, "Stream Video", &video_settings)
-            .map_err(err)?;
-        let audio = self.stream_audio_encoder("ffmpeg_aac", settings)?;
-        let mut stream = Stream {
-            profile_name: self.profile_name.clone(),
-            settings: settings.clone(),
-            destinations: Vec::new(),
-            targets: Vec::new(),
-            live_since: None,
-            stopping: false,
-            state: StreamState::Connecting,
-            infos: Vec::new(),
+        let video = match &canvas {
+            None => (self.ctx).create_video_encoder(encoder_id, "Stream Video", &video_settings),
+            Some(canvas) => self.ctx.create_canvas_encoder(
+                canvas,
+                encoder_id,
+                "Stream Vertical",
+                &video_settings,
+            ),
+        }
+        .map_err(err)?;
+        Ok(Feed {
             keep_alive: None,
             video,
+            encoder_id,
             b_frames: b_frames > 0,
-            audio,
-        };
-        stream.set_destinations(settings, &self.profile.destinations);
-        Ok(stream)
+            _canvas: canvas,
+        })
     }
 
     /// An encoder of the stream's one track, the profile's stream track.
@@ -347,6 +447,7 @@ impl Engine<'_> {
     /// Starts one destination of `stream`. A failure is kept with it.
     fn launch(&self, stream: &mut Stream, id: &str) -> Result<(), String> {
         let started = self.create_output(stream, id);
+        stream.drop_unused_feed(started.as_ref().ok());
         let Some(target) = stream.target(id) else {
             return Ok(());
         };
@@ -367,9 +468,10 @@ impl Engine<'_> {
     fn create_output(&self, stream: &mut Stream, id: &str) -> Result<Running, String> {
         let settings = &stream.settings;
         let read_error = |e| tr!("cannot read the stream key: {0}", e);
-        let (server, protocol, key) = if id == MAIN_DESTINATION {
+        let (server, protocol, key, picture) = if id == MAIN_DESTINATION {
             let key = profile::load_stream_key(&stream.profile_name).map_err(read_error)?;
-            (&settings.server, settings.protocol()?, key)
+            let server = stream.fallback.as_ref().unwrap_or(&settings.server);
+            (server, settings.protocol()?, key, Picture::Horizontal)
         } else {
             let destination = (stream.destinations.iter().find(|d| d.id == id))
                 .ok_or_else(|| tr!("it was removed in the settings").to_owned())?;
@@ -382,9 +484,14 @@ impl Engine<'_> {
                 return Err(tr!("enter its stream key in Settings → Stream").into());
             }
             let protocol = StreamProtocol::from_url(&destination.server)?;
-            (&destination.server, protocol, key)
+            (&destination.server, protocol, key, destination.picture)
         };
-        if protocol == StreamProtocol::Whip && stream.b_frames {
+        let feed = match (picture, &mut stream.vertical) {
+            (Picture::Horizontal, _) => &mut stream.main,
+            (Picture::Vertical, Some(feed)) => feed,
+            (Picture::Vertical, none) => none.insert(self.create_feed(picture, protocol)?),
+        };
+        if protocol == StreamProtocol::Whip && feed.b_frames {
             return Err(tr!(
                 "WHIP needs a stream without B-frames: end the stream, turn this destination on in the settings and go live again"
             )
@@ -417,7 +524,7 @@ impl Engine<'_> {
         let opus = (protocol == StreamProtocol::Whip)
             .then(|| self.stream_audio_encoder("ffmpeg_opus", settings))
             .transpose()?;
-        output.set_video_encoder(&stream.video);
+        output.set_video_encoder(&feed.video);
         output.set_audio_encoder(opus.as_ref().unwrap_or(&stream.audio), 0);
         output.set_service(&service);
         output.set_reconnect(settings.reconnect_retries, settings.reconnect_delay_secs);
@@ -427,19 +534,24 @@ impl Engine<'_> {
             log::info!("stream delay: {delay} s");
         }
         if id != MAIN_DESTINATION {
-            self.keep_encoders_running(stream);
+            self.keep_encoders_running(feed, &stream.audio);
         }
         output.start().map_err(|e| match e {
             onyxcast_obs::Error::OutputStart(msg) => stop_reason(-4, msg.as_deref()),
             other => other.to_string(),
         })?;
         log::info!(
-            "{output_name}: streaming over {} with {}",
+            "{output_name}: streaming{} over {} with {}",
+            match picture {
+                Picture::Horizontal => "",
+                Picture::Vertical => " the vertical picture",
+            },
             protocol.label(),
-            encoder_label(self.video_encoder_id())
+            encoder_label(feed.encoder_id)
         );
         Ok(Running {
             output,
+            picture,
             delay: Duration::from_secs(u64::from(delay)),
             state: DestinationState::Connecting,
             live_since: None,
@@ -449,22 +561,22 @@ impl Engine<'_> {
         })
     }
 
-    /// See [`Stream::keep_alive`]: an output that throws everything away.
-    fn keep_encoders_running(&self, stream: &mut Stream) {
-        if stream.keep_alive.is_some() {
+    /// See [`Feed::keep_alive`]: an output that throws everything away.
+    fn keep_encoders_running(&self, feed: &mut Feed, audio: &Encoder) {
+        if feed.keep_alive.is_some() {
             return;
         }
         let started = self
             .ctx
             .create_output("null_output", "Stream Encoders", &Data::new())
             .and_then(|output| {
-                output.set_video_encoder(&stream.video);
-                output.set_audio_encoder(&stream.audio, 0);
+                output.set_video_encoder(&feed.video);
+                output.set_audio_encoder(audio, 0);
                 output.set_reconnect(0, 0);
                 output.start().map(|()| output)
             });
         match started {
-            Ok(output) => stream.keep_alive = Some(output),
+            Ok(output) => feed.keep_alive = Some(output),
             Err(err) => log::warn!("the stream's encoders are not kept running: {err}"),
         }
     }
@@ -545,6 +657,7 @@ impl Engine<'_> {
         };
         let multi = stream.is_multi();
         let mut notices = Vec::new();
+        let mut unreachable = None;
         for target in &mut stream.targets {
             let Some(running) = &mut target.running else {
                 continue;
@@ -561,6 +674,9 @@ impl Engine<'_> {
             target.running = None;
             match stop {
                 Some(stop) if !requested && !stop.is_success() => {
+                    if target.id == MAIN_DESTINATION {
+                        unreachable = Some(stop.code);
+                    }
                     let why = stop_reason(stop.code, stop.last_error.as_deref());
                     if multi {
                         notices.push(tr!("{0} stopped: {1}", target.name, why));
@@ -576,6 +692,19 @@ impl Engine<'_> {
                 _ => {}
             }
         }
+        let had_vertical = stream.has_vertical();
+        stream.drop_unused_feed(None);
+        if let Some(server) = unreachable.and_then(|code| stream.next_server(code)) {
+            // The main destination is the first one, and so is its notice,
+            // which makes way for the one below.
+            notices.remove(0);
+            stream.fallback = Some(server);
+            self.go_on_elsewhere();
+        }
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
+        let vertical_over = had_vertical && !stream.has_vertical();
         // One removed from the profile was only waiting to end.
         stream.targets.retain(|t| {
             t.running.is_some()
@@ -602,6 +731,23 @@ impl Engine<'_> {
         if over {
             self.apply_video();
         }
+        if vertical_over {
+            self.apply_vertical();
+        }
+    }
+
+    /// Starts the main destination again, at its fallback server.
+    fn go_on_elsewhere(&mut self) {
+        let Some(mut stream) = self.stream.take() else {
+            return;
+        };
+        log::info!("the stream's server can't be reached, trying another one");
+        let failed = self.launch(&mut stream, MAIN_DESTINATION);
+        self.stream = Some(stream);
+        self.notice(match failed {
+            Ok(()) => tr!("The stream server can't be reached; trying another one").to_owned(),
+            Err(why) => tr!("Stream stopped: {0}", why),
+        });
     }
 
     /// Tells the UI what changed, and lets go of a stream that is over.

@@ -1,4 +1,4 @@
-//! Remote control of cameras (`docs/concept.md` §5.26).
+//! Remote control of cameras (`docs/concept.md` §5.29).
 //!
 //! A separate program, the camera helper, talks to the cameras; this crate
 //! starts it, speaks its line protocol (`helpers/sony-camera/README.md`) and

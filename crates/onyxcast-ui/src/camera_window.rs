@@ -1,21 +1,24 @@
-//! The Camera panel's dialog (`docs/concept.md` §5.26): what the user has to
+//! The Camera panel's dialog (`docs/concept.md` §5.29): what the user has to
 //! agree to first, the list of cameras with the search, one camera's data,
 //! its fingerprint, and presets.
 
 use std::cell::{Cell, RefCell};
 use std::net::Ipv4Addr;
 use std::rc::Rc;
+use std::time::Duration;
 
 use onyxcast_camera::{Fault, Found, Helper, Link, Order, PresetValues, View, preset_values};
 use onyxcast_core::{CameraPreset, CameraSettings, SavedCamera};
 use onyxcast_i18n::tr;
-use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 
 use crate::camera::{self, TERMS};
 use crate::camera_texts as texts;
 use crate::docking::{Host, place_near_main, set_rows};
 use crate::properties::{Picker, Picks, pick};
-use crate::{CameraRow, CameraWindow, Shell, confirm, defer, init_window};
+use crate::{
+    CameraRow, CameraWindow, Shell, confirm, current_shell, defer, init_window, native_handle,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
@@ -186,11 +189,31 @@ fn show(shell: &Shell, form: Form) {
     camera::update(shell);
     refresh(shell);
     with_window(shell, |w| {
-        if !was_open {
+        if was_open {
+            w.invoke_focus_first();
+        } else {
             crate::docking::show(shell, w);
             crate::zoom::rescale_others_soon();
+            focus_later(0);
         }
-        w.invoke_focus_first();
+    });
+}
+
+/// Puts the cursor where typing starts once the new window has its size:
+/// Slint scrolls to what gets the focus, and in a window without a size
+/// that leaves the first field half out of view (QA run 35).
+fn focus_later(attempt: u32) {
+    Timer::single_shot(Duration::from_millis(20), move || {
+        let Some(shell) = current_shell() else {
+            return;
+        };
+        with_window(&shell, |w| {
+            if attempt < 50 && native_handle(w.window()).is_none() {
+                focus_later(attempt + 1);
+            } else {
+                w.invoke_focus_first();
+            }
+        });
     });
 }
 

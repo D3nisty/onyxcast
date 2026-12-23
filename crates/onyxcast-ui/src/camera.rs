@@ -1,4 +1,4 @@
-//! The Camera panel (`docs/concept.md` §5.26): remote control of cameras
+//! The Camera panel (`docs/concept.md` §5.29): remote control of cameras
 //! through the camera helper, a program of its own (`onyxcast_camera`).
 //!
 //! The helper runs only while it is needed: while the panel or its dialog

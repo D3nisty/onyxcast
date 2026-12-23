@@ -1,0 +1,530 @@
+// The setup wizard (src/wizard.rs), like OBS's Auto-Configuration Wizard: a
+// few questions, a look at the PC, a test of the upload, and a summary of
+// what will change. Nothing is changed before "Apply".
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, TextField, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+
+// A line of the PC check, or a setting in the summary.
+export struct WizardRow {
+    label: string,
+    value: string,
+    // What it is now, if that changes.
+    before: string,
+    note: string,
+}
+
+component Muted inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// A field with its label above, so it fits narrow windows.
+component Labelled inherits VerticalLayout {
+    in property <string> label;
+    spacing: 2px;
+    Muted {
+        text: root.label;
+    }
+    @children
+}
+
+component Row inherits VerticalLayout {
+    in property <WizardRow> data;
+    spacing: 1px;
+    accessible-role: text;
+    accessible-label: root.data.label + ": " + root.data.value + ". " + root.data.note;
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            width: 130px;
+            text: root.data.label;
+            color: Theme.fg-muted;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.data.before != "" ? root.data.before + "  →  " + root.data.value : root.data.value;
+            color: Theme.fg-primary;
+            font-weight: root.data.before != "" ? 600 : 400;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+    }
+    if root.data.note != "": HorizontalLayout {
+        padding-left: 130px + Theme.space-sm;
+        Muted {
+            text: root.data.note;
+            accessible-role: none;
+        }
+    }
+}
+
+component Purpose inherits VerticalLayout {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> chosen;
+    callback clicked();
+    spacing: 2px;
+    Button {
+        icon: root.icon;
+        text: root.text;
+        show-text: true;
+        toggle: true;
+        checked: root.chosen;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Muted {
+        text: root.detail;
+    }
+}
+
+export component WizardWindow inherits Window {
+    // The page: purpose, service, pc, upload, audio or summary.
+    in property <string> page: "purpose";
+    in property <int> step: 1;
+    in property <int> steps: 6;
+    in property <string> message;
+    in property <bool> message-error;
+
+    // 0 stream, 1 record, 2 both, 3 virtual camera only.
+    in property <int> purpose;
+    // "Don't import", then OBS's scene collections; empty without OBS.
+    in property <[string]> obs-collections;
+    in property <int> obs-collection;
+
+    in property <[string]> services;
+    in property <int> service: -1;
+    in-out property <bool> all-services;
+    // The server's address is typed in, not picked from a list.
+    in property <bool> free-server;
+    in property <[string]> servers;
+    in property <int> server: -1;
+    in-out property <string> server-url;
+    in property <bool> measurable;
+    in property <bool> measuring;
+    in property <string> server-help;
+    in-out property <string> key;
+    in property <bool> key-stored;
+    in property <bool> twitch;
+
+    in property <bool> pc-known;
+    in property <[WizardRow]> pc-rows;
+
+    // The service can be tested without viewers seeing it.
+    in property <bool> testable;
+    in property <string> no-test-reason;
+    in property <bool> testing;
+    in property <float> test-progress;
+    in property <string> test-text;
+    in-out property <string> upload;
+    in property <string> upload-note;
+
+    in property <[string]> mics;
+    in property <int> mic;
+    in property <[string]> desktops;
+    in property <int> desktop;
+
+    in property <[WizardRow]> changes;
+    in property <[WizardRow]> same;
+
+    callback choose-purpose(int);
+    callback choose-obs(int);
+    callback choose-service(int);
+    callback all-services-toggled();
+    callback choose-server(int);
+    callback measure-servers();
+    callback start-test();
+    callback stop-test();
+    callback choose-mic(int);
+    callback choose-desktop(int);
+    callback next();
+    callback back();
+    callback skip();
+    callback cancel();
+    callback apply();
+
+    title: @tr("Setup wizard");
+    preferred-width: 560px;
+    preferred-height: 540px;
+    min-width: 400px;
+    min-height: 260px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Each page starts at its top.
+    public function page-shown() {
+        scroll.content-y = 0;
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            VerticalLayout {
+                spacing: 2px;
+                Muted {
+                    text: @tr("Step {} of {}", root.step, root.steps);
+                }
+                Text {
+                    text: root.page == "purpose" ? @tr("What do you want to do?") : root.page == "service" ? @tr("Where do you stream to?") : root.page == "pc" ? @tr("Your PC") : root.page == "upload" ? @tr("How fast is your upload?") : root.page == "audio" ? @tr("What should be heard?") : @tr("This will change");
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-lg;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+            }
+
+            scroll := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: content.preferred-height;
+                content := VerticalLayout {
+                    width: scroll.visible-width;
+                    padding-right: Theme.space-md;
+                    padding-bottom: Theme.space-sm;
+                    spacing: Theme.space-md;
+                    alignment: start;
+
+                    // Purpose -------------------------------------------------------
+                    if root.page == "purpose": VerticalLayout {
+                        spacing: Theme.space-sm;
+                        Muted {
+                            text: @tr("Onyxcast finds good settings for it. Nothing changes until you press Apply at the end.");
+                        }
+                        Purpose {
+                            icon: Icons.stream;
+                            text: @tr("Stream live");
+                            detail: @tr("Live on Twitch, YouTube, Kick or another platform.");
+                            chosen: root.purpose == 0;
+                            clicked => {
+                                root.choose-purpose(0);
+                            }
+                        }
+                        Purpose {
+                            icon: Icons.record;
+                            text: @tr("Record");
+                            detail: @tr("Videos on this PC, in the best quality it can do.");
+                            chosen: root.purpose == 1;
+                            clicked => {
+                                root.choose-purpose(1);
+                            }
+                        }
+                        Purpose {
+                            icon: Icons.play;
+                            text: @tr("Stream and record");
+                            detail: @tr("Both, also at the same time.");
+                            chosen: root.purpose == 2;
+                            clicked => {
+                                root.choose-purpose(2);
+                            }
+                        }
+                        Purpose {
+                            icon: Icons.camera;
+                            text: @tr("Only the virtual camera");
+                            detail: @tr("Your scenes as a webcam in video calls.");
+                            chosen: root.purpose == 3;
+                            clicked => {
+                                root.choose-purpose(3);
+                            }
+                        }
+                    }
+                    if root.page == "purpose" && root.obs-collections.length > 0: Labelled {
+                        label: @tr("OBS Studio is on this PC. Take over scenes from it?");
+                        Choice {
+                            label: @tr("Import from OBS Studio");
+                            options: root.obs-collections;
+                            current: root.obs-collection;
+                            chosen(i) => {
+                                root.choose-obs(i);
+                            }
+                        }
+                        Muted {
+                            text: @tr("Onyxcast makes a copy; OBS itself is not changed.");
+                        }
+                    }
+
+                    // Service -------------------------------------------------------
+                    if root.page == "service": Labelled {
+                        label: @tr("Service");
+                        Choice {
+                            label: @tr("Service");
+                            options: root.services;
+                            current: root.service;
+                            chosen(i) => {
+                                root.choose-service(i);
+                            }
+                        }
+                        Toggle {
+                            height: Theme.control-height;
+                            text: @tr("Show all services");
+                            checked <=> root.all-services;
+                            toggled => {
+                                root.all-services-toggled();
+                            }
+                        }
+                    }
+                    if root.page == "service" && root.service >= 0 && !root.free-server: Labelled {
+                        label: @tr("Server");
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Choice {
+                                horizontal-stretch: 1;
+                                label: @tr("Server");
+                                options: root.servers;
+                                current: root.server;
+                                chosen(i) => {
+                                    root.choose-server(i);
+                                }
+                            }
+                            if root.measurable: VerticalLayout {
+                                alignment: start;
+                                Button {
+                                    icon: Icons.reload;
+                                    text: @tr("Measure servers");
+                                    tooltip: @tr("Measure how far away the servers are, nearest first");
+                                    enabled: !root.measuring;
+                                    clicked => {
+                                        root.measure-servers();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.page == "service" && root.service >= 0 && root.free-server: Labelled {
+                        label: @tr("Server");
+                        TextField {
+                            label: @tr("Server");
+                            placeholder: @tr("rtmps://… from your dashboard");
+                            text <=> root.server-url;
+                        }
+                    }
+                    if root.page == "service" && root.server-help != "": Muted {
+                        text: root.server-help;
+                    }
+                    if root.page == "service" && root.service >= 0: Labelled {
+                        label: @tr("Stream key / token");
+                        TextField {
+                            label: @tr("Stream key / token");
+                            password: true;
+                            placeholder: root.key-stored ? @tr("•••••••• (stored; type to replace)") : @tr("Not set");
+                            text <=> root.key;
+                        }
+                        if root.twitch: Muted {
+                            text: @tr("You find it on Twitch under Creator Dashboard → Settings → Stream. Logging in to Twitch in Onyxcast is for chat and alerts and doesn't include the key.");
+                        }
+                        Muted {
+                            text: @tr("The key is kept in the Windows Credential Manager, never in a file or log.");
+                        }
+                    }
+
+                    // PC ------------------------------------------------------------
+                    if root.page == "pc" && !root.pc-known: Muted {
+                        text: @tr("Looking at your PC…");
+                    }
+                    if root.page == "pc": VerticalLayout {
+                        spacing: Theme.space-sm;
+                        for row in root.pc-rows: Row {
+                            data: row;
+                        }
+                    }
+
+                    // Upload --------------------------------------------------------
+                    if root.page == "upload" && root.testable: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        Muted {
+                            text: @tr("The test sends a picture of colour bars to Twitch for about 15 seconds, marked as a test. Nobody can see it, and your scenes and microphone are not in it.");
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                icon: root.testing ? Icons.stop : Icons.upload;
+                                text: root.testing ? @tr("Stop the test") : @tr("Start the test");
+                                show-text: true;
+                                primary: !root.testing;
+                                enabled: root.testing || !root.measuring;
+                                clicked => {
+                                    if root.testing {
+                                        root.stop-test();
+                                    } else {
+                                        root.start-test();
+                                    }
+                                }
+                            }
+                        }
+                        if root.testing: Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.bg-raised;
+                            accessible-role: progress-indicator;
+                            accessible-label: @tr("Upload test");
+                            accessible-value-minimum: 0;
+                            accessible-value-maximum: 100;
+                            accessible-value: round(root.test-progress * 100);
+                            Rectangle {
+                                x: 0px;
+                                width: parent.width * clamp(root.test-progress, 0, 1);
+                                border-radius: 3px;
+                                background: Theme.accent;
+                            }
+                        }
+                        if root.test-text != "": Text {
+                            text: root.test-text;
+                            color: Theme.fg-primary;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if root.page == "upload" && !root.testable: Muted {
+                        text: root.no-test-reason;
+                    }
+                    if root.page == "upload": Labelled {
+                        label: @tr("Upload in Mbit/s, from the test or typed in by hand");
+                        HorizontalLayout {
+                            alignment: start;
+                            TextField {
+                                width: 120px;
+                                label: @tr("Upload in Mbit/s, from the test or typed in by hand");
+                                placeholder: @tr("e.g. 20");
+                                enabled: !root.testing;
+                                text <=> root.upload;
+                            }
+                        }
+                        Muted {
+                            text: @tr("Your internet contract or a speed test says it. Empty: Onyxcast picks careful settings.");
+                        }
+                        if root.upload-note != "": Muted {
+                            text: root.upload-note;
+                        }
+                    }
+
+                    // Audio ---------------------------------------------------------
+                    if root.page == "audio": Labelled {
+                        label: @tr("Microphone");
+                        Choice {
+                            label: @tr("Microphone");
+                            options: root.mics;
+                            current: root.mic;
+                            chosen(i) => {
+                                root.choose-mic(i);
+                            }
+                        }
+                    }
+                    if root.page == "audio": Labelled {
+                        label: @tr("Desktop audio (games, music, voice chat)");
+                        Choice {
+                            label: @tr("Desktop audio (games, music, voice chat)");
+                            options: root.desktops;
+                            current: root.desktop;
+                            chosen(i) => {
+                                root.choose-desktop(i);
+                            }
+                        }
+                    }
+                    if root.page == "audio": Muted {
+                        text: @tr("“Default” follows what is set in Windows. More devices are under Settings → Audio.");
+                    }
+
+                    // Summary -------------------------------------------------------
+                    if root.page == "summary" && root.changes.length == 0: Muted {
+                        text: @tr("Nothing: your settings already are what Onyxcast recommends.");
+                    }
+                    if root.page == "summary": VerticalLayout {
+                        spacing: Theme.space-md;
+                        for row in root.changes: Row {
+                            data: row;
+                        }
+                    }
+                    if root.page == "summary" && root.same.length > 0: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        Text {
+                            text: @tr("Stays as it is");
+                            color: Theme.fg-primary;
+                            font-weight: 600;
+                        }
+                        for row in root.same: Row {
+                            data: row;
+                        }
+                    }
+                }
+            }
+
+            if root.message != "": Text {
+                text: root.message;
+                color: root.message-error ? Theme.live : Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+                accessible-role: text;
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    text: @tr("Cancel");
+                    show-text: true;
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if root.page == "service" || root.page == "upload" || root.page == "audio": Button {
+                    text: @tr("Skip");
+                    show-text: true;
+                    tooltip: @tr("Go on without changing this");
+                    clicked => {
+                        root.skip();
+                    }
+                }
+                if root.step > 1: Button {
+                    icon: Icons.back;
+                    text: @tr("Back");
+                    show-text: true;
+                    clicked => {
+                        root.back();
+                    }
+                }
+                if root.page != "summary": Button {
+                    text: @tr("Next");
+                    show-text: true;
+                    primary: true;
+                    enabled: root.page != "pc" || root.pc-known;
+                    clicked => {
+                        root.next();
+                    }
+                }
+                if root.page == "summary": Button {
+                    icon: Icons.check;
+                    text: @tr("Apply");
+                    show-text: true;
+                    primary: true;
+                    clicked => {
+                        root.apply();
+                    }
+                }
+            }
+        }
+    }
+}

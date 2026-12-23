@@ -21,6 +21,7 @@
 #![cfg(windows)]
 
 mod background;
+mod canvas;
 mod child_process;
 mod clock;
 mod collection;
@@ -31,6 +32,7 @@ mod data;
 mod display;
 mod filters;
 mod fonts;
+mod front;
 mod gif_length;
 mod hotkeys;
 mod image_plan;
@@ -54,7 +56,9 @@ mod safe_areas;
 mod screenshot;
 mod source_recording;
 mod spout;
+mod system;
 mod transitions;
+mod upload_test;
 mod virtualcam;
 mod voice_gate;
 mod window;
@@ -65,6 +69,7 @@ use std::fmt;
 use onyxcast_obs_sys as sys;
 
 pub use background::{BACKGROUND_FILTER, BackgroundTexts};
+pub use canvas::{ActiveSource, Canvas, canvas_size};
 pub use child_process::ChildGuard;
 pub use clock::{LocalTime, local_clock, local_time, utc_offset_minutes};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
@@ -74,6 +79,7 @@ pub use data::Data;
 pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
 pub use fonts::font_families;
+pub use front::{AppWindow, FrontWatch, open_windows};
 pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
@@ -89,7 +95,7 @@ pub use objects::{
     AsSource, AudioActivityWatch, BoundsKind, Crop, Encoder, ListItem, Order, Output, OutputStats,
     OutputStopped, Rect, Scene, SceneItem, Service, Source, Transform, align, formatted_file_name,
 };
-pub use process::{is_process_out_of_reach, is_process_running};
+pub use process::{is_process_out_of_reach, is_process_running, running_programs};
 pub use projector::{ProjectorEvent, ProjectorWindow};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use remote::{MediaCommand, MediaState, free_disk_space, memory_used, source_uuid};
@@ -98,7 +104,9 @@ pub use screenshot::Screenshot;
 pub use source_recording::SourceRecording;
 pub use spout::{SPOUT_SOURCE, SenderInfo, spout_sender, spout_senders};
 pub use sys::PINNED_VERSION;
+pub use system::{cpu_name, refresh_rate};
 pub use transitions::TransitionType;
+pub use upload_test::{TEST_FLAG, UploadTest, is_test_key};
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use voice_gate::{
     AUTO_MARGIN_DB, GATE_MAX_DB, GATE_MIN_DB, GateLevels, GateMode, VOICE_GATE_FILTER, VoiceGate,
@@ -136,6 +144,8 @@ pub enum Error {
     InvalidJson,
     /// An empty name for a source or scene.
     InvalidName,
+    /// An upload test with a key that viewers could see the stream with.
+    NotATestKey,
     /// A screenshot could not be taken, and why.
     Screenshot(&'static str),
 }
@@ -148,6 +158,7 @@ impl fmt::Display for Error {
             Error::InteriorNul => f.write_str("string contains a NUL byte"),
             Error::InvalidJson => f.write_str("invalid JSON"),
             Error::InvalidName => f.write_str("the name is empty"),
+            Error::NotATestKey => f.write_str("the stream key is not marked for a test"),
             Error::NonUtf8Path => f.write_str("path is not valid UTF-8"),
             Error::VideoReset(code) => {
                 let why = match *code {

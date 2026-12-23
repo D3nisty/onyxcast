@@ -8,11 +8,12 @@
 //! engine is involved.
 //!
 //! The UI decides what to show and when (queue, timing); the overlay only
-//! shows what it is told.
+//! shows what it is told. The vertical picture has a second one, without
+//! the sound.
 
 use std::path::PathBuf;
 
-use onyxcast_obs::{Context, Data, Scene, SceneItem, Source, align};
+use onyxcast_obs::{ActiveSource, Canvas, Context, Data, Scene, SceneItem, Source, align};
 
 use crate::OverlayPosition;
 
@@ -69,6 +70,8 @@ const GOAL_BACK: i64 = 0xB000_0000;
 const GOAL_FILL: i64 = 0xFFFF_5C7C;
 
 pub(crate) struct Overlay {
+    /// Keeps the one on the vertical canvas active.
+    active: Option<ActiveSource>,
     scene: Scene,
     // Back to front.
     goal_back: Option<Part>,
@@ -90,6 +93,37 @@ impl Overlay {
         let scene = ctx
             .create_private_scene("Onyxcast overlay")
             .map_err(|e| e.to_string())?;
+        let overlay = Self::build(ctx, scene, canvas, true);
+        ctx.set_output_source(OVERLAY_CHANNEL, Some(&overlay.scene));
+        Ok(overlay)
+    }
+
+    /// The same for a second canvas of `size`, showing what `main` shows.
+    pub(crate) fn on_canvas(
+        ctx: &Context,
+        canvas: &Canvas,
+        size: (u32, u32),
+        main: Option<&Overlay>,
+    ) -> Result<Self, String> {
+        let scene = canvas
+            .create_scene("Onyxcast overlay")
+            .map_err(|e| e.to_string())?;
+        let mut overlay = Self::build(ctx, scene, size, false);
+        // A GIF only moves while it is active.
+        overlay.active = overlay
+            .scene
+            .as_source()
+            .as_ref()
+            .and_then(ActiveSource::new);
+        if let Some(main) = main {
+            overlay.show_alert(main.alert.clone().map(AlertView::silent));
+            overlay.set_goal(main.goal.clone());
+        }
+        canvas.set_channel(OVERLAY_CHANNEL, Some(&overlay.scene));
+        Ok(overlay)
+    }
+
+    fn build(ctx: &Context, scene: Scene, canvas: (u32, u32), sound: bool) -> Self {
         let part = |id: &str, name: &str, settings: Data| -> Option<Part> {
             let source = ctx
                 .create_private_source(id, name, &settings)
@@ -102,8 +136,8 @@ impl Overlay {
             item.set_visible(false);
             Some(Part { source, item })
         };
-        let height = canvas.1;
-        let overlay = Self {
+        let height = text_basis(canvas);
+        Self {
             goal_back: part("color_source_v3", "goal back", rect(GOAL_BACK, 1, 1)),
             goal_fill: part("color_source_v3", "goal fill", rect(GOAL_FILL, 1, 1)),
             goal_label: part(
@@ -120,24 +154,26 @@ impl Overlay {
             message: part(
                 "text_gdiplus_v3",
                 "alert message",
-                text("", message_text(height), canvas.0 as f32 * 0.6),
+                text("", message_text(height), message_width(canvas)),
             ),
-            sound: part(
-                "ffmpeg_source",
-                "alert sound",
-                Data::new()
-                    .set_bool("is_local_file", true)
-                    .set_bool("restart_on_activate", true)
-                    .set_bool("close_when_inactive", true)
-                    .set_bool("looping", false),
-            ),
+            sound: (sound.then(|| {
+                part(
+                    "ffmpeg_source",
+                    "alert sound",
+                    Data::new()
+                        .set_bool("is_local_file", true)
+                        .set_bool("restart_on_activate", true)
+                        .set_bool("close_when_inactive", true)
+                        .set_bool("looping", false),
+                )
+            }))
+            .flatten(),
+            active: None,
             scene,
             canvas,
             alert: None,
             goal: None,
-        };
-        ctx.set_output_source(OVERLAY_CHANNEL, Some(&overlay.scene));
-        Ok(overlay)
+        }
     }
 
     /// The canvas changed size: everything is laid out again.
@@ -165,6 +201,7 @@ impl Overlay {
             return;
         };
         let (width, height) = (self.canvas.0 as f32, self.canvas.1 as f32);
+        let basis = text_basis(self.canvas);
         let mut y = height
             * match alert.position {
                 OverlayPosition::Top => 0.06,
@@ -183,19 +220,27 @@ impl Overlay {
             y += size + height * 0.02;
         }
         if let Some(part) = &self.title {
-            let style = title_text(self.canvas.1);
+            let style = title_text(basis);
             part.source.update(&text(&alert.title, style, 0.0));
+            // A long line (a long name) in a narrow picture gets smaller.
+            let mut title_height = text_height(&part.source, style.size);
+            let (own, room) = (part.source.size().0 as f32, width * 0.92);
+            part.item.reset_transform();
+            if own > room {
+                title_height *= room / own;
+                part.item.fit_inside(room, title_height);
+            }
             part.item.place(x, y, align::TOP);
             part.show(true);
-            y += text_height(&part.source, style.size) + height * 0.01;
+            y += title_height + height * 0.01;
         }
         if let Some(part) = &self.message
             && !alert.message.is_empty()
         {
             part.source.update(&text(
                 &alert.message,
-                message_text(self.canvas.1),
-                width * 0.6,
+                message_text(basis),
+                message_width(self.canvas),
             ));
             part.item.place(x, y, align::TOP);
             part.show(true);
@@ -225,11 +270,13 @@ impl Overlay {
             return;
         };
         let (width, height) = (self.canvas.0 as f32, self.canvas.1 as f32);
-        let bar_width = (width * 0.36).round();
-        let bar_height = (height * 0.03).max(12.0).round();
+        let basis = text_basis(self.canvas);
+        let share = if is_tall(self.canvas) { 0.94 } else { 0.36 };
+        let bar_width = (width * share).round();
+        let bar_height = (basis as f32 * 0.03).max(12.0).round();
         let x = (width * 0.03).round();
-        let gap = height * 0.008;
-        let style = goal_text(self.canvas.1);
+        let gap = basis as f32 * 0.008;
+        let style = goal_text(basis);
         if let Some(part) = &self.goal_label {
             part.source.update(&text(&goal.label, style, 0.0));
         }
@@ -269,6 +316,31 @@ impl Overlay {
             part.show(fill >= 1.0);
         }
     }
+}
+
+impl AlertView {
+    /// For the vertical picture, whose sound is the main one's.
+    pub(crate) fn silent(self) -> Self {
+        Self {
+            sound: None,
+            ..self
+        }
+    }
+}
+
+fn is_tall(canvas: (u32, u32)) -> bool {
+    canvas.1 > canvas.0
+}
+
+/// What texts are sized by: the canvas's height, or its width if that is
+/// less, so they fit a vertical picture.
+fn text_basis(canvas: (u32, u32)) -> u32 {
+    canvas.0.min(canvas.1)
+}
+
+/// How wide the message's lines get.
+fn message_width(canvas: (u32, u32)) -> f32 {
+    canvas.0 as f32 * if is_tall(canvas) { 0.86 } else { 0.6 }
 }
 
 /// A text style: font size in canvas pixels.

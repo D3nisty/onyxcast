@@ -16,10 +16,23 @@ use crate::{SecretKey, SecretStore};
 /// The environment variable, e.g. `http://127.0.0.1:8099`.
 const ENV: &str = "ONYXCAST_TWITCH_MOCK";
 
+/// A stand-in for Twitch's list of ingest servers alone
+/// (`tools/ingest-mock.mjs`).
+const INGEST_ENV: &str = "ONYXCAST_INGEST_MOCK";
+
+/// Where the ingest list comes from if not from Twitch: its own mock's or
+/// else the Twitch mock's address, so that nothing real is contacted while
+/// either is set.
+pub(crate) fn ingests() -> Option<Result<String, String>> {
+    let own = std::env::var_os(INGEST_ENV).map(|v| v.to_string_lossy().trim().to_owned());
+    let base = own.filter(|v| !v.is_empty()).or_else(setting)?;
+    Some(loopback(INGEST_ENV, &base))
+}
+
 /// The mock server's endpoints if one is asked for; an error if the address
 /// is refused.
 pub(crate) fn endpoints() -> Option<Result<Endpoints, String>> {
-    Some(address(&setting()?).map(|base| Endpoints::at(&base)))
+    Some(loopback(ENV, &setting()?).map(|base| Endpoints::at(&base)))
 }
 
 fn setting() -> Option<String> {
@@ -29,14 +42,14 @@ fn setting() -> Option<String> {
 
 /// `http://<loopback IP>:<port>`, nothing else. Names are refused too:
 /// `localhost` can be made to point elsewhere.
-fn address(text: &str) -> Result<String, String> {
+pub(crate) fn loopback(variable: &str, text: &str) -> Result<String, String> {
     let socket = (text.trim_end_matches('/').strip_prefix("http://"))
         .and_then(|rest| rest.parse::<SocketAddr>().ok())
         .filter(|a| a.ip().is_loopback());
     match socket {
         Some(socket) => Ok(format!("http://{socket}")),
         None => Err(format!(
-            "{ENV} must be a loopback address like http://127.0.0.1:8099"
+            "{variable} must be a loopback address like http://127.0.0.1:8099"
         )),
     }
 }
@@ -76,10 +89,13 @@ mod tests {
     #[test]
     fn only_loopback_addresses() {
         assert_eq!(
-            address("http://127.0.0.1:8099/").as_deref(),
+            loopback(ENV, "http://127.0.0.1:8099/").as_deref(),
             Ok("http://127.0.0.1:8099")
         );
-        assert_eq!(address("http://[::1]:80").as_deref(), Ok("http://[::1]:80"));
+        assert_eq!(
+            loopback(ENV, "http://[::1]:80").as_deref(),
+            Ok("http://[::1]:80")
+        );
         for bad in [
             "https://api.twitch.tv",
             "http://192.168.1.5:8099",
@@ -90,7 +106,7 @@ mod tests {
             "http://127.0.0.1:80/path",
             "127.0.0.1:80",
         ] {
-            assert!(address(bad).is_err(), "{bad}");
+            assert!(loopback(ENV, bad).is_err(), "{bad}");
         }
     }
 

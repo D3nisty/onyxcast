@@ -599,9 +599,12 @@ fn a_client_that_stays_silent_is_sent_off() {
     client.closed();
     assert!(start.elapsed() < Duration::from_secs(3));
 
-    // One that logged in may be silent.
+    // One that logged in may be silent. It gets long enough to log in on a
+    // busy PC.
+    let login = Duration::from_secs(2);
+    let server = start_with(&app, Limits { login, ..limits() });
     let mut client = Client::login(&server);
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(login + Duration::from_millis(300));
     client.get("GetStudioModeEnabled", json!({}));
 }
 

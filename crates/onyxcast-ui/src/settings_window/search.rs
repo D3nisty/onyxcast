@@ -122,6 +122,7 @@ const fn entry(
 }
 
 // Sections, as the pages head them (there in capitals).
+const SETUP: &str = tr_noop!("Setup");
 const PROFILE: &str = tr_noop!("Profile");
 const COLLECTION: &str = tr_noop!("Scene collection");
 const LANGUAGE: &str = tr_noop!("Language");
@@ -132,6 +133,7 @@ const DESTINATIONS: &str = tr_noop!("Further destinations");
 const ENCODER: &str = tr_noop!("Encoder");
 const RECORDING: &str = tr_noop!("Recording");
 const VIDEO: &str = tr_noop!("Video");
+const VERTICAL: &str = tr_noop!("Vertical picture");
 const AUDIO: &str = tr_noop!("Audio");
 const MONITORING: &str = tr_noop!("Monitoring");
 const METERS: &str = tr_noop!("Mixer meters");
@@ -145,6 +147,7 @@ const REMOTE: &str = tr_noop!("Remote control");
 #[rustfmt::skip]
 const ENTRIES: &[Entry] = &[
     // General
+    entry(Tab::General, SETUP, tr_noop!("Setup wizard"), "wizard", &["auto configuration", "first run", "bandwidth test", "upload test", "speed test", "recommended settings", "einrichtung", "assistent"]),
     entry(Tab::General, PROFILE, tr_noop!("Profile"), "profile", &["profiles", "new profile", "add profile", "delete profile", "copy"]),
     entry(Tab::General, COLLECTION, tr_noop!("Scene collection"), "collection", &["scenes", "sources", "collections", "new collection", "delete collection"]),
     entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
@@ -177,6 +180,11 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Video, VIDEO, tr_noop!("Canvas"), "canvas", &["resolution", "base resolution", "canvas size", "1920x1080"]),
     entry(Tab::Video, VIDEO, tr_noop!("Output (scaled)"), "output", &["resolution", "output resolution", "downscale", "scaled", "720p", "1080p"]),
     entry(Tab::Video, VIDEO, tr_noop!("FPS"), "fps", &["frame rate", "framerate", "frames per second", "60", "30"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical picture"), "vertical", &["9:16", "portrait", "upright", "second canvas", "dual output", "tiktok", "shorts", "reels", "instagram", "mobile"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical size"), "vertical-size", &["1080x1920", "720x1280", "resolution", "portrait"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical encoder"), "vertical-encoder", &["nvenc", "x264", "portrait"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical bitrate"), "vertical-encoder", &["kbps", "quality", "portrait"]),
+    entry(Tab::Video, VERTICAL, tr_noop!("Vertical recording"), "vertical-record", &["record", "file", "clip", "portrait"]),
     // Audio
     entry(Tab::Audio, AUDIO, tr_noop!("Audio devices"), "audio-devices", &["desktop audio", "mic", "microphone", "aux", "input", "output", "speakers", "headset", "device", "sound"]),
     entry(Tab::Audio, MONITORING, tr_noop!("Monitoring device"), "monitoring", &["audio monitoring", "monitor", "hear", "Hear yourself", "listen", "headphones", "headset", "speakers", "output", "echo"]),
@@ -185,6 +193,8 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Accounts, ACCOUNTS, "Twitch", "twitch", &["login", "log in", "connect", "client id", "chat", "account", "title"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Twitch Client ID"), "twitch", &["client id", "dev.twitch.tv", "app"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Shoutout after raids"), "auto-shoutout", &["shoutout", "automatic", "raid", "viewers", "twitch"]),
+    entry(Tab::Accounts, ACCOUNTS, "YouTube", "youtube", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "google", "super chat", "member"]),
+    entry(Tab::Accounts, ACCOUNTS, "Kick", "kick", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "webhook", "tunnel", "kicks"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Streamlabs token"), "streamlabs", &["tips", "donations", "socket api", "token"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("StreamElements JWT"), "streamelements", &["tips", "donations", "jwt", "token"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts"), "alerts", &["notifications", "test alert", "on stream", "popup"]),

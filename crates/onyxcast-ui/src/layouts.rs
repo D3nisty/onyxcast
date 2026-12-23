@@ -177,12 +177,14 @@ mod tests {
             assert!(layout.floating.is_empty(), "{id}");
         }
         let streaming = Presets::built_in("streaming").unwrap();
-        // Every built-in panel but Transitions, Twitch Actions and Camera,
-        // which are in the library only.
+        // Every built-in panel but these, which are in the library only.
         for panel in PanelId::ALL {
             let open = !matches!(
                 panel,
-                PanelId::Transitions | PanelId::TwitchActions | PanelId::Camera
+                PanelId::Transitions
+                    | PanelId::TwitchActions
+                    | PanelId::VerticalPreview
+                    | PanelId::Camera
             );
             assert_eq!(streaming.is_open(panel), open, "{panel:?}");
         }

@@ -189,7 +189,7 @@ fn plan(profile: &Profile) -> (String, String) {
     }
     let main = main_destination_name(&profile.stream);
     let names = std::iter::once(&*main).chain(on).collect::<Vec<_>>();
-    let warning = upload_warning(&profile.encoder, profile.stream_targets());
+    let warning = upload_warning(profile);
     (names.join(", "), warning.unwrap_or_default())
 }
 

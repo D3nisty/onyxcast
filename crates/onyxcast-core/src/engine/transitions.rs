@@ -230,6 +230,7 @@ impl Engine<'_> {
                 quick.transition.clone_from(&name);
             }
         }
+        self.switcher_transition_renamed(old, &name);
         self.publish_transition();
         self.save_collection();
     }
@@ -332,6 +333,7 @@ impl Engine<'_> {
         let started = through.is_some_and(|(_, ms)| transition.transition_start(ms.max(1), scene));
         if started {
             self.transition_runs.set(self.transition_runs.get() + 1);
+            self.vertical_through.set(through);
         }
         if !started {
             transition.transition_set(Some(scene));

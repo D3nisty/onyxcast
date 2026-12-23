@@ -1,5 +1,5 @@
 //! What `settings.toml` keeps about remote-controlled cameras
-//! (`docs/concept.md` §5.26). Passwords are in the Credential Manager.
+//! (`docs/concept.md` §5.29). Passwords are in the Credential Manager.
 
 use std::collections::BTreeMap;
 
