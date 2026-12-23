@@ -10,6 +10,7 @@ use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::destinations::{self, Destination};
+use crate::enhanced::{EnhancedSettings, MAX_ENHANCED_KBPS, MAX_QUALITIES, MIN_ENHANCED_KBPS};
 use crate::{Picture, TRACK_COUNT, Tracks, VerticalSettings};
 
 pub const PROFILE_SCHEMA: u32 = 1;
@@ -60,6 +61,9 @@ pub struct StreamSettings {
     pub delay_preserve: bool,
     /// The audio track (1–6) the stream sends; a stream has one.
     pub track: usize,
+    /// Several qualities at once, for Twitch.
+    #[serde(skip_serializing_if = "EnhancedSettings::is_default")]
+    pub enhanced: EnhancedSettings,
 }
 
 /// Leaves the server out: an SRT or RIST address, or a server someone
@@ -76,6 +80,7 @@ impl std::fmt::Debug for StreamSettings {
             .field("delay_secs", &self.delay_secs)
             .field("delay_preserve", &self.delay_preserve)
             .field("track", &self.track)
+            .field("enhanced", &self.enhanced)
             .finish()
     }
 }
@@ -243,6 +248,7 @@ impl Default for StreamSettings {
             delay_secs: 0,
             delay_preserve: true,
             track: 1,
+            enhanced: EnhancedSettings::default(),
         }
     }
 }
@@ -372,6 +378,25 @@ impl Profile {
         check(
             s.delay_secs <= MAX_STREAM_DELAY_SECS,
             tr!("Stream delay must be 0–{0} s", MAX_STREAM_DELAY_SECS),
+        );
+        // Off, its fields are hidden: nobody could mend them.
+        let enhanced = s.wants_enhanced();
+        check(
+            !enhanced || s.enhanced.max_qualities <= MAX_QUALITIES,
+            tr!(
+                "Enhanced Broadcasting: up to {0} qualities (0: Twitch decides)",
+                MAX_QUALITIES
+            ),
+        );
+        check(
+            !enhanced
+                || s.enhanced.max_kbps == 0
+                || (MIN_ENHANCED_KBPS..=MAX_ENHANCED_KBPS).contains(&s.enhanced.max_kbps),
+            tr!(
+                "Enhanced Broadcasting: a bitrate limit of {0}–{1} kb/s (0: Twitch decides)",
+                MIN_ENHANCED_KBPS,
+                MAX_ENHANCED_KBPS
+            ),
         );
         for problem in self.destinations.iter().filter_map(Destination::problem) {
             check(false, problem);
@@ -715,6 +740,34 @@ mod tests {
         assert_eq!(problems[4], "FPS must be 1–240");
         assert_eq!(p.validate(), Err(problems.join("; ")));
         assert!(Profile::default().problems().is_empty());
+    }
+
+    #[test]
+    fn enhanced_broadcasting() {
+        let dir = std::env::temp_dir().join(format!("onyxcast-enh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = Profiles::new(&dir);
+        let file = dir.join("Test").join("profile.toml");
+        // Off is the default, and leaves no trace in the file.
+        profiles.save("Test", &Profile::default()).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("enhanced"), "{text}");
+        let mut p = Profile::default();
+        p.stream.enhanced.enabled = true;
+        p.stream.enhanced.max_kbps = 8000;
+        profiles.save("Test", &p).unwrap();
+        assert_eq!(profiles.load("Test"), (p.clone(), None));
+        assert_eq!(p.problems(), Vec::<String>::new());
+        p.stream.enhanced.max_kbps = 10;
+        p.stream.enhanced.max_qualities = 11;
+        // Without Twitch its fields are hidden, so nothing is said of them.
+        assert_eq!(p.problems(), Vec::<String>::new());
+        p.stream.service = Some(crate::TWITCH.into());
+        p.stream.server = "rtmp://fra05.contribute.live-video.net/app".into();
+        assert_eq!(p.problems().len(), 2);
+        p.stream.enhanced.enabled = false;
+        assert_eq!(p.problems(), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -27,7 +27,7 @@ const MAX_NAME_CHARS: usize = 40;
 
 /// Uploads above this (kbit/s) are worth a warning: many home connections
 /// have about this much, and a stream shouldn't use all of it.
-const HIGH_UPLOAD_KBPS: u64 = 10_000;
+pub(crate) const HIGH_UPLOAD_KBPS: u64 = 10_000;
 
 /// Another place a stream goes to.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -6,36 +6,50 @@
 //! destination, so more destinations cost upload, not GPU. Each output
 //! connects, reconnects and ends on its own; the stream is over when the
 //! last one has.
+//!
+//! On Twitch the main destination can get several qualities instead, with
+//! encoders of its own (`enhanced.rs`).
 
 use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
 use onyxcast_obs::{Canvas, Data, Encoder, Output, Service};
 
+use super::enhanced::{Again, Asking, TRACKS_STOP, Tracks, ends_qualities};
 use super::{Engine, NVENC, STOP_TIMEOUT, encoder_label, stop_reason};
 use crate::bandwidth::fallback_servers;
 use crate::destinations::{
     Destination, load_destination_key, main_destination_name, upload_warning,
 };
+use crate::enhanced::Plan;
 use crate::profile::{self, StreamProtocol, StreamSettings};
 use crate::{
     DestinationInfo, DestinationState, DestinationStats, Event, MAIN_DESTINATION, Picture,
-    StreamState,
+    StreamQuality, StreamState,
 };
 
 /// The running stream.
 pub(super) struct Stream {
     /// The profile it started with, whose keys it uses.
-    profile_name: String,
+    pub(super) profile_name: String,
     /// The main destination and what they all share (track, delay,
     /// reconnecting); follows the profile while it stays the active one, so
     /// a corrected server counts when its destination is started again.
-    settings: StreamSettings,
+    pub(super) settings: StreamSettings,
     /// Where the main destination went when the profile's server could not
     /// be reached.
     fallback: Option<String>,
     /// The servers still to try for it.
-    fallbacks: Vec<String>,
+    pub(super) fallbacks: Vec<String>,
+    /// Twitch is being asked which qualities the main destination gets; it
+    /// starts with the answer.
+    pub(super) asking: Option<Asking>,
+    /// The answer, while the main destination follows it.
+    pub(super) plan: Option<Plan>,
+    /// How often in a row its qualities didn't start.
+    pub(super) stuck: u32,
+    /// The qualities the UI knows of.
+    qualities: Vec<StreamQuality>,
     destinations: Vec<Destination>,
     /// The main one first, then the profile's in their order.
     targets: Vec<Target>,
@@ -46,7 +60,9 @@ pub(super) struct Stream {
     /// What the UI was last told.
     state: StreamState,
     infos: Vec<DestinationInfo>,
-    main: Feed,
+    /// Made for the first destination that gets the main picture in one
+    /// quality.
+    main: Option<Feed>,
     /// Made for the first destination that gets the vertical picture, and
     /// gone with the last.
     vertical: Option<Feed>,
@@ -70,18 +86,20 @@ struct Feed {
 }
 
 /// A destination of the running stream, itself running or not.
-struct Target {
+pub(super) struct Target {
     id: String,
     name: String,
     running: Option<Running>,
     /// Why it isn't running, if not because it was never started or was
     /// stopped.
-    failed: Option<String>,
+    pub(super) failed: Option<String>,
 }
 
 struct Running {
     output: Output,
     picture: Picture,
+    /// Its own encoders, if it gets several qualities.
+    tracks: Option<Tracks>,
     /// The stream delay it started with; stopping sends the delayed rest
     /// first, so it takes this much longer.
     delay: Duration,
@@ -97,6 +115,10 @@ struct Running {
 impl Running {
     /// Asks it to stop. Returns the delay it still has to send.
     fn stop(&mut self) -> Duration {
+        if let Some(tracks) = &mut self.tracks {
+            // It was to go on in another way; not any more.
+            tracks.again = None;
+        }
         if self.stop_requested.is_none() {
             self.stop_requested = Some(Instant::now());
             let sent = self.output.stats().total_bytes;
@@ -125,9 +147,19 @@ impl Running {
             && !self.output.is_stopping_in_background()
     }
 
-    fn update(&mut self) {
+    /// Whether it will be gone soon, rather than start again.
+    fn is_ending(&self) -> bool {
+        self.stop_requested.is_some() && self.again().is_none()
+    }
+
+    fn again(&self) -> Option<&Again> {
+        self.tracks.as_ref()?.again.as_ref()
+    }
+
+    /// Looks how it is doing. Returns a notice.
+    fn update(&mut self) -> Option<String> {
         if self.stop_requested.is_some() {
-            return;
+            return None;
         }
         let stats = self.output.stats();
         self.state = if stats.reconnecting {
@@ -139,6 +171,16 @@ impl Running {
         } else {
             DestinationState::Connecting
         };
+        let tracks = self.tracks.as_mut()?;
+        let notice = tracks.look(&self.state, &self.output);
+        if tracks.again.is_some() {
+            // poll_stream starts it again once it has ended.
+            self.stop_requested = Some(Instant::now());
+            self.delay = Duration::ZERO;
+            self.output.force_stop_in_background();
+            self.state = DestinationState::Reconnecting;
+        }
+        notice
     }
 }
 
@@ -162,8 +204,21 @@ impl Target {
 }
 
 impl Stream {
-    fn target(&mut self, id: &str) -> Option<&mut Target> {
+    pub(super) fn target(&mut self, id: &str) -> Option<&mut Target> {
         self.targets.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Whether no destination runs or is about to.
+    fn is_over(&self) -> bool {
+        self.asking.is_none() && self.running().next().is_none()
+    }
+
+    fn state_of(&self, target: &Target) -> DestinationState {
+        if self.asking.is_some() && target.id == MAIN_DESTINATION {
+            DestinationState::Connecting
+        } else {
+            target.state()
+        }
     }
 
     fn running(&self) -> impl Iterator<Item = (&Target, &Running)> {
@@ -181,7 +236,7 @@ impl Stream {
     /// The destinations that have been live, for judging the connection.
     pub(super) fn links(&self) -> Vec<crate::switcher::Destination<'_>> {
         (self.running())
-            .filter(|(_, r)| r.live_since.is_some() && r.stop_requested.is_none())
+            .filter(|(_, r)| r.live_since.is_some() && !r.is_ending())
             .map(|(target, r)| {
                 let stats = r.output.stats();
                 crate::switcher::Destination {
@@ -231,12 +286,20 @@ impl Stream {
             .then(|| self.fallbacks.remove(0))
     }
 
-    /// Stops encoding the vertical picture when no destination gets it any
-    /// more, `starting` being the one about to run.
+    /// Stops encoding a picture when no destination gets it any more,
+    /// `starting` being the one about to run. The main one stays for the
+    /// whole stream unless its destination has encoders of its own.
     fn drop_unused_feed(&mut self, starting: Option<&Running>) {
-        let vertical = |r: &Running| r.picture == Picture::Vertical;
-        if !starting.is_some_and(vertical) && !self.running().any(|(_, r)| vertical(r)) {
+        let used = |picture| {
+            let feeds = |r: &Running| r.picture == picture && r.tracks.is_none();
+            starting.is_some_and(feeds) || self.running().any(|(_, r)| feeds(r))
+        };
+        let (main, vertical) = (used(Picture::Horizontal), used(Picture::Vertical));
+        if !vertical {
             self.vertical = None;
+        }
+        if !main && self.plan.is_some() {
+            self.main = None;
         }
     }
 
@@ -314,7 +377,10 @@ impl Engine<'_> {
             .filter(|d| d.enabled)
             .map(|d| d.id.clone())
             .collect();
-        if let Some(warning) = upload_warning(&self.profile) {
+        // With several qualities it comes once Twitch has said which.
+        if !self.profile.stream.wants_enhanced()
+            && let Some(warning) = upload_warning(&self.profile)
+        {
             self.notice(warning);
         }
         let mut stream = match self.create_stream() {
@@ -323,7 +389,12 @@ impl Engine<'_> {
         };
         let mut problems = Vec::new();
         for id in std::iter::once(MAIN_DESTINATION.to_owned()).chain(enabled) {
-            if let Err(why) = self.launch(&mut stream, &id) {
+            let started = if id == MAIN_DESTINATION {
+                self.start_main(&mut stream)
+            } else {
+                self.launch(&mut stream, &id)
+            };
+            if let Err(why) = started {
                 let multi = stream.is_multi();
                 problems.push(match stream.target(&id) {
                     Some(target) if multi => format!("{}: {why}", target.name),
@@ -331,7 +402,7 @@ impl Engine<'_> {
                 });
             }
         }
-        let started = stream.running().next().is_some();
+        let started = !stream.is_over();
         if started {
             self.stream = Some(stream);
             self.emit(Event::Stream(StreamState::Connecting));
@@ -351,21 +422,24 @@ impl Engine<'_> {
     fn create_stream(&self) -> Result<Stream, String> {
         let settings = &self.profile.stream;
         // Checked before anything is created: no server, no stream.
-        let protocol = settings.protocol()?;
-        let main = self.create_feed(Picture::Horizontal, protocol)?;
+        settings.protocol()?;
         let audio = self.stream_audio_encoder("ffmpeg_aac", settings)?;
         let mut stream = Stream {
             profile_name: self.profile_name.clone(),
             settings: settings.clone(),
             fallback: None,
             fallbacks: fallback_servers(&settings.server, &settings.other_servers),
+            asking: None,
+            plan: None,
+            stuck: 0,
+            qualities: Vec::new(),
             destinations: Vec::new(),
             targets: Vec::new(),
             live_since: None,
             stopping: false,
             state: StreamState::Connecting,
             infos: Vec::new(),
-            main,
+            main: None,
             vertical: None,
             audio,
         };
@@ -387,7 +461,9 @@ impl Engine<'_> {
         let enc = &self.profile.encoder_for(picture);
         let encoder_id = self.encoder_id_for(picture);
         // WebRTC has no B-frames.
+        let main = &self.profile.stream;
         let whip = protocol == StreamProtocol::Whip
+            || (picture == Picture::Horizontal && main.protocol() == Ok(StreamProtocol::Whip))
             || (self.profile.destinations.iter()).any(|d| {
                 d.enabled
                     && d.picture == picture
@@ -445,7 +521,7 @@ impl Engine<'_> {
     }
 
     /// Starts one destination of `stream`. A failure is kept with it.
-    fn launch(&self, stream: &mut Stream, id: &str) -> Result<(), String> {
+    pub(super) fn launch(&self, stream: &mut Stream, id: &str) -> Result<(), String> {
         let started = self.create_output(stream, id);
         stream.drop_unused_feed(started.as_ref().ok());
         let Some(target) = stream.target(id) else {
@@ -470,7 +546,15 @@ impl Engine<'_> {
         let read_error = |e| tr!("cannot read the stream key: {0}", e);
         let (server, protocol, key, picture) = if id == MAIN_DESTINATION {
             let key = profile::load_stream_key(&stream.profile_name).map_err(read_error)?;
-            let server = stream.fallback.as_ref().unwrap_or(&settings.server);
+            let server = match (&stream.fallback, &stream.plan) {
+                (Some(server), _) => server.clone(),
+                (None, Some(plan)) => plan.server(settings),
+                (None, None) => settings.server.clone(),
+            };
+            let key = match &stream.plan {
+                Some(plan) => Some(plan.stream_key(&server, &key.unwrap_or_default())),
+                None => key,
+            };
             (server, settings.protocol()?, key, Picture::Horizontal)
         } else {
             let destination = (stream.destinations.iter().find(|d| d.id == id))
@@ -484,14 +568,24 @@ impl Engine<'_> {
                 return Err(tr!("enter its stream key in Settings → Stream").into());
             }
             let protocol = StreamProtocol::from_url(&destination.server)?;
-            (&destination.server, protocol, key, destination.picture)
+            let server = destination.server.clone();
+            (server, protocol, key, destination.picture)
         };
-        let feed = match (picture, &mut stream.vertical) {
-            (Picture::Horizontal, _) => &mut stream.main,
-            (Picture::Vertical, Some(feed)) => feed,
-            (Picture::Vertical, none) => none.insert(self.create_feed(picture, protocol)?),
-        };
-        if protocol == StreamProtocol::Whip && feed.b_frames {
+        let tracks = (stream.plan.as_ref())
+            .filter(|_| id == MAIN_DESTINATION)
+            .map(|plan| self.create_tracks(plan, settings))
+            .transpose()?;
+        let mut feed = match (&tracks, picture) {
+            (Some(_), _) => None,
+            (None, Picture::Horizontal) => Some(&mut stream.main),
+            (None, Picture::Vertical) => Some(&mut stream.vertical),
+        }
+        .map(|feed| match feed {
+            Some(feed) => Ok(feed),
+            none => (self.create_feed(picture, protocol)).map(|new| none.insert(new)),
+        })
+        .transpose()?;
+        if protocol == StreamProtocol::Whip && feed.as_ref().is_some_and(|f| f.b_frames) {
             return Err(tr!(
                 "WHIP needs a stream without B-frames: end the stream, turn this destination on in the settings and go live again"
             )
@@ -517,23 +611,31 @@ impl Engine<'_> {
         } else {
             format!("Stream {id}")
         };
-        let output = self
+        let mut output = self
             .ctx
             .create_output(output_id, &output_name, &Data::new())
             .map_err(err)?;
         let opus = (protocol == StreamProtocol::Whip)
             .then(|| self.stream_audio_encoder("ffmpeg_opus", settings))
             .transpose()?;
-        output.set_video_encoder(&feed.video);
-        output.set_audio_encoder(opus.as_ref().unwrap_or(&stream.audio), 0);
+        if let Some(tracks) = &tracks {
+            tracks.attach(&mut output);
+        } else if let Some(feed) = &feed {
+            output.set_video_encoder(&feed.video);
+            output.set_audio_encoder(opus.as_ref().unwrap_or(&stream.audio), 0);
+        }
         output.set_service(&service);
-        output.set_reconnect(settings.reconnect_retries, settings.reconnect_delay_secs);
+        let wait = settings.reconnect_delay_secs;
+        let wait = tracks.as_ref().map_or(wait, |_| wait.max(TRACKS_STOP));
+        output.set_reconnect(settings.reconnect_retries, wait);
         let delay = settings.delay();
         output.set_delay(delay, settings.delay_preserve);
         if delay > 0 {
             log::info!("stream delay: {delay} s");
         }
-        if id != MAIN_DESTINATION {
+        if id != MAIN_DESTINATION
+            && let Some(feed) = &mut feed
+        {
             self.keep_encoders_running(feed, &stream.audio);
         }
         output.start().map_err(|e| match e {
@@ -547,11 +649,18 @@ impl Engine<'_> {
                 Picture::Vertical => " the vertical picture",
             },
             protocol.label(),
-            encoder_label(feed.encoder_id)
+            match (&stream.plan, &feed) {
+                (Some(plan), None) => format!("{} qualities", plan.tracks.len()),
+                (_, feed) => {
+                    let id = feed.as_ref().map_or("", |f| f.encoder_id);
+                    encoder_label(id).to_owned()
+                }
+            }
         );
         Ok(Running {
             output,
             picture,
+            tracks,
             delay: Duration::from_secs(u64::from(delay)),
             state: DestinationState::Connecting,
             live_since: None,
@@ -588,12 +697,18 @@ impl Engine<'_> {
         if std::mem::replace(&mut stream.stopping, true) {
             return;
         }
+        stream.asking = None;
         let delay = (stream.targets.iter_mut())
             .filter_map(|t| t.running.as_mut())
             .map(Running::stop)
             .max()
             .unwrap_or_default();
         self.sync_stream_state();
+        if self.stream.is_none() {
+            // Cancelled while Twitch was being asked. What waited for the
+            // stream's end can happen now.
+            self.apply_video();
+        }
         self.notice_delayed_end(delay);
     }
 
@@ -611,8 +726,15 @@ impl Engine<'_> {
         let Some(mut stream) = self.stream.take_if(|s| !s.stopping) else {
             return;
         };
-        let idle = stream.target(id).is_some_and(|t| t.running.is_none());
-        let problem = idle.then(|| self.launch(&mut stream, id).err()).flatten();
+        let main = id == MAIN_DESTINATION;
+        let idle = stream.target(id).is_some_and(|t| t.running.is_none())
+            && !(main && stream.asking.is_some());
+        let started = match idle {
+            true if main => self.start_main(&mut stream),
+            true => self.launch(&mut stream, id),
+            false => Ok(()),
+        };
+        let problem = started.err();
         let name = stream.target(id).map_or(String::new(), |t| t.name.clone());
         self.stream = Some(stream);
         self.sync_stream_state();
@@ -626,13 +748,21 @@ impl Engine<'_> {
         let Some(stream) = &mut self.stream else {
             return;
         };
-        let others = (stream.running()).any(|(t, r)| t.id != id && r.stop_requested.is_none());
-        let Some(running) = stream.target(id).and_then(|t| t.running.as_mut()) else {
-            return;
-        };
-        if !others {
-            return self.stop_stream();
+        let main = id == MAIN_DESTINATION;
+        let others = (!main && stream.asking.is_some())
+            || (stream.running()).any(|(t, r)| t.id != id && !r.is_ending());
+        let asked = main && stream.asking.is_some();
+        if others && asked {
+            stream.asking = None;
+            return self.sync_stream_state();
         }
+        let running = stream.target(id).and_then(|t| t.running.as_mut());
+        if running.is_none() && !asked {
+            return;
+        }
+        let Some(running) = running.filter(|_| others) else {
+            return self.stop_stream();
+        };
         let delay = running.stop();
         self.sync_stream_state();
         self.notice_delayed_end(delay);
@@ -652,32 +782,48 @@ impl Engine<'_> {
 
     /// Follows each destination: connecting, live, reconnecting, ended.
     pub(super) fn poll_stream(&mut self) {
+        self.poll_asking();
         let Some(stream) = &mut self.stream else {
             return;
         };
         let multi = stream.is_multi();
         let mut notices = Vec::new();
         let mut unreachable = None;
+        // How the main destination goes on.
+        let mut again = None;
         for target in &mut stream.targets {
             let Some(running) = &mut target.running else {
                 continue;
             };
             let stop = running.output.try_stopped();
             if stop.is_none() && !running.is_overdue() {
-                running.update();
+                notices.extend(running.update());
                 if let DestinationState::Live { since } = running.state {
                     stream.live_since.get_or_insert(since);
+                    if running.tracks.is_some() {
+                        stream.stuck = 0;
+                    }
                 }
                 continue;
             }
             let requested = running.stop_requested.is_some();
+            let wanted = running.again().cloned();
+            let accepted = running.tracks.as_ref().map(Tracks::is_accepted);
             target.running = None;
+            if wanted.is_some() {
+                again = wanted;
+                continue;
+            }
             match stop {
                 Some(stop) if !requested && !stop.is_success() => {
+                    let why = stop_reason(stop.code, stop.last_error.as_deref());
+                    if accepted.is_some_and(|a| ends_qualities(stop.code, a)) {
+                        again = Some(Again::OneQuality(why));
+                        continue;
+                    }
                     if target.id == MAIN_DESTINATION {
                         unreachable = Some(stop.code);
                     }
-                    let why = stop_reason(stop.code, stop.last_error.as_deref());
                     if multi {
                         notices.push(tr!("{0} stopped: {1}", target.name, why));
                     } else {
@@ -700,6 +846,17 @@ impl Engine<'_> {
             notices.remove(0);
             stream.fallback = Some(server);
             self.go_on_elsewhere();
+        } else if let Some(again) = again
+            && let Some(mut stream) = self.stream.take()
+        {
+            let started = match again {
+                Again::OneQuality(why) => self.start_plain(&mut stream, &why),
+                Again::Qualities => self.start_again(&mut stream),
+            };
+            self.stream = Some(stream);
+            if let Err(why) = started {
+                notices.insert(0, tr!("Stream stopped: {0}", why));
+            }
         }
         let Some(stream) = &mut self.stream else {
             return;
@@ -711,7 +868,7 @@ impl Engine<'_> {
                 || t.id == MAIN_DESTINATION
                 || stream.destinations.iter().any(|d| d.id == t.id)
         });
-        let over = stream.running().next().is_none();
+        let over = stream.is_over();
         if over && multi {
             // The rows go now, so the last word names everything that
             // went wrong.
@@ -742,9 +899,13 @@ impl Engine<'_> {
             return;
         };
         log::info!("the stream's server can't be reached, trying another one");
-        let failed = self.launch(&mut stream, MAIN_DESTINATION);
+        let mut started = self.launch(&mut stream, MAIN_DESTINATION);
+        if let (Err(why), true) = (&started, stream.plan.is_some()) {
+            let why = why.clone();
+            started = self.start_plain(&mut stream, &why);
+        }
         self.stream = Some(stream);
-        self.notice(match failed {
+        self.notice(match started {
             Ok(()) => tr!("The stream server can't be reached; trying another one").to_owned(),
             Err(why) => tr!("Stream stopped: {0}", why),
         });
@@ -755,8 +916,10 @@ impl Engine<'_> {
         let Some(stream) = &mut self.stream else {
             return;
         };
-        let states: Vec<DestinationState> =
-            (stream.running()).map(|(_, r)| r.state.clone()).collect();
+        let states: Vec<DestinationState> = (stream.targets.iter())
+            .map(|t| stream.state_of(t))
+            .filter(|s| !matches!(s, DestinationState::Off | DestinationState::Failed(_)))
+            .collect();
         let state = overall(states.iter(), stream.live_since);
         let Some(state) = state else {
             self.stream = None;
@@ -776,14 +939,27 @@ impl Engine<'_> {
     /// one has nothing to tell apart; a stream that is over none at all.
     fn publish_destinations(&mut self) {
         let Some(stream) = &mut self.stream else {
+            self.emit(Event::Qualities(Vec::new()));
             return self.emit(Event::Destinations(Vec::new()));
+        };
+        let several = (stream.running()).any(|(_, r)| r.tracks.is_some());
+        let qualities = match &stream.plan {
+            Some(plan) if several => plan.qualities(),
+            _ => Vec::new(),
+        };
+        if qualities != stream.qualities {
+            stream.qualities.clone_from(&qualities);
+            self.emit(Event::Qualities(qualities));
+        }
+        let Some(stream) = &mut self.stream else {
+            return;
         };
         let infos: Vec<DestinationInfo> = if stream.is_multi() {
             (stream.targets.iter())
                 .map(|t| DestinationInfo {
                     id: t.id.clone(),
                     name: t.name.clone(),
-                    state: t.state(),
+                    state: stream.state_of(t),
                 })
                 .collect()
         } else {
