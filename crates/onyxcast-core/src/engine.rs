@@ -88,9 +88,13 @@ pub(crate) fn run(
     // Audio", say) changes who is in the mixer; libobs tells us from its
     // own threads, so this only wakes the loop. A full queue already will.
     let words = wake.clone();
+    let pictures = wake.clone();
     let audio_watch = AudioActivityWatch::new(move || {
         let _ = wake.try_send(Message::AudioActivity);
     });
+    (engine.ctx).on_picture_problem(Some(Box::new(move || {
+        let _ = pictures.try_send(Message::Pictures);
+    })));
     engine.captions.set_wake(move || {
         let _ = words.try_send(Message::Captions);
     });
@@ -134,7 +138,7 @@ pub(crate) fn run(
             }
             Some(Message::Shutdown) => break,
             // Looked after below.
-            Some(Message::Captions) | None => {}
+            Some(Message::Captions | Message::Pictures) | None => {}
         }
         if engine.run_switcher() {
             engine.sync_selective();
@@ -147,6 +151,7 @@ pub(crate) fn run(
         engine.tell_picture_problems();
     }
     drop(audio_watch);
+    engine.ctx.on_picture_problem(None);
     engine.shutdown();
     if let Some(folder) = &config.plugin_config_dir {
         crate::guests::forget_visited(folder);

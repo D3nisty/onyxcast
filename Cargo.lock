@@ -3662,6 +3662,7 @@ dependencies = [
  "slint",
  "slint-build",
  "toml",
+ "ttf-parser",
  "windows",
 ]
 

@@ -39,6 +39,8 @@ slint = { version = "1.19.1", default-features = false, features = [
 rfd = "0.18.0"
 # Draws the chat on stream: glyphs from the Windows fonts (no browser).
 fontdue = "0.9"
+# Which characters a font has, without loading it; fontdue brings it.
+ttf-parser = "0.25"
 # Now Playing: what Spotify, YouTube Music, Apple Music, … play, from
 # Windows' media sessions (GSMTC). WinRT calls need no unsafe code.
 windows = { version = "0.62.2", features = ["Media_Control", "Storage_Streams", "Foundation"] }

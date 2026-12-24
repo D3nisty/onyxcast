@@ -114,6 +114,7 @@ fn pictures_libobs_cannot_show() {
     ctx.load_modules(&runtime, &[]);
     damaged_gifs_never_reach_a_source(&ctx, &files);
     webp_pictures(&ctx, &files);
+    damaged_while_shown(&ctx, &files);
     ctx.set_output_source(0, None);
     drop(ctx);
     assert_eq!(outstanding_allocations(), 0, "libobs leaked memory");
@@ -169,6 +170,54 @@ fn damaged_gifs_never_reach_a_source(ctx: &Context, files: &Files) {
         told(damaged);
         assert_eq!(loaded[0].setting_string("file"), "");
     }
+}
+
+/// The image source and the mask filter load a changed file by themselves.
+fn damaged_while_shown(ctx: &Context, files: &Files) {
+    let path = files.path("changing.gif");
+    let write = |bytes: &[u8]| {
+        // They look once a second, and compare whole seconds.
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::write(&path, bytes).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+    };
+    let shown = || {
+        let pixel = ctx.screenshot().unwrap().pixel(0, 0).unwrap();
+        [pixel[0], pixel[1], pixel[2]]
+    };
+    std::fs::write(&path, gif()).unwrap();
+    let json = format!(
+        r#"{{"sources": [{{"id": "image_source", "versioned_id": "image_source",
+            "name": "Changing", "settings": {{"file": "{path}"}},
+            "filters": [{{"id": "mask_filter", "versioned_id": "mask_filter_v2",
+                "name": "Mask", "settings": {{"image_path": "{path}"}}}}]}}]}}"#
+    );
+    let loaded = ctx.load_sources(&json).unwrap();
+    let scene = ctx.create_scene("Changing").unwrap();
+    let _item = scene.add(&loaded[0]).unwrap();
+    ctx.set_output_source(0, Some(&scene));
+    write(&gif());
+    assert_ne!(shown(), [0; 3], "the whole GIF shows");
+    assert_eq!(ctx.take_picture_problems(), []);
+
+    let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = woken.clone();
+    ctx.on_picture_problem(Some(Box::new(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    })));
+    // Half of it, as while a program is writing it.
+    write(&gif()[..32]);
+    assert_eq!(
+        ctx.take_picture_problems(),
+        [PictureProblem::Damaged(path.clone())]
+    );
+    assert_eq!(woken.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(shown(), [0; 3], "nothing of a damaged GIF shows");
+    ctx.on_picture_problem(None);
+    // Then the rest.
+    write(&gif());
+    assert_ne!(shown(), [0; 3], "the whole GIF is back");
+    assert_eq!(ctx.take_picture_problems(), []);
 }
 
 fn webp_pictures(ctx: &Context, files: &Files) {

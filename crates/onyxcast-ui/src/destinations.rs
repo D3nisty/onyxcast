@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use onyxcast_core::{
-    DestinationInfo, DestinationState, DestinationStats, OutputStats, Profile,
-    main_destination_name, upload_warning,
+    Command, DestinationInfo, DestinationState, DestinationStats, OutputStats, Profile,
+    StreamState, main_destination_name, upload_warning,
 };
 use onyxcast_i18n::tr;
 use slint::VecModel;
@@ -78,6 +78,42 @@ fn show(own: &Destinations) {
         .map(|info| row(info, traffic.get(&info.id)))
         .collect();
     crate::docking::set_rows(&own.rows, rows);
+}
+
+/// "End stream", clicked: with several destinations on air it asks whether
+/// all should end or only one of them.
+pub(crate) fn end_stream(shell: &Shell) {
+    let live = matches!(*shell.live.stream.borrow(), StreamState::Live { .. });
+    let running = can_end(&shell.live.destinations.infos.borrow());
+    if !live || running.len() < 2 {
+        shell.commands.send(Command::StopStreaming);
+        return;
+    }
+    let choices: Vec<String> = (running.iter())
+        .map(|(_, name)| tr!("End only {0}", name))
+        .collect();
+    crate::confirm::ask_which(
+        shell,
+        tr!("End Stream"),
+        tr!("You are live on several platforms. End all of them, or only one? The others go on."),
+        crate::confirm::Kind::Acts(tr!("End all")),
+        &choices,
+        move |shell, choice| {
+            let one = choice.and_then(|i| running.into_iter().nth(i));
+            shell.commands.send(match one {
+                Some((id, _)) => Command::StopDestination(id),
+                None => Command::StopStreaming,
+            });
+        },
+    );
+}
+
+/// The destinations that run and aren't ending yet: id and name.
+fn can_end(infos: &[DestinationInfo]) -> Vec<(String, String)> {
+    (infos.iter())
+        .filter(|d| runs(&d.state) && d.state != DestinationState::Stopping)
+        .map(|d| (d.id.clone(), d.name.clone()))
+        .collect()
 }
 
 /// Whether its button stops it.
@@ -222,6 +258,19 @@ mod tests {
         DestinationState::Live {
             since: Instant::now(),
         }
+    }
+
+    #[test]
+    fn only_what_runs_can_be_ended() {
+        let infos = [
+            info("main", live()),
+            info("a", DestinationState::Off),
+            info("b", DestinationState::Reconnecting),
+            info("c", DestinationState::Failed("why".into())),
+            info("d", DestinationState::Stopping),
+        ];
+        let ids: Vec<String> = can_end(&infos).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["main", "b"]);
     }
 
     #[test]

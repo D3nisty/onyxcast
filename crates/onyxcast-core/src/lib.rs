@@ -1372,6 +1372,8 @@ pub(crate) enum Message {
     AudioActivity,
     /// The captions have new words, or their recognition changed state.
     Captions,
+    /// A picture turned out to be a problem.
+    Pictures,
     Remote(engine::RemoteCall),
     Shutdown,
 }

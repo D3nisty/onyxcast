@@ -873,7 +873,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         });
     });
     app.on_start_streaming(send0(Command::StartStreaming));
-    app.on_stop_streaming(send0(Command::StopStreaming));
+    app.on_stop_streaming(|| defer(destinations::end_stream));
     app.on_start_destination({
         let commands = commands.clone();
         move |id| commands.send(Command::StartDestination(id.into()))

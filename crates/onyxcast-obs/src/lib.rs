@@ -52,6 +52,7 @@ mod multitrack;
 mod multiview;
 mod objects;
 mod pc_report;
+mod picture_loads;
 mod pictures;
 mod process;
 mod projector;

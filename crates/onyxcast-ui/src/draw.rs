@@ -3,6 +3,7 @@
 //! Windows fonts.
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -25,14 +26,57 @@ const REGULAR_FONTS: [&str; 7] = [
 /// font into outlines when it loads it, so the CJK fallbacks alone took
 /// hundreds of MB; loading them all at the first chat source made that the
 /// app's biggest share of private memory at idle (QA F40). A fallback now
-/// loads only when a character the fonts before it lack shows up.
+/// loads only for a character it has and the fonts before it lack; its
+/// character table alone tells, in a few milliseconds.
 pub(crate) struct Fonts {
     dir: PathBuf,
     regular: [OnceLock<Option<fontdue::Font>>; REGULAR_FONTS.len()],
     bold: OnceLock<Option<fontdue::Font>>,
+    /// The characters of the regular fonts that were asked for one.
+    characters: [OnceLock<Vec<RangeInclusive<u32>>>; REGULAR_FONTS.len()],
+}
+
+/// The characters `font` has, as sorted ranges.
+fn characters(font: &[u8]) -> Vec<RangeInclusive<u32>> {
+    let mut found: Vec<u32> = Vec::new();
+    let tables = ttf_parser::Face::parse(font, 0).ok();
+    for table in tables
+        .and_then(|f| f.tables().cmap)
+        .into_iter()
+        .flat_map(|c| c.subtables)
+    {
+        if table.is_unicode() {
+            table.codepoints(|c| {
+                if table.glyph_index(c).is_some_and(|glyph| glyph.0 != 0) {
+                    found.push(c);
+                }
+            });
+        }
+    }
+    found.sort_unstable();
+    let mut ranges: Vec<RangeInclusive<u32>> = Vec::new();
+    for c in found {
+        match ranges.last_mut() {
+            Some(last) if c <= last.end() + 1 => *last = *last.start()..=c,
+            _ => ranges.push(c..=c),
+        }
+    }
+    ranges.shrink_to_fit();
+    ranges
 }
 
 impl Fonts {
+    /// Whether the `i`th regular font has `ch`.
+    fn covers(&self, i: usize, ch: char) -> bool {
+        let ranges = self.characters[i].get_or_init(|| {
+            let file = std::fs::read(self.dir.join(REGULAR_FONTS[i]));
+            file.map_or_else(|_| Vec::new(), |bytes| characters(&bytes))
+        });
+        let ch = u32::from(ch);
+        let next = ranges.partition_point(|r| *r.end() < ch);
+        ranges.get(next).is_some_and(|r| r.contains(&ch))
+    }
+
     /// Whether Windows has the font `file`.
     pub(crate) fn has(&self, file: &str) -> bool {
         self.dir.join(file).is_file()
@@ -72,6 +116,7 @@ pub(crate) fn fonts() -> &'static Fonts {
             dir,
             regular: Default::default(),
             bold: OnceLock::new(),
+            characters: Default::default(),
         };
         if fonts.first().is_none() {
             log::warn!("drawn sources: no fonts found in {}", fonts.dir.display());
@@ -81,7 +126,7 @@ pub(crate) fn fonts() -> &'static Fonts {
 }
 
 /// Which font draws `ch`: 0 is bold (if wanted and it has the glyph),
-/// 1.. the regular list. Fallbacks load only as far as needed.
+/// 1.. the regular list. Only a font that has it is loaded.
 fn font_for(fonts: &Fonts, ch: char, bold: bool) -> Option<(usize, &fontdue::Font)> {
     if bold
         && let Some(font) = fonts.bold()
@@ -90,10 +135,11 @@ fn font_for(fonts: &Fonts, ch: char, bold: bool) -> Option<(usize, &fontdue::Fon
         return Some((0, font));
     }
     let found = (0..REGULAR_FONTS.len()).find_map(|i| {
-        fonts
-            .regular(i)
-            .filter(|f| f.lookup_glyph_index(ch) != 0)
-            .map(|f| (i, f))
+        if i > 0 && !fonts.covers(i, ch) {
+            return None;
+        }
+        let font = fonts.regular(i)?;
+        (font.lookup_glyph_index(ch) != 0).then_some((i, font))
     });
     // No font has it: the first one draws its "missing" box.
     found.or_else(|| fonts.first()).map(|(i, f)| (i + 1, f))
@@ -511,6 +557,7 @@ mod tests {
             dir: fonts().dir.clone(),
             regular: Default::default(),
             bold: OnceLock::new(),
+            characters: Default::default(),
         };
         if fonts.regular(0).is_none() {
             return; // No Segoe UI here.
@@ -519,11 +566,37 @@ mod tests {
         assert_eq!(font_for(&fonts, 'a', false).map(|(i, _)| i), Some(1));
         assert!(fonts.regular[1..].iter().all(|f| f.get().is_none()));
         assert!(fonts.bold.get().is_none());
-        // A character Segoe UI lacks loads fallbacks up to one that has it.
-        if let Some((i, _)) = font_for(&fonts, '漢', false)
+        // A character Segoe UI lacks loads only the fallback that has it,
+        // and one that no font has loads none.
+        let loaded = || {
+            (fonts.regular[1..].iter())
+                .filter(|f| f.get().is_some())
+                .count()
+        };
+        assert_eq!(
+            font_for(&fonts, '\u{F0000}', false).map(|(i, _)| i),
+            Some(1)
+        );
+        assert_eq!(loaded(), 0);
+        if let Some((i, font)) = font_for(&fonts, '漢', false)
             && i > 1
         {
-            assert!(fonts.regular[i..].iter().all(|f| f.get().is_none()));
+            assert_ne!(font.lookup_glyph_index('漢'), 0);
+            assert_eq!(loaded(), 1);
+        }
+    }
+
+    #[test]
+    fn the_character_table_says_what_the_font_does() {
+        let fonts = fonts();
+        for (i, file) in REGULAR_FONTS.iter().enumerate() {
+            let Some(font) = fonts.regular(i) else {
+                continue;
+            };
+            for ch in "aé漢チ초ह😀☆\u{FFFD}\u{F0000}".chars() {
+                let has = font.lookup_glyph_index(ch) != 0;
+                assert_eq!(fonts.covers(i, ch), has, "{ch:?} in {file}");
+            }
         }
     }
 

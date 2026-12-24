@@ -5,9 +5,8 @@
 //! here first; the file is taken out of them, and
 //! [`Context::take_picture_problems`] tells the app to say so.
 //!
-//! Known gap, as in OBS: the image source loads a file again by itself when it
-//! changes on the disk. A GIF that is damaged or half written at that moment
-//! still hangs it.
+//! A file that changes on the disk while it is shown doesn't come this way;
+//! [`crate::picture_loads`] looks after those.
 
 use std::ffi::CStr;
 use std::ptr::NonNull;
@@ -31,18 +30,40 @@ pub enum PictureProblem {
 
 static PROBLEMS: Mutex<Vec<PictureProblem>> = Mutex::new(Vec::new());
 
+/// Told when there is a new problem.
+static WAKE: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
 fn tell(problem: PictureProblem) {
     log::warn!("a picture can't be shown as it is: {problem:?}");
     let mut problems = PROBLEMS.lock().unwrap_or_else(|e| e.into_inner());
     if !problems.contains(&problem) {
         problems.push(problem);
+        drop(problems);
+        if let Some(wake) = &*WAKE.lock().unwrap_or_else(|e| e.into_inner()) {
+            wake();
+        }
     }
+}
+
+/// Whether `file` is a damaged GIF; if so, that is told.
+pub(crate) fn refuse_damaged(file: &str) -> bool {
+    let damaged = is_damaged(file);
+    if damaged {
+        tell(PictureProblem::Damaged(file.to_owned()));
+    }
+    damaged
 }
 
 impl Context {
     /// The pictures that turned out to be a problem since the last call.
     pub fn take_picture_problems(&self) -> Vec<PictureProblem> {
         std::mem::take(&mut PROBLEMS.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Has `wake` called when a problem comes up, on any thread, also one of
+    /// libobs's: it must return at once. `None` ends it.
+    pub fn on_picture_problem(&self, wake: Option<Box<dyn Fn() + Send>>) {
+        *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = wake;
     }
 }
 

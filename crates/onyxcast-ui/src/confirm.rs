@@ -15,13 +15,15 @@ use onyxcast_core::{
     set_window_enabled,
 };
 use slint::winit_030::{WinitWindowAccessor, winit::window::WindowButtons};
-use slint::{CloseRequestResponse, ComponentHandle, PhysicalPosition};
+use slint::{
+    CloseRequestResponse, ComponentHandle, ModelRc, PhysicalPosition, SharedString, VecModel,
+};
 
 use crate::docking::show;
 use crate::{ConfirmWindow, Shell, defer, native_handle, style_window};
 
-/// What runs when the user confirms.
-type Action = Box<dyn FnOnce(&Shell)>;
+/// What runs when the user confirms, or chooses one of the other answers.
+type Action = Box<dyn FnOnce(&Shell, Option<usize>)>;
 
 /// The action's button, by its text.
 pub(crate) enum Kind<'a> {
@@ -52,6 +54,19 @@ pub(crate) fn ask(
     action: Kind,
     then: impl FnOnce(&Shell) + 'static,
 ) {
+    ask_which(shell, heading, message, action, &[], |shell, _| then(shell));
+}
+
+/// [`ask`] with further answers, each with a button of its own: `then` gets
+/// which one was chosen, `None` for `action`.
+pub(crate) fn ask_which(
+    shell: &Shell,
+    heading: &str,
+    message: &str,
+    action: Kind,
+    choices: &[String],
+    then: impl FnOnce(&Shell, Option<usize>) + 'static,
+) {
     let confirm = &shell.confirm;
     if confirm.window.borrow().is_none() {
         let window = match ConfirmWindow::new() {
@@ -62,7 +77,11 @@ pub(crate) fn ask(
             }
         };
         style_window(&window, &shell.theme.borrow().tokens);
-        window.on_confirmed(|| defer(confirmed));
+        window.on_confirmed(|| defer(|shell| answered(shell, None)));
+        window.on_chosen(|index| {
+            let index = usize::try_from(index).ok();
+            defer(move |shell| answered(shell, index));
+        });
         window.on_cancelled(|| defer(close));
         window.window().on_close_requested(|| {
             defer(close);
@@ -89,6 +108,8 @@ pub(crate) fn ask(
     };
     window.set_action(text.into());
     window.set_deletes(deletes);
+    let choices: Vec<SharedString> = choices.iter().map(Into::into).collect();
+    window.set_choices(ModelRc::new(VecModel::from(choices)));
     centre_on(shell, window, parent);
     // Created owned (by the main window, which lives as long as the app),
     // so winit gives it no taskbar button (QA N15); `make_dialog` then
@@ -175,12 +196,13 @@ fn centre_on(shell: &Shell, window: &ConfirmWindow, parent: Option<NativeWindow>
     }
 }
 
-/// The action button (or Enter): closes the question, then runs it.
-fn confirmed(shell: &Shell) {
+/// The action button (or Enter), or another answer: closes the question,
+/// then runs it.
+fn answered(shell: &Shell, choice: Option<usize>) {
     let action = shell.confirm.action.borrow_mut().take();
     close(shell);
     if let Some(action) = action {
-        action(shell);
+        action(shell, choice);
     }
 }
 

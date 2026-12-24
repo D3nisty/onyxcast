@@ -350,11 +350,12 @@ export component DestinationLine inherits HorizontalLayout {
     VerticalLayout {
         alignment: start;
         Button {
-            text: root.destination.running ? @tr("Stop {}", root.destination.name) : @tr("Start {}", root.destination.name);
+            text: root.destination.running ? @tr("Stop") : @tr("Start");
+            full-text: root.destination.running ? @tr("Stop {}", root.destination.name) : @tr("Start {}", root.destination.name);
+            show-text: true;
             // The same before and after the click: it may be open then.
             tooltip: @tr("Start or stop only this destination");
             icon: root.destination.running ? Icons.stop : Icons.play;
-            flat: true;
             enabled: root.destination.state != "stopping" && App.stream-state != "stopping";
             clicked => {
                 if root.destination.running {

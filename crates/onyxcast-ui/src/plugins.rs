@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use onyxcast_core::{
     AudioChannel, BoundsKind, Command, ItemTransform, Order, RecordingState, SourceInfo,
-    SourceKind, StreamState, TransformChange,
+    SourceKind, StreamState, TransformChange, own_foreground_window,
 };
 use onyxcast_i18n::tr;
 use onyxcast_plugins::{
@@ -403,6 +403,12 @@ fn perform(shell: &Shell, title: &str, action: Action) {
             .find(|s| s.name == name.as_str())
             .map(|s| Command::SelectScene(u64::try_from(s.id).unwrap_or_default())),
         Action::StartStreaming => Some(Command::StartStreaming),
+        // A click on its button; a script may also end the stream by itself,
+        // which asks nothing over a game.
+        Action::StopStreaming if own_foreground_window().is_some() => {
+            crate::destinations::end_stream(shell);
+            None
+        }
         Action::StopStreaming => Some(Command::StopStreaming),
         Action::StartRecording => Some(Command::StartRecording),
         Action::StopRecording => Some(Command::StopRecording),

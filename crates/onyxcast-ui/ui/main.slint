@@ -1443,6 +1443,30 @@ export component MiniWindow inherits Window {
                 }
             }
 
+            // Several destinations: a button each that ends or starts only
+            // that one.
+            if App.stream-state != "idle" && App.destinations.length > 0: HorizontalLayout {
+                spacing: Theme.space-xs;
+                for destination in App.destinations: Button {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    icon: destination.running ? Icons.stop : Icons.play;
+                    show-text: true;
+                    text: destination.name;
+                    full-text: destination.running ? @tr("Stop {}", destination.name) : @tr("Start {}", destination.name);
+                    tooltip: @tr("Start or stop only this destination");
+                    checked: destination.state == "live";
+                    enabled: destination.state != "stopping" && App.stream-state != "stopping";
+                    clicked => {
+                        if destination.running {
+                            App.stop-destination(destination.id);
+                        } else {
+                            App.start-destination(destination.id);
+                        }
+                    }
+                }
+            }
+
             HorizontalLayout {
                 spacing: Theme.space-xs;
                 // Never empty: an empty row would cap the window's width.

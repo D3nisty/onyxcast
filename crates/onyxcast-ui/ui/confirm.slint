@@ -17,6 +17,9 @@ export component ConfirmWindow inherits Window {
     in property <string> action: @tr("Delete");
     // Whether the action deletes something: its button shows a trash icon.
     in property <bool> deletes: true;
+    // Other answers, each a button of its own above the action.
+    in property <[string]> choices;
+    callback chosen(int);
     callback confirmed();
     callback cancelled();
 
@@ -68,6 +71,15 @@ export component ConfirmWindow inherits Window {
                     text: root.message;
                     color: Theme.fg-primary;
                     wrap: word-wrap;
+                }
+            }
+            if root.choices.length > 0: VerticalLayout {
+                spacing: Theme.space-xs;
+                for choice[index] in root.choices: Button {
+                    text: choice;
+                    clicked => {
+                        root.chosen(index);
+                    }
                 }
             }
             HorizontalLayout {
