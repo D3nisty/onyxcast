@@ -2114,6 +2114,11 @@ component ChatMessage inherits Rectangle {
             clicked => {
                 App.chat-reveal(root.line.key);
             }
+            menu(x, y) => {
+                if root.line.acts {
+                    App.chat-menu(root.line.key, x, y);
+                }
+            }
         }
         for token in root.line.words: ChatPiece {
             token: token;

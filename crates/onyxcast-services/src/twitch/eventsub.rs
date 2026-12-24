@@ -1,6 +1,6 @@
 //! Twitch EventSub over WebSocket: chat messages and channel events.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -23,13 +23,11 @@ pub(crate) fn run(
     stop: &StopFlag,
 ) {
     let mut backoff = Backoff::new();
-    let mut raids = Raids::default();
-    let mut removals = Removals::default();
+    let mut kept = Kept::default();
     let mut url = session.endpoints.eventsub.clone();
     loop {
         let started = Instant::now();
-        let seen = (&mut raids, &mut removals);
-        match connection(session, user, catalog, events, stop, &url, seen) {
+        match connection(session, user, catalog, events, stop, &url, &mut kept) {
             Ended::Stopped => return,
             Ended::Unauthorized => {
                 events(ServiceEvent::Connection(
@@ -81,7 +79,7 @@ fn connection(
     events: &EventSink,
     stop: &StopFlag,
     url: &str,
-    (raids, removals): (&mut Raids, &mut Removals),
+    kept: &mut Kept,
 ) -> Ended {
     let resumed = url != session.endpoints.eventsub;
     let mut socket = match net::connect(url) {
@@ -92,6 +90,7 @@ fn connection(
     // the announced time plus a margin means the connection is dead.
     let mut keepalive = Duration::from_secs(20);
     let mut last_seen = Instant::now();
+    let mut clock = Clock::default();
     loop {
         if stop.is_stopped() {
             let _ = socket.close(None);
@@ -110,7 +109,13 @@ fn connection(
             continue;
         };
         let payload = &message["payload"];
-        match message["metadata"]["message_type"].as_str() {
+        let kind = message["metadata"]["message_type"].as_str();
+        clock.read(
+            &message["metadata"]["message_timestamp"],
+            kind != Some("notification"),
+            SystemTime::now(),
+        );
+        match kind {
             Some("session_welcome") => {
                 let s = &payload["session"];
                 keepalive =
@@ -122,9 +127,9 @@ fn connection(
                         Err(ApiError::Unauthorized) => return Ended::Unauthorized,
                         Err(ApiError::Other(e)) => return Ended::Lost(e),
                     }
-                    raids.subscribed = subscribe_outgoing_raids(session, user, id);
+                    kept.raids = subscribe_outgoing_raids(session, user, id);
                 }
-                let watched = TwitchUpdate::RaidEvents(raids.subscribed);
+                let watched = TwitchUpdate::RaidEvents(kept.raids);
                 events(ServiceEvent::Twitch(watched));
                 events(ServiceEvent::Connection(
                     Service::Twitch,
@@ -151,13 +156,10 @@ fn connection(
                 let kind = message["metadata"]["subscription_type"]
                     .as_str()
                     .unwrap_or_default();
-                // A raid counts, and gets a shoutout, only once.
+                // Everything counts only once: a chat message, an alert, a
+                // raid's shoutout, a redemption's actions.
                 let id = message["metadata"]["message_id"].as_str();
-                if kind == RAID && !raids.is_new(id.unwrap_or_default()) {
-                    continue;
-                }
-                // Nor does a redemption do its actions twice.
-                if kind == rewards::REDEEMED && !raids.is_new_redemption(id.unwrap_or_default()) {
+                if !kept.seen.is_new(kind, id.unwrap_or_default()) {
                     continue;
                 }
                 if is_outgoing_raid(kind, &payload["event"], user) {
@@ -174,19 +176,19 @@ fn connection(
                 let sent = message["metadata"]["message_timestamp"].as_str();
                 let sent = sent.unwrap_or_default();
                 match parsed {
-                    Some(Parsed::Chat(chat)) if removals.cover(&chat, sent) => {
+                    Some(Parsed::Chat(chat)) if kept.removals.cover(&chat, sent) => {
                         let removed = ModUpdate::RemovedMessage(chat);
                         events(ServiceEvent::Moderation(removed));
                     }
                     Some(Parsed::Chat(chat)) => events(ServiceEvent::Chat(chat)),
                     Some(Parsed::Moderation(update)) => {
-                        removals.note(&update, sent);
+                        kept.removals.note(&update, sent);
                         events(ServiceEvent::Moderation(update));
                     }
                     Some(Parsed::Activity(mut activity)) => {
                         log::info!("Twitch: {}", activity.kind.name());
                         let sent = &message["metadata"]["message_timestamp"];
-                        if let Some(at) = late(sent, activity.at) {
+                        if let Some(at) = clock.late(sent, activity.at) {
                             activity.at = at;
                         }
                         events(ServiceEvent::Activity(activity));
@@ -200,7 +202,7 @@ fn connection(
                 log::warn!("Twitch revoked the {kind} subscription");
                 let from = &payload["subscription"]["condition"]["from_broadcaster_user_id"];
                 if kind == RAID && *from == user.id.as_str() {
-                    raids.subscribed = false;
+                    kept.raids = false;
                     events(ServiceEvent::Twitch(TwitchUpdate::RaidEvents(false)));
                 }
             }
@@ -215,43 +217,41 @@ const RAID: &str = "channel.raid";
 /// A shoutout from this channel, wherever it was sent.
 const SHOUTOUT: &str = "channel.shoutout.create";
 
-/// What is kept about raids across reconnects.
+/// What is kept across reconnects.
 #[derive(Default)]
-struct Raids {
-    /// To those from this channel.
-    subscribed: bool,
-    /// The latest messages' ids: Twitch delivers at least once, and a
-    /// message sent again keeps its id.
-    seen: VecDeque<String>,
-    /// The same for redemptions, which can come in floods.
-    redeemed: VecDeque<String>,
+struct Kept {
+    /// Events for raids from this channel are subscribed to.
+    raids: bool,
+    seen: Seen,
+    removals: Removals,
 }
 
-impl Raids {
-    const KEPT: usize = 32;
-    const KEPT_REDEMPTIONS: usize = 512;
+/// The latest events' ids, kept across reconnects: Twitch delivers each at
+/// least once, and one sent again keeps its id. By kind, so a busy chat
+/// doesn't push a raid out.
+#[derive(Default)]
+struct Seen(HashMap<String, VecDeque<String>>);
 
-    fn is_new(&mut self, message: &str) -> bool {
-        is_new(&mut self.seen, message, Self::KEPT)
-    }
+impl Seen {
+    /// Of each kind.
+    const KEPT: usize = 512;
 
-    fn is_new_redemption(&mut self, message: &str) -> bool {
-        is_new(&mut self.redeemed, message, Self::KEPT_REDEMPTIONS)
-    }
-}
-
-/// Whether `message` isn't among the `seen` ones, of which `kept` are kept.
-fn is_new(seen: &mut VecDeque<String>, message: &str, kept: usize) -> bool {
-    if seen.iter().any(|id| id == message) {
-        return false;
-    }
-    if !message.is_empty() {
-        seen.push_back(message.to_owned());
-        if seen.len() > kept {
-            seen.pop_front();
+    /// Whether `message`, an event of `kind`, comes for the first time.
+    fn is_new(&mut self, kind: &str, message: &str) -> bool {
+        // Without an id nothing can be told apart.
+        if message.is_empty() {
+            return true;
         }
+        let ids = self.0.entry(kind.to_owned()).or_default();
+        if ids.iter().any(|id| id == message) {
+            return false;
+        }
+        ids.push_back(message.to_owned());
+        if ids.len() > Self::KEPT {
+            ids.pop_front();
+        }
+        true
     }
-    true
 }
 
 /// Raids from this channel, wherever they were asked for; needs no scope.
@@ -286,13 +286,38 @@ fn raid_channel(e: &Value, side: &str) -> Option<RaidTarget> {
     (!channel.id.is_empty()).then_some(channel)
 }
 
-/// When a message was sent, if that is long ago: Twitch delivered it late.
-/// Else the time it came counts, as this PC's clock may be a little off.
-fn late(sent: &Value, now: SystemTime) -> Option<SystemTime> {
-    let sent = u64::try_from(actions::moment(sent)?).ok()?;
-    let sent = SystemTime::UNIX_EPOCH + Duration::from_secs(sent);
-    let age = now.duration_since(sent).ok()?;
-    (age > Duration::from_secs(600)).then_some(sent)
+/// Twitch's clock, read off its messages: this PC's may be minutes off, and
+/// an event's age decides whether it still counts.
+#[derive(Default)]
+struct Clock {
+    /// By how many seconds Twitch's is ahead of this PC's.
+    ahead: Option<i64>,
+}
+
+impl Clock {
+    /// Reads it off a message sent at `sent` that has just come. One about
+    /// the connection itself is never late; an event may be.
+    fn read(&mut self, sent: &Value, prompt: bool, now: SystemTime) {
+        let Some(ahead) = actions::moment(sent).zip(unix(now)).map(|(s, n)| s - n) else {
+            return;
+        };
+        if prompt || self.ahead.is_none_or(|known| ahead > known) {
+            self.ahead = Some(ahead);
+        }
+    }
+
+    /// When an event of the moment `sent` happened, by this PC's clock, if
+    /// Twitch delivered it late. Else the time it came counts.
+    fn late(&self, sent: &Value, now: SystemTime) -> Option<SystemTime> {
+        let age = unix(now)? + self.ahead? - actions::moment(sent)?;
+        let age = Duration::from_secs(u64::try_from(age).ok()?);
+        (age > Duration::from_secs(30)).then(|| now - age)
+    }
+}
+
+fn unix(at: SystemTime) -> Option<i64> {
+    let since = at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_secs()).ok()
 }
 
 /// Subscribes to everything Onyxcast shows. Events the channel can't have
@@ -724,16 +749,29 @@ mod tests {
     #[test]
     fn late_messages_keep_their_time() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_573_899_072);
-        let sent = |text: &str| late(&json!(text), now);
-        assert_eq!(sent("2019-11-16T10:11:12.5Z"), None);
-        assert_eq!(sent("2019-11-16T10:05:00Z"), None);
-        // This PC's clock is behind.
-        assert_eq!(sent("2019-11-16T10:30:00Z"), None);
-        assert_eq!(
-            sent("2019-11-16T09:11:12Z"),
-            Some(now - Duration::from_secs(3600))
-        );
-        assert_eq!(late(&Value::Null, now), None);
+        let ago = |seconds| Some(now - Duration::from_secs(seconds));
+        let mut clock = Clock::default();
+        assert_eq!(clock.late(&json!("2019-11-16T09:11:12Z"), now), None);
+        clock.read(&json!("2019-11-16T10:11:12.5Z"), true, now);
+        let sent = |clock: &Clock, text: &str| clock.late(&json!(text), now);
+        assert_eq!(sent(&clock, "2019-11-16T10:11:12.5Z"), None);
+        assert_eq!(sent(&clock, "2019-11-16T10:10:50Z"), None);
+        assert_eq!(sent(&clock, "2019-11-16T10:09:12Z"), ago(120));
+        assert_eq!(sent(&clock, "2019-11-16T09:11:12Z"), ago(3600));
+        assert_eq!(clock.late(&Value::Null, now), None);
+
+        // This PC's clock is five minutes behind, then five ahead.
+        clock.read(&json!("2019-11-16T10:16:12Z"), true, now);
+        assert_eq!(sent(&clock, "2019-11-16T10:16:12Z"), None);
+        assert_eq!(sent(&clock, "2019-11-16T10:14:12Z"), ago(120));
+        clock.read(&json!("2019-11-16T10:06:12Z"), true, now);
+        assert_eq!(sent(&clock, "2019-11-16T10:06:12Z"), None);
+        assert_eq!(sent(&clock, "2019-11-16T10:04:12Z"), ago(120));
+        // A late event says nothing about the clock, a prompt one does.
+        clock.read(&json!("2019-11-16T10:04:12Z"), false, now);
+        assert_eq!(sent(&clock, "2019-11-16T10:04:12Z"), ago(120));
+        clock.read(&json!("2019-11-16T10:11:12Z"), false, now);
+        assert_eq!(sent(&clock, "2019-11-16T10:09:12Z"), ago(120));
     }
 
     #[test]
@@ -761,23 +799,19 @@ mod tests {
 
     #[test]
     fn a_message_sent_twice_counts_once() {
-        let mut raids = Raids::default();
-        assert!(raids.is_new("a"));
-        assert!(!raids.is_new("a"));
-        assert!(raids.is_new("b"));
-        assert!(!raids.is_new("a"));
+        let mut seen = Seen::default();
+        assert!(seen.is_new(RAID, "a"));
+        assert!(!seen.is_new(RAID, "a"));
+        assert!(seen.is_new(RAID, "b"));
+        assert!(!seen.is_new(RAID, "a"));
         // Without an id nothing can be told apart.
-        assert!(raids.is_new("") && raids.is_new(""));
-        for n in 0..100 {
-            assert!(raids.is_new(&n.to_string()));
+        assert!(seen.is_new(RAID, "") && seen.is_new(RAID, ""));
+        // A busy chat doesn't push a raid out, nor does it pile up.
+        for n in 0..2 * Seen::KEPT {
+            assert!(seen.is_new("channel.chat.message", &n.to_string()));
         }
-        assert_eq!(raids.seen.len(), Raids::KEPT);
-        // A flood of raids doesn't push a redemption out.
-        assert!(raids.is_new_redemption("r"));
-        for n in 0..100 {
-            raids.is_new(&n.to_string());
-        }
-        assert!(!raids.is_new_redemption("r"));
+        assert_eq!(seen.0["channel.chat.message"].len(), Seen::KEPT);
+        assert!(!seen.is_new(RAID, "b"));
     }
 
     #[test]

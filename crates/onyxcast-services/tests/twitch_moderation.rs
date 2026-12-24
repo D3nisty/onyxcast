@@ -19,7 +19,7 @@ use onyxcast_services::{
 };
 
 /// The first event `pick` takes, within half a minute.
-fn wait<T>(rx: &Receiver<ServiceEvent>, pick: impl Fn(ServiceEvent) -> Option<T>) -> T {
+fn wait<T>(rx: &Receiver<ServiceEvent>, mut pick: impl FnMut(ServiceEvent) -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         let left = end.saturating_duration_since(Instant::now());
@@ -123,6 +123,20 @@ fn moderates_the_mocks_chat() {
         _ => None,
     });
     assert_eq!(late, "late");
+
+    // Sent twice by Twitch, it shows once.
+    mock("chat?from=ada&text=double&twice=1");
+    mock("chat?from=ada&text=after");
+    let mut doubles = 0;
+    wait(&rx, |e| match e {
+        ServiceEvent::Chat(chat) if chat.text == "double" => {
+            doubles += 1;
+            None
+        }
+        ServiceEvent::Chat(chat) => (chat.text == "after").then_some(()),
+        _ => None,
+    });
+    assert_eq!(doubles, 1);
 
     // A time-out and a ban, both lifted again.
     let ada = one.user_id;

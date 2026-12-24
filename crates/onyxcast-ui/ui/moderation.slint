@@ -19,6 +19,9 @@ export component RemovedNote inherits Rectangle {
     in property <bool> revealed;
     in property <length> text-size: Theme.size-md;
     callback clicked();
+    // A right-click, in the window's coordinates: this lies over the message
+    // and would keep it from the message's own menu.
+    callback menu(x: length, y: length);
 
     // The same all the time: it may be open while the text shows.
     property <string> what: @tr("Show or hide the removed text");
@@ -37,6 +40,11 @@ export component RemovedNote inherits Rectangle {
         mouse-cursor: pointer;
         clicked => {
             root.clicked();
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
         }
     }
     content := HorizontalLayout {

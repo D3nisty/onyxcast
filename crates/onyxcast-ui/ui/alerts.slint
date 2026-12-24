@@ -255,8 +255,18 @@ export component AlertWindow inherits Window {
     in-out property <string> minimum;
     in-out property <[AlertStepRow]> steps;
 
-    in property <string> message;
+    in-out property <string> message;
     in property <bool> message-error;
+    // What was wrong may be put right now.
+    changed text => {
+        root.message = "";
+    }
+    changed picture => {
+        root.message = "";
+    }
+    changed minimum => {
+        root.message = "";
+    }
 
     pure callback is-video(string) -> bool;
     // The name's colour, or the text's; what was typed for it.

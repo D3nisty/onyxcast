@@ -214,8 +214,12 @@ fn alerts_in_the_picture() {
         name: "Back".into(),
         settings: r#"{"color":4286611584,"width":1280,"height":720}"#.into(),
     });
-    std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(app.look().get_pixel(0, 0), &GRAY);
+    // A busy PC takes its time for the first picture.
+    let end = Instant::now() + Duration::from_secs(15);
+    while app.look().get_pixel(0, 0) != &GRAY {
+        assert!(Instant::now() < end, "the picture never came");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 
     let plain = AlertView {
         title: vec![name("Ada"), " followed!".into()],
