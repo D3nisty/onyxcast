@@ -84,6 +84,7 @@ impl Engine<'_> {
             Named::Source
         };
         self.switching.switcher.rename(what, old, new);
+        self.rewards_renamed(what, old, new);
     }
 
     pub(super) fn switcher_transition_renamed(&mut self, old: &str, new: &str) {
@@ -105,7 +106,10 @@ impl Engine<'_> {
             if (stale || due || self.switching.seen != self.seen_now())
                 && let Some(go) = self.look()
             {
+                log::info!("automatic scene switch to “{}”", go.scene);
                 self.follow_rule(&go);
+                // Also over a scene a viewer shows.
+                self.rewards_stay();
                 switched = true;
                 // Going to another scene saves the collection, which has the
                 // same names as before.
@@ -162,7 +166,10 @@ impl Engine<'_> {
                 self.switching.programs = Some((now, onyxcast_obs::running_programs()));
             }
         }
-        let live = self.live_scene().map(|s| s.name.clone());
+        let live = self.live_scene().map(|s| s.name.as_str());
+        // A scene a viewer shows for a while isn't the streamer's choice,
+        // so it doesn't put the rules aside.
+        let live = self.rewarding.home(live).or(live).map(str::to_owned);
         let recording = self.recording.is_some();
         let time = onyxcast_obs::local_time(SystemTime::now()).unwrap_or_default();
 
@@ -212,7 +219,7 @@ impl Engine<'_> {
 
     /// Makes a rule's scene the live one. In studio mode the preview keeps
     /// the scene being edited.
-    fn follow_rule(&mut self, go: &Go) {
+    pub(super) fn follow_rule(&mut self, go: &Go) {
         let Some(entry) = self.scenes.iter().find(|s| s.name == go.scene) else {
             return;
         };
@@ -221,7 +228,6 @@ impl Engine<'_> {
             .and_then(|name| self.transitions.iter().position(|t| t.name() == *name))
             .unwrap_or(self.transition);
         self.show_scene_through(&entry.scene, Some((transition, self.transition_ms)));
-        log::info!("automatic scene switch to “{}”", go.scene);
         if self.studio {
             self.program = Some(id);
             self.publish_scenes();

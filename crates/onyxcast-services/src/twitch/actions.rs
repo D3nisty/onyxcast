@@ -473,6 +473,8 @@ pub enum ActionError {
     ShoutoutLimit {
         same_channel: bool,
     },
+    /// The redemption was marked done or given back already.
+    Settled,
     /// Anything else, for the user.
     Other(String),
 }
@@ -487,6 +489,7 @@ impl ActionError {
             Self::NotPartner => "not an affiliate or partner",
             Self::NotLive => "not live",
             Self::Wait(_) | Self::ShoutoutLimit { .. } => "too soon",
+            Self::Settled => "settled already",
             Self::Other(_) => "refused",
         }
     }
@@ -508,6 +511,7 @@ impl std::fmt::Display for ActionError {
             Self::ShoutoutLimit {
                 same_channel: false,
             } => f.write_str(tr!("Twitch takes only one shoutout every 2 minutes")),
+            Self::Settled => f.write_str(tr!("This redemption no longer waits on Twitch")),
             Self::Other(message) => f.write_str(message),
         }
     }

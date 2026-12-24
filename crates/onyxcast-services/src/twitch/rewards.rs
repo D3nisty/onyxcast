@@ -479,11 +479,7 @@ impl Session {
             match reply.status {
                 200..300 => {}
                 // None of them waits any more: seen to on Twitch's site.
-                404 => {
-                    return Err(ActionError::Other(
-                        tr!("This redemption no longer waits on Twitch").into(),
-                    ));
-                }
+                404 => return Err(ActionError::Settled),
                 status => return Err(refused(status, &reply.body)),
             }
             news(RewardNews::Settled {

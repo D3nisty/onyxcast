@@ -106,6 +106,7 @@ pub(crate) fn run(
     engine.sync_captions();
 
     // The first event, and the first look if it is on.
+    engine.run_rewards();
     engine.run_switcher();
     engine.tell_picture_problems();
     loop {
@@ -145,7 +146,8 @@ pub(crate) fn run(
             // Looked after below.
             Some(Message::Captions | Message::Pictures) | None => {}
         }
-        if engine.run_switcher() {
+        // Not `||`: both have to look.
+        if engine.run_rewards() | engine.run_switcher() {
             engine.sync_selective();
             engine.sync_vertical();
             engine.sync_projectors();
@@ -190,6 +192,9 @@ struct ItemEntry {
     hotkeys: ItemHotkeys,
     /// Its place in the vertical picture; `None` until it needs one.
     vertical: Option<Placement>,
+    /// Shown for a while because a viewer redeemed that; it is saved, and
+    /// goes back to being, hidden (see `rewards`).
+    lent: bool,
     /// The source's, the same for all its items.
     shown_in: ShownIn,
     /// A scene in a scene.
@@ -225,6 +230,7 @@ impl ItemEntry {
             locked: item.is_locked(),
             hotkeys: ItemHotkeys::default(),
             vertical: None,
+            lent: false,
             shown_in: selective::mark_of(&source),
             guest: guests::note(&source),
             group: None,
@@ -394,6 +400,8 @@ struct Engine<'a> {
     groups_settle: std::cell::Cell<Option<Instant>>,
     /// The collection's automatic scene switching.
     switching: switching::Switching,
+    /// What channel points do, and what runs of it.
+    rewarding: rewards::Rewarding,
     history: undo::History,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -553,6 +561,7 @@ impl<'a> Engine<'a> {
             nestable: Default::default(),
             groups_settle: Default::default(),
             switching: Default::default(),
+            rewarding: Default::default(),
             history: Default::default(),
             overlay,
             ctx,
@@ -817,6 +826,8 @@ impl<'a> Engine<'a> {
             C::PressTransitionButton(name) => self.press_transition_button(&name),
             C::ShowItemTransitions(item) => self.show_item_transitions(item),
             C::Switcher(change) => self.change_switcher(change),
+            C::RewardActions(change) => self.change_rewards(change),
+            C::Redeem(redemption) => self.redeem(redemption),
             C::SetItemTransition { item, turn, kind } => {
                 self.set_item_transition(item, turn, kind.as_deref());
             }
@@ -1018,6 +1029,7 @@ impl<'a> Engine<'a> {
         };
         (own.into_iter().chain(self.remote.look_in()))
             .chain(self.switching.look_in())
+            .chain(self.rewarding.look_in())
             .chain(self.history_look_in())
             .chain(self.groups_wait())
             .min()
@@ -1629,6 +1641,7 @@ impl<'a> Engine<'a> {
         };
         entry.item.set_visible(visible);
         entry.visible = visible;
+        entry.lent = false;
         self.publish_sources();
         self.save_collection();
     }
@@ -2006,6 +2019,7 @@ impl<'a> Engine<'a> {
         self.ctx.wait_for_destroyed();
         self.collection = name;
         self.switching = switching::Switching::default();
+        self.open_rewards(None);
 
         let file = self.collections.as_ref().map(|c| c.file(&self.collection));
         let loaded = match file.as_deref().filter(|f| f.is_file()) {
@@ -2023,6 +2037,7 @@ impl<'a> Engine<'a> {
                     ));
                     self.scenes.clear();
                     self.switching = switching::Switching::default();
+                    self.open_rewards(None);
                     false
                 }
             },
@@ -2052,6 +2067,7 @@ impl<'a> Engine<'a> {
         }
         self.load_transitions(&file.transitions);
         self.switching = switching::Switching::new(file.switcher);
+        self.open_rewards(Some(file.rewards));
         // The saved order first, then any scene it doesn't list.
         let rank = |scene: &Scene| {
             let name = scene.name();
@@ -2148,6 +2164,7 @@ impl<'a> Engine<'a> {
     /// Writes the current collection to its file.
     fn save_collection(&self) {
         self.switching.collection_changed();
+        self.rewarding.collection_changed();
         self.publish_item_hotkeys();
         let Some(collections) = &self.collections else {
             return;
@@ -2165,10 +2182,15 @@ impl<'a> Engine<'a> {
             .collect();
         let sources = with_scene_hotkeys(&self.ctx.save_sources(&mixer), &hotkeys);
         let sources = with_item_hotkeys(sources, &self.saved_item_hotkeys());
+        let sources = crate::rewards::without_lent(sources, &self.lent_items());
         let sources = crate::guests::without_links(&sources);
         let order: Vec<String> = self.scenes.iter().map(|s| s.name.clone()).collect();
         let current = self.current_scene().map(|s| s.name.as_str());
         let program = self.live_scene().map(|s| s.name.as_str());
+        // While a viewer's scene is on, the one it goes back to.
+        let home = self.rewarding.home(program);
+        let current = home.filter(|_| !self.studio).or(current);
+        let program = home.or(program);
         let path = collections.file(&self.collection);
         let transitions = self.saved_transitions();
         if let Err(err) = CollectionFile::write(
@@ -2180,6 +2202,7 @@ impl<'a> Engine<'a> {
             &sources,
             &transitions,
             self.switching.config(),
+            self.rewarding.config(),
             self.saved_layouts().as_ref(),
         ) {
             log::warn!("could not save {}: {err}", path.display());
@@ -2626,6 +2649,7 @@ impl<'a> Engine<'a> {
         self.drop_selective();
         self.ctx.set_output_source(OVERLAY_CHANNEL, None);
         self.overlay = None;
+        self.shut_down_rewards();
         self.program_view = None;
         self.interact_view = None;
         self.browser_docks.clear();
@@ -2780,6 +2804,7 @@ mod recording;
 mod remote;
 pub(crate) use remote::Call as RemoteCall;
 mod replay;
+mod rewards;
 mod screenshot;
 mod second;
 mod selective;

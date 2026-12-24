@@ -17,7 +17,7 @@ use crate::mixer::{multiplier_to_fader, sync_offset_within};
 use crate::profile::is_plain_name;
 use crate::vertical::SavedLayouts;
 use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
-use crate::{Accelerator, QuickTransition, SwitcherConfig};
+use crate::{Accelerator, QuickTransition, RewardsConfig, SwitcherConfig};
 
 /// The collection used when none is chosen; created on first start.
 pub const DEFAULT_COLLECTION: &str = "Default";
@@ -408,6 +408,8 @@ pub(crate) struct CollectionFile {
     /// The hotkeys that show and hide the scenes' items.
     pub item_hotkeys: SavedItemHotkeys,
     pub switcher: SwitcherConfig,
+    /// What channel points do.
+    pub rewards: RewardsConfig,
     /// The scenes' layouts in the vertical picture, if it has any.
     pub vertical: Option<SavedLayouts>,
 }
@@ -415,6 +417,8 @@ pub(crate) struct CollectionFile {
 /// Where the file keeps the automatic scene switching, in the part OBS
 /// ignores.
 const SWITCHER: &str = "scene_switcher";
+/// And what channel points do.
+const REWARDS: &str = "channel_points";
 
 impl CollectionFile {
     pub fn read(path: &Path) -> Result<Self, String> {
@@ -482,6 +486,9 @@ impl CollectionFile {
                 .and_then(|own| own.get(SWITCHER))
                 .map(SwitcherConfig::from_json)
                 .unwrap_or_default(),
+            rewards: (object.get("onyxcast").and_then(|own| own.get(REWARDS)))
+                .map(RewardsConfig::from_json)
+                .unwrap_or_default(),
             vertical: (object.get("onyxcast").and_then(|o| o.get("vertical")))
                 .and_then(SavedLayouts::from_json),
         })
@@ -499,6 +506,7 @@ impl CollectionFile {
         sources: &str,
         transitions: &SavedTransitions,
         switcher: &SwitcherConfig,
+        rewards: &RewardsConfig,
         vertical: Option<&SavedLayouts>,
     ) -> Result<(), String> {
         let saved: Value = serde_json::from_str(sources).map_err(|e| e.to_string())?;
@@ -534,6 +542,9 @@ impl CollectionFile {
         let mut own = json!({ "schema": 1 });
         if *switcher != SwitcherConfig::default() {
             own[SWITCHER] = switcher.to_json();
+        }
+        if *rewards != RewardsConfig::default() {
+            own[REWARDS] = rewards.to_json();
         }
         if let Some(vertical) = vertical {
             own["vertical"] = vertical.to_json();
@@ -1240,6 +1251,9 @@ mod tests {
                 },
             ]),
         };
+        let rewards = RewardsConfig::from_json(&json!([
+            { "reward": "r1", "acts": [{ "kind": "save_replay" }] }
+        ]));
         let switcher = SwitcherConfig::from_json(&json!({
             "on": true,
             "rules": [{ "when": { "kind": "running", "program": "a.exe" }, "scene": "Scene" }],
@@ -1254,6 +1268,7 @@ mod tests {
             sources,
             &transitions,
             &switcher,
+            &rewards,
             None,
         )
         .unwrap();
@@ -1261,6 +1276,8 @@ mod tests {
         assert_eq!(file.current_scene.as_deref(), Some("Scene"));
         assert_eq!(file.program_scene.as_deref(), Some("Scene"));
         assert_eq!(file.switcher, switcher);
+        assert_eq!(file.rewards, rewards);
+        assert_eq!(rewards.rewards.len(), 1);
         assert_eq!(file.scene_order, ["Scene"]);
         assert_eq!(file.transitions, transitions);
         assert!(file.scene_hotkeys.is_empty());
@@ -1361,6 +1378,7 @@ mod tests {
             &with_scene_hotkeys(&sources, &only_chat),
             &file.transitions,
             &file.switcher,
+            &file.rewards,
             None,
         )
         .unwrap();
@@ -1389,6 +1407,7 @@ mod tests {
                 sources,
                 &transitions,
                 &SwitcherConfig::default(),
+                &RewardsConfig::default(),
                 vertical,
             )
             .unwrap();
