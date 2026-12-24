@@ -211,6 +211,7 @@ impl Engine<'_> {
         if let Some(known) = known {
             entry.vertical = known.vertical;
             entry.hotkeys = known.hotkeys;
+            entry.lent = known.lent;
         }
         entry.group = group;
         if group.is_some() {

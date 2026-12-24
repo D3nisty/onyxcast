@@ -1,0 +1,713 @@
+// The window for Twitch channel points (docs/concept.md §5.35): the
+// channel's rewards, and a form for one of them with its part on Twitch
+// and what it does in Onyxcast. Opened from the Twitch Actions panel and
+// from Settings → Accounts. Rust (src/channel_points.rs) fills in the texts
+// and says what is missing.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { App } from "app.slint";
+import { Button, Icons, ListFrame, Slider, TextField, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { ColorPicker } from "color_picker.slint";
+
+export struct RewardRow {
+    id: string,
+    title: string,
+    // "300 points · made on Twitch · paused".
+    detail: string,
+    // What it does in Onyxcast, or empty.
+    acts: string,
+    // What keeps that from working, or empty.
+    problem: string,
+    color: color,
+    enabled: bool,
+    paused: bool,
+    // Onyxcast made it, so it can change it.
+    managed: bool,
+}
+
+// One action in the form. `kind`: "scene", "show", "toggle", "sound" or
+// "replay"; the others' fields stay empty.
+export struct RewardActRow {
+    kind: string,
+    name: string,
+    // Places in the scenes and in `sources`, or -1.
+    scene: int,
+    sources: [string],
+    source: int,
+    secs: string,
+    file: string,
+    volume: float,
+    heard: bool,
+    problem: string,
+}
+
+component Label inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    overflow: elide;
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+component Heading inherits Text {
+    color: Theme.fg-primary;
+    font-size: Theme.size-md;
+    font-weight: 600;
+    overflow: elide;
+}
+
+component Problem inherits HorizontalLayout {
+    in property <string> text;
+    spacing: Theme.space-xs;
+    Text {
+        text: Icons.warning;
+        font-family: Theme.family-icon;
+        font-size: Theme.size-sm;
+        color: Theme.live;
+        accessible-role: none;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        font-size: Theme.size-sm;
+        color: Theme.fg-primary;
+        wrap: word-wrap;
+    }
+}
+
+// A field of the form with its name above it.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text <=> field.text;
+    in property <string> placeholder;
+    callback edited();
+    spacing: 2px;
+    horizontal-stretch: 1;
+    Label {
+        text: root.label;
+    }
+    field := TextField {
+        placeholder: root.placeholder;
+        label: root.label;
+        edited => {
+            root.edited();
+        }
+    }
+}
+
+component RewardLine inherits Rectangle {
+    in property <RewardRow> reward;
+    in property <bool> selected;
+    callback clicked();
+    callback opened();
+    callback toggled();
+
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: list-item;
+    accessible-label: root.reward.title + ", " + root.reward.detail;
+    accessible-description: root.reward.problem != "" ? root.reward.problem : root.reward.acts;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.opened();
+        }
+    }
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        spacing: Theme.space-sm;
+        VerticalLayout {
+            alignment: start;
+            Button {
+                text: root.reward.enabled ? @tr("Turn off: {}", root.reward.title) : @tr("Turn on: {}", root.reward.title);
+                tooltip: root.reward.managed ? @tr("Viewers see this reward, or don't") : @tr("Made on Twitch: it can only be changed there");
+                icon: root.reward.enabled ? Icons.view : Icons.hide;
+                flat: true;
+                enabled: root.reward.managed;
+                clicked => {
+                    root.toggled();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: Theme.control-height - 4px;
+                border-radius: 3px;
+                background: root.reward.color;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.reward.title;
+                color: root.reward.enabled && !root.reward.paused ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-md;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            Hint {
+                text: root.reward.detail;
+                accessible-role: none;
+            }
+            if root.reward.acts != "": Text {
+                text: root.reward.acts;
+                color: Theme.fg-primary;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if root.reward.problem != "": Problem {
+                text: root.reward.problem;
+            }
+        }
+    }
+}
+
+export component ChannelPointsWindow inherits Window {
+    in property <[RewardRow]> rewards;
+    // The chosen reward's id, or empty.
+    in-out property <string> selected;
+    // Why there is nothing to see or what went wrong last, in one line.
+    in property <string> status;
+    in property <bool> needs-login;
+    // Twitch lets this login and channel have rewards.
+    in property <bool> usable;
+
+    // The form; `is-new`: Twitch doesn't have the reward yet.
+    in property <bool> editing;
+    in property <bool> is-new;
+    in property <bool> managed;
+    // The reward as it is on Twitch, where it can only be changed there.
+    in property <string> about;
+    in-out property <string> reward-title;
+    in-out property <string> cost;
+    in-out property <string> prompt;
+    in-out property <bool> needs-text;
+    in-out property <string> cooldown;
+    in-out property <string> per-stream;
+    in-out property <string> per-viewer;
+    in-out property <bool> skips-queue;
+    in property <color> reward-color;
+    in property <string> color-hex;
+    in-out property <bool> picking;
+    // Twitch keeps the description when it is emptied.
+    in property <bool> keeps-prompt;
+    in property <[string]> scenes;
+    in property <[RewardActRow]> acts;
+    in property <[string]> act-kinds;
+    in property <int> max-acts;
+    in-out property <bool> mark-done;
+    in-out property <bool> give-back;
+    // What is still missing, or what Twitch said; `sending`: it is asked.
+    in property <string> missing;
+    in property <string> refused;
+    in property <bool> sending;
+
+    property <int> place: root.find-reward(root.rewards, root.selected);
+    property <RewardRow> chosen: root.rewards[max(root.place, 0)];
+    property <bool> can-change: root.usable && root.place >= 0 && root.chosen.managed;
+
+    callback add();
+    callback edit(string);
+    callback remove(string);
+    callback enable(string, bool);
+    callback pause(string, bool);
+    callback reload();
+    callback changed-form();
+    callback pick-color(color);
+    callback enter-color(string);
+    callback add-act(int);
+    callback remove-act(int);
+    // true: up, false: down.
+    callback move-act(int, bool);
+    callback act-scene(int, int);
+    callback act-source(int, int);
+    callback act-secs(int, string);
+    callback act-file(int);
+    callback act-volume(int, float);
+    callback act-heard(int, bool);
+    callback save();
+    callback cancel();
+    callback close-window();
+    // The place of a reward in the list, or -1.
+    pure callback find-reward([RewardRow], string) -> int;
+
+    title: @tr("Channel points");
+    preferred-width: 560px;
+    preferred-height: 600px;
+    min-width: 340px;
+    min-height: 340px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // --- The rewards -----------------------------------------------------------
+
+    if !root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Actions of channel points");
+                icon: Icons.switcher;
+                show-text: true;
+                toggle: true;
+                checked: App.reward-actions-on;
+                clicked => {
+                    App.set-reward-actions(!App.reward-actions-on);
+                }
+            }
+        }
+        if root.status != "": Hint {
+            text: root.status;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        if root.needs-login && App.twitch-code == "": HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Log in again");
+                clicked => {
+                    App.twitch-login();
+                }
+            }
+        }
+        if App.twitch-code != "": HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Open twitch.tv/activate");
+                clicked => {
+                    App.open-twitch-activation();
+                }
+            }
+        }
+
+        ListFrame {
+            vertical-stretch: 1;
+            if root.rewards.length == 0 && root.usable && root.status == "": Hint {
+                text: @tr("No rewards yet. Viewers spend channel points on a reward, and it can do something here: show a source for a while, go to a scene, play a sound.\n\nMake one with the plus below.");
+            }
+            for reward in root.rewards: RewardLine {
+                reward: reward;
+                selected: reward.id == root.selected;
+                clicked => {
+                    root.selected = reward.id;
+                }
+                opened => {
+                    root.edit(reward.id);
+                }
+                toggled => {
+                    root.enable(reward.id, !reward.enabled);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("New reward");
+                tooltip: @tr("New reward");
+                icon: Icons.add;
+                enabled: root.usable;
+                clicked => {
+                    root.add();
+                }
+            }
+            Button {
+                text: @tr("Edit reward and its actions");
+                tooltip: @tr("Edit reward and its actions");
+                icon: Icons.edit;
+                enabled: root.place >= 0;
+                clicked => {
+                    root.edit(root.selected);
+                }
+            }
+            Button {
+                text: root.chosen.paused ? @tr("Let viewers redeem it again") : @tr("Pause reward");
+                tooltip: @tr("Pause: viewers see it, but can't redeem it");
+                icon: Icons.pause;
+                toggle: true;
+                checked: root.place >= 0 && root.chosen.paused;
+                enabled: root.can-change;
+                clicked => {
+                    root.pause(root.selected, !root.chosen.paused);
+                }
+            }
+            Button {
+                text: @tr("Delete reward…");
+                tooltip: @tr("Delete reward…");
+                icon: Icons.remove;
+                enabled: root.can-change;
+                clicked => {
+                    root.remove(root.selected);
+                }
+            }
+            Button {
+                text: @tr("Read the rewards again");
+                tooltip: @tr("Read the rewards again");
+                icon: Icons.reload;
+                enabled: root.usable;
+                clicked => {
+                    root.reload();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Close");
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+
+    // --- One reward -------------------------------------------------------------
+
+    if root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Text {
+            text: root.is-new ? @tr("New reward") : root.managed ? @tr("Edit reward") : root.reward-title;
+            color: Theme.fg-primary;
+            font-size: Theme.size-lg;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        form := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: fields.preferred-height;
+            fields := VerticalLayout {
+                width: form.visible-width;
+                padding-right: Theme.space-md;
+                padding-bottom: Theme.space-sm;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                Heading {
+                    text: @tr("On Twitch");
+                }
+                if !root.managed: Hint {
+                    text: root.about;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                if root.managed: Field {
+                    label: @tr("Title");
+                    text <=> root.reward-title;
+                    placeholder: @tr("e.g. Show the cat");
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.managed: Field {
+                    label: @tr("Price in channel points");
+                    text <=> root.cost;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.managed: Field {
+                    label: @tr("Description (may be empty)");
+                    text <=> root.prompt;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.managed && root.keeps-prompt: Hint {
+                    text: @tr("Twitch keeps the old description when this is empty.");
+                }
+                if root.managed: Toggle {
+                    text: @tr("The viewer has to type something");
+                    checked <=> root.needs-text;
+                    toggled => {
+                        root.changed-form();
+                    }
+                }
+                if root.managed: Field {
+                    label: @tr("Seconds between two redemptions (empty: none)");
+                    text <=> root.cooldown;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.managed: Field {
+                    label: @tr("At most so often per stream (empty: any)");
+                    text <=> root.per-stream;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.managed: Field {
+                    label: @tr("At most so often per viewer and stream (empty: any)");
+                    text <=> root.per-viewer;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.managed: VerticalLayout {
+                    spacing: 2px;
+                    Toggle {
+                        text: @tr("Skip the queue");
+                        checked <=> root.skips-queue;
+                        toggled => {
+                            root.changed-form();
+                        }
+                    }
+                    Hint {
+                        text: @tr("Its redemptions then count as done at once, and their points can't be given back.");
+                    }
+                }
+                if root.managed: HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.space-sm;
+                    Rectangle {
+                        width: Theme.control-height;
+                        height: Theme.control-height;
+                        border-radius: Theme.radius-sm;
+                        border-width: Theme.hairline;
+                        border-color: Theme.border;
+                        background: root.reward-color;
+                    }
+                    Button {
+                        text: @tr("Colour");
+                        icon: Icons.theme;
+                        show-text: true;
+                        toggle: true;
+                        checked: root.picking;
+                        clicked => {
+                            root.picking = !root.picking;
+                        }
+                    }
+                }
+                if root.managed && root.picking: ColorPicker {
+                    max-width: 320px;
+                    label: @tr("Colour");
+                    value: root.reward-color;
+                    hex: root.color-hex;
+                    changed(c) => {
+                        root.pick-color(c);
+                    }
+                    hex-entered(text) => {
+                        root.enter-color(text);
+                    }
+                }
+
+                Heading {
+                    text: @tr("In Onyxcast");
+                }
+                if root.acts.length == 0: Hint {
+                    text: @tr("Nothing happens here when a viewer redeems it. Add an action below.");
+                }
+                for act[i] in root.acts: Rectangle {
+                    background: Theme.bg-raised;
+                    border-radius: Theme.radius-sm;
+                    accessible-role: groupbox;
+                    accessible-label: act.name;
+                    VerticalLayout {
+                        padding: Theme.space-sm;
+                        spacing: Theme.space-xs;
+                        HorizontalLayout {
+                            spacing: 2px;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: act.name;
+                                color: Theme.fg-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Button {
+                                text: @tr("Move up");
+                                tooltip: @tr("Move up");
+                                icon: Icons.up;
+                                flat: true;
+                                enabled: i > 0;
+                                clicked => {
+                                    root.move-act(i, true);
+                                }
+                            }
+                            Button {
+                                text: @tr("Move down");
+                                tooltip: @tr("Move down");
+                                icon: Icons.down;
+                                flat: true;
+                                enabled: i < root.acts.length - 1;
+                                clicked => {
+                                    root.move-act(i, false);
+                                }
+                            }
+                            Button {
+                                text: @tr("Remove action");
+                                tooltip: @tr("Remove action");
+                                icon: Icons.close;
+                                flat: true;
+                                clicked => {
+                                    root.remove-act(i);
+                                }
+                            }
+                        }
+                        if act.kind == "scene" || act.kind == "show" || act.kind == "toggle": Label {
+                            text: @tr("Scene");
+                        }
+                        if act.kind == "scene" || act.kind == "show" || act.kind == "toggle": Choice {
+                            label: @tr("Scene");
+                            options: root.scenes;
+                            current: act.scene;
+                            chosen(place) => {
+                                root.act-scene(i, place);
+                            }
+                        }
+                        if act.kind == "show" || act.kind == "toggle": Label {
+                            text: @tr("Source");
+                        }
+                        if act.kind == "show" || act.kind == "toggle": Choice {
+                            label: @tr("Source");
+                            options: act.sources;
+                            current: act.source;
+                            chosen(place) => {
+                                root.act-source(i, place);
+                            }
+                        }
+                        if act.kind == "scene" || act.kind == "show": Label {
+                            text: act.kind == "scene" ? @tr("Go back after so many seconds (empty: stay)") : @tr("For so many seconds");
+                        }
+                        if act.kind == "scene" || act.kind == "show": TextField {
+                            text: act.secs;
+                            label: act.kind == "scene" ? @tr("Go back after so many seconds (empty: stay)") : @tr("For so many seconds");
+                            edited(text) => {
+                                root.act-secs(i, text);
+                            }
+                        }
+                        if act.kind == "sound": HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: act.file == "" ? @tr("No file chosen") : act.file;
+                                color: act.file == "" ? Theme.fg-muted : Theme.fg-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Button {
+                                text: @tr("Choose…");
+                                clicked => {
+                                    root.act-file(i);
+                                }
+                            }
+                        }
+                        if act.kind == "sound": HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Label {
+                                text: @tr("Volume");
+                                vertical-alignment: center;
+                            }
+                            Slider {
+                                label: @tr("Volume");
+                                value: act.volume;
+                                changed(volume) => {
+                                    root.act-volume(i, volume);
+                                }
+                            }
+                        }
+                        if act.kind == "sound": Toggle {
+                            text: @tr("Hear it yourself too");
+                            checked: act.heard;
+                            toggled => {
+                                root.act-heard(i, self.checked);
+                            }
+                        }
+                        if act.kind == "replay": Hint {
+                            text: @tr("The replay buffer has to be on.");
+                        }
+                        if act.problem != "": Problem {
+                            text: act.problem;
+                        }
+                    }
+                }
+                if root.acts.length < root.max-acts: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Add an action");
+                    }
+                    Choice {
+                        label: @tr("Add an action");
+                        options: root.act-kinds;
+                        current: -1;
+                        chosen(i) => {
+                            root.add-act(i);
+                        }
+                    }
+                }
+                if root.acts.length > 0 && root.managed && !root.skips-queue: Toggle {
+                    text: @tr("Then mark the redemption as done");
+                    checked <=> root.mark-done;
+                }
+                if root.acts.length > 0 && root.managed && !root.skips-queue: Toggle {
+                    text: @tr("Give the points back if it can't be carried out");
+                    checked <=> root.give-back;
+                }
+                if root.acts.length > 0 && !(root.managed && !root.skips-queue): Hint {
+                    text: root.managed ? @tr("Points can't be given back, as this reward skips the queue.") : @tr("Points can only be given back on Twitch, as Onyxcast didn't make this reward.");
+                }
+            }
+        }
+
+        if root.missing != "" || root.refused != "" || root.sending: Text {
+            text: root.sending ? @tr("Waiting for Twitch") : root.refused != "" ? root.refused : root.missing;
+            color: root.refused != "" && !root.sending ? Theme.fg-primary : Theme.fg-muted;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Cancel");
+                clicked => {
+                    root.cancel();
+                }
+            }
+            Button {
+                text: root.is-new ? @tr("Create") : @tr("Save");
+                primary: true;
+                enabled: root.missing == "" && !root.sending;
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}

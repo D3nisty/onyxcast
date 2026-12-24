@@ -294,15 +294,17 @@ fn settle_label(ms: u32) -> String {
     tr!("{0} s", decimal(f64::from(ms) / 1000.0, places))
 }
 
-fn place(names: &[String], name: &str) -> i32 {
+pub(crate) fn place(names: &[String], name: &str) -> i32 {
     (names.iter().position(|n| n == name)).map_or(-1, |i| i as i32)
 }
 
-fn at(names: &[String], index: i32) -> Option<&str> {
+pub(crate) fn at(names: &[String], index: i32) -> Option<&str> {
     names.get(usize::try_from(index).ok()?).map(String::as_str)
 }
 
-fn strings(texts: impl IntoIterator<Item = impl Into<SharedString>>) -> ModelRc<SharedString> {
+pub(crate) fn strings(
+    texts: impl IntoIterator<Item = impl Into<SharedString>>,
+) -> ModelRc<SharedString> {
     let texts: Vec<SharedString> = texts.into_iter().map(Into::into).collect();
     ModelRc::new(VecModel::from(texts))
 }

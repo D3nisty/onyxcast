@@ -306,6 +306,8 @@ impl Engine<'_> {
             // Changes to the scenes and sources that aren't the user's, or
             // that aren't for undo (see the top).
             C::Unrecorded(_)
+            | C::RewardActions(_)
+            | C::Redeem(_)
             | C::SetAudioMuted(..)
             | C::SetAudioFader(..)
             | C::SetAudioDevice(..)
@@ -439,6 +441,7 @@ impl Engine<'_> {
     // --- Running commands -----------------------------------------------------
 
     pub(super) fn run_command(&mut self, command: Command) {
+        self.before_command(&command);
         match self.plan(&command) {
             Plan::Ignored => {
                 self.handle(command);
@@ -684,6 +687,7 @@ impl Engine<'_> {
         let channels = || self.audio.iter().filter_map(|a| Some((a.channel?, a)));
         let mixer: Vec<&Source> = channels().map(|(_, a)| &a.source).collect();
         let saved = crate::guests::without_links(&self.ctx.save_sources(&mixer));
+        let saved = crate::rewards::without_lent(saved, &self.lent_items());
         let app: Map<String, Value> = (self.scenes.iter())
             .map(|s| {
                 let vertical = super::vertical::layout_json(s);

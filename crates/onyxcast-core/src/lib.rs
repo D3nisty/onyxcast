@@ -34,6 +34,7 @@ mod multiview;
 mod overlay;
 mod profile;
 mod recommend;
+mod rewards;
 mod selective;
 mod settings;
 mod sources;
@@ -112,6 +113,10 @@ pub use profile::{
     VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
 };
 pub use recommend::{Advised, Choice, Facts, Purpose, Recommendation, recommend};
+pub use rewards::{
+    MAX_REWARD_SECS, Redemption, RewardAct, RewardActions, RewardNames, RewardRefusal,
+    RewardsChange, RewardsConfig, RewardsState, reward_problem,
+};
 pub use selective::ShownIn;
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
@@ -676,6 +681,11 @@ pub enum Command {
     ShowItemTransitions(Option<ItemId>),
     /// Changes the automatic scene switching of the open collection.
     Switcher(SwitcherChange),
+    /// Changes what channel points do in the open collection.
+    RewardActions(RewardsChange),
+    /// A viewer redeemed a reward: carries out its actions, if it has any,
+    /// and answers with [`Event::Redeemed`].
+    Redeem(Redemption),
     /// Gives a source a transition of this type for when it is shown or
     /// hidden, or none.
     SetItemTransition {
@@ -1151,6 +1161,10 @@ impl Command {
             Self::Switcher(SwitcherChange::Save(rule)) => {
                 format!("Switcher(Save(rule {}))", rule.id)
             }
+            // A sound's folder can name the user.
+            Self::RewardActions(RewardsChange::Save(actions)) => {
+                format!("RewardActions(Save({} actions))", actions.acts.len())
+            }
             other => format!("{other:?}"),
         }
     }
@@ -1316,6 +1330,15 @@ pub enum Event {
     /// The automatic scene switching, whenever something about it changes:
     /// its rules, the names they can use, or which one acted last.
     Switcher(Box<SwitcherState>),
+    /// What channel points do, whenever that or the names it can use change.
+    Rewards(Box<RewardsState>),
+    /// What became of a [`Command::Redeem`]. Nothing comes for a reward
+    /// without actions, or while they are off.
+    Redeemed {
+        redemption: String,
+        reward: String,
+        result: Result<(), RewardRefusal>,
+    },
     /// What [`Command::Undo`] and [`Command::Redo`] would undo and redo, in
     /// the UI's language ("Move “Camera”"); `None` if there is nothing.
     History {

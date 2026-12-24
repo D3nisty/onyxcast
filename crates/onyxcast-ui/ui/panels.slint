@@ -2220,6 +2220,29 @@ export component ChatPanel inherits Panel {
     }
 }
 
+// What a waiting redemption of channel points can get.
+component SettleButtons inherits HorizontalLayout {
+    callback settle(bool);
+    Button {
+        icon: Icons.check;
+        text: @tr("Done");
+        tooltip: @tr("Mark as done on Twitch");
+        flat: true;
+        clicked => {
+            root.settle(true);
+        }
+    }
+    Button {
+        icon: Icons.undo;
+        text: @tr("Give points back");
+        tooltip: self.text;
+        flat: true;
+        clicked => {
+            root.settle(false);
+        }
+    }
+}
+
 // Follows, subs, gifts, cheers, raids, tips and what YouTube and Kick have
 // of that, newest first.
 export component ActivityPanel inherits Panel {
@@ -2233,6 +2256,8 @@ export component ActivityPanel inherits Panel {
     // A raid's channel, by its id.
     callback shoutout(string);
     callback shoutout-pointed(string);
+    // A redemption by its id: done, or the points back.
+    callback settle(string, bool);
 
     title: @tr("ACTIVITY");
 
@@ -2244,6 +2269,7 @@ export component ActivityPanel inherits Panel {
         ListView {
             for item in root.activity: VerticalLayout {
                 padding-bottom: Theme.space-xs;
+                property <string> meta: item.time + " · " + item.service + (item.outcome == "" ? "" : " · " + item.outcome);
                 property <color> tint: item.kind == "tip" || item.kind == "cheer" || item.kind == "superchat" || item.kind == "kicks" ? Theme.rec : item.kind == "raid" ? Theme.live : item.kind == "follow" ? Theme.fg-muted : Theme.accent;
                 Rectangle {
                     border-radius: Theme.radius-md;
@@ -2283,14 +2309,14 @@ export component ActivityPanel inherits Panel {
                                     vertical-alignment: center;
                                 }
                                 if !root.narrow: Text {
-                                    text: item.time + " · " + item.service;
+                                    text: meta;
                                     color: Theme.fg-muted;
                                     font-size: Theme.size-sm;
                                     vertical-alignment: center;
                                 }
                             }
                             if root.narrow: Text {
-                                text: item.time + " · " + item.service;
+                                text: meta;
                                 color: Theme.fg-muted;
                                 font-size: Theme.size-sm;
                                 overflow: elide;
@@ -2300,6 +2326,20 @@ export component ActivityPanel inherits Panel {
                                 color: Theme.fg-muted;
                                 font-size: Theme.size-sm;
                                 wrap: word-wrap;
+                            }
+                            if root.narrow && item.can-settle: SettleButtons {
+                                alignment: start;
+                                settle(done) => {
+                                    root.settle(item.redemption, done);
+                                }
+                            }
+                        }
+                        if !root.narrow && item.can-settle: VerticalLayout {
+                            alignment: center;
+                            SettleButtons {
+                                settle(done) => {
+                                    root.settle(item.redemption, done);
+                                }
                             }
                         }
                         // It stays on during a pause: a click says how long.
@@ -2887,6 +2927,9 @@ export component PanelContent inherits Rectangle {
         }
         shoutout-pointed(id) => {
             App.twitch-shoutout-pointed(id);
+        }
+        settle(redemption, done) => {
+            App.settle-redemption(redemption, done);
         }
     }
     if root.panel.kind == PanelKind.stream-info: StreamInfoPanel {

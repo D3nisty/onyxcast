@@ -15,11 +15,13 @@ use std::time::{Duration, Instant, SystemTime};
 use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
-    Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru, RaidTarget,
-    RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch, TwitchUpdate,
+    Activity, ActivityKind, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru,
+    RaidTarget, RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch,
+    TwitchUpdate,
 };
 use slint::{
-    Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
+    Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode,
+    VecModel,
 };
 
 use crate::chat_overlay::{ChatFeed, OverlayMessage, Piece};
@@ -246,6 +248,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     crate::platforms::refresh(shell);
     crate::twitch_actions::refresh_texts(shell);
     crate::viewers::refresh_texts(shell);
+    crate::channel_points::refresh_texts(shell);
 }
 
 /// Gives a window's `App` global the service models and current state.
@@ -263,6 +266,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     crate::emotes::bind_app(shell, app);
     crate::twitch_actions::bind_app(shell, app);
     crate::viewers::bind_app(shell, app);
+    crate::channel_points::bind_app(shell, app);
     crate::platforms::bind_app(shell, app);
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
     app.on_load_channel(|| crate::defer(|shell| shell.services.with_twitch(Twitch::load_channel)));
@@ -426,6 +430,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                     crate::emotes::connection_changed(shell, &state.twitch);
                     crate::twitch_actions::connection_changed(shell, &state.twitch);
                     crate::viewers::connection_changed(shell, &state.twitch);
+                    crate::channel_points::connection_changed(shell, &state.twitch);
                 }
                 Service::Streamlabs => state.streamlabs = connection,
                 Service::StreamElements => state.streamelements = connection,
@@ -488,6 +493,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 services.activity.remove(MAX_ACTIVITY);
             }
             crate::twitch_actions::raided_by(shell, &activity);
+            crate::channel_points::activity(shell, &activity);
         }
         ServiceEvent::ChannelInfo { title, category } => {
             let mut state = services.state.borrow_mut();
@@ -508,7 +514,15 @@ fn apply(shell: &Shell, event: ServiceEvent) {
         ServiceEvent::Twitch(TwitchUpdate::Viewers(viewers)) => {
             crate::viewers::counted(shell, viewers);
         }
-        ServiceEvent::Twitch(update) => crate::twitch_actions::apply(shell, update),
+        ServiceEvent::Twitch(TwitchUpdate::Rewards(news)) => {
+            crate::channel_points::apply(shell, news);
+        }
+        ServiceEvent::Twitch(update) => {
+            if let TwitchUpdate::Access(access) = &update {
+                crate::channel_points::logged_in(shell, access);
+            }
+            crate::twitch_actions::apply(shell, update);
+        }
         ServiceEvent::ChatLink(service, link) => {
             crate::platforms::link_changed(shell, service, link);
         }
@@ -802,7 +816,7 @@ fn badge_label(badge: &str) -> Option<&'static str> {
 }
 
 /// `#rrggbb`.
-fn parse_rgb(text: &str) -> Option<[u8; 3]> {
+pub(crate) fn parse_rgb(text: &str) -> Option<[u8; 3]> {
     let hex = text.strip_prefix('#')?;
     if hex.len() != 6 {
         return None;
@@ -830,6 +844,10 @@ fn activity_line(activity: &Activity) -> ActivityLine {
     let raider = |field: fn(&RaidTarget) -> &String| {
         (activity.channel.as_ref()).map_or_else(Default::default, |c| field(c).into())
     };
+    let (redemption, reward) = match &activity.kind {
+        ActivityKind::Redemption { id, reward_id, .. } => (id.as_str(), reward_id.as_str()),
+        _ => ("", ""),
+    };
     ActivityLine {
         kind: activity.kind.name().into(),
         summary: activity.summary().into(),
@@ -839,6 +857,11 @@ fn activity_line(activity: &Activity) -> ActivityLine {
         raider: raider(|c| &c.id),
         raider_login: raider(|c| &c.login),
         raider_name: raider(|c| &c.display_name),
+        redemption: redemption.into(),
+        reward: reward.into(),
+        // Filled in by `channel_points`.
+        can_settle: false,
+        outcome: SharedString::new(),
     }
 }
 

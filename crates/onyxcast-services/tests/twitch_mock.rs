@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use onyxcast_services::{
     ActionError, ActivityKind, Connection, NewPoll, POLL_LIMITS, PREDICTION_LIMITS, PollInfo,
-    PollStatus, RaidTarget, Service, ServiceEvent, Twitch, TwitchDone, TwitchRequest, TwitchUpdate,
+    PollStatus, RaidTarget, RewardNews, RewardParts, RewardRequest, Service, ServiceEvent, Twitch,
+    TwitchDone, TwitchRequest, TwitchUpdate,
 };
 
 /// The first event `pick` takes, within half a minute.
@@ -262,4 +263,132 @@ fn every_action_against_the_mock() {
     set("raid_events=1&drop=1");
     assert!(!watched());
     assert!(watched());
+}
+
+/// Channel points against the mock (`docs/concept.md` §5.35).
+#[test]
+#[ignore = "needs tools/twitch-mock.mjs"]
+fn channel_points_against_the_mock() {
+    let Some(secrets) = onyxcast_services::twitch_mock_secrets() else {
+        eprintln!("ONYXCAST_TWITCH_MOCK is not set: skipped");
+        return;
+    };
+    onyxcast_services::init_tls();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let events = std::sync::Arc::new(move |e| {
+        let _ = tx.lock().unwrap().send(e);
+    });
+    let twitch = Twitch::start("", secrets, events);
+    wait(&rx, |e| {
+        matches!(
+            e,
+            ServiceEvent::Connection(Service::Twitch, Connection::Connected { .. })
+        )
+        .then_some(())
+    });
+    let news = |pick: &dyn Fn(RewardNews) -> Option<RewardNews>| {
+        wait(&rx, |e| match e {
+            ServiceEvent::Twitch(TwitchUpdate::Rewards(news)) => pick(news),
+            _ => None,
+        })
+    };
+    let done = |request: RewardRequest| {
+        twitch.rewards(request.clone());
+        match news(&|n| matches!(&n, RewardNews::Done(r, _) if *r == request).then_some(n)) {
+            RewardNews::Done(_, result) => result,
+            _ => unreachable!(),
+        }
+    };
+    let list = || {
+        twitch.rewards(RewardRequest::Load);
+        match news(&|n| matches!(n, RewardNews::List(_)).then_some(n)) {
+            RewardNews::List(list) => list,
+            _ => unreachable!(),
+        }
+    };
+    let redeemed = || {
+        wait(&rx, |e| match e {
+            ServiceEvent::Activity(a) => match a.kind {
+                ActivityKind::Redemption { id, reward, .. } => {
+                    let age = a.at.elapsed().unwrap_or_default().as_secs();
+                    Some((id, reward, a.user, a.message, age))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+
+    // One made on Twitch's site can be seen but not changed.
+    let site = list().into_iter().find(|r| r.parts.title == "Say hi");
+    let site = site.expect("the mock's own reward");
+    assert!(!site.managed && !site.can_settle());
+    let off = RewardRequest::Enable {
+        id: site.id.clone(),
+        on: false,
+    };
+    assert!(matches!(done(off), Err(ActionError::Other(_))));
+
+    let title = format!("Test {}", std::process::id());
+    let parts = RewardParts {
+        title: title.clone(),
+        cost: 250,
+        cooldown: 60,
+        needs_text: true,
+        ..RewardParts::default()
+    };
+    assert_eq!(done(RewardRequest::Create(parts.clone())), Ok(()));
+    let again = done(RewardRequest::Create(parts.clone()));
+    assert!(
+        matches!(again, Err(ActionError::Other(_))),
+        "the same title"
+    );
+    let made = list().into_iter().find(|r| r.parts.title == title).unwrap();
+    assert!(made.can_settle());
+    assert_eq!(made.parts, parts);
+    let changed = RewardParts { cost: 300, ..parts };
+    let change = RewardRequest::Change {
+        id: made.id.clone(),
+        parts: changed.clone(),
+    };
+    assert_eq!(done(change), Ok(()));
+    let pause = |on| RewardRequest::Pause {
+        id: made.id.clone(),
+        on,
+    };
+    assert_eq!(done(pause(true)), Ok(()));
+    let now = list().into_iter().find(|r| r.id == made.id).unwrap();
+    assert!(now.paused && now.parts == changed);
+    assert_eq!(done(pause(false)), Ok(()));
+
+    // Each redemption once, with what was typed, cleaned.
+    let encoded = title.replace(' ', "%20");
+    mock(&format!(
+        "redeem?reward={encoded}&from=Grace&text=a%0Ab&twice=1"
+    ));
+    let (first, reward, user, text, _) = redeemed();
+    assert_eq!((reward, user), (title.clone(), Some("Grace".into())));
+    assert_eq!(text, "a b");
+    mock(&format!("redeem?reward={encoded}&late=3600"));
+    let (second, _, _, _, age) = redeemed();
+    assert_ne!(first, second, "the second message is dropped");
+    assert!(age >= 3600);
+
+    let settle = |id: &str, done| RewardRequest::Settle {
+        reward: made.id.clone(),
+        redemptions: vec![id.to_owned()],
+        done,
+    };
+    assert_eq!(done(settle(&first, true)), Ok(()));
+    assert_eq!(done(settle(&second, false)), Ok(()));
+    let twice = done(settle(&first, false));
+    assert_eq!(twice, Err(ActionError::Settled));
+
+    // What happens on Twitch's site comes by event.
+    mock(&format!("reward?change={encoded}&enabled=0"));
+    news(&|n| matches!(&n, RewardNews::Changed(r) if !r.enabled).then_some(n));
+    assert_eq!(done(RewardRequest::Delete(made.id.clone())), Ok(()));
+    news(&|n| matches!(&n, RewardNews::Removed(id) if *id == made.id).then_some(n));
+    assert!(list().iter().all(|r| r.id != made.id));
 }

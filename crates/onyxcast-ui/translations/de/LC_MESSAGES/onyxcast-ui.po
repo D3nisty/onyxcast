@@ -6119,10 +6119,6 @@ msgstr "Warte auf Twitch"
 msgid "Some actions need a permission your Twitch login doesn't have yet."
 msgstr "Einige Aktionen brauchen eine Berechtigung, die deine Twitch-Anmeldung noch nicht hat."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:394
-msgid "Ads, polls and predictions are for Twitch affiliates and partners."
-msgstr "Werbung, Umfragen und Vorhersagen gibt es für Twitch-Affiliates und -Partner."
-
 #: crates/onyxcast-ui/src/twitch_actions.rs:398
 msgid "Markers, clips, ads and shoutouts work while you are live."
 msgstr "Markierungen, Clips, Werbung und Shoutouts gehen, während du live bist."
@@ -9813,3 +9809,456 @@ msgstr "Zurück"
 #: crates/onyxcast-ui/ui/wizard.slint:510
 msgid "Next"
 msgstr "Weiter"
+
+#: crates/onyxcast-core/src/rewards.rs:277
+msgid "the actions of channel points were turned off"
+msgstr "die Aktionen der Kanalpunkte wurden ausgeschaltet"
+
+#: crates/onyxcast-core/src/rewards.rs:278
+msgid "no scene or source is chosen"
+msgstr "keine Szene oder Quelle ist ausgewählt"
+
+#: crates/onyxcast-core/src/rewards.rs:279
+msgid "the scene “{0}” is gone"
+msgstr "die Szene „{0}“ gibt es nicht mehr"
+
+#: crates/onyxcast-core/src/rewards.rs:280
+msgid "the source “{0}” is gone"
+msgstr "die Quelle „{0}“ gibt es nicht mehr"
+
+#: crates/onyxcast-core/src/rewards.rs:281
+msgid "“{0}” is not in the live scene"
+msgstr "„{0}“ ist nicht in der Szene, die live ist"
+
+#: crates/onyxcast-core/src/rewards.rs:282
+msgid "it is shown already"
+msgstr "es ist schon zu sehen"
+
+#: crates/onyxcast-core/src/rewards.rs:283
+msgid "the sound “{0}” is gone"
+msgstr "den Ton „{0}“ gibt es nicht mehr"
+
+#: crates/onyxcast-core/src/rewards.rs:284
+msgid "the sound can't be played"
+msgstr "der Ton lässt sich nicht abspielen"
+
+#: crates/onyxcast-core/src/rewards.rs:285
+msgid "the replay buffer is off"
+msgstr "der Replay-Puffer ist aus"
+
+#: crates/onyxcast-core/src/rewards.rs:286
+msgid "too many at once"
+msgstr "zu viele auf einmal"
+
+#: crates/onyxcast-core/src/rewards.rs:287
+msgid "it came too late"
+msgstr "es kam zu spät"
+
+#: crates/onyxcast-core/src/rewards.rs:288
+msgid "another scene was chosen meanwhile"
+msgstr "inzwischen wurde eine andere Szene gewählt"
+
+#: crates/onyxcast-core/src/rewards.rs:289
+msgid "another scene collection was opened"
+msgstr "eine andere Szenensammlung wurde geöffnet"
+
+#: crates/onyxcast-services/src/twitch/actions.rs:514
+msgid "This redemption no longer waits on Twitch"
+msgstr "Diese Einlösung wartet auf Twitch nicht mehr"
+
+#: crates/onyxcast-services/src/twitch/rewards.rs:105
+#: crates/onyxcast-services/src/twitch/rewards.rs:357
+msgid "There is a reward with this title already."
+msgstr "Es gibt schon eine Belohnung mit diesem Titel."
+
+#: crates/onyxcast-services/src/twitch/rewards.rs:108
+msgid "The description is too long ({0} characters at most)."
+msgstr "Die Beschreibung ist zu lang (höchstens {0} Zeichen)."
+
+#: crates/onyxcast-services/src/twitch/rewards.rs:114
+msgid "It must cost at least 1 point."
+msgstr "Sie muss mindestens 1 Punkt kosten."
+
+#: crates/onyxcast-services/src/twitch/rewards.rs:359
+msgid "Your channel has as many rewards as Twitch allows; delete one first."
+msgstr "Dein Kanal hat so viele Belohnungen, wie Twitch erlaubt; lösche zuerst eine."
+
+#: crates/onyxcast-services/src/twitch/rewards.rs:362
+msgid "Twitch does not allow this text."
+msgstr "Twitch erlaubt diesen Text nicht."
+
+#: crates/onyxcast-services/src/twitch/rewards.rs:363
+msgid "Twitch refused: only the app that made a reward can change it, and channel points are for affiliates and partners"
+msgstr "Twitch hat abgelehnt: Nur die App, die eine Belohnung angelegt hat, kann sie ändern, und Kanalpunkte sind für Affiliates und Partner"
+
+#: crates/onyxcast-services/src/twitch/rewards.rs:366
+msgid "Twitch does not find this reward any more"
+msgstr "Twitch findet diese Belohnung nicht mehr"
+
+#: crates/onyxcast-ui/src/channel_points.rs:143
+msgid "Go to a scene"
+msgstr "Zu einer Szene wechseln"
+
+#: crates/onyxcast-ui/src/channel_points.rs:144
+msgid "Show a source for a while"
+msgstr "Eine Quelle für eine Weile zeigen"
+
+#: crates/onyxcast-ui/src/channel_points.rs:145
+msgid "Show a source, or hide it if it is shown"
+msgstr "Eine Quelle zeigen, oder verstecken, wenn sie zu sehen ist"
+
+#: crates/onyxcast-ui/src/channel_points.rs:146
+msgid "Play a sound"
+msgstr "Einen Ton abspielen"
+
+#: crates/onyxcast-ui/src/channel_points.rs:147
+msgid "Save the replay"
+msgstr "Das Replay speichern"
+
+#: crates/onyxcast-ui/src/channel_points.rs:208
+msgid "Choose the scene."
+msgstr "Wähle die Szene."
+
+#: crates/onyxcast-ui/src/channel_points.rs:211
+msgid "Choose the source."
+msgstr "Wähle die Quelle."
+
+#: crates/onyxcast-ui/src/channel_points.rs:216
+msgid "Enter whole seconds, 600 at most."
+msgstr "Gib ganze Sekunden ein, höchstens 600."
+
+#: crates/onyxcast-ui/src/channel_points.rs:227
+msgid "Enter for how many seconds."
+msgstr "Gib ein, für wie viele Sekunden."
+
+#: crates/onyxcast-ui/src/channel_points.rs:236
+msgid "Choose the sound file."
+msgstr "Wähle die Tondatei."
+
+#: crates/onyxcast-ui/src/channel_points.rs:294
+msgid "go to “{0}”"
+msgstr "zu „{0}“ wechseln"
+
+#: crates/onyxcast-ui/src/channel_points.rs:295
+msgid "go to “{0}” for {1} s"
+msgstr "für {1} s zu „{0}“ wechseln"
+
+#: crates/onyxcast-ui/src/channel_points.rs:300
+msgid "show “{0}” in “{1}” for {2} s"
+msgstr "„{0}“ in „{1}“ für {2} s zeigen"
+
+#: crates/onyxcast-ui/src/channel_points.rs:301
+msgid "show or hide “{0}” in “{1}”"
+msgstr "„{0}“ in „{1}“ zeigen oder verstecken"
+
+#: crates/onyxcast-ui/src/channel_points.rs:302
+msgid "play “{0}”"
+msgstr "„{0}“ abspielen"
+
+#: crates/onyxcast-ui/src/channel_points.rs:303
+msgid "save the replay"
+msgstr "das Replay speichern"
+
+#: crates/onyxcast-ui/src/channel_points.rs:309
+msgid "{n} point"
+msgid_plural "{n} points"
+msgstr[0] "{n} Punkt"
+msgstr[1] "{n} Punkte"
+
+#: crates/onyxcast-ui/src/channel_points.rs:311
+msgid "made on Twitch"
+msgstr "auf Twitch angelegt"
+
+#: crates/onyxcast-ui/src/channel_points.rs:314
+msgid "off"
+msgstr "aus"
+
+#: crates/onyxcast-ui/src/channel_points.rs:317
+msgid "paused"
+msgstr "pausiert"
+
+#: crates/onyxcast-ui/src/channel_points.rs:326
+msgid "Made on Twitch: it can only be changed there. Its actions below are yours."
+msgstr "Auf Twitch angelegt: Sie lässt sich nur dort ändern. Ihre Aktionen unten bestimmst du."
+
+#: crates/onyxcast-ui/src/channel_points.rs:334
+#: crates/onyxcast-ui/ui/channel_points.slint:452
+msgid "The viewer has to type something"
+msgstr "Der Zuschauer muss etwas eingeben"
+
+#: crates/onyxcast-ui/src/channel_points.rs:337
+msgid "{0} s between two redemptions"
+msgstr "{0} s zwischen zwei Einlösungen"
+
+#: crates/onyxcast-ui/src/channel_points.rs:340
+msgid "At most {0} per stream"
+msgstr "Höchstens {0} pro Stream"
+
+#: crates/onyxcast-ui/src/channel_points.rs:343
+msgid "At most {0} per viewer and stream"
+msgstr "Höchstens {0} pro Zuschauer und Stream"
+
+#: crates/onyxcast-ui/src/channel_points.rs:346
+msgid "Skips the queue"
+msgstr "Überspringt die Warteschlange"
+
+#: crates/onyxcast-ui/src/channel_points.rs:383
+msgid "Channel points are only for Twitch affiliates and partners."
+msgstr "Kanalpunkte gibt es nur für Twitch-Affiliates und -Partner."
+
+#: crates/onyxcast-ui/src/channel_points.rs:386
+msgid "Channel points need a permission your Twitch login doesn't have yet."
+msgstr "Kanalpunkte brauchen eine Berechtigung, die deine Twitch-Anmeldung noch nicht hat."
+
+#: crates/onyxcast-ui/src/channel_points.rs:388
+msgid "{0} · Settings → Accounts"
+msgstr "{0} · Einstellungen → Konten"
+
+#: crates/onyxcast-ui/src/channel_points.rs:390
+msgid "Reading the rewards…"
+msgstr "Belohnungen werden gelesen…"
+
+#: crates/onyxcast-ui/src/channel_points.rs:481
+#: crates/onyxcast-ui/src/settings_window/search.rs:204
+#: crates/onyxcast-ui/ui/channel_points.slint:255
+#: crates/onyxcast-ui/ui/settings.slint:2239
+msgid "Channel points"
+msgstr "Kanalpunkte"
+
+#: crates/onyxcast-ui/src/channel_points.rs:495
+msgid "“{0}” was not carried out: {1}. The points go back."
+msgstr "„{0}“ wurde nicht ausgeführt: {1}. Die Punkte gehen zurück."
+
+#: crates/onyxcast-ui/src/channel_points.rs:501
+msgid "“{0}” was not carried out: {1}."
+msgstr "„{0}“ wurde nicht ausgeführt: {1}."
+
+#: crates/onyxcast-ui/src/channel_points.rs:592
+msgid "done"
+msgstr "erledigt"
+
+#: crates/onyxcast-ui/src/channel_points.rs:593
+msgid "points given back"
+msgstr "Punkte zurückgegeben"
+
+#: crates/onyxcast-ui/src/channel_points.rs:673
+msgid "This reward was deleted on Twitch"
+msgstr "Diese Belohnung wurde auf Twitch gelöscht"
+
+#: crates/onyxcast-ui/src/channel_points.rs:882
+msgid "Here: {0}"
+msgstr "Hier: {0}"
+
+#: crates/onyxcast-ui/src/channel_points.rs:885
+msgid "Can't be carried out: {0}"
+msgstr "Geht so nicht: {0}"
+
+#: crates/onyxcast-ui/src/channel_points.rs:900
+msgid "Delete reward"
+msgstr "Belohnung löschen"
+
+#: crates/onyxcast-ui/src/channel_points.rs:901
+msgid "Delete “{0}” on Twitch, with its actions here? Redemptions that still wait then count as done."
+msgstr "„{0}“ auf Twitch löschen, mit den Aktionen hier? Einlösungen, die noch warten, gelten dann als erledigt."
+
+#: crates/onyxcast-ui/src/channel_points.rs:925
+msgid "Twitch allows {0} rewards; delete one first."
+msgstr "Twitch erlaubt {0} Belohnungen; lösche zuerst eine."
+
+#: crates/onyxcast-ui/src/channel_points.rs:1030
+msgid "Enter the price as a whole number."
+msgstr "Gib den Preis als ganze Zahl ein."
+
+#: crates/onyxcast-ui/src/channel_points.rs:1032
+msgid "Enter the limits and the seconds as whole numbers, or leave them empty."
+msgstr "Gib die Grenzen und die Sekunden als ganze Zahlen ein, oder lass sie leer."
+
+#: crates/onyxcast-ui/src/twitch_actions.rs:395
+msgid "Ads, polls, predictions and channel points are for Twitch affiliates and partners."
+msgstr "Werbung, Umfragen, Vorhersagen und Kanalpunkte sind für Twitch-Affiliates und -Partner."
+
+#: crates/onyxcast-ui/ui/channel_points.slint:138
+msgid "Viewers see this reward, or don't"
+msgstr "Zuschauer sehen diese Belohnung oder nicht"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:138
+msgid "Made on Twitch: it can only be changed there"
+msgstr "Auf Twitch angelegt: Sie lässt sich nur dort ändern"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:277
+#: crates/onyxcast-ui/ui/settings.slint:2247
+#: crates/onyxcast-ui/ui/twitch.slint:266
+msgid "Actions of channel points"
+msgstr "Aktionen der Kanalpunkte"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:314
+msgid ""
+"No rewards yet. Viewers spend channel points on a reward, and it can do something here: show a source for a while, go to a scene, play a sound.\n"
+"\n"
+"Make one with the plus below."
+msgstr ""
+"Noch keine Belohnungen. Zuschauer geben Kanalpunkte für eine Belohnung aus, und sie kann hier etwas tun: eine Quelle für eine Weile zeigen, zu einer Szene wechseln, einen Ton abspielen.\n"
+"\n"
+"Leg unten mit dem Plus eine an."
+
+#: crates/onyxcast-ui/ui/channel_points.slint:334
+#: crates/onyxcast-ui/ui/channel_points.slint:335
+#: crates/onyxcast-ui/ui/channel_points.slint:400
+msgid "New reward"
+msgstr "Neue Belohnung"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:343
+#: crates/onyxcast-ui/ui/channel_points.slint:344
+msgid "Edit reward and its actions"
+msgstr "Belohnung und ihre Aktionen bearbeiten"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:352
+msgid "Let viewers redeem it again"
+msgstr "Wieder einlösen lassen"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:352
+msgid "Pause reward"
+msgstr "Belohnung pausieren"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:353
+msgid "Pause: viewers see it, but can't redeem it"
+msgstr "Pause: Zuschauer sehen sie, können sie aber nicht einlösen"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:363
+#: crates/onyxcast-ui/ui/channel_points.slint:364
+msgid "Delete reward…"
+msgstr "Belohnung löschen…"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:372
+#: crates/onyxcast-ui/ui/channel_points.slint:373
+msgid "Read the rewards again"
+msgstr "Belohnungen neu lesen"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:400
+msgid "Edit reward"
+msgstr "Belohnung bearbeiten"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:419
+msgid "On Twitch"
+msgstr "Auf Twitch"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:429
+msgid "e.g. Show the cat"
+msgstr "z. B. Zeig die Katze"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:435
+msgid "Price in channel points"
+msgstr "Preis in Kanalpunkten"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:442
+msgid "Description (may be empty)"
+msgstr "Beschreibung (darf leer sein)"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:449
+msgid "Twitch keeps the old description when this is empty."
+msgstr "Twitch behält die alte Beschreibung, wenn das Feld leer ist."
+
+#: crates/onyxcast-ui/ui/channel_points.slint:459
+msgid "Seconds between two redemptions (empty: none)"
+msgstr "Sekunden zwischen zwei Einlösungen (leer: keine)"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:466
+msgid "At most so often per stream (empty: any)"
+msgstr "Höchstens so oft pro Stream (leer: beliebig)"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:473
+msgid "At most so often per viewer and stream (empty: any)"
+msgstr "Höchstens so oft pro Zuschauer und Stream (leer: beliebig)"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:482
+msgid "Skip the queue"
+msgstr "Warteschlange überspringen"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:489
+msgid "Its redemptions then count as done at once, and their points can't be given back."
+msgstr "Einlösungen gelten dann sofort als erledigt, und ihre Punkte lassen sich nicht zurückgeben."
+
+#: crates/onyxcast-ui/ui/channel_points.slint:504
+#: crates/onyxcast-ui/ui/channel_points.slint:516
+msgid "Colour"
+msgstr "Farbe"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:528
+msgid "In Onyxcast"
+msgstr "In Onyxcast"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:531
+msgid "Nothing happens here when a viewer redeems it. Add an action below."
+msgstr "Hier passiert nichts, wenn ein Zuschauer sie einlöst. Füge unten eine Aktion hinzu."
+
+#: crates/onyxcast-ui/ui/channel_points.slint:572
+#: crates/onyxcast-ui/ui/channel_points.slint:573
+msgid "Remove action"
+msgstr "Aktion entfernen"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:604
+#: crates/onyxcast-ui/ui/channel_points.slint:608
+msgid "Go back after so many seconds (empty: stay)"
+msgstr "Zurück nach so vielen Sekunden (leer: bleiben)"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:604
+#: crates/onyxcast-ui/ui/channel_points.slint:608
+msgid "For so many seconds"
+msgstr "Für so viele Sekunden"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:618
+msgid "No file chosen"
+msgstr "Keine Datei gewählt"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:645
+msgid "Hear it yourself too"
+msgstr "Auch selbst hören"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:652
+msgid "The replay buffer has to be on."
+msgstr "Der Replay-Puffer muss an sein."
+
+#: crates/onyxcast-ui/ui/channel_points.slint:662
+#: crates/onyxcast-ui/ui/channel_points.slint:665
+msgid "Add an action"
+msgstr "Aktion hinzufügen"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:674
+msgid "Then mark the redemption as done"
+msgstr "Die Einlösung danach als erledigt markieren"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:678
+msgid "Give the points back if it can't be carried out"
+msgstr "Die Punkte zurückgeben, wenn es nicht geht"
+
+#: crates/onyxcast-ui/ui/channel_points.slint:682
+msgid "Points can't be given back, as this reward skips the queue."
+msgstr "Punkte lassen sich nicht zurückgeben, weil diese Belohnung die Warteschlange überspringt."
+
+#: crates/onyxcast-ui/ui/channel_points.slint:682
+msgid "Points can only be given back on Twitch, as Onyxcast didn't make this reward."
+msgstr "Punkte lassen sich nur auf Twitch zurückgeben, weil Onyxcast diese Belohnung nicht angelegt hat."
+
+#: crates/onyxcast-ui/ui/panels.slint:2227
+msgid "Mark as done on Twitch"
+msgstr "Auf Twitch als erledigt markieren"
+
+#: crates/onyxcast-ui/ui/panels.slint:2235
+msgid "Give points back"
+msgstr "Punkte zurückgeben"
+
+#: crates/onyxcast-ui/ui/settings.slint:2241
+msgid "Rewards…"
+msgstr "Belohnungen…"
+
+#: crates/onyxcast-ui/ui/settings.slint:2258
+msgid "What viewers redeem on Twitch can show a source, go to a scene, play a sound or save the replay. Only for Twitch affiliates and partners. The actions are saved with the scene collection."
+msgstr "Was Zuschauer auf Twitch einlösen, kann eine Quelle zeigen, zu einer Szene wechseln, einen Ton abspielen oder das Replay speichern. Nur für Twitch-Affiliates und -Partner. Die Aktionen werden mit der Szenensammlung gespeichert."
+
+#: crates/onyxcast-ui/ui/twitch.slint:258
+msgid "Channel points…"
+msgstr "Kanalpunkte…"
+
+#: crates/onyxcast-ui/ui/twitch.slint:267
+msgid "Actions of channel points on or off"
+msgstr "Aktionen der Kanalpunkte an oder aus"

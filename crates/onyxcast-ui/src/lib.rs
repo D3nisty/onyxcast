@@ -23,6 +23,7 @@ mod camera_texts;
 mod camera_window;
 mod caption_source;
 mod captions;
+mod channel_points;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
@@ -154,6 +155,7 @@ pub(crate) struct Shell {
     item_transitions: item_transitions::State,
     /// Automatic scene switching and its window.
     scene_switch: scene_switch::State,
+    channel_points: channel_points::State,
     /// The setup wizard (`docs/concept.md` §5.28).
     wizard: wizard::State,
     /// The selected source, as the core last reported it.
@@ -382,6 +384,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         transition_window: RefCell::new(None),
         item_transitions: item_transitions::State::default(),
         scene_switch: scene_switch::State::default(),
+        channel_points: channel_points::State::default(),
         wizard: wizard::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
@@ -424,6 +427,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         // The addresses are in the Credential Manager now: off the disk.
         shell.save_settings();
     }
+    channel_points::start(&shell);
     services::start(&shell);
     remote::update(&shell);
     camera::update(&shell);
@@ -527,6 +531,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         }
         twitch_actions::stop(shell);
         viewers::stop(shell);
+        channel_points::stop(shell);
         camera::stop(shell);
         context_menu::hide_all(shell);
         confirm::close(shell);
@@ -578,6 +583,7 @@ app_window!(
     TransitionWindow,
     ItemTransitionsWindow,
     SceneSwitchWindow,
+    ChannelPointsWindow,
     WizardWindow,
     InteractWindow,
     BrowserDockWindow,
@@ -604,6 +610,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.scene_switch.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.channel_points.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.wizard.window.borrow() {
@@ -1229,6 +1238,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::Collection(name) => {
             plugins::event(shell, HostEvent::Collection(name.clone()));
             scene_switch::collection_changed(shell, &name);
+            channel_points::collection_changed(shell, &name);
             settings_window::collection_changed(shell, name);
         }
         Event::Selected(item) => {
@@ -1252,6 +1262,12 @@ fn apply(shell: &Shell, event: Event) {
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
         Event::ItemHotkeys(items) => hotkeys::items_changed(shell, items),
         Event::Switcher(state) => scene_switch::show(shell, *state),
+        Event::Rewards(state) => channel_points::show(shell, *state),
+        Event::Redeemed {
+            redemption,
+            reward,
+            result,
+        } => channel_points::redeemed(shell, &redemption, &reward, &result),
         Event::Pc(pc) => wizard::pc_checked(shell, pc),
         Event::BandwidthTest(state) => wizard::test_changed(shell, state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),

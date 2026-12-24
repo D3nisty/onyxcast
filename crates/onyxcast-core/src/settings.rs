@@ -660,6 +660,8 @@ pub struct TwitchSettings {
     pub auto_shoutout_viewers: u32,
     /// Only the eye beside the live state, without the number of viewers.
     pub hide_viewers: bool,
+    /// What rewards for channel points do in the app is turned off.
+    pub reward_actions_off: bool,
 }
 
 /// YouTube settings that are not secret.

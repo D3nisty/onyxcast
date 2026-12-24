@@ -64,7 +64,8 @@ fn laid(entry: &ItemEntry, role: Role) -> Laid {
     Laid {
         role,
         // A new source shows where it shows in the horizontal picture.
-        visible: entry.vertical.map_or(entry.visible, |p| p.visible),
+        // That a viewer shows it for a while doesn't count.
+        visible: (entry.vertical).map_or(entry.visible && !entry.lent, |p| p.visible),
         size: (
             side(width, crop.left, crop.right),
             side(height, crop.top, crop.bottom),
@@ -271,7 +272,7 @@ impl Engine<'_> {
                 .collect();
             let wanted: Vec<Wanted> = (scene.level(None))
                 .filter_map(|i| {
-                    let place = i.vertical.filter(|p| p.visible)?;
+                    let place = i.vertical.filter(|p| p.visible || i.lent)?;
                     let source = if i.is_group {
                         &groups.iter().find(|(id, _)| *id == i.id)?.1
                     } else {
