@@ -393,7 +393,7 @@ msgid "Could not add the guest: {0}"
 msgstr "Der Gast konnte nicht hinzugefügt werden: {0}"
 
 #: crates/onyxcast-core/src/engine/guests.rs:122
-#: crates/onyxcast-ui/src/add_source.rs:318
+#: crates/onyxcast-ui/src/add_source.rs:320
 #: crates/onyxcast-ui/src/guests.rs:280
 #: crates/onyxcast-ui/ui/guests.slint:242
 msgid "Guest"
@@ -933,7 +933,7 @@ msgstr "Hintergrund entfernen"
 #: crates/onyxcast-core/src/engine.rs:2906
 #: crates/onyxcast-ui/src/caption_source.rs:113
 #: crates/onyxcast-ui/src/chat_overlay.rs:147
-#: crates/onyxcast-ui/src/now_playing.rs:331
+#: crates/onyxcast-ui/src/now_playing.rs:480
 msgid "Background"
 msgstr "Hintergrund"
 
@@ -1495,7 +1495,7 @@ msgid "Live Captions"
 msgstr "Live-Untertitel"
 
 #: crates/onyxcast-core/src/sources.rs:96
-#: crates/onyxcast-ui/src/now_playing.rs:294
+#: crates/onyxcast-ui/src/now_playing.rs:438
 msgid "Now Playing"
 msgstr "Läuft gerade"
 
@@ -2423,102 +2423,102 @@ msgid "Start your music player."
 msgstr "Den Musikplayer starten."
 
 #: crates/onyxcast-ui/src/add_source.rs:241
-msgid "Add it and choose a style."
-msgstr "Hinzufügen und einen Stil wählen."
+msgid "Add it. To show only one player, for example Spotify and not YouTube, choose it under \"Show music from\"."
+msgstr "Füge sie hinzu. Soll nur ein Player erscheinen, zum Beispiel Spotify und nicht YouTube, wähle ihn bei „Musik anzeigen von“."
 
-#: crates/onyxcast-ui/src/add_source.rs:242
+#: crates/onyxcast-ui/src/add_source.rs:244
 msgid "It hides itself when nothing is playing, if you want."
 msgstr "Auf Wunsch blendet es sich aus, wenn nichts läuft."
 
-#: crates/onyxcast-ui/src/add_source.rs:244
+#: crates/onyxcast-ui/src/add_source.rs:246
 msgid "It reads what Windows shows in its media controls, so no login is needed."
 msgstr "Es liest, was Windows in seiner Mediensteuerung zeigt, daher ist keine Anmeldung nötig."
 
-#: crates/onyxcast-ui/src/add_source.rs:248
+#: crates/onyxcast-ui/src/add_source.rs:250
 msgid "What you say as text on stream, for viewers without sound or who don't hear well. Your PC writes it down itself; your voice is sent nowhere."
 msgstr "Was du sagst, als Text im Stream: für alle, die ohne Ton zuschauen oder schlecht hören. Dein PC schreibt es selbst mit; deine Stimme wird nirgendwohin gesendet."
 
-#: crates/onyxcast-ui/src/add_source.rs:252
+#: crates/onyxcast-ui/src/add_source.rs:254
 msgid "In the settings, under Captions, download the speech model and turn captions on."
 msgstr "Lade in den Einstellungen unter Untertitel das Sprachmodell herunter und schalte die Untertitel ein."
 
-#: crates/onyxcast-ui/src/add_source.rs:255
+#: crates/onyxcast-ui/src/add_source.rs:257
 msgid "Add it and place it where it covers nothing important."
 msgstr "Füge sie hinzu und platziere sie dort, wo sie nichts Wichtiges verdeckt."
 
-#: crates/onyxcast-ui/src/add_source.rs:256
+#: crates/onyxcast-ui/src/add_source.rs:258
 msgid "Choose the font, size, colours and how long a line stays."
 msgstr "Wähle Schrift, Größe, Farben und wie lange eine Zeile stehen bleibt."
 
-#: crates/onyxcast-ui/src/add_source.rs:258
+#: crates/onyxcast-ui/src/add_source.rs:260
 msgid "Nothing shows until you speak; changing a setting shows a sample for a moment."
 msgstr "Zu sehen ist erst etwas, wenn du sprichst; änderst du eine Einstellung, erscheint kurz ein Beispiel."
 
-#: crates/onyxcast-ui/src/add_source.rs:262
+#: crates/onyxcast-ui/src/add_source.rs:264
 msgid "A picture of a character that moves its mouth when you talk, without a camera."
 msgstr "Ein Bild einer Figur, die den Mund bewegt, wenn du sprichst, ohne Kamera."
 
-#: crates/onyxcast-ui/src/add_source.rs:264
+#: crates/onyxcast-ui/src/add_source.rs:266
 msgid "Add it and choose a picture for quiet and one for talking."
 msgstr "Hinzufügen und ein Bild für still und eines für sprechend wählen."
 
-#: crates/onyxcast-ui/src/add_source.rs:265
+#: crates/onyxcast-ui/src/add_source.rs:267
 msgid "Talk and watch it react."
 msgstr "Sprechen und zusehen, wie es reagiert."
 
-#: crates/onyxcast-ui/src/add_source.rs:266
+#: crates/onyxcast-ui/src/add_source.rs:268
 msgid "Set the Mic's input sensitivity in the Mixer to change when it talks."
 msgstr "Die Eingangsempfindlichkeit des Mikros im Mixer einstellen, um zu ändern, wann es spricht."
 
-#: crates/onyxcast-ui/src/add_source.rs:268
+#: crates/onyxcast-ui/src/add_source.rs:270
 msgid "Add pictures with blinking eyes to make it feel more alive."
 msgstr "Bilder mit geschlossenen Augen hinzufügen, damit es blinzelt und lebendiger wirkt."
 
-#: crates/onyxcast-ui/src/add_source.rs:272
+#: crates/onyxcast-ui/src/add_source.rs:274
 msgid "Your VTube Studio avatar with a transparent background, through Spout2: sharp and without a green screen."
 msgstr "Dein VTube-Studio-Avatar mit transparentem Hintergrund über Spout2: scharf und ohne Greenscreen."
 
-#: crates/onyxcast-ui/src/add_source.rs:276
+#: crates/onyxcast-ui/src/add_source.rs:278
 msgid "In VTube Studio, turn on Spout2 output in the settings."
 msgstr "In VTube Studio in den Einstellungen die Spout2-Ausgabe einschalten."
 
-#: crates/onyxcast-ui/src/add_source.rs:277
+#: crates/onyxcast-ui/src/add_source.rs:279
 msgid "Add it; it finds VTube Studio by itself."
 msgstr "Hinzufügen; es findet VTube Studio von selbst."
 
-#: crates/onyxcast-ui/src/add_source.rs:278
+#: crates/onyxcast-ui/src/add_source.rs:280
 msgid "Place your avatar in the preview."
 msgstr "Den Avatar in der Vorschau platzieren."
 
-#: crates/onyxcast-ui/src/add_source.rs:280
+#: crates/onyxcast-ui/src/add_source.rs:282
 msgid "Other apps that send Spout2 work too; choose them under Sender."
 msgstr "Andere Apps, die Spout2 senden, gehen auch; wähle sie unter „Sender“."
 
-#: crates/onyxcast-ui/src/add_source.rs:307
+#: crates/onyxcast-ui/src/add_source.rs:309
 msgid "Add it, and copy the link it makes."
 msgstr "Füg ihn hinzu und kopier den Link, der dabei entsteht."
 
-#: crates/onyxcast-ui/src/add_source.rs:308
+#: crates/onyxcast-ui/src/add_source.rs:310
 msgid "Send the link to your guest, who opens it and allows the camera."
 msgstr "Schick den Link deinem Gast; er öffnet ihn und erlaubt die Kamera."
 
-#: crates/onyxcast-ui/src/add_source.rs:309
+#: crates/onyxcast-ui/src/add_source.rs:311
 msgid "Place the guest in the preview; the sound is in the Mixer."
 msgstr "Platzier den Gast in der Vorschau; der Ton ist im Audiomixer."
 
-#: crates/onyxcast-ui/src/add_source.rs:319
+#: crates/onyxcast-ui/src/add_source.rs:321
 msgid "somebody joins by a link"
 msgstr "jemand kommt über einen Link dazu"
 
-#: crates/onyxcast-ui/src/add_source.rs:322
+#: crates/onyxcast-ui/src/add_source.rs:324
 msgid "Somebody elsewhere, with their camera and microphone. They open a link in the browser and need no account. The free service VDO.Ninja connects you."
 msgstr "Jemand anderswo, mit Kamera und Mikrofon. Dein Gast öffnet einen Link im Browser und braucht kein Konto. Der kostenlose Dienst VDO.Ninja verbindet euch."
 
-#: crates/onyxcast-ui/src/add_source.rs:327
+#: crates/onyxcast-ui/src/add_source.rs:329
 msgid "Up to four guests can be invited at once, side by side in a new scene."
 msgstr "Du kannst bis zu vier Gäste auf einmal einladen, nebeneinander in einer neuen Szene."
 
-#: crates/onyxcast-ui/src/add_source.rs:372
+#: crates/onyxcast-ui/src/add_source.rs:374
 msgid "Recently used"
 msgstr "Zuletzt verwendet"
 
@@ -3275,7 +3275,7 @@ msgstr "Untertitel"
 
 #: crates/onyxcast-ui/src/caption_source.rs:47
 #: crates/onyxcast-ui/src/chat_overlay.rs:96
-#: crates/onyxcast-ui/src/now_playing.rs:298
+#: crates/onyxcast-ui/src/now_playing.rs:447
 #: crates/onyxcast-ui/src/pngtuber.rs:114
 msgid "Width"
 msgstr "Breite"
@@ -3312,7 +3312,7 @@ msgstr "Schatten hinter dem Text"
 
 #: crates/onyxcast-ui/src/caption_source.rs:108
 #: crates/onyxcast-ui/src/chat_overlay.rs:142
-#: crates/onyxcast-ui/src/now_playing.rs:337
+#: crates/onyxcast-ui/src/now_playing.rs:486
 msgid "Text colour"
 msgstr "Textfarbe"
 
@@ -3407,7 +3407,7 @@ msgid "The speech model could not be deleted: {0}"
 msgstr "Das Sprachmodell konnte nicht gelöscht werden: {0}"
 
 #: crates/onyxcast-ui/src/chat_overlay.rs:105
-#: crates/onyxcast-ui/src/now_playing.rs:307
+#: crates/onyxcast-ui/src/now_playing.rs:456
 #: crates/onyxcast-ui/src/pngtuber.rs:123
 msgid "Height"
 msgstr "Höhe"
@@ -4199,31 +4199,39 @@ msgstr "{0} verworfen ({1})"
 msgid "Delay {0} s · "
 msgstr "Verzögerung {0} s · "
 
-#: crates/onyxcast-ui/src/now_playing.rs:316
+#: crates/onyxcast-ui/src/now_playing.rs:170
+msgid "Any player"
+msgstr "Jeder Player"
+
+#: crates/onyxcast-ui/src/now_playing.rs:442
+msgid "Show music from"
+msgstr "Musik anzeigen von"
+
+#: crates/onyxcast-ui/src/now_playing.rs:465
 msgid "Corner radius"
 msgstr "Eckenradius"
 
-#: crates/onyxcast-ui/src/now_playing.rs:325
+#: crates/onyxcast-ui/src/now_playing.rs:474
 msgid "Accent colour"
 msgstr "Akzentfarbe"
 
-#: crates/onyxcast-ui/src/now_playing.rs:342
+#: crates/onyxcast-ui/src/now_playing.rs:491
 msgid "Glow"
 msgstr "Leuchten"
 
-#: crates/onyxcast-ui/src/now_playing.rs:347
+#: crates/onyxcast-ui/src/now_playing.rs:496
 msgid "Moving bars"
 msgstr "Bewegte Balken"
 
-#: crates/onyxcast-ui/src/now_playing.rs:352
+#: crates/onyxcast-ui/src/now_playing.rs:501
 msgid "Time and progress"
 msgstr "Zeit und Fortschritt"
 
-#: crates/onyxcast-ui/src/now_playing.rs:357
+#: crates/onyxcast-ui/src/now_playing.rs:506
 msgid "Hide when nothing plays"
 msgstr "Ausblenden, wenn nichts läuft"
 
-#: crates/onyxcast-ui/src/now_playing.rs:668
+#: crates/onyxcast-ui/src/now_playing.rs:844
 msgid "Nothing playing"
 msgstr "Nichts läuft"
 

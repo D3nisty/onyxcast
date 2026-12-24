@@ -96,7 +96,8 @@ pub use onyxcast_obs::{
 pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn, ListFormat,
-    ListItem, Order, Property, PropertyKind, PropertyValue, Rect, Setting, SettingsView, Transform,
+    ListItem, LiveChoices, Order, Property, PropertyKind, PropertyValue, Rect, Setting,
+    SettingsView, Transform,
 };
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};

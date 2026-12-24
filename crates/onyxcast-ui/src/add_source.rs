@@ -238,7 +238,9 @@ fn guide(kind: SourceKind) -> Guide {
             ),
             [
                 tr!("Start your music player."),
-                tr!("Add it and choose a style."),
+                tr!(
+                    "Add it. To show only one player, for example Spotify and not YouTube, choose it under \"Show music from\"."
+                ),
                 tr!("It hides itself when nothing is playing, if you want."),
             ],
             tr!("It reads what Windows shows in its media controls, so no login is needed."),

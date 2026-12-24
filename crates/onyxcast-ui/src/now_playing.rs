@@ -5,13 +5,15 @@
 //! accounts: Windows' media sessions (GSMTC) give everything.
 //!
 //! One thread watches the media sessions for every Now Playing source;
-//! each source has a thread that draws its card.
+//! each source has a thread that picks a player and draws its card.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use onyxcast_core::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView};
+use onyxcast_core::{
+    Frame, FrameSink, FrameSource, FrameSourceType, LiveChoices, Setting, SettingsView,
+};
 use onyxcast_i18n::tr;
 use onyxcast_services::{Frames, decode_image};
 
@@ -29,6 +31,13 @@ const IDLE: Duration = Duration::from_millis(500);
 const FADE: f32 = 0.4;
 /// How long a paused song stays before the card hides (if it hides).
 const LINGER: f32 = 5.0;
+/// How long a player that paused or vanished keeps the card before another
+/// one gets it. Browsers take their session away for a second or two again
+/// and again, and the card would jump to another player and back each time.
+const HOLD: Duration = Duration::from_secs(3);
+/// How long the cover of the song before stays while the new one's is not
+/// there yet.
+const COVER_WAIT: Duration = Duration::from_secs(2);
 
 /// A song as a media session reports it.
 #[derive(Debug, Clone)]
@@ -62,6 +71,10 @@ impl Track {
         }
     }
 
+    fn is_from(&self, app: &str) -> bool {
+        self.app.eq_ignore_ascii_case(app)
+    }
+
     fn same_song(&self, other: &Track) -> bool {
         self.title == other.title
             && self.artist == other.artist
@@ -74,34 +87,33 @@ impl Track {
 
 #[derive(Default)]
 struct Watch {
-    state: Mutex<(u64, Option<Arc<Track>>)>,
+    /// One song per player, the one Windows' media keys go to first.
+    state: Mutex<(u64, Arc<Vec<Track>>)>,
     changed: Condvar,
 }
 
 impl Watch {
-    fn get(&self) -> (u64, Option<Arc<Track>>) {
-        self.state.lock().map_or((0, None), |s| s.clone())
+    fn get(&self) -> (u64, Arc<Vec<Track>>) {
+        self.state
+            .lock()
+            .map_or_else(|_| Default::default(), |s| s.clone())
     }
 
-    fn set(&self, track: Option<Track>) {
+    fn set(&self, tracks: Vec<Track>) {
+        let differs = |(a, b): (&Track, &Track)| {
+            !a.same_song(b)
+                || a.playing != b.playing
+                || a.duration != b.duration
+                || a.cover.is_some() != b.cover.is_some()
+                || a.position_at(b.at).abs_diff(b.position) > Duration::from_millis(1500)
+        };
         if let Ok(mut state) = self.state.lock() {
-            let old = state.1.as_deref();
-            let meaningful = match (old, &track) {
-                (None, None) => false,
-                (Some(a), Some(b)) => {
-                    !a.same_song(b)
-                        || a.playing != b.playing
-                        || a.duration != b.duration
-                        || a.cover.is_some() != b.cover.is_some()
-                        || a.position_at(b.at).abs_diff(b.position) > Duration::from_millis(1500)
-                }
-                _ => true,
-            };
-            if !meaningful {
+            let old = &state.1;
+            if old.len() == tracks.len() && !old.iter().zip(&tracks).any(differs) {
                 return;
             }
             state.0 += 1;
-            state.1 = track.map(Arc::new);
+            state.1 = Arc::new(tracks);
         }
         self.changed.notify_all();
     }
@@ -128,8 +140,129 @@ fn watch() -> &'static Arc<Watch> {
     })
 }
 
+// --- Which player -----------------------------------------------------------------
+
+/// The players there were since the start and the ones chosen in a source,
+/// by app id.
+static PLAYERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn remember_player(app: &str) {
+    if app.is_empty() {
+        return;
+    }
+    if let Ok(mut players) = PLAYERS.lock()
+        && !players.iter().any(|p| p.eq_ignore_ascii_case(app))
+    {
+        players.push(app.to_owned());
+    }
+}
+
+/// What the properties offer: any player, or one of those known.
+fn player_choices() -> Vec<(String, String)> {
+    let players = PLAYERS.lock().map(|p| p.clone()).unwrap_or_default();
+    let mut choices: Vec<(String, String)> = (players.into_iter())
+        .map(|app| {
+            let name = player_name(&app);
+            (app, name)
+        })
+        .collect();
+    choices.sort_by_key(|(_, name)| name.to_lowercase());
+    choices.insert(0, (String::new(), tr!("Any player").to_owned()));
+    choices
+}
+
+/// A player's name from its app id: `Spotify.exe`,
+/// `SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify`, `Chrome`.
+fn player_name(app: &str) -> String {
+    const KNOWN: &[(&str, &str)] = &[
+        ("spotify", "Spotify"),
+        ("operagx", "Opera GX"),
+        ("opera", "Opera"),
+        ("msedge", "Microsoft Edge"),
+        ("microsoftedge", "Microsoft Edge"),
+        ("brave", "Brave"),
+        ("vivaldi", "Vivaldi"),
+        ("chrome", "Google Chrome"),
+        ("firefox", "Firefox"),
+        // Firefox goes by a number made from its folder.
+        ("308046b0af4a39cb", "Firefox"),
+        ("applemusic", "Apple Music"),
+        ("itunes", "iTunes"),
+        ("zunemusic", "Windows Media Player"),
+        ("youtube-music", "YouTube Music"),
+        ("youtubemusic", "YouTube Music"),
+        ("tidal", "TIDAL"),
+        ("deezer", "Deezer"),
+        ("amazonmusic", "Amazon Music"),
+        ("amazon music", "Amazon Music"),
+        ("foobar2000", "foobar2000"),
+        ("vlc", "VLC"),
+    ];
+    let lower = app.to_lowercase();
+    if let Some((_, name)) = KNOWN.iter().find(|(part, _)| lower.contains(part)) {
+        return (*name).to_owned();
+    }
+    // The program's name of a path or `package!app`.
+    let name = app.rsplit(['\\', '/', '!']).next().unwrap_or(app);
+    let end = name.len() - 4 * usize::from(lower.ends_with(".exe"));
+    name[..end].to_owned()
+}
+
+/// Which player a source shows. It stays with one while that plays, and a
+/// moment longer.
+#[derive(Default)]
+struct Pick {
+    held: Option<Track>,
+    /// Since when the held player is paused or gone.
+    quiet: Option<Instant>,
+}
+
+impl Pick {
+    /// The song to show out of `tracks`; `app` is the player chosen, empty
+    /// for any. With `playing_only` a song that was already paused when its
+    /// player got its turn isn't shown.
+    fn next(
+        &mut self,
+        tracks: &[Track],
+        app: &str,
+        playing_only: bool,
+        now: Instant,
+    ) -> Option<Track> {
+        let fits = |t: &Track| app.is_empty() || t.is_from(app);
+        if self.held.as_ref().is_some_and(|held| !fits(held)) {
+            *self = Self::default();
+        }
+        let mut same = None;
+        if let Some(held) = &mut self.held {
+            same = tracks.iter().find(|t| t.is_from(&held.app));
+            if let Some(t) = same {
+                *held = t.clone();
+            }
+            if same.is_some_and(|t| t.playing) {
+                self.quiet = None;
+                return self.held.clone();
+            }
+            let quiet = *self.quiet.get_or_insert(now);
+            if now.saturating_duration_since(quiet) < HOLD {
+                return self.held.clone();
+            }
+        }
+        let mut others = tracks.iter().filter(|t| fits(t));
+        let playing = others.clone().find(|t| t.playing);
+        let next = playing
+            .or(same)
+            .or_else(|| others.next().filter(|_| !playing_only));
+        if playing.is_some() {
+            self.quiet = None;
+        }
+        self.held = next.cloned();
+        self.held.clone()
+    }
+}
+
 mod sessions {
     use super::*;
+    use std::collections::HashMap;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -143,6 +276,8 @@ mod sessions {
     /// How many polls a song without a cover asks again (players often set
     /// it a moment after the title).
     const COVER_TRIES: u32 = 10;
+    /// Covers of players that are gone, kept for when they come back.
+    const MAX_COVERS: usize = 16;
 
     #[derive(Default)]
     struct Cover {
@@ -154,7 +289,7 @@ mod sessions {
     pub(super) fn run(watch: &Watch) {
         let mut manager: Option<Manager> = None;
         let mut warned = false;
-        let mut cover = Cover::default();
+        let mut covers = HashMap::new();
         loop {
             if manager.is_none() {
                 match Manager::RequestAsync().and_then(|op| op.join()) {
@@ -170,39 +305,46 @@ mod sessions {
                 }
             }
             let Some(m) = &manager else { continue };
-            match read(m, &mut cover) {
-                Ok(track) => watch.set(track),
-                Err(e) => {
-                    log::debug!("now playing: {e}");
-                    watch.set(None);
-                }
+            let tracks = read_all(m, &mut covers).unwrap_or_else(|e| {
+                log::debug!("now playing: {e}");
+                Vec::new()
+            });
+            for track in &tracks {
+                remember_player(&track.app);
             }
+            watch.set(tracks);
             std::thread::sleep(POLL);
         }
     }
 
-    /// The session to show: the first one playing, else Windows' current one.
-    fn session(manager: &Manager) -> Option<Session> {
-        if let Ok(sessions) = manager.GetSessions() {
-            let count = sessions.Size().unwrap_or(0);
-            for i in 0..count {
-                let Ok(s) = sessions.GetAt(i) else { continue };
-                let playing = s
-                    .GetPlaybackInfo()
-                    .and_then(|p| p.PlaybackStatus())
-                    .is_ok_and(|st| st == Status::Playing);
-                if playing {
-                    return Some(s);
-                }
+    /// What every player plays, Windows' current one first. A player with
+    /// several sessions counts once, with the one that plays.
+    fn read_all(manager: &Manager, covers: &mut HashMap<String, Cover>) -> Result<Vec<Track>> {
+        let current = manager
+            .GetCurrentSession()
+            .and_then(|s| s.SourceAppUserModelId())
+            .map(|id| id.to_string_lossy())
+            .unwrap_or_default();
+        let sessions = manager.GetSessions()?;
+        let mut tracks: Vec<Track> = Vec::new();
+        for i in 0..sessions.Size()? {
+            // One that is just going away gives errors; the others count.
+            let track = sessions.GetAt(i).and_then(|s| read(&s, covers));
+            let Ok(Some(track)) = track else { continue };
+            match tracks.iter_mut().find(|t| t.is_from(&track.app)) {
+                Some(known) if track.playing && !known.playing => *known = track,
+                Some(_) => {}
+                None => tracks.push(track),
             }
         }
-        manager.GetCurrentSession().ok()
+        tracks.sort_by_key(|t| !t.is_from(&current));
+        if covers.len() > MAX_COVERS {
+            covers.retain(|app, _| tracks.iter().any(|t| t.app == *app));
+        }
+        Ok(tracks)
     }
 
-    fn read(manager: &Manager, cover: &mut Cover) -> Result<Option<Track>> {
-        let Some(s) = session(manager) else {
-            return Ok(None);
-        };
+    fn read(s: &Session, covers: &mut HashMap<String, Cover>) -> Result<Option<Track>> {
         let props = s.TryGetMediaPropertiesAsync()?.join()?;
         let title = props.Title()?.to_string_lossy();
         let artist = props.Artist()?.to_string_lossy();
@@ -217,7 +359,8 @@ mod sessions {
         let playing = s
             .GetPlaybackInfo()
             .and_then(|p| p.PlaybackStatus())
-            .is_ok_and(|st| st == Status::Playing);
+            // "Changing" is the moment between two songs.
+            .is_ok_and(|st| st == Status::Playing || st == Status::Changing);
         let timeline = s.GetTimelineProperties()?;
         let ticks = |t: i64| Duration::from_nanos(t.max(0) as u64 * 100);
         let start = timeline.StartTime().map_or(0, |t| t.Duration);
@@ -233,6 +376,7 @@ mod sessions {
             }
         }
         let key = format!("{app}\n{title}\n{artist}\n{album}");
+        let cover = covers.entry(app.clone()).or_default();
         if cover.key != key {
             *cover = Cover {
                 key,
@@ -293,6 +437,11 @@ pub(crate) fn source_type() -> FrameSourceType {
         id: NOW_PLAYING_SOURCE,
         name: tr!("Now Playing"),
         settings: vec![
+            Setting::Live {
+                name: "player",
+                label: tr!("Show music from"),
+                choices: LiveChoices(player_choices),
+            },
             Setting::Int {
                 name: "width",
                 label: tr!("Width"),
@@ -403,38 +552,49 @@ impl Style {
     }
 }
 
+/// A source's settings: the look, and the player's app id (empty for any).
+type Wanted = (Style, String);
+
 struct NowPlayingSource {
-    style: Sender<Style>,
+    style: Sender<Wanted>,
 }
 
 impl FrameSource for NowPlayingSource {
     fn update(&mut self, settings: &SettingsView<'_>) {
-        let _ = self.style.send(Style::from_settings(settings));
+        // So the properties name it also while it isn't running.
+        let player = settings.string("player");
+        remember_player(&player);
+        let _ = self.style.send((Style::from_settings(settings), player));
     }
 }
 
-fn draw_loop(watch: &Watch, styles: &Receiver<Style>, sink: &FrameSink) {
-    let Ok(mut style) = styles.recv() else { return };
+fn draw_loop(watch: &Watch, styles: &Receiver<Wanted>, sink: &FrameSink) {
+    let Ok(mut wanted) = styles.recv() else {
+        return;
+    };
+    let mut pick = Pick::default();
     let mut card = Card::default();
     let mut last: Option<Vec<u8>> = None;
     loop {
         loop {
             match styles.try_recv() {
-                Ok(new) => style = new,
+                Ok(new) => wanted = new,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }
         }
-        let (version, track) = watch.get();
+        let (version, tracks) = watch.get();
         let now = Instant::now();
-        let (frame, moving) = card.draw(&style, track.as_deref(), now, crate::levels::desktop_db());
+        let (style, player) = &wanted;
+        let track = pick.next(&tracks, player, style.hide_idle, now);
+        let (frame, moving) = card.draw(style, track.as_ref(), now, crate::levels::desktop_db());
         if last.as_ref() != Some(&frame.rgba) {
             last = Some(frame.rgba.clone());
             sink.show(frame);
         }
         if moving {
             match styles.recv_timeout(TICK) {
-                Ok(new) => style = new,
+                Ok(new) => wanted = new,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -459,6 +619,8 @@ pub(crate) struct Card {
     level: f32,
     /// The last song, kept while the card fades out.
     kept: Option<Track>,
+    /// Since when that is the song.
+    kept_since: Option<Instant>,
     started: Option<Instant>,
     /// The drawn [`Base`] for a style and cover (by address).
     base: Option<((Style, usize), Canvas)>,
@@ -560,7 +722,22 @@ impl Card {
             self.paused_since = Some(now);
         }
         if let Some(t) = track {
-            self.kept = Some(t.clone());
+            let mut t = t.clone();
+            let before = self.kept.take();
+            if !before.as_ref().is_some_and(|b| b.same_song(&t)) {
+                self.kept_since = Some(now);
+            }
+            // Players often give the cover a moment after the title.
+            let fresh =
+                (self.kept_since).is_some_and(|s| now.saturating_duration_since(s) < COVER_WAIT);
+            if t.cover.is_none() && fresh {
+                t.cover = before.filter(|b| b.app == t.app).and_then(|b| b.cover);
+            }
+            self.kept = Some(t);
+        } else if !style.hide_idle {
+            // The card says that nothing plays; one that hides fades out with
+            // the last song.
+            self.kept = None;
         }
         let idle_for = self
             .paused_since
@@ -572,19 +749,22 @@ impl Card {
         };
         let step = if dt == 0.0 { 1.0 } else { dt / FADE };
         self.shown = if want > self.shown {
-            (self.shown + step).min(1.0)
+            (self.shown + step).min(want)
         } else {
-            (self.shown - step).max(0.0)
+            // Not below `want`: fully shown it stays so, else every other
+            // frame would be dimmer.
+            (self.shown - step).max(want)
         };
         let fading = self.shown != want;
 
         // The bars follow Desktop Audio; without it they just dance.
         let target = if playing {
-            level_db.map_or(0.6, |db| ((db + 45.0) / 40.0).clamp(0.0, 1.0))
+            level_db.map_or(0.6, |db| ((db + 50.0) / 45.0).clamp(0.0, 1.0))
         } else {
             0.0
         };
-        let rate = if target > self.level { 18.0 } else { 4.0 };
+        // Slow enough that a beat swells instead of flashing.
+        let rate = if target > self.level { 5.0 } else { 1.5 };
         self.level += (target - self.level) * (rate * dt).min(1.0);
         let bars_moving = style.bars && (playing || self.level > 0.01);
 
@@ -595,10 +775,10 @@ impl Card {
             return (canvas.into_frame(), fading);
         }
         let kept = self.kept.clone();
-        let track = track.or(kept.as_ref());
+        let track = kept.as_ref();
         let t = now.saturating_duration_since(started).as_secs_f32();
-        self.paint(&mut canvas, style, track, now, t, alpha);
-        let moving = fading || bars_moving || (playing && style.progress);
+        let scrolling = self.paint(&mut canvas, style, track, now, t, alpha);
+        let moving = fading || bars_moving || (playing && style.progress) || scrolling;
         (canvas.into_frame(), moving)
     }
 
@@ -610,7 +790,7 @@ impl Card {
         now: Instant,
         t: f32,
         alpha: f32,
-    ) {
+    ) -> bool {
         let (w, h) = (style.width as f32, style.height as f32);
         let accent = rgba(style.accent);
         let accent3 = [accent[0], accent[1], accent[2]];
@@ -623,7 +803,7 @@ impl Card {
         let card = (margin, margin, w - 2.0 * margin, h - 2.0 * margin);
         let (cx, cy, cw, ch) = card;
         if cw < 20.0 || ch < 20.0 {
-            return;
+            return false;
         }
         let radius = style.radius.min(ch / 2.0);
         let pad = (ch * 0.13).round();
@@ -658,7 +838,7 @@ impl Card {
         let right = cx + cw - pad;
         let avail = right - left;
         if avail < 20.0 {
-            return;
+            return false;
         }
         let title_px = (ch * 0.19).round();
         let artist_px = (ch * 0.14).round();
@@ -669,7 +849,7 @@ impl Card {
         };
         let title_h = title_px * 1.3;
         let mut top = cy + pad - title_px * 0.1;
-        self.marquee(
+        let scrolling = self.marquee(
             canvas,
             title,
             Ink {
@@ -701,7 +881,9 @@ impl Card {
             );
         }
 
-        let Some(track) = track else { return };
+        let Some(track) = track else {
+            return scrolling;
+        };
         let progress_h = (ch * 0.035).max(2.0).round();
         let bottom = cy + ch - pad;
         let duration = track.duration;
@@ -772,9 +954,11 @@ impl Card {
                 track.playing,
             );
         }
+        scrolling
     }
 
     /// `text` in one line `width` wide; scrolls slowly when it is longer.
+    /// Whether it does.
     fn marquee(
         &mut self,
         canvas: &mut Canvas,
@@ -783,12 +967,12 @@ impl Card {
         (x, top, line_h): (f32, f32, f32),
         width: f32,
         t: f32,
-    ) {
+    ) -> bool {
         let full = self.glyphs.text_width(text, ink.bold, ink.px);
         let clip = (x, x + width);
         if full <= width {
             self.glyphs.draw(canvas, text, ink, (x, top, line_h), clip);
-            return;
+            return false;
         }
         // Pause at the start, then scroll by one copy and a gap.
         let gap = ink.px * 2.5;
@@ -805,6 +989,7 @@ impl Card {
             .draw(canvas, text, ink, (x - shift, top, line_h), clip);
         self.glyphs
             .draw(canvas, text, ink, (x - shift + span, top, line_h), clip);
+        true
     }
 
     /// Bars like a sound wave; those before `done` are bright.
@@ -950,6 +1135,168 @@ mod tests {
         assert_eq!(t.position_at(much_later), t.duration);
         let paused = track(false);
         assert_eq!(paused.position_at(later), Duration::from_secs(17));
+    }
+
+    fn from(app: &str, playing: bool) -> Track {
+        Track {
+            app: app.into(),
+            ..track(playing)
+        }
+    }
+
+    #[test]
+    fn a_player_that_comes_and_goes_keeps_the_card() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let (spotify, browser) = (from("Spotify.exe", false), from("Opera", true));
+        let both = [spotify.clone(), browser];
+        let mut pick = Pick::default();
+        let mut shown =
+            |tracks: &[Track], ms: u64| (pick.next(tracks, "", true, at(ms))).map(|t| t.app);
+        let opera = Some("Opera".to_owned());
+        assert_eq!(shown(&both, 0), opera);
+        // As Opera did on 2026-12-24: gone for 1.3 s, back, gone again.
+        assert_eq!(shown(&both[..1], 500), opera);
+        assert_eq!(shown(&both[..1], 1300), opera);
+        assert_eq!(shown(&both, 1800), opera);
+        assert_eq!(shown(&both[..1], 3000), opera);
+        assert_eq!(shown(&[], 5900), opera);
+        // For good: the paused song isn't dug out for that.
+        assert_eq!(shown(&both[..1], 6100), None);
+        // Not even one that plays takes over from one that still does.
+        let playing = [from("Spotify.exe", true), from("Opera", true)];
+        assert_eq!(shown(&playing[1..], 7000), opera);
+        assert_eq!(shown(&playing, 8000), opera);
+        // Only once that has been paused for a while.
+        let paused = [from("Spotify.exe", true), from("Opera", false)];
+        assert_eq!(shown(&paused, 9000), opera);
+        assert_eq!(shown(&paused, 12_100), Some("Spotify.exe".to_owned()));
+    }
+
+    #[test]
+    fn a_chosen_player_is_the_only_one() {
+        let start = Instant::now();
+        let tracks = [from("Opera", true), from("Spotify.exe", true)];
+        let mut pick = Pick::default();
+        let mut shown =
+            |tracks: &[Track], app: &str| (pick.next(tracks, app, false, start)).map(|t| t.app);
+        assert_eq!(shown(&tracks, ""), Some("Opera".to_owned()));
+        assert_eq!(
+            shown(&tracks, "spotify.exe"),
+            Some("Spotify.exe".to_owned())
+        );
+        assert_eq!(shown(&tracks[..1], "chrome"), None);
+        // Chosen while it doesn't run, it shows once it does.
+        assert_eq!(shown(&tracks[..1], "Spotify.exe"), None);
+        assert_eq!(
+            shown(&tracks, "Spotify.exe"),
+            Some("Spotify.exe".to_owned())
+        );
+    }
+
+    #[test]
+    fn players_have_readable_names() {
+        for (app, name) in [
+            ("Spotify.exe", "Spotify"),
+            ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify"),
+            ("OperaSoftware.OperaGXWebBrowser.1708020167", "Opera GX"),
+            ("Chrome", "Google Chrome"),
+            ("308046B0AF4A39CB", "Firefox"),
+            ("C:\\Tools\\Player.EXE", "Player"),
+            ("Some.Package_abc!App", "App"),
+            ("Musikspieler", "Musikspieler"),
+        ] {
+            assert_eq!(player_name(app), name);
+        }
+    }
+
+    #[test]
+    fn choices_name_the_chosen_player() {
+        remember_player("Spotify.exe");
+        remember_player("SPOTIFY.EXE");
+        remember_player("");
+        let choices = player_choices();
+        assert_eq!(choices[0].0, "");
+        let spotify = choices.iter().filter(|(_, name)| name == "Spotify");
+        assert_eq!(spotify.count(), 1);
+    }
+
+    #[test]
+    fn a_shown_card_does_not_flicker() {
+        let mut still = style();
+        still.bars = false;
+        still.progress = false;
+        let mut card = Card::default();
+        let start = Instant::now();
+        let (first, _) = card.draw(&still, Some(&track(true)), start, None);
+        for i in 1..30u32 {
+            let now = start + TICK * i;
+            let (frame, moving) = card.draw(&still, Some(&track(true)), now, None);
+            assert!(frame.rgba == first.rgba, "frame {i} looks different");
+            assert!(!moving, "nothing moves in frame {i}");
+        }
+    }
+
+    #[test]
+    fn the_bars_swell_with_a_beat() {
+        let mut card = Card::default();
+        let start = Instant::now();
+        let mut before = 0.0;
+        for i in 0..90u32 {
+            // Loud and silent in turn, faster than any beat.
+            let db = if i / 3 % 2 == 0 {
+                -8.0
+            } else {
+                f32::NEG_INFINITY
+            };
+            let now = start + TICK * i;
+            card.draw(&style(), Some(&track(true)), now, Some(db));
+            let change = (card.level - before).abs();
+            assert!(change < 0.18, "jumps by {change} at {i}");
+            before = card.level;
+        }
+        assert!(before > 0.3, "{before}");
+    }
+
+    #[test]
+    fn the_old_cover_stays_until_the_new_one_is_there() {
+        let mut card = Card::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let old = track(true);
+        card.draw(&style(), Some(&old), start, None);
+        let new = Track {
+            title: "Next".into(),
+            cover: None,
+            ..track(true)
+        };
+        for (ms, kept) in [(500, true), (1500, true), (2600, false)] {
+            card.draw(&style(), Some(&new), at(ms), None);
+            let shown = card.kept.as_ref().unwrap();
+            assert_eq!(shown.title, "Next");
+            assert_eq!(shown.cover.is_some(), kept, "after {ms} ms");
+        }
+    }
+
+    #[test]
+    fn a_card_that_never_hides_forgets_the_last_song() {
+        let mut always = style();
+        always.hide_idle = false;
+        let start = Instant::now();
+        let later = start + Duration::from_secs(10);
+        let mut used = Card::default();
+        used.draw(&always, Some(&track(true)), start, None);
+        used.level = 0.0;
+        let (after, _) = used.draw(&always, None, later, None);
+        let mut fresh = Card {
+            started: used.started,
+            ..Card::default()
+        };
+        let (fresh, _) = fresh.draw(&always, None, later, None);
+        let differ = after.rgba.iter().zip(&fresh.rgba).enumerate();
+        let differ: Vec<_> = differ.filter(|(_, (a, b))| a != b).take(8).collect();
+        assert!(differ.is_empty(), "{differ:?}");
+        assert!(used.kept.is_none(), "the song is let go");
     }
 
     #[test]

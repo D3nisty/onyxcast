@@ -83,7 +83,9 @@ pub use child_process::ChildGuard;
 pub use clock::{LocalTime, clock_ns, local_clock, local_time, utc_offset_minutes};
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
 pub use credentials::{delete_secret, list_secrets, load_secret, store_secret};
-pub use custom::{Frame, FrameSink, FrameSource, FrameSourceType, Setting, SettingsView};
+pub use custom::{
+    Frame, FrameSink, FrameSource, FrameSourceType, LiveChoices, Setting, SettingsView,
+};
 pub use data::Data;
 pub use display::{Display, NativeWindow};
 pub use filters::FilterType;

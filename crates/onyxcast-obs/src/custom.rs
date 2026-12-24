@@ -130,6 +130,24 @@ pub enum Setting {
         choices: Vec<String>,
         default: &'static str,
     },
+    /// One of the entries there are when the properties are opened, e.g.
+    /// what runs right now. Starts empty.
+    Live {
+        name: &'static str,
+        label: &'static str,
+        choices: LiveChoices,
+    },
+}
+
+/// Gives the entries of [`Setting::Live`]: each value with its text.
+#[derive(Debug, Clone, Copy)]
+pub struct LiveChoices(pub fn() -> Vec<(String, String)>);
+
+/// The entries aren't part of a type's texts.
+impl PartialEq for LiveChoices {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// An instance of a frame source type.
@@ -222,9 +240,9 @@ pub(crate) fn set_texts(kind: &FrameSourceType) {
                     suffix,
                     ..
                 } => (*name, *label, *suffix),
-                Setting::Bool { name, label, .. } | Setting::Color { name, label, .. } => {
-                    (*name, *label, "")
-                }
+                Setting::Bool { name, label, .. }
+                | Setting::Color { name, label, .. }
+                | Setting::Live { name, label, .. } => (*name, *label, ""),
                 // The filter goes where other settings keep their suffix.
                 Setting::Path {
                     name,
@@ -311,7 +329,7 @@ unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::ob
                 Setting::Color { default, .. } => {
                     sys::obs_data_set_default_int(settings, name.as_ptr(), i64::from(*default));
                 }
-                Setting::Path { .. } => {
+                Setting::Path { .. } | Setting::Live { .. } => {
                     sys::obs_data_set_default_string(settings, name.as_ptr(), c"".as_ptr());
                 }
                 Setting::List { .. } => {
@@ -374,6 +392,19 @@ unsafe extern "C" fn get_properties(
                     for choice in choices {
                         let choice = cstring(choice);
                         sys::obs_property_list_add_string(list, choice.as_ptr(), choice.as_ptr());
+                    }
+                }
+                Setting::Live { choices, .. } => {
+                    let list = sys::obs_properties_add_list(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        sys::OBS_COMBO_TYPE_LIST,
+                        sys::OBS_COMBO_FORMAT_STRING,
+                    );
+                    for (value, text) in (choices.0)() {
+                        let (value, text) = (cstring(&value), cstring(&text));
+                        sys::obs_property_list_add_string(list, text.as_ptr(), value.as_ptr());
                     }
                 }
             }
