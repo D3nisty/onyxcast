@@ -47,8 +47,13 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
+      # The interface crate takes many gigabytes to compile. Everything else is
+      # built first, then one crate at a time, or the runner's memory runs out.
+      - name: Build what the tests need
+        run: cargo test --workspace --exclude onyxcast-ui --exclude onyxcast --no-run
+
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace -j 1
 
       - name: Package
         run: cargo xtask package

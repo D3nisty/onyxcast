@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -35,5 +38,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The interface crate takes many gigabytes to compile. Everything else is
+      # built first, then one crate at a time, or the runner's memory runs out.
+      - name: Build what the tests need
+        run: cargo test --workspace --exclude onyxcast-ui --exclude onyxcast --no-run
+
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace -j 1
