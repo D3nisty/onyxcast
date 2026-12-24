@@ -17,6 +17,7 @@ onyxcast-obs-sys = { path = "crates/onyxcast-obs-sys" }
 onyxcast-obs = { path = "crates/onyxcast-obs" }
 onyxcast-core = { path = "crates/onyxcast-core" }
 onyxcast-ui = { path = "crates/onyxcast-ui" }
+onyxcast-ui-slint = { path = "crates/onyxcast-ui-slint" }
 onyxcast-themes = { path = "crates/onyxcast-themes" }
 onyxcast-plugins = { path = "crates/onyxcast-plugins" }
 onyxcast-services = { path = "crates/onyxcast-services" }
@@ -33,6 +34,10 @@ undocumented_unsafe_blocks = "warn"
 # Unoptimised, the background removal needs some tenths of a second per mask.
 [profile.dev.package.onyxcast-obs]
 opt-level = 2
+
+# Generated code nobody steps through; debug info costs gigabytes to compile.
+[profile.dev.package.onyxcast-ui-slint]
+debug = false
 
 [profile.release]
 lto = "thin"

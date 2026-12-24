@@ -12,7 +12,8 @@
 
 #![cfg(windows)]
 
-slint::include_modules!();
+// The windows in ui/, compiled in a crate of their own.
+pub(crate) use onyxcast_ui_slint::*;
 
 mod add_source;
 mod alerts;

@@ -13,6 +13,7 @@ onyxcast-camera.workspace = true
 onyxcast-core.workspace = true
 onyxcast-i18n.workspace = true
 onyxcast-themes.workspace = true
+onyxcast-ui-slint.workspace = true
 onyxcast-plugins.workspace = true
 onyxcast-remote.workspace = true
 onyxcast-services.workspace = true
@@ -44,9 +45,6 @@ ttf-parser = "0.25"
 # Now Playing: what Spotify, YouTube Music, Apple Music, … play, from
 # Windows' media sessions (GSMTC). WinRT calls need no unsafe code.
 windows = { version = "0.62.2", features = ["Media_Control", "Storage_Streams", "Foundation"] }
-
-[build-dependencies]
-slint-build = "1.19.1"
 
 [lints]
 workspace = true

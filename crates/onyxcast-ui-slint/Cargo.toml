@@ -1,0 +1,29 @@
+[package]
+name = "onyxcast-ui-slint"
+description = "Onyxcast's windows, compiled from onyxcast-ui/ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+# Generated code only.
+test = false
+doctest = false
+
+[dependencies]
+# Its features are set by onyxcast-ui.
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "accessibility",
+    "backend-winit",
+    "renderer-software",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[lints]
+workspace = true
