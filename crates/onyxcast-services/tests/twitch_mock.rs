@@ -158,6 +158,18 @@ fn every_action_against_the_mock() {
     live.sort();
     assert_eq!(live, [("2000".into(), 1234), ("2001".into(), 87)]);
 
+    let viewers = |query: &str| {
+        set(query);
+        twitch.act(TwitchRequest::Viewers);
+        wait(&rx, |e| match e {
+            ServiceEvent::Twitch(TwitchUpdate::Viewers(viewers)) => Some(viewers),
+            _ => None,
+        })
+    };
+    assert_eq!(viewers("live=1&viewers=1234"), Some(1234));
+    assert_eq!(viewers("live=0"), None);
+    set("live=1&viewers=42");
+
     // Raids to this channel come with who raided, each once.
     let raider = || {
         wait(&rx, |e| match e {

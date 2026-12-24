@@ -16,7 +16,7 @@ use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
     Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru, RaidTarget,
-    RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch,
+    RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch, TwitchUpdate,
 };
 use slint::{
     Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
@@ -100,6 +100,8 @@ pub(crate) struct Services {
     pub emotes: crate::emotes::Picker,
     /// The Twitch Actions panel.
     pub actions: crate::twitch_actions::State,
+    /// How many watch on Twitch.
+    pub viewers: crate::viewers::State,
     refresh_timer: Timer,
     animation_timer: Timer,
     started: Instant,
@@ -160,6 +162,7 @@ impl Services {
             pictures: RefCell::new(Lru::new(onyxcast_services::MEMORY_BUDGET)),
             emotes: crate::emotes::Picker::new(),
             actions: crate::twitch_actions::State::default(),
+            viewers: crate::viewers::State::default(),
             refresh_timer: Timer::default(),
             animation_timer: Timer::default(),
             started: Instant::now(),
@@ -242,6 +245,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     drop(state);
     crate::platforms::refresh(shell);
     crate::twitch_actions::refresh_texts(shell);
+    crate::viewers::refresh_texts(shell);
 }
 
 /// Gives a window's `App` global the service models and current state.
@@ -258,6 +262,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     }
     crate::emotes::bind_app(shell, app);
     crate::twitch_actions::bind_app(shell, app);
+    crate::viewers::bind_app(shell, app);
     crate::platforms::bind_app(shell, app);
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
     app.on_load_channel(|| crate::defer(|shell| shell.services.with_twitch(Twitch::load_channel)));
@@ -420,6 +425,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                     });
                     crate::emotes::connection_changed(shell, &state.twitch);
                     crate::twitch_actions::connection_changed(shell, &state.twitch);
+                    crate::viewers::connection_changed(shell, &state.twitch);
                 }
                 Service::Streamlabs => state.streamlabs = connection,
                 Service::StreamElements => state.streamelements = connection,
@@ -499,6 +505,9 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 .collect::<Vec<_>>(),
         ),
         ServiceEvent::Emotes(lists) => crate::emotes::set_lists(shell, lists),
+        ServiceEvent::Twitch(TwitchUpdate::Viewers(viewers)) => {
+            crate::viewers::counted(shell, viewers);
+        }
         ServiceEvent::Twitch(update) => crate::twitch_actions::apply(shell, update),
         ServiceEvent::ChatLink(service, link) => {
             crate::platforms::link_changed(shell, service, link);

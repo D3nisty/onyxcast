@@ -815,6 +815,13 @@ What the streamer says as text, in German or English: written down on this PC, o
 
 **Testing:** `tools/speech-mock.mjs <folder>` plays the download servers in debug builds (`ONYXCAST_SPEECH_MOCK=http://127.0.0.1:8093`). `crates/onyxcast-core/tests/captions.rs` runs speech from WAV files through everything; its head says which files it needs. No test opens a microphone.
 
+### 5.36 Viewers
+While Onyxcast streams and Twitch is connected, an eye with the number of viewers stands beside the live state: in the stream bar, in Controls and in mini mode (`viewers.rs`, `viewers.slint`). A click hides the number, for streamers it makes nervous (`twitch.hide_viewers`); the eye stays, so the way back is plain.
+
+- Asked for every 30 seconds with `GET /streams` (no scope); Twitch itself counts anew about once a minute, and shows a new stream only after a while. Nothing is asked while not streaming.
+- Without an answer the last number stays; while the channel is offline on Twitch, as when the stream only goes elsewhere, there is no eye.
+- Twitch only: on YouTube each question costs quota that the chat needs.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

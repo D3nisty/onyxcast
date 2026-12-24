@@ -15,6 +15,7 @@ import { MultiviewPanel } from "multiview.slint";
 import { SyncRow, SyncSign } from "sync_offset.slint";
 import { GuestsPanel } from "guests.slint";
 import { CaptionsPanel } from "captions.slint";
+import { ViewerCount } from "viewers.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
@@ -1239,6 +1240,7 @@ export component ControlsPanel inherits Panel {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+                if App.viewers != "": ViewerCount { }
                 Text {
                     horizontal-stretch: 1;
                     text: App.recording-paused ? @tr("Paused {}", root.recording-time) : root.recording ? @tr("Rec {}", root.recording-time) : "";

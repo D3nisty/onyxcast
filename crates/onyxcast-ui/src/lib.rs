@@ -66,6 +66,7 @@ mod twitch_actions;
 mod undo;
 mod updates;
 mod vertical_preview;
+mod viewers;
 mod window_places;
 mod wizard;
 mod zoom;
@@ -524,6 +525,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
             let _ = window.hide();
         }
         twitch_actions::stop(shell);
+        viewers::stop(shell);
         camera::stop(shell);
         context_menu::hide_all(shell);
         confirm::close(shell);

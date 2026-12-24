@@ -490,6 +490,10 @@ export global App {
     // "idle", "connecting", "live", "reconnecting" or "stopping".
     in property <string> stream-state: "idle";
     in property <string> stream-time: "00:00:00";
+    // How many watch on Twitch; empty while that isn't known.
+    in property <string> viewers;
+    in property <bool> viewers-hidden;
+    callback set-viewers-hidden(bool);
     // Short stream health for status lines, e.g. "6012 kb/s · 0 dropped".
     in property <string> stream-health;
     // Twitch Enhanced Broadcasting: the qualities it sends and their

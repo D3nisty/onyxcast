@@ -658,6 +658,8 @@ pub struct TwitchSettings {
     /// A raid with at least this many viewers gets its channel a shoutout
     /// by itself; 0 for never.
     pub auto_shoutout_viewers: u32,
+    /// Only the eye beside the live state, without the number of viewers.
+    pub hide_viewers: bool,
 }
 
 /// YouTube settings that are not secret.

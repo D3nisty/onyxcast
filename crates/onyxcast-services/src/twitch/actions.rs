@@ -190,6 +190,8 @@ pub enum TwitchRequest {
     Refresh,
     /// Reads only the ad schedule.
     RefreshAds,
+    /// Reads how many watch the channel.
+    Viewers,
     /// A marker at this moment, with a description (may be empty).
     Marker(String),
     Clip,
@@ -225,7 +227,9 @@ impl TwitchRequest {
     /// The user's action behind it; `None` for reading the state.
     pub fn action(&self) -> Option<TwitchAction> {
         Some(match self {
-            Self::Refresh | Self::RefreshAds | Self::LiveChannels(_) => return None,
+            Self::Refresh | Self::RefreshAds | Self::Viewers | Self::LiveChannels(_) => {
+                return None;
+            }
             Self::Marker(_) => TwitchAction::Marker,
             Self::Clip => TwitchAction::Clip,
             Self::AdBreak(_) => TwitchAction::AdBreak,
@@ -395,6 +399,8 @@ pub enum TwitchUpdate {
     Access(TwitchAccess),
     /// The channel went live or offline.
     Live(bool),
+    /// How many watch the channel; `None` while it is offline.
+    Viewers(Option<u32>),
     Ads(AdSchedule),
     /// An ad started, whoever started it.
     AdBreak {
@@ -616,6 +622,14 @@ impl Session {
         match request {
             TwitchRequest::Refresh => self.refresh_state(news)?,
             TwitchRequest::RefreshAds => news(TwitchUpdate::Ads(self.ad_schedule()?)),
+            TwitchRequest::Viewers => {
+                let path = format!("/streams?user_id={me}");
+                let reply = self.call(A::Marker, "GET", &path, None)?;
+                let live = live_channels(&reply["data"]);
+                news(TwitchUpdate::Viewers(
+                    live.first().map(|(_, viewers)| *viewers),
+                ));
+            }
             TwitchRequest::Clip => {}
             TwitchRequest::Marker(description) => {
                 let mut body = json!({ "user_id": me });
@@ -1444,6 +1458,23 @@ mod tests {
         assert_eq!((found.login.as_str(), found.live), ("ada_l", None));
         let (_, result, _) = run(&again, vec![(200, json!({ "data": [] }))]);
         assert!(result.unwrap_err().to_string().contains("ada"));
+    }
+
+    #[test]
+    fn the_channel_s_own_viewers() {
+        let ask = TwitchRequest::Viewers;
+        assert_eq!(ask.action(), None);
+        let live = json!({ "data": [{ "user_id": "1", "type": "live", "viewer_count": 0 }] });
+        let (asked, result, news) = run(&ask, vec![(200, live)]);
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].starts_with("GET /helix/streams?user_id="));
+        assert_eq!(result, Ok(TwitchDone::Done));
+        // Live without anyone watching isn't the same as offline.
+        assert_eq!(news, [TwitchUpdate::Viewers(Some(0))]);
+        let (_, _, news) = run(&ask, vec![(200, json!({ "data": [] }))]);
+        assert_eq!(news, [TwitchUpdate::Viewers(None)]);
+        let (_, result, news) = run(&ask, vec![(500, Value::Null)]);
+        assert!(result.is_err() && news.is_empty());
     }
 
     #[test]

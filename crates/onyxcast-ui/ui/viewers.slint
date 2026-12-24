@@ -1,0 +1,50 @@
+// How many people watch the stream on Twitch (docs/concept.md §5.36),
+// beside the live state in the stream bar, Controls and mini mode.
+
+import { Theme } from "theme.slint";
+import { Icons } from "widgets.slint";
+import { App } from "app.slint";
+
+// An eye and the number; a click hides the number, or shows it again. The
+// eye stays, so the way back is plain. Shown while `App.viewers` isn't empty.
+export component ViewerCount inherits Rectangle {
+    height: Theme.control-height;
+    // A fixed width for the row: the number must never be cut off.
+    width: row.preferred-width + 2 * Theme.space-sm;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-md;
+    background: touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: button;
+    accessible-label: App.viewers-hidden ? @tr("Show the number of viewers") : @tr("Viewers on Twitch: {}. Hide the number", App.viewers);
+    accessible-action-default => {
+        App.set-viewers-hidden(!App.viewers-hidden);
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            App.set-viewers-hidden(!App.viewers-hidden);
+        }
+    }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: Theme.space-xs;
+        Text {
+            text: App.viewers-hidden ? Icons.hide : Icons.view;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md;
+            color: touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if !App.viewers-hidden: Text {
+            text: App.viewers;
+            font-family: Theme.family-mono;
+            font-size: Theme.size-sm;
+            font-weight: 600;
+            color: Theme.fg-primary;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
