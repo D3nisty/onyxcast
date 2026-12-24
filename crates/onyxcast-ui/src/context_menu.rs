@@ -39,6 +39,7 @@ use slint::{
 use crate::dock::PanelId;
 use crate::docking::{Host, panel_visible};
 use crate::groups::{GroupAction, Target};
+use crate::moderation::ModAction;
 use crate::projectors::ScreenLabel;
 use crate::{
     App, AppWindow, ContextMenu, MenuRow, RenameWindow, Shell, current_shell, defer, native_handle,
@@ -51,7 +52,7 @@ pub(crate) mod icon {
     pub(super) const FILTER: &str = "\u{E71C}";
     pub(super) const INTERACT: &str = "\u{E7C9}";
     pub(super) const RENAME: &str = "\u{E8AC}";
-    pub(super) const REMOVE: &str = "\u{E74D}";
+    pub(crate) const REMOVE: &str = "\u{E74D}";
     pub(super) const UP: &str = "\u{E74A}";
     pub(super) const DOWN: &str = "\u{E74B}";
     /// "Sort", for the stacking order.
@@ -88,6 +89,10 @@ pub(crate) mod icon {
     /// "Group list", and the plain list of a group taken apart.
     pub(crate) const GROUP: &str = "\u{F168}";
     pub(crate) const UNGROUP: &str = "\u{E71D}";
+    // Moderating the chat: "Recent" (a clock), "Blocked2" and "Unlock".
+    pub(crate) const TIMEOUT: &str = "\u{E823}";
+    pub(crate) const BAN: &str = "\u{F140}";
+    pub(crate) const UNBAN: &str = "\u{E785}";
     /// "Lightning bolt": automatic scene switching.
     pub(super) const SWITCHER: &str = "\u{E945}";
 }
@@ -178,6 +183,8 @@ pub(crate) enum Action {
     SceneInMultiview(SceneId, bool),
     /// Groups of sources (`crate::groups`).
     Grouping(GroupAction),
+    /// A message in the Twitch chat (`crate::moderation`).
+    Moderate(ModAction),
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -210,7 +217,7 @@ impl Entry {
         }
     }
 
-    fn separator() -> Self {
+    pub(crate) fn separator() -> Self {
         Self {
             separator: true,
             ..Self::default()
@@ -996,6 +1003,8 @@ enum Subject {
     Projector(u64),
     /// The transition box's list (QA F56).
     Transitions,
+    /// A message in the Twitch chat, by its key.
+    Chat(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1148,6 +1157,7 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     app.on_scene_menu(subject_menu(Subject::Scene));
     app.on_source_menu(subject_menu(Subject::Source));
     app.on_audio_menu(subject_menu(Subject::Audio));
+    app.on_chat_menu(subject_menu(Subject::Chat));
     app.on_multiview_menu(move |x, y| {
         defer(move |shell| {
             if let Some(anchor) = click_anchor(shell, host, (x, y)) {
@@ -1292,6 +1302,8 @@ fn with_history(shell: &Shell, mut entries: Vec<Entry>) -> Vec<Entry> {
 /// The entries for `subject` now, or none if it is gone.
 fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
     let entries = match subject {
+        // Works without the engine.
+        Subject::Chat(key) => return crate::moderation::menu(shell, key),
         Subject::Preview => {
             let groups = crate::groups::targets(shell);
             let selected = (shell.selected.get()).and_then(|id| source_facts(shell, id, &groups));
@@ -2042,6 +2054,7 @@ fn run(shell: &Shell, action: Action) {
         Action::RecordingView(on) => send(Command::SetRecordingView(on)),
         Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
         Action::Grouping(action) => crate::groups::run(shell, action),
+        Action::Moderate(action) => crate::moderation::run(shell, action),
         Action::LockPreview(on) => crate::set_lock_preview(shell, on),
         Action::HideAudio(id) => send(Command::SetAudioHidden(id, true)),
         Action::UnhideAllAudio => crate::unhide_audio(shell),

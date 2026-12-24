@@ -30,6 +30,9 @@ const FADE: f32 = 1.0;
 
 /// A chat message as the chat on stream draws it.
 pub(crate) struct OverlayMessage {
+    /// The platform's ids of the message and who wrote it, to remove it by.
+    pub id: String,
+    pub user_id: String,
     pub user: String,
     /// The name's colour; `None` uses the text colour.
     pub color: Option<[u8; 3]>,
@@ -63,6 +66,20 @@ impl ChatFeed {
             state.messages.push_back(message);
             while state.messages.len() > KEEP {
                 state.messages.pop_front();
+            }
+            state.version += 1;
+        }
+        self.changed.notify_all();
+    }
+
+    /// Takes the messages `which` names off the stream, at once: also while
+    /// a source waits for the next one.
+    pub(crate) fn remove(&self, which: impl Fn(&OverlayMessage) -> bool) {
+        if let Ok(mut state) = self.state.lock() {
+            let before = state.messages.len();
+            state.messages.retain(|m| !which(m));
+            if state.messages.len() == before {
+                return;
             }
             state.version += 1;
         }
@@ -511,6 +528,8 @@ mod tests {
 
     fn message(at: Instant) -> Arc<OverlayMessage> {
         Arc::new(OverlayMessage {
+            id: "m1".into(),
+            user_id: "7".into(),
             user: "Ada".into(),
             color: Some([0, 255, 0]),
             badges: Vec::new(),
@@ -530,6 +549,37 @@ mod tests {
             .iter()
             .filter(|p| test(p.as_slice()))
             .count()
+    }
+
+    #[test]
+    fn a_removed_message_leaves_the_picture() {
+        let now = Instant::now();
+        let feed = Arc::new(ChatFeed::default());
+        feed.push(message(now));
+        let (version, shown) = feed.snapshot();
+        let mut painter = Painter::default();
+        let (with, _) = painter.draw(&style(), &shown, now, now);
+        assert!(count(&with, |p| p[3] > 0) > 0);
+
+        // Somebody else's removal changes nothing.
+        feed.remove(|m| m.user_id == "8");
+        assert_eq!(feed.snapshot().0, version);
+        // A waiting source wakes up for it.
+        let waiting = {
+            let feed = feed.clone();
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                feed.wait(version, Duration::from_secs(20));
+                started.elapsed()
+            })
+        };
+        feed.remove(|m| m.id == "m1");
+        assert!(waiting.join().unwrap() < Duration::from_secs(10));
+        let (_, shown) = feed.snapshot();
+        assert!(shown.is_empty());
+        let (without, moving) = painter.draw(&style(), &shown, now, now);
+        assert_eq!(count(&without, |p| p[3] > 0), 0);
+        assert!(!moving);
     }
 
     #[test]

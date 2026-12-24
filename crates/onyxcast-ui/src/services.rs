@@ -16,7 +16,7 @@ use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
     Activity, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru, RaidTarget,
-    RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch,
+    RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch, TwitchUpdate,
 };
 use slint::{
     Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
@@ -93,6 +93,8 @@ pub(crate) struct Services {
     /// Every message kept, also those the filter hides from `chat`: a row is
     /// made again from it once its pictures load or its platform shows.
     chat_sources: RefCell<VecDeque<ChatSource>>,
+    /// The last message's key.
+    chat_key: Cell<u64>,
     /// Pictures as Slint images, by URL; the least recently used go once
     /// they pass the memory budget.
     pictures: RefCell<Lru<Picture>>,
@@ -100,6 +102,8 @@ pub(crate) struct Services {
     pub emotes: crate::emotes::Picker,
     /// The Twitch Actions panel.
     pub actions: crate::twitch_actions::State,
+    /// Moderating the Twitch chat.
+    pub moderation: crate::moderation::State,
     refresh_timer: Timer,
     animation_timer: Timer,
     started: Instant,
@@ -115,6 +119,33 @@ struct ChatSource {
     labels: Vec<&'static str>,
     /// A picture was still loading when the row was made.
     waiting: bool,
+    /// Which message it is, for the row and its menu.
+    key: u64,
+    /// The streamer can moderate it: someone else's, on Twitch.
+    acts: bool,
+    /// Removed on the platform (`docs/concept.md` §5.34); `revealed`: the
+    /// streamer looks at it all the same.
+    removed: bool,
+    revealed: bool,
+}
+
+/// What is removed from the Twitch chat.
+#[derive(Clone, Copy)]
+pub(crate) enum Removal<'a> {
+    Message(&'a str),
+    /// All messages of a user.
+    User(&'a str),
+    All,
+}
+
+impl Removal<'_> {
+    fn covers(self, message: &OverlayMessage) -> bool {
+        match self {
+            Self::Message(id) => message.id == id,
+            Self::User(id) => message.user_id == id,
+            Self::All => true,
+        }
+    }
 }
 
 /// A loaded picture.
@@ -157,9 +188,11 @@ impl Services {
             images,
             feed,
             chat_sources: RefCell::default(),
+            chat_key: Cell::new(0),
             pictures: RefCell::new(Lru::new(onyxcast_services::MEMORY_BUDGET)),
             emotes: crate::emotes::Picker::new(),
             actions: crate::twitch_actions::State::default(),
+            moderation: crate::moderation::State::default(),
             refresh_timer: Timer::default(),
             animation_timer: Timer::default(),
             started: Instant::now(),
@@ -242,6 +275,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     drop(state);
     crate::platforms::refresh(shell);
     crate::twitch_actions::refresh_texts(shell);
+    crate::moderation::refresh_texts(shell);
 }
 
 /// Gives a window's `App` global the service models and current state.
@@ -258,6 +292,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     }
     crate::emotes::bind_app(shell, app);
     crate::twitch_actions::bind_app(shell, app);
+    crate::moderation::bind_app(shell, app);
     crate::platforms::bind_app(shell, app);
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
     app.on_load_channel(|| crate::defer(|shell| shell.services.with_twitch(Twitch::load_channel)));
@@ -420,6 +455,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                     });
                     crate::emotes::connection_changed(shell, &state.twitch);
                     crate::twitch_actions::connection_changed(shell, &state.twitch);
+                    crate::moderation::connection_changed(shell, &state.twitch);
                 }
                 Service::Streamlabs => state.streamlabs = connection,
                 Service::StreamElements => state.streamelements = connection,
@@ -446,24 +482,10 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             if !message.service.is_foreign() {
                 services.feed.push(overlay.clone());
             }
-            let mut source = ChatSource {
-                service: message.service,
-                message: overlay,
-                shown: services.platforms.shows(message.service),
-                labels: (message.badges.iter())
-                    .filter(|b| b.image.is_none())
-                    .filter_map(|b| badge_label(&b.name))
-                    .collect(),
-                waiting: false,
-            };
-            if source.shown {
-                services.chat.push(chat_line(shell, &mut source));
+            if message.service == Service::Twitch {
+                crate::moderation::arrived(shell, &message);
             }
-            let mut sources = services.chat_sources.borrow_mut();
-            sources.push_back(source);
-            if sources.len() > MAX_CHAT && sources.pop_front().is_some_and(|s| s.shown) {
-                services.chat.remove(0);
-            }
+            add_message(shell, &message, overlay, false);
         }
         ServiceEvent::Activity(activity) => {
             crate::plugins::event(
@@ -499,9 +521,13 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 .collect::<Vec<_>>(),
         ),
         ServiceEvent::Emotes(lists) => crate::emotes::set_lists(shell, lists),
-        ServiceEvent::Twitch(update) => crate::twitch_actions::apply(shell, update),
-        // The Chat panel follows in the next step.
-        ServiceEvent::Moderation(_) => {}
+        ServiceEvent::Twitch(update) => {
+            if let TwitchUpdate::Access(access) = &update {
+                crate::moderation::logged_in(shell, access);
+            }
+            crate::twitch_actions::apply(shell, update);
+        }
+        ServiceEvent::Moderation(update) => crate::moderation::apply(shell, update),
         ServiceEvent::ChatLink(service, link) => {
             crate::platforms::link_changed(shell, service, link);
         }
@@ -598,6 +624,8 @@ fn fill_channel(app: &App, state: &State) {
 /// A chat message for the chat on stream; starts loading its pictures.
 fn overlay_message(images: &ImageStore, message: &ChatMessage) -> OverlayMessage {
     OverlayMessage {
+        id: message.id.clone(),
+        user_id: message.user_id.clone(),
         user: message.user.clone(),
         color: message.color.as_deref().and_then(parse_rgb),
         badges: (message.badges.iter())
@@ -611,6 +639,37 @@ fn overlay_message(images: &ImageStore, message: &ChatMessage) -> OverlayMessage
             })
             .collect(),
         at: Instant::now(),
+    }
+}
+
+/// Adds a message to the panel's list, and its row unless a filter hides it.
+fn add_message(shell: &Shell, message: &ChatMessage, overlay: Arc<OverlayMessage>, removed: bool) {
+    let services = &shell.services;
+    let key = services.chat_key.get() + 1;
+    services.chat_key.set(key);
+    let mut source = ChatSource {
+        service: message.service,
+        message: overlay,
+        shown: services.platforms.shows(message.service),
+        labels: (message.badges.iter())
+            .filter(|b| b.image.is_none())
+            .filter_map(|b| badge_label(&b.name))
+            .collect(),
+        waiting: false,
+        key,
+        acts: message.service == Service::Twitch
+            && !message.user_id.is_empty()
+            && !crate::moderation::is_own(shell, message),
+        removed,
+        revealed: false,
+    };
+    if source.shown {
+        services.chat.push(chat_line(shell, &mut source));
+    }
+    let mut sources = services.chat_sources.borrow_mut();
+    sources.push_back(source);
+    if sources.len() > MAX_CHAT && sources.pop_front().is_some_and(|s| s.shown) {
+        services.chat.remove(0);
     }
 }
 
@@ -643,8 +702,16 @@ fn chat_line(shell: &Shell, source: &mut ChatSource) -> ChatLine {
         }
     }
     source.waiting = waiting;
+    if source.removed && !source.revealed {
+        words.clear();
+    }
     let color = message.color.map(|[r, g, b]| readable(r, g, b));
     ChatLine {
+        // One that doesn't fit finds no message, after 2 billion of them.
+        key: i32::try_from(source.key).unwrap_or(-1),
+        acts: source.acts,
+        removed: source.removed,
+        revealed: source.revealed,
         platform: source.service.id().into(),
         user: message.user.as_str().into(),
         color: color.unwrap_or_default(),
@@ -780,6 +847,72 @@ pub(crate) fn filter_chat(shell: &Shell) {
         }
     }
     services.chat.set_vec(rows);
+}
+
+// --- Removed messages (docs/concept.md §5.34) ----------------------------------------
+
+/// Takes Twitch messages out of the picture and shows them as removed in
+/// the panel, also those a filter hides just now.
+pub(crate) fn remove_messages(shell: &Shell, which: Removal) {
+    take_from_stream(shell, which);
+    change_messages(shell, |source| {
+        let hit =
+            !source.removed && source.service == Service::Twitch && which.covers(&source.message);
+        source.removed |= hit;
+        hit
+    });
+}
+
+/// Takes Twitch messages out of the picture only.
+pub(crate) fn take_from_stream(shell: &Shell, which: Removal) {
+    shell.services.feed.remove(|m| which.covers(m));
+}
+
+/// A message that was removed before it came here: it shows as such, and
+/// neither the stream nor a plugin gets it.
+pub(crate) fn add_removed(shell: &Shell, message: &ChatMessage) {
+    let known = (shell.services.chat_sources.borrow().iter())
+        .any(|s| s.service == message.service && s.message.id == message.id);
+    if !known {
+        let overlay = Arc::new(overlay_message(&shell.services.images, message));
+        add_message(shell, message, overlay, true);
+    }
+}
+
+/// Shows a removed message's text, or hides it again.
+pub(crate) fn reveal(shell: &Shell, key: u64) {
+    change_messages(shell, |source| {
+        let hit = source.key == key && source.removed;
+        source.revealed ^= hit;
+        hit
+    });
+}
+
+/// Makes the rows again of the messages `change` says it changed.
+fn change_messages(shell: &Shell, change: impl Fn(&mut ChatSource) -> bool) {
+    let services = &shell.services;
+    let mut row = 0;
+    for source in services.chat_sources.borrow_mut().iter_mut() {
+        if change(source) && source.shown {
+            let line = chat_line(shell, source);
+            services.chat.set_row_data(row, line);
+        }
+        row += usize::from(source.shown);
+    }
+}
+
+/// What the menu on a message needs; `None` if the message is gone or
+/// can't be moderated here.
+pub(crate) fn message_facts(shell: &Shell, key: u64) -> Option<crate::moderation::Facts> {
+    let sources = shell.services.chat_sources.borrow();
+    let source = sources.iter().find(|s| s.key == key && s.acts)?;
+    Some(crate::moderation::Facts {
+        key,
+        id: source.message.id.clone(),
+        user: source.message.user.clone(),
+        user_id: source.message.user_id.clone(),
+        removed: source.removed,
+    })
 }
 
 /// Short labels for the badges worth showing.
