@@ -1,0 +1,634 @@
+// How the on-stream alerts look and sound (docs/concept.md §5.7): the list
+// in Settings → Accounts & Alerts, and the dialog for the default look or
+// one kind of event, as OBS has them for filters. The dialog is a form: OK
+// saves it, Test shows it as it is.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Slider, TextField, Toggle } from "widgets.slint";
+import { Choice, PropEditor, SyncedField } from "properties.slint";
+
+// A kind of event in the settings' list.
+export struct AlertEventRow {
+    name: string,
+    on: bool,
+    // "Like the default", or what is its own.
+    note: string,
+}
+
+// From this amount on, another picture or sound.
+export struct AlertStepRow {
+    from: string,
+    picture: string,
+    // 0: the same as without the step, 1: the chime, 2: none, 3: a file.
+    sound: int,
+    sound-file: string,
+}
+
+component EditButton inherits Button {
+    icon: Icons.edit;
+    flat: true;
+    tooltip: self.text;
+}
+
+// The default look, then the events with a switch each.
+export component AlertList inherits VerticalLayout {
+    in property <[AlertEventRow]> events;
+    // -1: the default look.
+    callback edit(int);
+
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("Default look and sound");
+            color: Theme.fg-primary;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        EditButton {
+            text: @tr("Edit the default look");
+            clicked => {
+                root.edit(-1);
+            }
+        }
+    }
+    for event[i] in root.events: HorizontalLayout {
+        spacing: Theme.space-sm;
+        Toggle {
+            text: event.name;
+            checked: event.on;
+            toggled => {
+                event.on = self.checked;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: event.note;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+        EditButton {
+            text: @tr("Edit alerts: {}", event.name);
+            clicked => {
+                root.edit(i);
+            }
+        }
+    }
+}
+
+component Label inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// A field with its name above it.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: 2px;
+    Label {
+        text: root.label;
+        accessible-role: none;
+    }
+    @children
+}
+
+// A path that can be typed or picked; empty for none.
+component FileField inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <string> path;
+    callback edited(string);
+    callback browse();
+    spacing: Theme.space-xs;
+    SyncedField {
+        value: root.path;
+        placeholder: root.placeholder;
+        accessible-label: root.label;
+        edited(text) => {
+            root.edited(text);
+        }
+    }
+    Button {
+        text: @tr("Browse…");
+        clicked => {
+            root.browse();
+        }
+    }
+}
+
+component Step inherits Rectangle {
+    in property <AlertStepRow> step;
+    in property <string> from-label;
+    callback set-from(string);
+    callback set-picture(string);
+    callback set-sound(int);
+    callback set-sound-file(string);
+    // "picture" or "sound"
+    callback browse(string);
+    callback test();
+    callback remove();
+
+    border-radius: Theme.radius-md;
+    border-width: Theme.hairline;
+    border-color: Theme.border;
+    background: Theme.bg-raised;
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Text {
+                text: @tr("From");
+                color: Theme.fg-muted;
+                font-size: Theme.size-md;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            SyncedField {
+                value: root.step.from;
+                placeholder: "100";
+                accessible-label: root.from-label;
+                edited(text) => {
+                    root.set-from(text);
+                }
+            }
+            Button {
+                text: @tr("Test this step");
+                icon: Icons.play;
+                flat: true;
+                tooltip: self.text;
+                clicked => {
+                    root.test();
+                }
+            }
+            Button {
+                text: @tr("Remove this step");
+                icon: Icons.remove;
+                flat: true;
+                tooltip: self.text;
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+        Field {
+            label: @tr("Picture or video");
+            FileField {
+                label: @tr("Picture or video");
+                placeholder: @tr("The same as without the step");
+                path: root.step.picture;
+                edited(text) => {
+                    root.set-picture(text);
+                }
+                browse => {
+                    root.browse("picture");
+                }
+            }
+        }
+        Field {
+            label: @tr("Sound");
+            Choice {
+                label: @tr("Sound");
+                options: [@tr("The same as without the step"), @tr("Default chime"), @tr("None"), @tr("File")];
+                current: root.step.sound;
+                chosen(i) => {
+                    root.set-sound(i);
+                }
+            }
+            if root.step.sound == 3: FileField {
+                label: @tr("Sound file");
+                placeholder: @tr("An MP3, WAV or OGG file");
+                path: root.step.sound-file;
+                edited(text) => {
+                    root.set-sound-file(text);
+                }
+                browse => {
+                    root.browse("sound");
+                }
+            }
+        }
+    }
+}
+
+export component AlertWindow inherits Window {
+    // The event's name; empty for the default look.
+    in property <string> event;
+    // Its minimum and its steps make sense, and in what they count.
+    in property <bool> has-amount;
+    in property <string> unit;
+
+    in-out property <string> text;
+    in property <string> usual-text;
+    in property <string> placeholders;
+    in-out property <bool> own-look;
+
+    in-out property <string> picture;
+    in-out property <bool> video-sound;
+    in-out property <bool> video-repeat;
+    // 0: the chime, 1: none, 2: a file.
+    in-out property <int> sound;
+    in-out property <string> sound-file;
+    // 0 to 1.
+    in-out property <float> volume;
+    in property <[string]> durations;
+    in-out property <int> duration;
+    in-out property <int> position;
+    in-out property <int> animation;
+    in property <[string]> fonts;
+    in-out property <int> font;
+    in property <[string]> sizes;
+    in-out property <int> text-size;
+    in-out property <string> text-color;
+    in-out property <color> text-color-shown;
+    in-out property <bool> name-colored;
+    in-out property <string> name-color;
+    in-out property <color> name-color-shown;
+
+    in-out property <string> minimum;
+    in-out property <[AlertStepRow]> steps;
+
+    in property <string> message;
+    in property <bool> message-error;
+
+    pure callback is-video(string) -> bool;
+    // The name's colour, or the text's; what was typed for it.
+    callback color-typed(bool, string);
+    // The step (-1: the look itself), "picture" or "sound".
+    callback browse(int, string);
+    callback add-step();
+    callback remove-step(int);
+    // A step's, or the form without its steps (-1).
+    callback test(int);
+    callback save();
+    callback close-window();
+
+    title: root.event != "" ? @tr("Alerts · {}", root.event) : @tr("Alerts · Default look");
+    preferred-width: 480px;
+    preferred-height: 620px;
+    min-width: 300px;
+    min-height: 240px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Another event: from the top again.
+    public function scroll-up() {
+        scroll.content-y = 0px;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: content.preferred-height;
+
+            // Brings a list that opened (its top in the window and its
+            // height) into view.
+            function reveal(top: length, height: length) {
+                self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+            }
+
+            content := VerticalLayout {
+                width: scroll.visible-width;
+                padding-right: Theme.space-md;
+                padding-bottom: Theme.space-sm;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                if root.event == "": Label {
+                    text: @tr("For every kind of event that has no look of its own.");
+                }
+
+                if root.event != "": Field {
+                    label: @tr("Text");
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        SyncedField {
+                            value: root.text;
+                            placeholder: root.usual-text;
+                            accessible-label: @tr("Text");
+                            edited(text) => {
+                                root.text = text;
+                            }
+                        }
+                        Button {
+                            text: @tr("Back to the usual text");
+                            icon: Icons.reset;
+                            flat: true;
+                            tooltip: self.text;
+                            enabled: root.text != root.usual-text;
+                            clicked => {
+                                root.text = root.usual-text;
+                            }
+                        }
+                    }
+                    Label {
+                        text: @tr("You can use: {}", root.placeholders);
+                    }
+                }
+
+                if root.event != "": Field {
+                    label: @tr("Look and sound");
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        Button {
+                            horizontal-stretch: 1;
+                            text: @tr("Like the default");
+                            toggle: true;
+                            checked: !root.own-look;
+                            clicked => {
+                                root.own-look = false;
+                            }
+                        }
+                        Button {
+                            horizontal-stretch: 1;
+                            text: @tr("Own look");
+                            toggle: true;
+                            checked: root.own-look;
+                            clicked => {
+                                root.own-look = true;
+                            }
+                        }
+                    }
+                }
+
+                if root.event == "" || root.own-look: VerticalLayout {
+                    spacing: Theme.space-md;
+                    Field {
+                        label: @tr("Picture or video");
+                        FileField {
+                            label: @tr("Picture or video");
+                            placeholder: @tr("Optional: PNG, JPG, GIF, WebM or MP4");
+                            path: root.picture;
+                            edited(text) => {
+                                root.picture = text;
+                            }
+                            browse => {
+                                root.browse(-1, "picture");
+                            }
+                        }
+                        if root.is-video(root.picture): Toggle {
+                            height: Theme.row-height;
+                            text: @tr("Play the video's own sound");
+                            checked <=> root.video-sound;
+                        }
+                        if root.is-video(root.picture): Toggle {
+                            height: Theme.row-height;
+                            text: @tr("Repeat a short video");
+                            checked <=> root.video-repeat;
+                        }
+                    }
+                    Field {
+                        label: @tr("Sound");
+                        Choice {
+                            label: @tr("Sound");
+                            options: [@tr("Default chime"), @tr("None"), @tr("File")];
+                            current: root.sound;
+                            chosen(i) => {
+                                root.sound = i;
+                            }
+                            opened(top, height) => {
+                                scroll.reveal(top, height);
+                            }
+                        }
+                        if root.sound == 2: FileField {
+                            label: @tr("Sound file");
+                            placeholder: @tr("An MP3, WAV or OGG file");
+                            path: root.sound-file;
+                            edited(text) => {
+                                root.sound-file = text;
+                            }
+                            browse => {
+                                root.browse(-1, "sound");
+                            }
+                        }
+                    }
+                    Field {
+                        label: @tr("Sound volume");
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Slider {
+                                label: @tr("Sound volume");
+                                value-text: @tr("{} %", Math.round(root.volume * 100));
+                                value <=> root.volume;
+                            }
+                            Text {
+                                min-width: 40px;
+                                text: @tr("{} %", Math.round(root.volume * 100));
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+                        }
+                    }
+                    Field {
+                        label: @tr("Duration");
+                        Choice {
+                            label: @tr("Duration");
+                            options: root.durations;
+                            current: root.duration;
+                            chosen(i) => {
+                                root.duration = i;
+                            }
+                            opened(top, height) => {
+                                scroll.reveal(top, height);
+                            }
+                        }
+                    }
+                    Field {
+                        label: @tr("Position");
+                        Choice {
+                            label: @tr("Position");
+                            options: [@tr("Top"), @tr("Centre"), @tr("Bottom")];
+                            current: root.position;
+                            chosen(i) => {
+                                root.position = i;
+                            }
+                            opened(top, height) => {
+                                scroll.reveal(top, height);
+                            }
+                        }
+                    }
+                    Field {
+                        label: @tr("Comes and goes");
+                        Choice {
+                            label: @tr("Comes and goes");
+                            options: [@tr("At once"), @tr("Fading"), @tr("Sliding in"), @tr("Popping up")];
+                            current: root.animation;
+                            chosen(i) => {
+                                root.animation = i;
+                            }
+                            opened(top, height) => {
+                                scroll.reveal(top, height);
+                            }
+                        }
+                    }
+                    Field {
+                        label: @tr("Font");
+                        Choice {
+                            label: @tr("Font");
+                            options: root.fonts;
+                            current: root.font;
+                            chosen(i) => {
+                                root.font = i;
+                            }
+                            opened(top, height) => {
+                                scroll.reveal(top, height);
+                            }
+                        }
+                    }
+                    Field {
+                        label: @tr("Text size");
+                        Choice {
+                            label: @tr("Text size");
+                            options: root.sizes;
+                            current: root.text-size;
+                            chosen(i) => {
+                                root.text-size = i;
+                            }
+                            opened(top, height) => {
+                                scroll.reveal(top, height);
+                            }
+                        }
+                    }
+                    PropEditor {
+                        data: {
+                            kind: "color",
+                            label: @tr("Text colour"),
+                            enabled: true,
+                            text: root.text-color,
+                            color: root.text-color-shown,
+                        };
+                        color-text(text) => {
+                            root.color-typed(false, text);
+                        }
+                    }
+                    Toggle {
+                        height: Theme.row-height;
+                        text: @tr("The viewer's name in a colour of its own");
+                        checked <=> root.name-colored;
+                    }
+                    if root.name-colored: PropEditor {
+                        data: {
+                            kind: "color",
+                            label: @tr("Colour of the name"),
+                            enabled: true,
+                            text: root.name-color,
+                            color: root.name-color-shown,
+                        };
+                        color-text(text) => {
+                            root.color-typed(true, text);
+                        }
+                    }
+                }
+
+                if root.has-amount: Field {
+                    label: @tr("No alert below ({})", root.unit);
+                    SyncedField {
+                        value: root.minimum;
+                        placeholder: @tr("Empty: always an alert");
+                        accessible-label: @tr("No alert below ({})", root.unit);
+                        edited(text) => {
+                            root.minimum = text;
+                        }
+                    }
+                }
+
+                if root.has-amount: Field {
+                    label: @tr("Steps ({})", root.unit);
+                    Label {
+                        text: @tr("From an amount on, another picture or sound. The highest step that is reached counts.");
+                    }
+                }
+                for step[i] in root.steps: Step {
+                    step: step;
+                    from-label: @tr("From ({})", root.unit);
+                    set-from(text) => {
+                        step.from = text;
+                    }
+                    set-picture(path) => {
+                        step.picture = path;
+                    }
+                    set-sound(kind) => {
+                        step.sound = kind;
+                    }
+                    set-sound-file(path) => {
+                        step.sound-file = path;
+                    }
+                    browse(what) => {
+                        root.browse(i, what);
+                    }
+                    test => {
+                        root.test(i);
+                    }
+                    remove => {
+                        root.remove-step(i);
+                    }
+                }
+                if root.has-amount: HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Add a step");
+                        icon: Icons.add;
+                        show-text: true;
+                        clicked => {
+                            root.add-step();
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.message != "": Text {
+            text: root.message;
+            color: root.message-error ? Theme.live : Theme.fg-muted;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Test");
+                tooltip: @tr("Shows the alert as it is here, on stream too");
+                clicked => {
+                    root.test(-1);
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Cancel");
+                clicked => {
+                    root.close-window();
+                }
+            }
+            Button {
+                text: @tr("OK");
+                primary: true;
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}

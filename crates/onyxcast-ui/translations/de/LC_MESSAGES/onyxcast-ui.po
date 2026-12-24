@@ -5489,11 +5489,6 @@ msgstr "Streamlabs-Token"
 msgid "StreamElements JWT"
 msgstr "StreamElements-JWT"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:209
-#: crates/onyxcast-ui/ui/settings.slint:2332
-msgid "Show for"
-msgstr "Anzeigen bei"
-
 #: crates/onyxcast-ui/src/settings_window/search.rs:210
 #: crates/onyxcast-ui/ui/settings.slint:2370
 #: crates/onyxcast-ui/ui/twitch.slint:841
@@ -5835,11 +5830,6 @@ msgstr "Alert-Ton"
 msgid "Test alert sent"
 msgstr "Test-Alert gesendet"
 
-#: crates/onyxcast-ui/src/settings_window.rs:947
-#: crates/onyxcast-ui/src/settings_window.rs:1190
-msgid "Alert image"
-msgstr "Alert-Bild"
-
 #: crates/onyxcast-ui/src/settings_window.rs:954
 msgid "Recording folder"
 msgstr "Aufnahmeordner"
@@ -5847,14 +5837,6 @@ msgstr "Aufnahmeordner"
 #: crates/onyxcast-ui/src/settings_window.rs:1178
 msgid "{0}: “{1}” is not a file"
 msgstr "{0}: „{1}“ ist keine Datei"
-
-#: crates/onyxcast-ui/src/settings_window.rs:1185
-msgid "Alert duration"
-msgstr "Alert-Dauer"
-
-#: crates/onyxcast-ui/src/settings_window.rs:1196
-msgid "Alert sound: choose a file, or the default chime"
-msgstr "Alert-Ton: eine Datei oder den Standard-Gong wählen"
 
 #: crates/onyxcast-ui/src/settings_window.rs:1220
 #: crates/onyxcast-ui/src/settings_window.rs:1561
@@ -8992,10 +8974,6 @@ msgstr "{}. Das JWT steht auf der Kontoseite von StreamElements unter Channels �
 msgid "ALERTS"
 msgstr "ALERTS"
 
-#: crates/onyxcast-ui/ui/settings.slint:2312
-msgid "Shown over every scene, on stream and in recordings, for the events of the Activity panel. Saved with Save; Test alert tries the form as it is."
-msgstr "Erscheinen über jeder Szene, im Stream und in Aufnahmen, für die Ereignisse des Panels „Aktivität“. Gespeichert wird mit „Speichern“; „Test-Alert“ probiert das Formular so aus, wie es gerade ist."
-
 #: crates/onyxcast-ui/ui/settings.slint:2325
 msgid "Test alert"
 msgstr "Test-Alert"
@@ -9027,13 +9005,6 @@ msgstr "Raids"
 msgid "Tips"
 msgstr "Spenden"
 
-#: crates/onyxcast-ui/ui/settings.slint:2373
-#: crates/onyxcast-ui/ui/settings.slint:2373
-#: crates/onyxcast-ui/ui/settings.slint:2373
-#: crates/onyxcast-ui/ui/settings.slint:2373
-msgid "{} s"
-msgstr "{} s"
-
 #: crates/onyxcast-ui/ui/settings.slint:2390
 #: crates/onyxcast-ui/ui/settings.slint:2526
 msgid "Both"
@@ -9052,10 +9023,6 @@ msgstr "Nur Aufnahme"
 #: crates/onyxcast-ui/ui/settings.slint:2395
 msgid "With “only”, the recording gets a picture of its own, encoded separately from the stream. That takes some more of the graphics card. The alerts' sound is in both. For sources: right-click one."
 msgstr "Mit „Nur“ bekommt die Aufnahme ein eigenes Bild, das getrennt vom Stream kodiert wird. Das belastet die Grafikkarte etwas mehr. Der Ton der Alerts ist in beiden. Bei Quellen: Rechtsklick auf die Quelle."
-
-#: crates/onyxcast-ui/ui/settings.slint:2402
-msgid "Optional: a PNG, JPG or GIF"
-msgstr "Optional: PNG, JPG oder GIF"
 
 #: crates/onyxcast-ui/ui/settings.slint:2421
 msgid "Default chime"
@@ -10262,3 +10229,257 @@ msgstr "Kanalpunkte…"
 #: crates/onyxcast-ui/ui/twitch.slint:267
 msgid "Actions of channel points on or off"
 msgstr "Aktionen der Kanalpunkte an oder aus"
+
+#: crates/onyxcast-core/src/alert_text.rs:93
+msgid "{0} redeemed “{1}”!"
+msgstr "{0} hat „{1}“ eingelöst!"
+
+#: crates/onyxcast-core/src/alert_text.rs:167
+msgid "The text is too long: at most {0} characters"
+msgstr "Der Text ist zu lang: höchstens {0} Zeichen"
+
+#: crates/onyxcast-core/src/alert_text.rs:176
+msgid "The text can't have {0} here, only {1}"
+msgstr "Im Text geht {0} hier nicht, nur {1}"
+
+#: crates/onyxcast-ui/src/alert_window.rs:74
+msgid "New subs"
+msgstr "Neue Abos"
+
+#: crates/onyxcast-ui/src/alert_window.rs:75
+msgid "Resubs"
+msgstr "Verlängerte Abos"
+
+#: crates/onyxcast-ui/src/alert_window.rs:88
+#: crates/onyxcast-ui/ui/alerts.slint:360
+msgid "Own look"
+msgstr "Eigenes Aussehen"
+
+#: crates/onyxcast-ui/src/alert_window.rs:91
+msgid "Own text"
+msgstr "Eigener Text"
+
+#: crates/onyxcast-ui/src/alert_window.rs:94
+msgid "{n} step"
+msgid_plural "{n} steps"
+msgstr[0] "{n} Stufe"
+msgstr[1] "{n} Stufen"
+
+#: crates/onyxcast-ui/src/alert_window.rs:97
+#: crates/onyxcast-ui/ui/alerts.slint:351
+msgid "Like the default"
+msgstr "Wie Standard"
+
+#: crates/onyxcast-ui/src/alert_window.rs:172
+msgid "Finish this one first, with OK or Cancel."
+msgstr "Schließe erst diesen Alert ab, mit OK oder Abbrechen."
+
+#: crates/onyxcast-ui/src/alert_window.rs:232
+msgid "months"
+msgstr "Monate"
+
+#: crates/onyxcast-ui/src/alert_window.rs:233
+msgid "gifted subs"
+msgstr "geschenkte Abos"
+
+#: crates/onyxcast-ui/src/alert_window.rs:234
+msgid "bits"
+msgstr "Bits"
+
+#: crates/onyxcast-ui/src/alert_window.rs:235
+msgid "viewers"
+msgstr "Zuschauer"
+
+#: crates/onyxcast-ui/src/alert_window.rs:236
+msgid "amount"
+msgstr "Betrag"
+
+#: crates/onyxcast-ui/src/alert_window.rs:408
+msgid "{0}: choose a file"
+msgstr "{0}: Wähle eine Datei"
+
+#: crates/onyxcast-ui/src/alert_window.rs:443
+msgid "Minimum"
+msgstr "Minimum"
+
+#: crates/onyxcast-ui/src/alert_window.rs:468
+#: crates/onyxcast-ui/ui/alerts.slint:183
+#: crates/onyxcast-ui/ui/alerts.slint:185
+#: crates/onyxcast-ui/ui/alerts.slint:373
+#: crates/onyxcast-ui/ui/alerts.slint:375
+msgid "Picture or video"
+msgstr "Bild oder Video"
+
+#: crates/onyxcast-ui/src/alert_window.rs:526
+msgid "Step {0}"
+msgstr "Stufe {0}"
+
+#: crates/onyxcast-ui/src/alert_window.rs:529
+msgid "{0}: another step begins at {1} too"
+msgstr "{0}: Eine andere Stufe beginnt auch bei {1}"
+
+#: crates/onyxcast-ui/src/alert_window.rs:623
+msgid "Pictures and videos"
+msgstr "Bilder und Videos"
+
+#: crates/onyxcast-ui/src/alert_window.rs:631
+#: crates/onyxcast-ui/src/settings_window/search.rs:212
+msgid "Alert picture or video"
+msgstr "Bild oder Video für Alerts"
+
+#: crates/onyxcast-ui/src/alerts.rs:106
+msgid "Drink some water"
+msgstr "Trink etwas Wasser"
+
+#: crates/onyxcast-ui/src/alerts.rs:226
+msgid "The font “{0}” isn't on this PC, so the alerts use {1}"
+msgstr "Die Schrift „{0}“ gibt es auf diesem PC nicht, darum nehmen die Alerts {1}"
+
+#: crates/onyxcast-ui/src/alerts.rs:253
+msgid "“{0}” is missing, so the alerts come without it"
+msgstr "„{0}“ fehlt, darum kommen die Alerts ohne diese Datei"
+
+#: crates/onyxcast-ui/src/alerts.rs:255
+msgid "“{0}” is missing, so its alerts use the default look's instead"
+msgstr "„{0}“ fehlt, darum nehmen diese Alerts die Datei des Standard-Aussehens"
+
+#: crates/onyxcast-ui/src/settings_window/search.rs:209
+msgid "Alerts for each event"
+msgstr "Alerts für jedes Ereignis"
+
+#: crates/onyxcast-ui/src/settings_window/search.rs:210
+#: crates/onyxcast-ui/ui/alerts.slint:45
+msgid "Default look and sound"
+msgstr "Standard-Aussehen und -Ton"
+
+#: crates/onyxcast-ui/ui/alerts.slint:52
+msgid "Edit the default look"
+msgstr "Standard-Aussehen bearbeiten"
+
+#: crates/onyxcast-ui/ui/alerts.slint:78
+msgid "Edit alerts: {}"
+msgstr "Alerts bearbeiten: {}"
+
+#: crates/onyxcast-ui/ui/alerts.slint:149
+msgid "From"
+msgstr "Ab"
+
+#: crates/onyxcast-ui/ui/alerts.slint:164
+msgid "Test this step"
+msgstr "Diese Stufe testen"
+
+#: crates/onyxcast-ui/ui/alerts.slint:173
+msgid "Remove this step"
+msgstr "Diese Stufe entfernen"
+
+#: crates/onyxcast-ui/ui/alerts.slint:186
+#: crates/onyxcast-ui/ui/alerts.slint:200
+msgid "The same as without the step"
+msgstr "Wie ohne die Stufe"
+
+#: crates/onyxcast-ui/ui/alerts.slint:207
+#: crates/onyxcast-ui/ui/alerts.slint:410
+msgid "Sound file"
+msgstr "Tondatei"
+
+#: crates/onyxcast-ui/ui/alerts.slint:273
+msgid "Alerts · {}"
+msgstr "Alerts · {}"
+
+#: crates/onyxcast-ui/ui/alerts.slint:273
+msgid "Alerts · Default look"
+msgstr "Alerts · Standard-Aussehen"
+
+#: crates/onyxcast-ui/ui/alerts.slint:314
+msgid "For every kind of event that has no look of its own."
+msgstr "Für alle Ereignisse ohne eigenes Aussehen."
+
+#: crates/onyxcast-ui/ui/alerts.slint:330
+msgid "Back to the usual text"
+msgstr "Zurück zum üblichen Text"
+
+#: crates/onyxcast-ui/ui/alerts.slint:341
+msgid "You can use: {}"
+msgstr "Du kannst verwenden: {}"
+
+#: crates/onyxcast-ui/ui/alerts.slint:346
+msgid "Look and sound"
+msgstr "Aussehen und Ton"
+
+#: crates/onyxcast-ui/ui/alerts.slint:376
+msgid "Optional: PNG, JPG, GIF, WebM or MP4"
+msgstr "Optional: PNG, JPG, GIF, WebM oder MP4"
+
+#: crates/onyxcast-ui/ui/alerts.slint:387
+msgid "Play the video's own sound"
+msgstr "Den Ton des Videos abspielen"
+
+#: crates/onyxcast-ui/ui/alerts.slint:392
+msgid "Repeat a short video"
+msgstr "Ein kurzes Video wiederholen"
+
+#: crates/onyxcast-ui/ui/alerts.slint:470
+#: crates/onyxcast-ui/ui/alerts.slint:472
+msgid "Comes and goes"
+msgstr "Kommt und geht"
+
+#: crates/onyxcast-ui/ui/alerts.slint:473
+msgid "At once"
+msgstr "Sofort"
+
+#: crates/onyxcast-ui/ui/alerts.slint:473
+msgid "Fading"
+msgstr "Mit Überblenden"
+
+#: crates/onyxcast-ui/ui/alerts.slint:473
+msgid "Sliding in"
+msgstr "Hereinschiebend"
+
+#: crates/onyxcast-ui/ui/alerts.slint:473
+msgid "Popping up"
+msgstr "Aufspringend"
+
+#: crates/onyxcast-ui/ui/alerts.slint:525
+msgid "The viewer's name in a colour of its own"
+msgstr "Name des Zuschauers in eigener Farbe"
+
+#: crates/onyxcast-ui/ui/alerts.slint:531
+msgid "Colour of the name"
+msgstr "Farbe des Namens"
+
+#: crates/onyxcast-ui/ui/alerts.slint:543
+#: crates/onyxcast-ui/ui/alerts.slint:547
+msgid "No alert below ({})"
+msgstr "Kein Alert unter ({})"
+
+#: crates/onyxcast-ui/ui/alerts.slint:546
+msgid "Empty: always an alert"
+msgstr "Leer: immer ein Alert"
+
+#: crates/onyxcast-ui/ui/alerts.slint:555
+msgid "Steps ({})"
+msgstr "Stufen ({})"
+
+#: crates/onyxcast-ui/ui/alerts.slint:557
+msgid "From an amount on, another picture or sound. The highest step that is reached counts."
+msgstr "Ab einer Menge ein anderes Bild oder ein anderer Ton. Es zählt die höchste erreichte Stufe."
+
+#: crates/onyxcast-ui/ui/alerts.slint:562
+msgid "From ({})"
+msgstr "Ab ({})"
+
+#: crates/onyxcast-ui/ui/alerts.slint:588
+msgid "Add a step"
+msgstr "Stufe hinzufügen"
+
+#: crates/onyxcast-ui/ui/alerts.slint:610
+msgid "Test"
+msgstr "Testen"
+
+#: crates/onyxcast-ui/ui/alerts.slint:611
+msgid "Shows the alert as it is here, on stream too"
+msgstr "Zeigt den Alert so, wie er hier steht, auch im Stream"
+
+#: crates/onyxcast-ui/ui/settings.slint:2285
+msgid "Shown over every scene, on stream and in recordings, for the events of the Activity panel. Test alert shows the default look; each event can have its own look, sound and text (the pen)."
+msgstr "Über jeder Szene zu sehen, im Stream und in Aufnahmen, für die Ereignisse des Panels „Aktivität“. „Test-Alert“ zeigt das Standard-Aussehen; jedes Ereignis kann ein eigenes Aussehen, einen eigenen Ton und einen eigenen Text haben (der Stift)."

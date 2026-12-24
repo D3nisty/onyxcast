@@ -17,7 +17,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1.2.3"
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 
 [lints]
 workspace = true

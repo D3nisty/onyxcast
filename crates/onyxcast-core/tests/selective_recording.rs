@@ -18,10 +18,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    AUDIO_DISABLED, AlertView, Arrange, AudioChannel, AudioSettings, Command, Core, CoreConfig,
-    Event, GoalView, ItemId, ItemTurn, MouseAction, OverlayPosition, Profile, ProjectorWindow,
-    RecordingState, ReplayState, SceneId, ShownIn, SourceInfo, SourceKind, StreamState,
-    TransformChange, VideoEncoder, store_stream_key,
+    AUDIO_DISABLED, AlertLook, AlertView, Arrange, AudioChannel, AudioSettings, Command, Core,
+    CoreConfig, Event, GoalView, ItemId, ItemTurn, MouseAction, OverlayPosition, Profile,
+    ProjectorWindow, RecordingState, ReplayState, SceneId, ShownIn, SourceInfo, SourceKind,
+    StreamState, TransformChange, VideoEncoder, store_stream_key,
 };
 use onyxcast_obs::{RuntimePaths, outstanding_allocations};
 use rtmp::RtmpServer;
@@ -519,13 +519,12 @@ fn selective_recording() {
     app.core.send(Command::StartReplayBuffer);
     app.until("the replay buffer", |a| a.replay == ReplayState::Active);
     app.core.send(Command::ShowAlert(Some(AlertView {
-        title: String::new(),
-        message: String::new(),
-        image: Some(picture),
-        sound: None,
-        volume: 0.0,
-        monitor: false,
-        position: OverlayPosition::Top,
+        look: AlertLook {
+            image: Some(picture),
+            position: OverlayPosition::Top,
+            ..AlertLook::default()
+        },
+        ..AlertView::default()
     })));
     app.wait(2500);
     app.core.send(Command::ShowAlert(None));

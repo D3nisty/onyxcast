@@ -13,7 +13,7 @@ use std::str::FromStr;
 use std::sync::OnceLock;
 
 use onyxcast_core::{
-    AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AlertSound, AudioChannel, Command,
+    AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
     ItemId, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection, OverlayPosition,
     OwnServer, Profile, RecordingFormat, RecordingSettings, SplitMode, StreamService,
@@ -26,6 +26,7 @@ use onyxcast_services::Service;
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::docking::{place_near_main, show, toggle_mini};
+use crate::properties::{Picker, Picks, pick};
 use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_window};
 use crate::{platforms, services};
 
@@ -766,7 +767,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             });
         });
     });
-    window.on_browse(|what| defer(move |shell| browse(shell, &what)));
+    window.on_browse(|| defer(browse));
     window.on_ui_scale_chosen(|| {
         defer(|shell| {
             let percent = (shell.settings_window.borrow().as_ref())
@@ -795,29 +796,14 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             crate::apply_chat_text_size(shell);
         });
     });
-    // A problem with the alert sound goes once another sound is chosen.
-    window.on_alert_sound_kind_changed(|| {
-        defer(|shell| {
-            with_window(shell, |w| {
-                let message = w.get_message();
-                if w.get_message_error() && message.contains(tr!("Alert sound")) {
-                    say(w, "", false);
-                }
-            });
-        });
-    });
+    window.on_edit_alert(|index| defer(move |shell| crate::alert_window::open(shell, index)));
     window.on_test_alert(|| {
         defer(|shell| {
             with_window(shell, |w| {
-                let mut bad = Problems::default();
-                let (alerts, _) = read_overlay(w, &mut bad);
-                match bad.check() {
-                    Ok(()) => {
-                        crate::alerts::test(shell, &alerts);
-                        say(w, tr!("Test alert sent"), false);
-                    }
-                    Err(why) => say(w, &why, true),
-                }
+                let mut alerts = shell.settings.borrow().alerts.clone();
+                alerts.monitor_sound = w.get_alert_monitor();
+                crate::alerts::test(shell, &alerts, None, None);
+                say(w, tr!("Test alert sent"), false);
             });
         });
     });
@@ -916,64 +902,30 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     Some(window)
 }
 
-/// Opens a file dialog for a path field ("alert-image", "alert-sound" or
-/// "rec-folder") and puts the chosen path into it. The dialog runs on its
-/// own thread so the windows keep drawing.
-fn browse(shell: &Shell, what: &str) {
-    let Some((current, default)) = (shell.settings_window.borrow().as_ref()).map(|w| match what {
-        "alert-image" => (w.get_alert_image(), String::new()),
-        "alert-sound" => (w.get_alert_sound(), String::new()),
-        _ => (w.get_rec_folder(), w.get_rec_folder_default().to_string()),
-    }) else {
+/// Lets the user pick the recordings' folder.
+fn browse(shell: &Shell) {
+    let Some((current, default)) = (shell.settings_window.borrow().as_ref())
+        .map(|w| (w.get_rec_folder(), w.get_rec_folder_default()))
+    else {
         return;
     };
-    let what = what.to_owned();
-    let spawned = std::thread::Builder::new()
-        .name("file-dialog".into())
-        .spawn(move || {
-            let current = std::path::PathBuf::from(current.trim());
-            let start = if current.is_dir() {
-                Some(current.as_path())
-            } else {
-                current.parent().filter(|p| p.is_dir())
-            }
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| Some(std::path::PathBuf::from(&default)).filter(|p| p.is_dir()));
-            let mut dialog = rfd::FileDialog::new();
-            if let Some(start) = start {
-                dialog = dialog.set_directory(start);
-            }
-            let chosen = match what.as_str() {
-                "alert-image" => dialog
-                    .set_title(tr!("Alert image"))
-                    .add_filter(tr!("Images"), &["png", "jpg", "jpeg", "gif", "bmp"])
-                    .pick_file(),
-                "alert-sound" => dialog
-                    .set_title(tr!("Alert sound"))
-                    .add_filter(tr!("Sounds"), &["mp3", "wav", "ogg", "flac", "m4a"])
-                    .pick_file(),
-                _ => dialog.set_title(tr!("Recording folder")).pick_folder(),
-            };
-            let Some(path) = chosen else {
-                return;
-            };
-            let path = path.display().to_string();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(shell) = crate::current_shell() {
-                    with_window(&shell, |w| match what.as_str() {
-                        "alert-image" => w.set_alert_image(path.into()),
-                        "alert-sound" => {
-                            w.set_alert_sound(path.into());
-                            w.set_alert_sound_kind("file".into());
-                        }
-                        _ => w.set_rec_folder(path.into()),
-                    });
-                }
-            });
+    let current = std::path::PathBuf::from(current.trim());
+    let start = if current.is_dir() {
+        Some(current.as_path())
+    } else {
+        current.parent().filter(|p| p.is_dir())
+    };
+    let picker = Picker {
+        title: tr!("Recording folder").to_owned(),
+        folder: start.map_or_else(|| default.as_str().into(), std::path::Path::to_path_buf),
+        filters: Vec::new(),
+        what: Picks::Folder,
+    };
+    pick(picker, |shell, path| {
+        with_window(shell, |w| {
+            w.set_rec_folder(path.display().to_string().into())
         });
-    if let Err(err) = spawned {
-        log::warn!("cannot open the file dialog: {err}");
-    }
+    });
 }
 
 /// Remembers the tab the user picked, for the next time.
@@ -1039,6 +991,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
         crate::hotkeys::refresh_texts(shell, w);
         w.get_search()
     });
+    alert_looks_changed(shell);
     if let Some(text) = search.filter(|t| !t.is_empty()) {
         search_settings(shell, &text);
     }
@@ -1122,28 +1075,8 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
     let settings = shell.settings.borrow();
     let a = &settings.alerts;
     w.set_alerts_enabled(if a.enabled { "on" } else { "off" }.into());
-    w.set_alert_duration(a.duration_secs.to_string().into());
-    w.set_alert_position(position_name(a.position).into());
     w.set_alert_shown_in(crate::selective::name(a.shown_in).into());
-    w.set_alert_follows(a.follows);
-    w.set_alert_subs(a.subs);
-    w.set_alert_gifts(a.gifts);
-    w.set_alert_cheers(a.cheers);
-    w.set_alert_raids(a.raids);
-    w.set_alert_tips(a.tips);
-    let path = |p: &Option<std::path::PathBuf>| {
-        p.as_ref()
-            .map_or_else(String::new, |p| p.display().to_string())
-    };
-    w.set_alert_image(path(&a.image).into());
-    let (kind, file) = match &a.sound {
-        AlertSound::Default => ("default", String::new()),
-        AlertSound::None => ("none", String::new()),
-        AlertSound::File(file) => ("file", file.display().to_string()),
-    };
-    w.set_alert_sound_kind(kind.into());
-    w.set_alert_sound(file.into());
-    w.set_alert_volume(a.volume.clamp(0.0, 1.0));
+    w.set_alert_events(crate::alert_window::rows(a));
     w.set_alert_monitor(a.monitor_sound);
 
     let g = &settings.goal;
@@ -1164,56 +1097,25 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
     w.set_goal_shown_in(crate::selective::name(g.shown_in).into());
 }
 
-/// Reads the alert and goal fields, noting each wrong one in `bad`.
-fn read_overlay(w: &SettingsWindow, bad: &mut Problems) -> (AlertSettings, GoalSettings) {
-    let file =
-        |text: slint::SharedString, what: &str| -> Result<Option<std::path::PathBuf>, String> {
-            let text = text.trim().trim_matches('"');
-            if text.is_empty() {
-                return Ok(None);
-            }
-            let path = std::path::PathBuf::from(text);
-            if path.is_file() {
-                Ok(Some(path))
-            } else {
-                Err(tr!("{0}: “{1}” is not a file", what, text))
-            }
-        };
-    let d = AlertSettings::default();
-    let alerts = AlertSettings {
-        enabled: w.get_alerts_enabled() == "on",
-        duration_secs: bad.take(
-            number(&w.get_alert_duration(), tr!("Alert duration")),
-            d.duration_secs,
-        ),
-        position: position_from(&w.get_alert_position()),
-        shown_in: crate::selective::from_name(&w.get_alert_shown_in()).unwrap_or_default(),
-        image: bad.take(file(w.get_alert_image(), tr!("Alert image")), None),
-        sound: match w.get_alert_sound_kind().as_str() {
-            "none" => AlertSound::None,
-            "file" => match file(w.get_alert_sound(), tr!("Alert sound")) {
-                Ok(Some(path)) => AlertSound::File(path),
-                Ok(None) => {
-                    bad.note(tr!("Alert sound: choose a file, or the default chime").to_owned());
-                    AlertSound::Default
-                }
-                Err(why) => {
-                    bad.note(why);
-                    AlertSound::Default
-                }
-            },
-            _ => AlertSound::Default,
-        },
-        // Whole percent, as shown.
-        volume: (w.get_alert_volume().clamp(0.0, 1.0) * 100.0).round() / 100.0,
-        monitor_sound: w.get_alert_monitor(),
-        follows: w.get_alert_follows(),
-        subs: w.get_alert_subs(),
-        gifts: w.get_alert_gifts(),
-        cheers: w.get_alert_cheers(),
-        raids: w.get_alert_raids(),
-        tips: w.get_alert_tips(),
-    };
+/// Shows what the alerts' dialog changed; the switches stay as they are.
+pub(crate) fn alert_looks_changed(shell: &Shell) {
+    with_window(shell, |w| {
+        let settings = shell.settings.borrow();
+        crate::alert_window::refresh_rows(&settings.alerts, &w.get_alert_events());
+    });
+}
+
+/// Reads the alert and goal fields, noting each wrong one in `bad`. What
+/// the page doesn't show stays as in `alerts`.
+fn read_overlay(
+    w: &SettingsWindow,
+    mut alerts: AlertSettings,
+    bad: &mut Problems,
+) -> (AlertSettings, GoalSettings) {
+    alerts.enabled = w.get_alerts_enabled() == "on";
+    alerts.shown_in = crate::selective::from_name(&w.get_alert_shown_in()).unwrap_or_default();
+    alerts.monitor_sound = w.get_alert_monitor();
+    crate::alert_window::read_rows(&w.get_alert_events(), &mut alerts);
     let amount = |text: slint::SharedString, what: &str| -> Result<f64, String> {
         let text = text.trim().replace(',', ".");
         match text.parse::<f64>() {
@@ -1589,7 +1491,8 @@ fn save(shell: &Shell) {
     };
     let mut bad = Problems::default();
     let profile = read_form(w, &mut bad);
-    let (alerts, goal) = read_overlay(w, &mut bad);
+    let alerts = shell.settings.borrow().alerts.clone();
+    let (alerts, goal) = read_overlay(w, alerts, &mut bad);
     let port = bad.take(crate::remote::parse_port(&w.get_remote_port()), 0);
     if let Err(why) = bad.check() {
         return say(w, &why, true);

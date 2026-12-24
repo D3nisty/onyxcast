@@ -406,6 +406,8 @@ struct Engine<'a> {
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
     overlay: Option<Overlay>,
+    /// An alert is on its way out.
+    alerts_leave: bool,
     runtime: RuntimePaths,
     ctx: Context,
 }
@@ -564,6 +566,7 @@ impl<'a> Engine<'a> {
             rewarding: Default::default(),
             history: Default::default(),
             overlay,
+            alerts_leave: false,
             ctx,
         };
         engine.emit(Event::Ready {
@@ -1032,6 +1035,7 @@ impl<'a> Engine<'a> {
             .chain(self.rewarding.look_in())
             .chain(self.history_look_in())
             .chain(self.groups_wait())
+            .chain(self.alerts_wait())
             .min()
     }
 
@@ -1067,6 +1071,7 @@ impl<'a> Engine<'a> {
         self.poll_groups();
         self.poll_vertical();
         self.poll_selective();
+        self.poll_alerts();
         self.send_stats();
         self.send_selection();
         if self
@@ -1227,7 +1232,7 @@ impl<'a> Engine<'a> {
                         height: wanted.base_height,
                     });
                     if let Some(overlay) = &mut self.overlay {
-                        overlay.set_canvas((wanted.base_width, wanted.base_height));
+                        overlay.set_canvas(&self.ctx, (wanted.base_width, wanted.base_height));
                     }
                     self.resize_transitions();
                     // Items that filled the old canvas fill the new one;

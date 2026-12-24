@@ -16,6 +16,7 @@
 pub(crate) use onyxcast_ui_slint::*;
 
 mod add_source;
+mod alert_window;
 mod alerts;
 mod browser_docks;
 mod camera;
@@ -134,6 +135,7 @@ pub(crate) struct Shell {
     browser_docks: browser_docks::BrowserDocks,
     services: services::Services,
     alerts: alerts::Alerts,
+    alert_window: alert_window::State,
     /// The selected source's properties, as the core last sent them, and
     /// the Properties panel's rows for them.
     properties: RefCell<Option<onyxcast_core::SourceProperties>>,
@@ -369,6 +371,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         browser_docks,
         services: services::Services::new(chat_feed, emote_cache),
         alerts: alerts::Alerts::default(),
+        alert_window: alert_window::State::default(),
         properties: RefCell::new(None),
         property_rows: Rc::new(VecModel::default()),
         properties_window: RefCell::new(None),
@@ -508,6 +511,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.scene_switch.window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = shell.alert_window.window.borrow_mut().take() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.wizard.window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -584,6 +590,7 @@ app_window!(
     ItemTransitionsWindow,
     SceneSwitchWindow,
     ChannelPointsWindow,
+    AlertWindow,
     WizardWindow,
     InteractWindow,
     BrowserDockWindow,
@@ -613,6 +620,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.channel_points.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.alert_window.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.wizard.window.borrow() {
@@ -689,6 +699,7 @@ impl Shell {
         camera::refresh_texts(self);
         // The settings window's lists and search results.
         settings_window::refresh_texts(self);
+        alert_window::refresh_texts(self);
         wizard::refresh_texts(self);
         updates::refresh_texts(self);
     }

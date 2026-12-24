@@ -3,11 +3,15 @@
 //! the goal's progress. The core draws them with libobs sources.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::path::Path;
 use std::time::Duration;
 
-use onyxcast_core::{AlertSettings, AlertView, Command, GoalKind, GoalSettings, GoalView};
-use onyxcast_i18n::{tr, trn};
+use onyxcast_core::{
+    ALERT_FONT, AlertEvent, AlertSettings, AlertView, AlertWords, Command, GoalKind, GoalSettings,
+    GoalView, clean_alert_text,
+};
+use onyxcast_i18n::tr;
 use onyxcast_services::{Activity, ActivityKind};
 use slint::Timer;
 
@@ -15,11 +19,10 @@ use crate::{Shell, current_shell};
 
 /// Alerts waiting beyond this are dropped (a raid of gift bombs).
 const MAX_QUEUED: usize = 30;
-/// A pause between two alerts.
+/// A pause between two alerts, in which the first one goes.
 const GAP: Duration = Duration::from_millis(600);
-/// Longest title and message on stream, in characters.
+/// Longest title of the goal, in characters.
 const MAX_TITLE: usize = 80;
-const MAX_MESSAGE: usize = 200;
 
 #[derive(Default)]
 pub(crate) struct Alerts {
@@ -29,6 +32,10 @@ pub(crate) struct Alerts {
     /// The alert on screen is a test one.
     testing: Cell<bool>,
     timer: Timer,
+    /// Files and fonts the user was told are gone.
+    told: RefCell<HashSet<String>>,
+    /// The fonts alerts can have, once they were needed.
+    fonts: RefCell<Vec<String>>,
 }
 
 /// A follow, sub, cheer, raid or tip arrived. YouTube's and Kick's stay out
@@ -39,28 +46,31 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
         return;
     }
     count_towards_goal(shell, activity);
+    let Some((event, words, amount)) = event_of(activity) else {
+        return;
+    };
     let alert = {
         let settings = shell.settings.borrow();
         let alerts = &settings.alerts;
-        (alerts.enabled && wanted(alerts, &activity.kind))
-            .then(|| view(alerts, activity, alerts.sound_file()))
+        alerts.wants(event, amount).then(|| {
+            let step = alerts.events.get(event).step_at(amount);
+            view(shell, alerts, Some(event), step, &words)
+        })
     };
     if let Some(alert) = alert {
         enqueue(shell, alert);
     }
 }
 
-/// Shows a sample alert with these settings (Settings → Test alert).
-pub(crate) fn test(shell: &Shell, settings: &AlertSettings) {
-    let sample = Activity {
-        service: onyxcast_services::Service::Twitch,
-        kind: ActivityKind::Follow,
-        user: Some("Onyxcast".into()),
-        message: tr!("This is a test alert").into(),
-        channel: None,
-        at: std::time::SystemTime::now(),
-    };
-    let alert = view(settings, &sample, settings.sound_file());
+/// Shows a sample alert with these settings: the default look (`None`), or
+/// an event's, at one of its steps.
+pub(crate) fn test(
+    shell: &Shell,
+    settings: &AlertSettings,
+    event: Option<AlertEvent>,
+    step: Option<usize>,
+) {
+    let alert = view(shell, settings, event, step, &sample(settings, event, step));
     // Testing again replaces the test on screen (its sound starts over);
     // a real alert on screen finishes first, then the test comes next.
     if shell.alerts.testing.get() {
@@ -70,6 +80,35 @@ pub(crate) fn test(shell: &Shell, settings: &AlertSettings) {
         shell.alerts.queue.borrow_mut().push_front(alert);
     } else {
         show(shell, alert, true);
+    }
+}
+
+/// Somebody who does what the event is about.
+fn sample(settings: &AlertSettings, event: Option<AlertEvent>, step: Option<usize>) -> AlertWords {
+    let own = event.map(|event| settings.events.get(event));
+    let usual = match event {
+        Some(AlertEvent::Resub) => 12.0,
+        Some(AlertEvent::Gift | AlertEvent::Tip) => 5.0,
+        Some(AlertEvent::Raid) => 25.0,
+        Some(AlertEvent::Redemption) => 500.0,
+        _ => 100.0,
+    };
+    let step = own.zip(step).and_then(|(own, i)| own.steps.get(i));
+    let amount = step.map_or_else(
+        || own.map_or(usual, |own| own.minimum.max(usual)),
+        |step| step.from,
+    );
+    let has_message = event.is_none_or(|event| event.placeholders().contains(&"message"));
+    AlertWords {
+        name: "Onyxcast".into(),
+        count: amount.ceil() as i64,
+        amount: format!("€{amount:.2}"),
+        reward: tr!("Drink some water").into(),
+        message: if has_message {
+            tr!("This is a test alert").into()
+        } else {
+            String::new()
+        },
     }
 }
 
@@ -100,7 +139,7 @@ fn show_next(shell: &Shell) {
 fn show(shell: &Shell, alert: AlertView, test: bool) {
     shell.alerts.busy.set(true);
     shell.alerts.testing.set(test);
-    let seconds = shell.settings.borrow().alerts.duration_secs.clamp(1, 60);
+    let seconds = alert.look.duration_secs.clamp(1, 60);
     shell.commands.send(Command::ShowAlert(Some(alert)));
     shell.alerts.timer.start(
         slint::TimerMode::SingleShot,
@@ -123,86 +162,123 @@ fn show(shell: &Shell, alert: AlertView, test: bool) {
     );
 }
 
-fn wanted(settings: &AlertSettings, kind: &ActivityKind) -> bool {
-    match kind {
-        ActivityKind::Follow => settings.follows,
-        ActivityKind::Subscription { .. } | ActivityKind::Resubscription { .. } => settings.subs,
-        ActivityKind::GiftSubs { .. } => settings.gifts,
-        ActivityKind::Cheer { .. } => settings.cheers,
-        ActivityKind::Raid { .. } => settings.raids,
-        ActivityKind::Tip { .. } => settings.tips,
+/// Which alert an event can show, what its text says, and the amount that
+/// counts for the steps.
+fn event_of(activity: &Activity) -> Option<(AlertEvent, AlertWords, f64)> {
+    let mut words = AlertWords {
+        name: (activity.user.as_deref())
+            .unwrap_or(tr!("Anonymous"))
+            .to_owned(),
+        message: activity.message.clone(),
+        ..AlertWords::default()
+    };
+    let mut counted = |event, count: i64| {
+        words.count = count;
+        (event, count as f64)
+    };
+    let (event, amount) = match &activity.kind {
+        ActivityKind::Follow => (AlertEvent::Follow, 0.0),
+        ActivityKind::Subscription { .. } => (AlertEvent::Sub, 0.0),
+        ActivityKind::Resubscription { months, .. } => {
+            counted(AlertEvent::Resub, i64::from(*months))
+        }
+        ActivityKind::GiftSubs { count, .. } => counted(AlertEvent::Gift, i64::from(*count)),
+        ActivityKind::Cheer { bits } => counted(AlertEvent::Cheer, i64::from(*bits)),
+        ActivityKind::Raid { viewers } => counted(AlertEvent::Raid, i64::from(*viewers)),
+        ActivityKind::Tip { amount, value, .. } => {
+            words.amount.clone_from(amount);
+            (AlertEvent::Tip, *value)
+        }
+        ActivityKind::Redemption { reward, cost, .. } => {
+            words.reward.clone_from(reward);
+            words.count = i64::from(*cost);
+            (AlertEvent::Redemption, 0.0)
+        }
         // Only on YouTube and Kick, which get no alerts.
-        ActivityKind::Redemption { .. }
-        | ActivityKind::SuperChat { .. }
-        | ActivityKind::Membership { .. }
-        | ActivityKind::MemberMilestone { .. }
-        | ActivityKind::GiftMemberships { .. }
-        | ActivityKind::Kicks { .. } => false,
-    }
-}
-
-/// The alert for an event, with the sound file to play (see
-/// [`AlertSettings::sound_file`]).
-fn view(
-    settings: &AlertSettings,
-    activity: &Activity,
-    sound: Option<std::path::PathBuf>,
-) -> AlertView {
-    let who = activity.user.as_deref().unwrap_or(tr!("Anonymous"));
-    let title = match &activity.kind {
-        ActivityKind::Follow => tr!("{0} followed!", who),
-        ActivityKind::Subscription { .. } => tr!("{0} subscribed!", who),
-        ActivityKind::Resubscription { months, .. } => trn!(
-            "{0} resubscribed for {n} month!",
-            "{0} resubscribed for {n} months!",
-            *months,
-            who
-        ),
-        ActivityKind::GiftSubs { count, .. } => {
-            trn!("{0} gifted a sub!", "{0} gifted {n} subs!", *count, who)
-        }
-        ActivityKind::Cheer { bits } => {
-            trn!("{0} cheered {n} bit!", "{0} cheered {n} bits!", *bits, who)
-        }
-        ActivityKind::Raid { viewers } => trn!(
-            "{0} is raiding with {n} viewer!",
-            "{0} is raiding with {n} viewers!",
-            *viewers,
-            who
-        ),
-        ActivityKind::Tip { amount, .. } => tr!("{0} tipped {1}!", who, amount),
         ActivityKind::SuperChat { .. }
         | ActivityKind::Membership { .. }
         | ActivityKind::MemberMilestone { .. }
         | ActivityKind::GiftMemberships { .. }
-        | ActivityKind::Kicks { .. }
-        | ActivityKind::Redemption { .. } => activity.summary(),
+        | ActivityKind::Kicks { .. } => return None,
     };
+    Some((event, words, amount))
+}
+
+/// The alert for an event; `None` for one in the default look, which says
+/// the same as a follow. What it names but isn't there is replaced, which
+/// the user hears of once.
+fn view(
+    shell: &Shell,
+    settings: &AlertSettings,
+    event: Option<AlertEvent>,
+    step: Option<usize>,
+    words: &AlertWords,
+) -> AlertView {
+    let found = settings.find(event, step);
+    for path in &found.missing {
+        let of_default = settings.find(None, None).missing.contains(path);
+        tell_missing(shell, path, of_default);
+    }
+    let mut look = settings.look_of(event).clone();
+    look.image = found.image;
+    if !look.font.is_empty() && !has_font(shell, &look.font) {
+        if shell.alerts.told.borrow_mut().insert(look.font.clone()) {
+            shell.notice(&tr!(
+                "The font “{0}” isn't on this PC, so the alerts use {1}",
+                look.font,
+                ALERT_FONT
+            ));
+        }
+        look.font.clear();
+    }
+    let own = event.and_then(|event| settings.events.get(event).text.as_deref());
+    let event = event.unwrap_or(AlertEvent::Follow);
     AlertView {
-        title: clean(&title, MAX_TITLE),
-        message: clean(&activity.message, MAX_MESSAGE),
-        image: settings.image.clone().filter(|p| p.is_file()),
-        sound,
-        volume: settings.volume,
+        title: event.title(own, words),
+        message: event.message(own, words),
+        sound: found.sound,
         monitor: settings.monitor_sound,
-        position: settings.position,
+        look,
     }
 }
 
-/// One line without control characters, at most `max` characters.
-fn clean(text: &str, max: usize) -> String {
-    let line: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let line = line.trim();
-    if line.chars().count() <= max {
-        line.to_owned()
-    } else {
-        let mut cut: String = line.chars().take(max - 1).collect();
-        cut.push('…');
-        cut
+fn tell_missing(shell: &Shell, path: &Path, of_default: bool) {
+    let key = path.display().to_string();
+    if !shell.alerts.told.borrow_mut().insert(key) {
+        return;
     }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    log::warn!("a file of the alerts is missing: {}", path.display());
+    shell.notice(&if of_default {
+        tr!("“{0}” is missing, so the alerts come without it", name)
+    } else {
+        tr!(
+            "“{0}” is missing, so its alerts use the default look's instead",
+            name
+        )
+    });
+}
+
+/// The fonts alerts can have, by name.
+pub(crate) fn fonts(shell: &Shell) -> Vec<String> {
+    let mut fonts = shell.alerts.fonts.borrow_mut();
+    if fonts.is_empty() {
+        *fonts = onyxcast_core::drawable_font_families();
+    }
+    fonts.clone()
+}
+
+/// Whether a font is on this PC; one installed just now counts.
+fn has_font(shell: &Shell, name: &str) -> bool {
+    let is_there = |fonts: &[String]| fonts.iter().any(|f| f.eq_ignore_ascii_case(name));
+    if is_there(&fonts(shell)) {
+        return true;
+    }
+    if shell.alerts.told.borrow().contains(name) {
+        return false;
+    }
+    shell.alerts.fonts.borrow_mut().clear();
+    is_there(&fonts(shell))
 }
 
 // --- Goal ---------------------------------------------------------------------
@@ -258,7 +334,7 @@ pub(crate) fn goal_view(goal: &GoalSettings) -> Option<GoalView> {
             format!("{}", n.floor())
         }
     };
-    let title = clean(&goal.title, MAX_TITLE);
+    let title = clean_alert_text(&goal.title, MAX_TITLE);
     Some(GoalView {
         label: format!(
             "{title}: {} / {}",
@@ -305,38 +381,62 @@ mod tests {
     }
 
     #[test]
-    fn alert_texts() {
-        let settings = AlertSettings::default();
-        let activity = Activity {
-            service: onyxcast_services::Service::Streamlabs,
-            kind: tip(),
-            user: Some("Ada".into()),
-            message: "Great\nstream!".into(),
-            channel: None,
-            at: std::time::SystemTime::now(),
-        };
-        let alert = view(&settings, &activity, None);
-        assert_eq!(alert.title, "Ada tipped €2.50!");
-        assert_eq!(alert.message, "Great stream!");
-        assert!(wanted(&settings, &activity.kind));
-        assert_eq!(clean(&"x".repeat(300), 10).chars().count(), 10);
-
-        // One of a thing takes the singular (QA F36).
-        let title = |kind| {
+    fn events_become_alerts() {
+        let of = |kind| {
             let activity = Activity {
+                service: onyxcast_services::Service::Streamlabs,
                 kind,
-                ..activity.clone()
+                user: Some("Ada".into()),
+                message: "Great stream!".into(),
+                channel: None,
+                at: std::time::SystemTime::now(),
             };
-            view(&settings, &activity, None).title
+            event_of(&activity)
         };
-        assert_eq!(title(ActivityKind::Cheer { bits: 1 }), "Ada cheered 1 bit!");
+        let (event, words, amount) = of(tip()).unwrap();
+        assert_eq!((event, amount), (AlertEvent::Tip, 2.5));
+        assert_eq!(words.amount, "€2.50");
+        assert_eq!((&*words.name, &*words.message), ("Ada", "Great stream!"));
+
+        let (event, words, amount) = of(ActivityKind::Raid { viewers: 40 }).unwrap();
+        assert_eq!((event, words.count, amount), (AlertEvent::Raid, 40, 40.0));
+        let resub = ActivityKind::Resubscription { tier: 1, months: 7 };
+        assert_eq!(of(resub).unwrap().2, 7.0);
+        let redemption = ActivityKind::Redemption {
+            id: "1".into(),
+            reward_id: "2".into(),
+            reward: "Hydrate".into(),
+            cost: 300,
+        };
+        let (event, words, _) = of(redemption).unwrap();
+        assert_eq!((event, words.count), (AlertEvent::Redemption, 300));
+        assert_eq!(words.reward, "Hydrate");
+        // Off until the user wants it.
+        let settings = AlertSettings::default();
+        assert!(!settings.wants(event, 0.0));
+        assert!(of(ActivityKind::Kicks { amount: 5 }).is_none());
+    }
+
+    #[test]
+    fn samples_fit_the_form() {
+        let mut settings = AlertSettings::default();
+        let cheer = Some(AlertEvent::Cheer);
+        assert_eq!(sample(&settings, cheer, None).count, 100);
+        settings.events.cheer.minimum = 200.0;
+        settings.events.cheer.steps.push(onyxcast_core::AlertStep {
+            from: 1000.0,
+            ..Default::default()
+        });
+        assert_eq!(sample(&settings, cheer, None).count, 200);
+        assert_eq!(sample(&settings, cheer, Some(0)).count, 1000);
+        let tip = sample(&settings, Some(AlertEvent::Tip), None);
+        assert_eq!(tip.amount, "€5.00");
+        // The default look's is what it always was.
+        let usual = sample(&settings, None, None);
+        assert_eq!(usual.message, "This is a test alert");
         assert_eq!(
-            title(ActivityKind::Raid { viewers: 1 }),
-            "Ada is raiding with 1 viewer!"
-        );
-        assert_eq!(
-            title(ActivityKind::Resubscription { tier: 1, months: 2 }),
-            "Ada resubscribed for 2 months!"
+            sample(&settings, Some(AlertEvent::Follow), None).message,
+            ""
         );
     }
 }
