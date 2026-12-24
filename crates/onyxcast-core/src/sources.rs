@@ -18,6 +18,8 @@ pub const TIMER_SOURCE: &str = "onyxcast_timer";
 pub const LABEL_SOURCE: &str = "onyxcast_label";
 /// The libobs type id of the end credits (registered by the UI).
 pub const CREDITS_SOURCE: &str = "onyxcast_credits";
+/// The libobs type id of the win/loss counter (registered by the UI).
+pub const COUNTER_SOURCE: &str = "onyxcast_counter";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -64,11 +66,13 @@ pub enum SourceKind {
     Label,
     /// Everyone who supported the stream, rolling by.
     Credits,
+    /// Won and lost games.
+    Counter,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 20] = [
+    pub const ALL: [SourceKind; 21] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -89,6 +93,7 @@ impl SourceKind {
         SourceKind::Timer,
         SourceKind::Label,
         SourceKind::Credits,
+        SourceKind::Counter,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -114,6 +119,7 @@ impl SourceKind {
             SourceKind::Timer => tr!("Countdown & Stopwatch"),
             SourceKind::Label => tr!("Stream Label"),
             SourceKind::Credits => tr!("End Credits"),
+            SourceKind::Counter => tr!("Win/Loss Counter"),
         }
     }
 
@@ -140,6 +146,7 @@ impl SourceKind {
             SourceKind::Timer => "timer",
             SourceKind::Label => "label",
             SourceKind::Credits => "credits",
+            SourceKind::Counter => "counter",
         }
     }
 
@@ -171,6 +178,7 @@ impl SourceKind {
             SourceKind::Timer => tr!("time until the start, or running"),
             SourceKind::Label => tr!("latest follower, sub or tip"),
             SourceKind::Credits => tr!("everyone who supported this stream"),
+            SourceKind::Counter => tr!("games won and lost, and the win rate"),
         }
     }
 
@@ -195,6 +203,7 @@ impl SourceKind {
                 | SourceKind::Timer
                 | SourceKind::Label
                 | SourceKind::Credits
+                | SourceKind::Counter
         )
     }
 
@@ -240,6 +249,7 @@ impl SourceKind {
             SourceKind::Timer => TIMER_SOURCE,
             SourceKind::Label => LABEL_SOURCE,
             SourceKind::Credits => CREDITS_SOURCE,
+            SourceKind::Counter => COUNTER_SOURCE,
         }
     }
 
@@ -292,7 +302,8 @@ impl SourceKind {
             | SourceKind::PngTuber
             | SourceKind::VTubeStudio
             | SourceKind::Timer
-            | SourceKind::Label => Data::new(),
+            | SourceKind::Label
+            | SourceKind::Counter => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

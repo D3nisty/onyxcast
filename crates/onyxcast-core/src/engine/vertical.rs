@@ -50,7 +50,8 @@ fn role(kind: Option<SourceKind>) -> Role {
             | K::PngTuber
             | K::Timer
             | K::Label
-            | K::Credits,
+            | K::Credits
+            | K::Counter,
         ) => Role::Decoration,
         _ => Role::Content,
     }

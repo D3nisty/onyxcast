@@ -157,8 +157,8 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
     }
     // Losing the connection for a moment doesn't end the stream.
     match state {
-        StreamState::Live { .. } => shell.widgets.names.set_live(true, now()),
-        StreamState::Idle => shell.widgets.names.set_live(false, now()),
+        StreamState::Live { .. } => shell.widgets.set_live(true, now()),
+        StreamState::Idle => shell.widgets.set_live(false, now()),
         _ => {}
     }
     *live.stream.borrow_mut() = state;

@@ -29,6 +29,7 @@ mod chat_bot;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
+mod counter_source;
 mod credits_source;
 mod destinations;
 mod dock;
@@ -63,6 +64,7 @@ mod projectors;
 mod properties;
 mod raid_history;
 mod remote;
+mod saved;
 mod scene_switch;
 mod selective;
 mod services;
@@ -746,6 +748,7 @@ pub(crate) fn frame_sources(
         timer_source::source_type(widgets.timers.clone()),
         label_source::source_type(widgets.names.clone()),
         credits_source::source_type(widgets.names.clone()),
+        counter_source::source_type(widgets.score.clone()),
     ]
 }
 

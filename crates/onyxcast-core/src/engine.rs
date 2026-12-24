@@ -1590,7 +1590,9 @@ impl<'a> Engine<'a> {
         let place = match kind {
             // Where subtitles belong.
             SourceKind::Captions => Some((0.95, onyxcast_obs::align::BOTTOM)),
-            SourceKind::Timer | SourceKind::Credits => Some((0.5, onyxcast_obs::align::CENTER)),
+            SourceKind::Timer | SourceKind::Credits | SourceKind::Counter => {
+                Some((0.5, onyxcast_obs::align::CENTER))
+            }
             _ => None,
         };
         if let Some((down, held)) = place

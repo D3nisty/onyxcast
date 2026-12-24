@@ -837,6 +837,53 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "counter": tally := Rectangle {
+        // One more win every four seconds.
+        property <bool> won: root.t >= 0.5;
+        HorizontalLayout {
+            y: root.h * 0.2;
+            width: root.w;
+            height: root.h * 0.4;
+            alignment: center;
+            spacing: root.w * 0.05;
+            Text {
+                text: tally.won ? "5" : "4";
+                color: #6ee07a;
+                font-size: root.h * (tally.won && root.t < 0.6 ? 0.38 : 0.32);
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "–";
+                color: Theme.fg-muted;
+                font-size: root.h * 0.32;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "3";
+                color: #ff7a7a;
+                font-size: root.h * 0.32;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        // The win rate.
+        Rectangle {
+            x: root.w * 0.2;
+            y: root.h * 0.74;
+            width: root.w * 0.6;
+            height: 5px;
+            border-radius: 2px;
+            background: #ff7a7a;
+            Rectangle {
+                x: 0px;
+                width: parent.width * (tally.won ? 5 / 8 : 4 / 7);
+                border-radius: 2px;
+                background: #6ee07a;
+            }
+        }
+    }
+
     if root.kind == "vtube_studio": Rectangle {
         // An avatar over the game, with a see-through background.
         for i in 48: Rectangle {

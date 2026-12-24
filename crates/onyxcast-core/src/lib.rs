@@ -141,7 +141,7 @@ pub use settings::{
     UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WindowSettings, app_dir, default_device,
 };
 pub use sources::{
-    CAPTIONS_SOURCE, CHAT_SOURCE, CREDITS_SOURCE, LABEL_SOURCE, NOW_PLAYING_SOURCE,
+    CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, LABEL_SOURCE, NOW_PLAYING_SOURCE,
     PNGTUBER_SOURCE, SourceKind, TIMER_SOURCE,
 };
 pub use stream_services::{

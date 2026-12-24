@@ -5,13 +5,15 @@
 //!
 //! Names never go to the log, not even in the error for a damaged file.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use onyxcast_i18n::{integer_in, language, tr, trn};
 use onyxcast_services::{Activity, ActivityKind};
 use serde::{Deserialize, Serialize};
+
+use crate::saved;
 
 const SCHEMA: u32 = 1;
 /// How many of the latest events are kept.
@@ -20,7 +22,7 @@ pub(crate) const RECENT: usize = 10;
 const MOST: usize = 1000;
 /// A stream that starts this soon after the last one is the same: the
 /// connection was lost, or Onyxcast was closed in between.
-const SAME_STREAM: i64 = 15 * 60;
+pub(crate) const SAME_STREAM: i64 = 15 * 60;
 
 /// What somebody did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,28 +343,10 @@ impl NamesFeed {
         onyxcast_core::app_dir().map(|dir| dir.join("supporters.toml"))
     }
 
-    /// Reads the file. A damaged one is kept as `.toml.broken`.
     pub(crate) fn load(mut path: Option<PathBuf>) -> Self {
-        let mut file = File::default();
-        if let Some(at) = &path {
-            match std::fs::read(at) {
-                Ok(bytes) => match parse(&bytes) {
-                    Some(read) => file = read,
-                    None => {
-                        log::warn!("{} is damaged; starting a new one", at.display());
-                        let kept = at.with_extension("toml.broken");
-                        if let Err(err) = std::fs::rename(at, &kept) {
-                            log::warn!("cannot keep it as {}: {err}", kept.display());
-                        }
-                    }
-                },
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => {
-                    log::warn!("cannot read {}: {err}", at.display());
-                    // It may be fine: don't write over it.
-                    path = None;
-                }
-            }
+        let file: File = saved::load(&mut path);
+        if file.schema > SCHEMA {
+            log::warn!("the supporters are from a newer Onyxcast");
         }
         Self {
             path,
@@ -383,11 +367,7 @@ impl NamesFeed {
             }
             state.version += 1;
             state.file.schema = SCHEMA;
-            if let Some(path) = &self.path
-                && let Err(err) = write(path, &state.file)
-            {
-                log::warn!("cannot save {}: {err}", path.display());
-            }
+            saved::save(self.path.as_deref(), &state.file);
         }
         self.changed.notify_all();
     }
@@ -477,25 +457,6 @@ impl NamesFeed {
             let _ = (self.changed).wait_timeout_while(state, timeout, |s| s.version == version);
         }
     }
-}
-
-fn parse(bytes: &[u8]) -> Option<File> {
-    let file: File = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
-    if file.schema > SCHEMA {
-        log::warn!("the supporters are from a newer Onyxcast");
-    }
-    Some(file)
-}
-
-/// A temporary file first, so a crash never leaves a half-written one.
-fn write(path: &Path, file: &File) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let text = toml::to_string_pretty(file).map_err(std::io::Error::other)?;
-    let temp = path.with_extension("toml.tmp");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, path)
 }
 
 /// Made-up supporters, to see what a widget looks like.

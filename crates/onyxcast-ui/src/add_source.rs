@@ -314,6 +314,20 @@ fn guide(kind: SourceKind) -> Guide {
             ],
             tr!("Try it with \u{201c}Play with sample names\u{201d}, so you see how it will look."),
         ),
+        K::Counter => (
+            C::Stream,
+            tr!(
+                "How many games you won and lost, with draws and the win rate if you like, drawn by Onyxcast itself."
+            ),
+            [
+                tr!("Add it and choose how it looks: with words, short or below one another."),
+                tr!("After a game, press +1 in its properties, or a hotkey."),
+                tr!("Let it start at 0 with every stream, or count on for as long as you like."),
+            ],
+            tr!(
+                "The hotkeys for win, loss and reset are in the settings, under Hotkeys. All counters show the same numbers."
+            ),
+        ),
         K::VTubeStudio => (
             C::Camera,
             tr!(

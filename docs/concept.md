@@ -890,6 +890,17 @@ A small bot for the Twitch chat, **off by default**, as it writes with the user'
 - **Costs nothing when off:** the bot only looks at messages that arrive anyway. The timer for regular messages runs only while streaming with at least one turned on; the song is watched only if a text has `{song}`.
 - Saved in `settings.toml` under `[bot]`. Twitch only: YouTube's daily request limit doesn't allow a bot. Tested against `tools/twitch-mock.mjs`; not yet with the real Twitch.
 
+### 5.39 Win/loss counter
+
+A source (`counter`, `counter_source.rs`) in the style of the widgets of §5.37: won and lost games, draws and the win rate if wanted, as "Wins 5  Losses 3", "5 – 3" or below one another, with words and colours of one's own. Text too long for a line gets smaller instead of cut off.
+
+- **One score for all counters:** scenes often have one each, and a hotkey has no way to say which it means. It is in `score.toml`, so it lasts over a restart; written only when it changes.
+- **Counting:** buttons in Properties for +1 win, loss and draw, undoing the last change (a reset too) and resetting; hotkeys `counter_win`, `counter_loss` and `counter_reset`, also for the remote control. Without a counter they only say that one is missing.
+- **Win rate:** won games of those that were won or lost, in whole percent. Draws don't count, and before the first game it is a dash.
+- **Start at 0 with every new stream** (off at first): by the same rule as the end credits, a stream within 15 minutes of the last one is the same. Games before the stream don't count then.
+
+The files of the widgets are read and written by `saved.rs`.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

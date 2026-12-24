@@ -25,6 +25,7 @@ use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Service;
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
+use crate::counter_source::Change;
 use crate::docking::{place_near_main, show, toggle_mini};
 use crate::properties::{Picker, Picks, pick};
 use crate::timer_source::Timers;
@@ -1729,6 +1730,9 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::ToggleCaptions => crate::captions::toggle(shell),
         HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),
         HotkeyAction::TimerReset => crate::widgets::timers(shell, Timers::reset),
+        HotkeyAction::CounterWin => crate::widgets::count(shell, Change::Win),
+        HotkeyAction::CounterLoss => crate::widgets::count(shell, Change::Loss),
+        HotkeyAction::CounterReset => crate::widgets::count(shell, Change::Reset),
     }
 }
 

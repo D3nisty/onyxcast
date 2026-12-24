@@ -711,6 +711,9 @@ pub struct HotkeySettings {
     pub toggle_captions: Option<String>,
     pub timer_toggle: Option<String>,
     pub timer_reset: Option<String>,
+    pub counter_win: Option<String>,
+    pub counter_loss: Option<String>,
+    pub counter_reset: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -752,6 +755,11 @@ pub enum HotkeyAction {
     TimerToggle,
     /// Puts them back to the start.
     TimerReset,
+    /// Counts a won game.
+    CounterWin,
+    CounterLoss,
+    /// Counts from 0 again.
+    CounterReset,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -786,7 +794,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 28] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -812,6 +820,9 @@ impl HotkeyAction {
         Self::ToggleCaptions,
         Self::TimerToggle,
         Self::TimerReset,
+        Self::CounterWin,
+        Self::CounterLoss,
+        Self::CounterReset,
     ];
 
     pub fn label(self) -> &'static str {
@@ -843,6 +854,9 @@ impl HotkeyAction {
             Self::ToggleCaptions => tr!("Live captions on/off"),
             Self::TimerToggle => tr!("Start/pause the countdown or stopwatch"),
             Self::TimerReset => tr!("Reset the countdown or stopwatch"),
+            Self::CounterWin => tr!("Win/loss counter: a win"),
+            Self::CounterLoss => tr!("Win/loss counter: a loss"),
+            Self::CounterReset => tr!("Win/loss counter: reset"),
         }
     }
 
@@ -877,6 +891,9 @@ impl HotkeyAction {
             Self::ToggleCaptions => "toggle_captions",
             Self::TimerToggle => "timer_toggle",
             Self::TimerReset => "timer_reset",
+            Self::CounterWin => "counter_win",
+            Self::CounterLoss => "counter_loss",
+            Self::CounterReset => "counter_reset",
         }
     }
 
@@ -921,6 +938,9 @@ impl HotkeySettings {
             HotkeyAction::ToggleCaptions => &self.toggle_captions,
             HotkeyAction::TimerToggle => &self.timer_toggle,
             HotkeyAction::TimerReset => &self.timer_reset,
+            HotkeyAction::CounterWin => &self.counter_win,
+            HotkeyAction::CounterLoss => &self.counter_loss,
+            HotkeyAction::CounterReset => &self.counter_reset,
         }
     }
 
@@ -946,6 +966,9 @@ impl HotkeySettings {
             HotkeyAction::ToggleCaptions => &mut self.toggle_captions,
             HotkeyAction::TimerToggle => &mut self.timer_toggle,
             HotkeyAction::TimerReset => &mut self.timer_reset,
+            HotkeyAction::CounterWin => &mut self.counter_win,
+            HotkeyAction::CounterLoss => &mut self.counter_loss,
+            HotkeyAction::CounterReset => &mut self.counter_reset,
         }
     }
 
