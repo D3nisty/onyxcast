@@ -25,6 +25,7 @@ mod camera_window;
 mod caption_source;
 mod captions;
 mod channel_points;
+mod chat_bot;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
@@ -167,6 +168,8 @@ pub(crate) struct Shell {
     /// Automatic scene switching and its window.
     scene_switch: scene_switch::State,
     channel_points: channel_points::State,
+    /// The chat bot (`docs/concept.md` §5.38).
+    chat_bot: chat_bot::State,
     /// The setup wizard (`docs/concept.md` §5.28).
     wizard: wizard::State,
     /// The selected source, as the core last reported it.
@@ -399,6 +402,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         item_transitions: item_transitions::State::default(),
         scene_switch: scene_switch::State::default(),
         channel_points: channel_points::State::default(),
+        chat_bot: chat_bot::State::default(),
         wizard: wizard::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
@@ -442,6 +446,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         shell.save_settings();
     }
     channel_points::start(&shell);
+    chat_bot::update(&shell);
     services::start(&shell);
     remote::update(&shell);
     camera::update(&shell);
@@ -549,6 +554,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         twitch_actions::stop(shell);
         viewers::stop(shell);
         channel_points::stop(shell);
+        chat_bot::stop(shell);
         moderation::stop(shell);
         camera::stop(shell);
         context_menu::hide_all(shell);
@@ -602,6 +608,7 @@ app_window!(
     ItemTransitionsWindow,
     SceneSwitchWindow,
     ChannelPointsWindow,
+    ChatBotWindow,
     AlertWindow,
     WizardWindow,
     InteractWindow,
@@ -633,6 +640,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.channel_points.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.chat_bot.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.alert_window.window.borrow() {

@@ -1,0 +1,421 @@
+// The window for the chat bot (docs/concept.md §5.38): its commands, the
+// messages that come by themselves while streaming, and a form for one of
+// them. Opened from the Twitch Actions panel and from Settings → Accounts.
+// Rust (src/chat_bot.rs) fills in the texts and says what is missing.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { App } from "app.slint";
+import { Button, Icons, ListFrame, TextField } from "widgets.slint";
+import { Choice } from "properties.slint";
+
+export struct BotRow {
+    // "!discord", or the start of the message.
+    title: string,
+    // The answer; empty for a message.
+    text: string,
+    // "Everyone · every 10 s · used 3 times".
+    detail: string,
+    on: bool,
+}
+
+component Label inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    overflow: elide;
+}
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// A field of the form with its name above it.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text <=> field.text;
+    in property <string> placeholder;
+    callback edited();
+    spacing: 2px;
+    horizontal-stretch: 1;
+    Label {
+        text: root.label;
+    }
+    field := TextField {
+        placeholder: root.placeholder;
+        label: root.label;
+        edited => {
+            root.edited();
+        }
+    }
+}
+
+component BotLine inherits Rectangle {
+    in property <BotRow> entry;
+    in property <bool> selected;
+    callback clicked();
+    callback opened();
+    callback toggled();
+
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: list-item;
+    accessible-label: root.entry.title + ", " + root.entry.detail;
+    accessible-description: root.entry.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.opened();
+        }
+    }
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        spacing: Theme.space-sm;
+        VerticalLayout {
+            alignment: start;
+            Button {
+                text: root.entry.on ? @tr("Turn off: {}", root.entry.title) : @tr("Turn on: {}", root.entry.title);
+                tooltip: root.entry.on ? @tr("Turn off") : @tr("Turn on");
+                icon: root.entry.on ? Icons.view : Icons.hide;
+                flat: true;
+                clicked => {
+                    root.toggled();
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.entry.title;
+                color: root.entry.on ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-md;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if root.entry.text != "": Text {
+                text: root.entry.text;
+                color: root.entry.on ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            Hint {
+                text: root.entry.detail;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+export component ChatBotWindow inherits Window {
+    // The messages that come by themselves, not the commands.
+    in-out property <bool> timed;
+    in property <[BotRow]> commands;
+    in property <[BotRow]> messages;
+    // The chosen one's place in the list that shows, or -1.
+    in-out property <int> selected: -1;
+    // Why it can't write now, in one line.
+    in property <string> status;
+    // As many as there can be.
+    in property <bool> full;
+
+    // The form.
+    in property <bool> editing;
+    in property <bool> is-new;
+    in-out property <string> name;
+    in-out property <string> text;
+    in property <[string]> who-names;
+    in-out property <int> who;
+    in-out property <string> cooldown;
+    in-out property <string> minutes;
+    in-out property <string> lines;
+    // What a text can have in it, as a list.
+    in property <string> placeholders;
+    // How it would read, and what is still missing.
+    in property <string> preview;
+    in property <string> missing;
+
+    property <[BotRow]> rows: root.timed ? root.messages : root.commands;
+    property <bool> has-selected: root.selected >= 0 && root.selected < root.rows.length;
+
+    callback show-page(/* timed */ bool);
+    callback add();
+    callback edit(int);
+    callback remove(int);
+    callback enable(int, bool);
+    callback changed-form();
+    callback save();
+    callback cancel();
+    callback close-window();
+
+    title: @tr("Chat bot");
+    preferred-width: 540px;
+    preferred-height: 560px;
+    min-width: 340px;
+    min-height: 340px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // --- What it says ------------------------------------------------------------
+
+    if !root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Chat bot");
+                icon: Icons.switcher;
+                show-text: true;
+                toggle: true;
+                checked: App.chat-bot-on;
+                clicked => {
+                    App.set-chat-bot(!App.chat-bot-on);
+                }
+            }
+        }
+        Hint {
+            text: @tr("It writes in your Twitch chat with your name, only while Onyxcast runs.");
+        }
+        if root.status != "": Hint {
+            text: root.status;
+            accessible-role: AccessibleRole.text;
+            accessible-label: self.text;
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Commands");
+                toggle: true;
+                checked: !root.timed;
+                clicked => {
+                    root.show-page(false);
+                }
+            }
+            Button {
+                text: @tr("Regular messages");
+                toggle: true;
+                checked: root.timed;
+                clicked => {
+                    root.show-page(true);
+                }
+            }
+        }
+
+        ListFrame {
+            vertical-stretch: 1;
+            if root.rows.length == 0: Hint {
+                text: root.timed ? @tr("No regular messages yet. They come by themselves while you stream, for example a reminder to follow.\n\nMake one with the plus below.") : @tr("No commands yet. A viewer types !discord, for example, and the bot answers with your text.\n\nMake one with the plus below.");
+            }
+            for entry[i] in root.rows: BotLine {
+                entry: entry;
+                selected: i == root.selected;
+                clicked => {
+                    root.selected = i;
+                }
+                opened => {
+                    root.edit(i);
+                }
+                toggled => {
+                    root.enable(i, !entry.on);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Button {
+                text: root.timed ? @tr("New regular message") : @tr("New command");
+                tooltip: self.text;
+                icon: Icons.add;
+                enabled: !root.full;
+                clicked => {
+                    root.add();
+                }
+            }
+            Button {
+                text: @tr("Edit");
+                tooltip: self.text;
+                icon: Icons.edit;
+                enabled: root.has-selected;
+                clicked => {
+                    root.edit(root.selected);
+                }
+            }
+            Button {
+                text: @tr("Delete…");
+                tooltip: self.text;
+                icon: Icons.remove;
+                enabled: root.has-selected;
+                clicked => {
+                    root.remove(root.selected);
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Close");
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+
+    // --- One of them ---------------------------------------------------------------
+
+    if root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Text {
+            text: root.timed ? (root.is-new ? @tr("New regular message") : @tr("Edit regular message")) : (root.is-new ? @tr("New command") : @tr("Edit command"));
+            color: Theme.fg-primary;
+            font-size: Theme.size-lg;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        form := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: fields.preferred-height;
+
+            // Brings a list that opened (its top in the window and its
+            // height) into view.
+            function reveal(top: length, height: length) {
+                self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+            }
+
+            fields := VerticalLayout {
+                width: form.visible-width;
+                padding-right: Theme.space-md;
+                padding-bottom: Theme.space-sm;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                if !root.timed: Field {
+                    label: @tr("What viewers type");
+                    text <=> root.name;
+                    placeholder: "!discord";
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                Field {
+                    label: root.timed ? @tr("Message") : @tr("What the bot answers");
+                    text <=> root.text;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Hint {
+                        text: @tr("Can have {} in it.", root.placeholders);
+                    }
+                    if root.preview != "": Text {
+                        text: @tr("For example: {}", root.preview);
+                        color: Theme.fg-primary;
+                        font-size: Theme.size-sm;
+                        wrap: word-wrap;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: self.text;
+                    }
+                }
+                if !root.timed: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Who can use it");
+                    }
+                    Choice {
+                        opened(top, height) => {
+                            form.reveal(top, height);
+                        }
+                        label: @tr("Who can use it");
+                        options: root.who-names;
+                        current: root.who;
+                        chosen(place) => {
+                            root.who = place;
+                            root.changed-form();
+                        }
+                    }
+                }
+                if !root.timed: Field {
+                    label: @tr("Seconds until it answers again");
+                    text <=> root.cooldown;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.timed: Field {
+                    label: @tr("Every so many minutes");
+                    text <=> root.minutes;
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if root.timed: VerticalLayout {
+                    spacing: 2px;
+                    Field {
+                        label: @tr("Only after so many chat messages");
+                        text <=> root.lines;
+                        edited => {
+                            root.changed-form();
+                        }
+                    }
+                    Hint {
+                        text: @tr("So it doesn't talk to an empty chat. 0: always.");
+                    }
+                }
+            }
+        }
+
+        if root.missing != "": Hint {
+            text: root.missing;
+            accessible-role: AccessibleRole.text;
+            accessible-label: self.text;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Cancel");
+                clicked => {
+                    root.cancel();
+                }
+            }
+            Button {
+                text: root.is-new ? @tr("Create") : @tr("Save");
+                primary: true;
+                enabled: root.missing == "";
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}

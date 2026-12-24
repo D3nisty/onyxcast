@@ -727,7 +727,7 @@ for (const [title, cost] of Object.entries({ "Say hi": 100, "Hydrate!": 300 })) 
 
 // --- Moderating the chat ------------------------------------------------------------
 
-const viewers = () => [...Object.values(CHANNELS), MODERATOR, STAFF];
+const viewers = () => [ME, ...Object.values(CHANNELS), MODERATOR, STAFF];
 function viewer(login) {
   const found = viewers().find((v) => v.login === (login ?? "ada"));
   if (!found) throw new Refused(404, "Unknown viewer");

@@ -9,11 +9,12 @@ use crate::AlertEvent;
 
 /// The longest text of the user's own, in characters.
 pub const MAX_ALERT_TEXT: usize = 100;
+/// The longest name or the like in a text.
+pub const MAX_VALUE: usize = 80;
 /// The longest title with Onyxcast's wording, with a text of the user's
 /// own, and a name or message in the latter.
 const MAX_TITLE: usize = 80;
 const MAX_OWN_TITLE: usize = 160;
-const MAX_VALUE: usize = 80;
 /// The longest message under the title.
 const MAX_MESSAGE: usize = 200;
 
@@ -186,13 +187,14 @@ impl AlertEvent {
 
 /// `text` with its placeholders replaced by what `value` has for them (their
 /// names in small letters, without braces); others stay as they are. What is
-/// put in is one short line and not looked through again.
-pub fn fill_placeholders(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
+/// put in is one line of at most `max` characters and not looked through
+/// again.
+pub fn fill_placeholders(text: &str, max: usize, value: impl Fn(&str) -> Option<String>) -> String {
     pieces(text)
         .map(|piece| match piece {
             Piece::Text(text) => text.to_owned(),
             Piece::Placeholder { name, whole } => {
-                value(&name).map_or_else(|| whole.to_owned(), |v| clean(&v, MAX_VALUE))
+                value(&name).map_or_else(|| whole.to_owned(), |v| clean(&v, max))
             }
         })
         .collect()
@@ -333,10 +335,10 @@ mod tests {
     fn placeholders_anywhere() {
         let value = |name: &str| (name == "name").then(|| "{amount}\nBo".to_owned());
         assert_eq!(
-            fill_placeholders("Hi { Name }, {amount} {", value),
+            fill_placeholders("Hi { Name }, {amount} {", MAX_VALUE, value),
             "Hi {amount} Bo, {amount} {"
         );
-        assert_eq!(fill_placeholders("", value), "");
+        assert_eq!(fill_placeholders("", MAX_VALUE, value), "");
     }
 
     /// The wording as it is offered for changing makes the same titles.

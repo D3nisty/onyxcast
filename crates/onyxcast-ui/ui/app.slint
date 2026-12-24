@@ -495,6 +495,10 @@ export global App {
     in property <bool> reward-actions-on: true;
     callback set-reward-actions(bool);
     callback show-channel-points();
+    // The chat bot: its switch, and its window.
+    in property <bool> chat-bot-on;
+    callback set-chat-bot(bool);
+    callback show-chat-bot();
     // Live captions (src/captions.rs): the switch, how they are doing, and
     // the last words.
     in-out property <bool> captions-on;

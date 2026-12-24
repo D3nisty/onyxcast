@@ -879,6 +879,17 @@ Three more sources that Onyxcast draws itself (§5.18), without a browser or an 
 
 **Testing:** `/mock/event` and `/mock/raid` of `tools/twitch-mock.mjs`. Not tested yet: the real Twitch.
 
+### 5.38 Chat bot
+
+A small bot for the Twitch chat, **off by default**, as it writes with the user's own account. The rules are in `onyxcast-core` (`bot.rs`, no connection and no clock of its own); `chat_bot.rs` and `ui/chat_bot.slint` are its window, opened from the Twitch Actions panel and Settings → Accounts.
+
+- **Commands:** `!name` at the start of a message gets an answer. Each has who can use it (everyone; subscribers, VIPs and moderators; moderators and the streamer), a cooldown (10 s by default) and a counter.
+- **Regular messages:** sent every N minutes (5–240) while streaming, and only after so many chat messages since the last time, so the bot doesn't fill an empty chat. Never two within a minute.
+- **Placeholders:** `{user}`, `{target}` (the name typed after the command, else the user), `{count}`, `{uptime}`, `{title}`, `{game}`, `{song}` (whatever plays on the PC, a video in the browser too), `{time}`, `{commands}`. Nothing else a viewer types is repeated: it would be said in the streamer's name. For the same reason `{target}` takes only what can be a Twitch name, and a text can't start with `/`.
+- **Limits:** at most one message in 2 seconds (Twitch allows 20 in 30 seconds, and the streamer writes too). Twitch sends the bot's own messages back like everyone's; those are recognised and never answered, while the streamer can use commands too.
+- **Costs nothing when off:** the bot only looks at messages that arrive anyway. The timer for regular messages runs only while streaming with at least one turned on; the song is watched only if a text has `{song}`.
+- Saved in `settings.toml` under `[bot]`. Twitch only: YouTube's daily request limit doesn't allow a bot. Tested against `tools/twitch-mock.mjs`; not yet with the real Twitch.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

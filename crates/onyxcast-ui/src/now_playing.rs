@@ -140,6 +140,16 @@ fn watch() -> &'static Arc<Watch> {
     })
 }
 
+/// The song that plays now, for the chat bot. The first call starts the
+/// watcher, so it has none yet.
+pub(crate) fn song() -> Option<String> {
+    let (_, tracks) = watch().get();
+    let track = tracks.iter().find(|track| track.playing)?;
+    let parts = [track.artist.trim(), track.title.trim()];
+    let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    (!parts.is_empty()).then(|| parts.join(" – "))
+}
+
 // --- Which player -----------------------------------------------------------------
 
 /// The players there were since the start and the ones chosen in a source,

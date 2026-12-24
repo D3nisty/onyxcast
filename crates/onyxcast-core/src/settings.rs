@@ -7,7 +7,7 @@ use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlertEvents, AlertLook, AudioChannel, AudioState, CameraSettings, CaptionSettings,
+    AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
     GuestSettings, MultiviewSettings, ShownIn, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
@@ -96,6 +96,9 @@ pub struct Settings {
     /// The notice about a new version (`docs/concept.md` §8.5).
     #[serde(skip_serializing_if = "UpdateSettings::is_default")]
     pub updates: UpdateSettings,
+    /// The chat bot (`docs/concept.md` §5.38).
+    #[serde(skip_serializing_if = "BotSettings::is_default")]
+    pub bot: BotSettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -996,6 +999,7 @@ impl Default for Settings {
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),
             updates: UpdateSettings::default(),
+            bot: BotSettings::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

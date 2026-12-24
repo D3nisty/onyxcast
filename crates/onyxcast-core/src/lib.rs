@@ -22,6 +22,7 @@ mod alert_card;
 mod alert_look;
 mod alert_text;
 mod bandwidth;
+mod bot;
 mod camera_settings;
 mod captions;
 mod chime;
@@ -57,11 +58,15 @@ pub use alert_look::{
     EventAlert, FoundLook, VIDEO_ENDINGS, is_video,
 };
 pub use alert_text::{
-    AlertRun, AlertWords, MAX_ALERT_TEXT, clean as clean_alert_text, fill_placeholders,
+    AlertRun, AlertWords, MAX_ALERT_TEXT, MAX_VALUE, clean as clean_alert_text, fill_placeholders,
 };
 pub use bandwidth::{
     BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestError, BandwidthTestState, TWITCH,
     is_twitch_ingest,
+};
+pub use bot::{
+    Bot, BotAnswer, BotCommand, BotHears, BotMessage, BotSettings, BotWho, MAX_BOT_ENTRIES,
+    MAX_BOT_TEXT, bot_placeholders,
 };
 pub use camera_settings::{CameraPreset, CameraSettings, SavedCamera};
 pub use captions::{

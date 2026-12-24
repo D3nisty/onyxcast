@@ -232,6 +232,16 @@ impl Services {
         self.state.borrow().twitch.clone()
     }
 
+    pub(crate) fn twitch_connection(&self) -> Connection {
+        self.state.borrow().twitch.clone()
+    }
+
+    /// The Twitch channel's title and category; empty while not known.
+    pub(crate) fn channel(&self) -> (String, String) {
+        let state = self.state.borrow();
+        (state.title.clone(), state.category.clone())
+    }
+
     pub(crate) fn with_twitch(&self, f: impl FnOnce(&Twitch)) {
         if let Some(twitch) = &*self.twitch.borrow() {
             f(twitch);
@@ -283,6 +293,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     crate::twitch_actions::refresh_texts(shell);
     crate::viewers::refresh_texts(shell);
     crate::channel_points::refresh_texts(shell);
+    crate::chat_bot::refresh_texts(shell);
     crate::moderation::refresh_texts(shell);
 }
 
@@ -302,6 +313,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     crate::twitch_actions::bind_app(shell, app);
     crate::viewers::bind_app(shell, app);
     crate::channel_points::bind_app(shell, app);
+    crate::chat_bot::bind_app(shell, app);
     crate::moderation::bind_app(shell, app);
     crate::platforms::bind_app(shell, app);
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
@@ -478,6 +490,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             }
             drop(state);
             crate::platforms::refresh(shell);
+            crate::chat_bot::connection_changed(shell);
             crate::settings_window::accounts_changed(shell);
         }
         ServiceEvent::Chat(message) => {
@@ -498,6 +511,9 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 crate::moderation::arrived(shell, &message);
             }
             add_message(shell, &message, overlay, false);
+            if message.service == Service::Twitch {
+                crate::chat_bot::heard(shell, &message);
+            }
         }
         ServiceEvent::Activity(activity) => {
             crate::plugins::event(
@@ -549,6 +565,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 crate::channel_points::logged_in(shell, access);
                 crate::moderation::logged_in(shell, access);
                 shell.widgets.names.logged_in(&access.user_id);
+                crate::chat_bot::logged_in(shell, &access.user_id);
             }
             crate::twitch_actions::apply(shell, update);
         }

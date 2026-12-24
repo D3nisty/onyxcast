@@ -164,6 +164,7 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
     *live.stream.borrow_mut() = state;
     crate::platforms::stream_changed(shell);
     crate::viewers::update(shell);
+    crate::chat_bot::update(shell);
 }
 
 // --- Mixer ------------------------------------------------------------------------

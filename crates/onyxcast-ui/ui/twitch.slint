@@ -271,6 +271,14 @@ export component TwitchActionsPanel inherits Panel {
                         App.set-reward-actions(!App.reward-actions-on);
                     }
                 }
+                Button {
+                    icon: Icons.chat;
+                    text: @tr("Chat bot…");
+                    tooltip: self.text;
+                    clicked => {
+                        App.show-chat-bot();
+                    }
+                }
             }
 
             if App.twitch-panel.clip-state != "": HorizontalLayout {

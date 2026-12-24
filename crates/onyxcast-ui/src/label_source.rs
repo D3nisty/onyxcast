@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    Frame, FrameSink, FrameSource, FrameSourceType, LABEL_SOURCE, Setting, SettingsView,
+    Frame, FrameSink, FrameSource, FrameSourceType, LABEL_SOURCE, MAX_VALUE, Setting, SettingsView,
     fill_placeholders,
 };
 use onyxcast_i18n::{integer_in, language, tr};
@@ -312,11 +312,15 @@ fn texts(style: &Style, names: &Names) -> Vec<String> {
         let text = text.replace(" ({amount})", "");
         return vec![text.replace("{name}", "–")];
     }
-    vec![fill_placeholders(text, |placeholder| match placeholder {
-        "name" => Some(name.clone()),
-        "amount" => Some(amount.clone()),
-        _ => None,
-    })]
+    vec![fill_placeholders(
+        text,
+        MAX_VALUE,
+        |placeholder| match placeholder {
+            "name" => Some(name.clone()),
+            "amount" => Some(amount.clone()),
+            _ => None,
+        },
+    )]
 }
 
 /// The lines from the top, each on a box of its own.
