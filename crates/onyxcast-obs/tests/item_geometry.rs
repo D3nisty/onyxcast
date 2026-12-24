@@ -145,6 +145,7 @@ fn boxes_are_where_libobs_draws() {
         id: "test_pattern",
         name: "Pattern",
         settings: Vec::new(),
+        hides: None,
         create: Arc::new(pattern),
     });
     {

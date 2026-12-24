@@ -13,23 +13,8 @@ use onyxcast_core::{
 };
 use onyxcast_i18n::tr;
 
-use crate::draw::{Canvas, Glyphs, Ink, fonts, rgba};
-
-/// The font of the app's other sources.
-const DEFAULT_FONT: &str = "Segoe UI";
-
-/// The fonts to choose from, with their files for regular and bold text.
-/// Impact has only the one.
-const FONTS: [(&str, &str, &str); 8] = [
-    (DEFAULT_FONT, "segoeui.ttf", "segoeuib.ttf"),
-    ("Arial", "arial.ttf", "arialbd.ttf"),
-    ("Comic Sans MS", "comic.ttf", "comicbd.ttf"),
-    ("Consolas", "consola.ttf", "consolab.ttf"),
-    ("Georgia", "georgia.ttf", "georgiab.ttf"),
-    ("Impact", "impact.ttf", "impact.ttf"),
-    ("Trebuchet MS", "trebuc.ttf", "trebucbd.ttf"),
-    ("Verdana", "verdana.ttf", "verdanab.ttf"),
-];
+use crate::draw::{Canvas, Glyphs, Ink, rgba};
+use crate::look::{DEFAULT_FONT, font_file, font_names};
 
 /// How long the sample shows after the look was changed.
 const SAMPLE: Duration = Duration::from_secs(4);
@@ -72,10 +57,7 @@ pub(crate) fn source_type(feed: Arc<CaptionFeed>) -> FrameSourceType {
             Setting::List {
                 name: "font",
                 label: tr!("Font"),
-                choices: (FONTS.iter())
-                    .filter(|(name, file, _)| *name == DEFAULT_FONT || fonts().has(file))
-                    .map(|(name, ..)| (*name).to_owned())
-                    .collect(),
+                choices: font_names(),
                 default: DEFAULT_FONT,
             },
             Setting::Int {
@@ -114,6 +96,7 @@ pub(crate) fn source_type(feed: Arc<CaptionFeed>) -> FrameSourceType {
                 default: 0xB000_0000,
             },
         ],
+        hides: None,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let (style, styles) = mpsc::channel();
             let source = CaptionSource {
@@ -163,11 +146,6 @@ impl Style {
             background: s.int("background") as u32,
         }
     }
-}
-
-fn font_file(name: &str, bold: bool) -> Option<&'static str> {
-    let (_, regular, heavy) = (FONTS.iter()).find(|f| f.0 == name && f.0 != DEFAULT_FONT)?;
-    Some(if bold { heavy } else { regular })
 }
 
 struct CaptionSource {
@@ -349,6 +327,7 @@ mod tests {
     use onyxcast_core::CaptionWord;
 
     use super::*;
+    use crate::draw::fonts;
 
     fn style() -> Style {
         Style {

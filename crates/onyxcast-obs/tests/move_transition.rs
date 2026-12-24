@@ -207,6 +207,7 @@ fn moves_between_scenes() {
         id: "test_pattern",
         name: "Pattern",
         settings: Vec::new(),
+        hides: None,
         create: Arc::new(pattern),
     });
     ctx.register_move_transition(&MoveTransitionTexts {

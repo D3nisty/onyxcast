@@ -24,6 +24,7 @@ const MAX_STREAMS: usize = 100;
 const MARKER_DESCRIPTION: usize = 140;
 /// Reading the ad schedule, and hearing of ad breaks.
 const READ_ADS: &str = "channel:read:ads";
+const READ_FOLLOWERS: &str = "moderator:read:followers";
 /// Sending shoutouts and hearing of them, and the same for polls and
 /// predictions.
 const SHOUTOUTS: &str = "moderator:manage:shoutouts";
@@ -408,6 +409,12 @@ pub enum TwitchUpdate {
     Live(bool),
     /// How many watch the channel; `None` while it is offline.
     Viewers(Option<u32>),
+    /// Who followed last, and when (Unix seconds): after each login, as
+    /// people follow while Onyxcast is closed.
+    LatestFollower {
+        name: String,
+        at: i64,
+    },
     Ads(AdSchedule),
     /// An ad started, whoever started it.
     AdBreak {
@@ -811,6 +818,19 @@ impl Session {
         if let Some(reply) = read(TwitchAction::Marker, path)? {
             live = reply["data"][0]["type"] == "live";
             news(TwitchUpdate::Live(live));
+        }
+        if self.has_scope(READ_FOLLOWERS) {
+            let path = format!("/channels/followers?broadcaster_id={me}&first=1");
+            let reply = read(TwitchAction::Marker, path)?;
+            let last = reply.as_ref().map(|r| &r["data"][0]);
+            let name = last.and_then(|l| l["user_name"].as_str());
+            let at = last.and_then(|l| moment(&l["followed_at"]));
+            if let (Some(name), Some(at)) = (name, at) {
+                news(TwitchUpdate::LatestFollower {
+                    name: name.to_owned(),
+                    at,
+                });
+            }
         }
         if !access.partner {
             return Ok(());
@@ -1712,11 +1732,14 @@ mod tests {
     fn refresh_reads_only_what_the_login_may() {
         let live = json!({ "data": [{ "type": "live" }] });
         let none = json!({ "data": [] });
+        let follower =
+            json!({ "data": [{ "user_name": "Ada", "followed_at": "2026-12-24T10:00:00Z" }] });
         // An affiliate with the new scopes: everything.
         let (asked, _, news) = run(
             &TwitchRequest::Refresh,
             vec![
                 (200, live.clone()),
+                (200, follower),
                 (200, none.clone()),
                 (500, none.clone()),
                 (200, none),
@@ -1726,6 +1749,7 @@ mod tests {
             asked,
             [
                 "GET /helix/streams?user_id=42",
+                "GET /helix/channels/followers?broadcaster_id=42&first=1",
                 "GET /helix/polls?broadcaster_id=42&first=1",
                 "GET /helix/predictions?broadcaster_id=42&first=1",
                 "GET /helix/channels/ads?broadcaster_id=42"
@@ -1735,6 +1759,10 @@ mod tests {
             news,
             [
                 TwitchUpdate::Live(true),
+                TwitchUpdate::LatestFollower {
+                    name: "Ada".into(),
+                    at: 1_798_106_400,
+                },
                 TwitchUpdate::Ads(AdSchedule::default())
             ]
         );

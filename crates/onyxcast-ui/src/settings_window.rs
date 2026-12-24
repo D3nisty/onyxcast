@@ -27,6 +27,7 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::docking::{place_near_main, show, toggle_mini};
 use crate::properties::{Picker, Picks, pick};
+use crate::timer_source::Timers;
 use crate::{AudioDeviceRow, SettingsWindow, Shell, current_shell, defer, style_window};
 use crate::{platforms, services};
 
@@ -1725,6 +1726,8 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::CameraAutofocus => crate::camera::hold_autofocus(shell),
         HotkeyAction::CameraRecord => crate::camera::record(shell),
         HotkeyAction::ToggleCaptions => crate::captions::toggle(shell),
+        HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),
+        HotkeyAction::TimerReset => crate::widgets::timers(shell, Timers::reset),
     }
 }
 

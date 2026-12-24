@@ -128,6 +128,7 @@ pub(crate) fn source_type() -> FrameSourceType {
                 default: 512,
             },
         ],
+        hides: None,
         create: Arc::new(|sink| -> Box<dyn FrameSource> {
             let (style, rx) = mpsc::channel();
             let _ = std::thread::Builder::new()

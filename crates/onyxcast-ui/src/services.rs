@@ -25,6 +25,7 @@ use slint::{
 };
 
 use crate::chat_overlay::{ChatFeed, OverlayMessage, Piece};
+use crate::raid_history::now;
 use crate::{ActivityLine, App, CategoryRow, ChatLine, ChatToken, Shell, current_shell};
 
 /// How often animated emotes in the chat panel step.
@@ -510,6 +511,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 },
             );
             crate::alerts::activity(shell, &activity);
+            shell.widgets.names.activity(&activity, now());
             services.activity.insert(0, activity_line(&activity));
             while services.activity.row_count() > MAX_ACTIVITY {
                 services.activity.remove(MAX_ACTIVITY);
@@ -536,6 +538,9 @@ fn apply(shell: &Shell, event: ServiceEvent) {
         ServiceEvent::Twitch(TwitchUpdate::Viewers(viewers)) => {
             crate::viewers::counted(shell, viewers);
         }
+        ServiceEvent::Twitch(TwitchUpdate::LatestFollower { name, at }) => {
+            shell.widgets.names.followed_last(name, at);
+        }
         ServiceEvent::Twitch(TwitchUpdate::Rewards(news)) => {
             crate::channel_points::apply(shell, news);
         }
@@ -543,6 +548,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             if let TwitchUpdate::Access(access) = &update {
                 crate::channel_points::logged_in(shell, access);
                 crate::moderation::logged_in(shell, access);
+                shell.widgets.names.logged_in(&access.user_id);
             }
             crate::twitch_actions::apply(shell, update);
         }

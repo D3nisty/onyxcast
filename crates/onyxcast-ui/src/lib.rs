@@ -28,6 +28,7 @@ mod channel_points;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
+mod credits_source;
 mod destinations;
 mod dock;
 mod docking;
@@ -43,12 +44,15 @@ mod i18n;
 mod ingests;
 mod interact;
 mod item_transitions;
+mod label_source;
 mod layouts;
 mod levels;
 mod library;
 mod live;
+mod look;
 mod moderation;
 mod multiview;
+mod names;
 mod notices;
 mod now_playing;
 mod platforms;
@@ -65,12 +69,14 @@ mod settings_window;
 mod shoutouts;
 mod sync_offset;
 mod theming;
+mod timer_source;
 mod transition;
 mod twitch_actions;
 mod undo;
 mod updates;
 mod vertical_preview;
 mod viewers;
+mod widgets;
 mod window_places;
 mod wizard;
 mod zoom;
@@ -136,6 +142,8 @@ pub(crate) struct Shell {
     browser_docks: browser_docks::BrowserDocks,
     services: services::Services,
     alerts: alerts::Alerts,
+    /// What the timers, labels and end credits on stream share.
+    widgets: widgets::Widgets,
     alert_window: alert_window::State,
     /// The selected source's properties, as the core last sent them, and
     /// the Properties panel's rows for them.
@@ -315,7 +323,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     // The chat on stream; the Chat source type needs it before libobs loads scenes.
     let chat_feed = Arc::new(chat_overlay::ChatFeed::default());
     let captions = captions::Captions::new(settings_path.as_deref());
-    config.frame_sources = frame_sources(chat_feed.clone(), captions.feed());
+    let widgets = widgets::Widgets::load();
+    config.frame_sources = frame_sources(chat_feed.clone(), captions.feed(), &widgets);
     config.captions = captions.config(&settings.captions);
 
     let core = Core::spawn(config, move |event| {
@@ -372,6 +381,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         browser_docks,
         services: services::Services::new(chat_feed, emote_cache),
         alerts: alerts::Alerts::default(),
+        widgets,
         alert_window: alert_window::State::default(),
         properties: RefCell::new(None),
         property_rows: Rc::new(VecModel::default()),
@@ -716,12 +726,16 @@ impl Shell {
 pub(crate) fn frame_sources(
     chat: Arc<chat_overlay::ChatFeed>,
     captions: Arc<onyxcast_core::CaptionFeed>,
+    widgets: &widgets::Widgets,
 ) -> Vec<onyxcast_core::FrameSourceType> {
     vec![
         chat_overlay::source_type(chat),
         now_playing::source_type(),
         pngtuber::source_type(),
         caption_source::source_type(captions),
+        timer_source::source_type(widgets.timers.clone()),
+        label_source::source_type(widgets.names.clone()),
+        credits_source::source_type(widgets.names.clone()),
     ]
 }
 

@@ -1585,13 +1585,19 @@ impl<'a> Engine<'a> {
         // New sources go to track 1 only (libobs' default is every track).
         source.set_audio_mixers(Tracks::FIRST.mask());
         let id = self.put_in_scene(scene, source, kind.fills_canvas())?;
-        if kind == SourceKind::Captions
+        // Held at a point of their own: these sources get their size only
+        // with their first picture, and some change it.
+        let place = match kind {
+            // Where subtitles belong.
+            SourceKind::Captions => Some((0.95, onyxcast_obs::align::BOTTOM)),
+            SourceKind::Timer | SourceKind::Credits => Some((0.5, onyxcast_obs::align::CENTER)),
+            _ => None,
+        };
+        if let Some((down, held)) = place
             && let Some(entry) = self.find_any_item(id)
         {
-            // Where subtitles belong. Held at the bottom centre: the source
-            // gets its size only with its first picture.
             let (width, height) = (canvas.0 as f32, canvas.1 as f32);
-            (entry.item).place(width / 2.0, height * 0.95, onyxcast_obs::align::BOTTOM);
+            (entry.item).place(width / 2.0, height * down, held);
             self.publish_transforms();
             self.save_collection();
         }

@@ -19,6 +19,7 @@ use slint::{Model, SharedString, Timer, TimerMode, VecModel};
 
 use crate::dock::PanelId;
 use crate::docking::panel_visible;
+use crate::raid_history::now;
 use crate::{AudioRow, Shell, StatLine, current_shell, elapsed};
 
 /// Meter updates a second the settings offer; 0 turns meters off. Each
@@ -153,6 +154,12 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
             shell.each_app(|app| app.set_stream_health("".into()));
         }
         StreamState::Connecting | StreamState::Reconnecting | StreamState::Stopping => {}
+    }
+    // Losing the connection for a moment doesn't end the stream.
+    match state {
+        StreamState::Live { .. } => shell.widgets.names.set_live(true, now()),
+        StreamState::Idle => shell.widgets.names.set_live(false, now()),
+        _ => {}
     }
     *live.stream.borrow_mut() = state;
     crate::platforms::stream_changed(shell);

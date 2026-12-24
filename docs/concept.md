@@ -867,6 +867,18 @@ While Onyxcast streams and Twitch is connected, an eye with the number of viewer
 - Without an answer the last number stays; while the channel is offline on Twitch, as when the stream only goes elsewhere, there is no eye.
 - Twitch only: on YouTube each question costs quota that the chat needs.
 
+### 5.37 Widgets: countdown, stream labels, end credits
+
+Three more sources that Onyxcast draws itself (§5.18), without a browser or an account elsewhere. They share the text settings (`look.rs`: font, size, bold, shadow, colours, alignment). Each instance has a thread that sleeps until something changes. For them the frame sources (`custom.rs`) learned typed texts, choices, buttons, leaving out settings without an effect, and whether a source is on the program or only seen in a preview.
+
+- **Countdown & Stopwatch** (`timer`, `timer_source.rs`): counts down from a length ("5" are minutes, "5:00", "1:30:00") or to a time of day ("20:00", "20.30 Uhr", "8:30 pm"), or counts up. A length and a stopwatch are started, paused and reset with buttons in Properties or two hotkeys (`timer_toggle`, `timer_reset`, also for the remote control), which reach the timers on the program, or all if none is there; or they start from the beginning whenever their scene goes on stream (off at first). A countdown to a time of day needs no start: it shows its end for 6 hours, then counts to tomorrow's. A text can stand above, and another replaces 00:00 at the end. All digits are as wide and the picture is as big for both, so nothing jumps. It isn't saved how long a timer has run.
+- **Stream Label** (`label`, `label_source.rs`): the latest follower, sub, gifted subs, tip, bits or raid, the highest tips, followers and subs of this stream, or a list of the latest events (up to 10). In Onyxcast's wording or a text with `{name}` and `{amount}`; what viewers are called is never read as a placeholder. A name not known yet is a dash. "Clear what it shows" takes a name off the stream.
+- **End Credits** (`credits`, `credits_source.rs`): a title, everyone of this stream under headings (each kind can be left out), and a closing text that stays in the middle, or it starts again. They begin whenever the source comes on the program, with the names known by then. "Play with sample names" shows how it will look. 60 pictures a second only while they roll and can be seen.
+
+**The names** (`names.rs`) come from the same events as the alerts, so YouTube's and Kick's stay out of the picture here too (§5.7). They are on this PC only, in `supporters.toml`, apart for each Twitch account; the log never has them. As people follow while Onyxcast is closed, Twitch is asked once after the login who followed last (`GET /channels/followers`, a scope Onyxcast has anyway). A stream starts with empty credits, unless it begins within 15 minutes of the last one: then it is the same, after a lost connection or a restart. After the stream they stay until the next.
+
+**Testing:** `/mock/event` and `/mock/raid` of `tools/twitch-mock.mjs`. Not tested yet: the real Twitch.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

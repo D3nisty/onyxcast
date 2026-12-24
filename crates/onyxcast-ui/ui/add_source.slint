@@ -59,8 +59,11 @@ component MiniWindow inherits Rectangle {
 component Showcase inherits Rectangle {
     // The kind's id (SourceKind::id).
     in property <string> kind;
-    // Runs from 0 to 1 every four seconds while the showcase is shown.
-    property <float> t: mod(animation-tick() / 1ms, 4000) / 4000;
+    // Off while the window is closed: the clock below would keep the whole
+    // app drawing, unseen.
+    in property <bool> moving;
+    // Runs from 0 to 1 every four seconds.
+    property <float> t: root.moving ? mod(animation-tick() / 1ms, 4000) / 4000 : 0;
     property <length> w: self.width;
     property <length> h: self.height;
 
@@ -740,6 +743,100 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "timer": Rectangle {
+        // The last seconds before the start.
+        property <int> left: 5 - floor(root.t * 5.99);
+        Text {
+            y: root.h * 0.2;
+            width: root.w;
+            text: @tr("Starting soon");
+            color: Theme.fg-muted;
+            font-size: root.h * 0.1;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: root.h * 0.32;
+            width: root.w;
+            height: root.h * 0.4;
+            text: "00:0" + parent.left;
+            color: Theme.fg-primary;
+            font-size: root.h * 0.32;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: root.w * 0.2;
+            y: root.h * 0.8;
+            width: root.w * 0.6;
+            height: 5px;
+            border-radius: 2px;
+            background: Theme.fg-muted.with-alpha(0.3);
+            Rectangle {
+                x: 0px;
+                width: parent.width * (1 - root.t);
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+        }
+    }
+
+    if root.kind == "label": newest := Rectangle {
+        property <[string]> names: ["Mika", "Jo", "Sam"];
+        // A new name takes the place of the last one.
+        Rectangle {
+            x: root.w * 0.08;
+            y: root.h * 0.34;
+            width: root.w * 0.84;
+            height: root.h * 0.32;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-panel;
+            border-width: Theme.hairline;
+            border-color: mod(root.t * 3, 1) < 0.25 ? Theme.accent : Theme.fg-muted.with-alpha(0.3);
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                alignment: center;
+                Glyph {
+                    text: Icons.heart;
+                    font-size: Theme.size-lg;
+                    color: Theme.accent;
+                }
+                Text {
+                    text: newest.names[min(2, floor(root.t * 3))];
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-lg;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    if root.kind == "credits": Rectangle {
+        // Names roll up over a dark picture.
+        clip: true;
+        background: black.with-alpha(0.5);
+        for line[i] in [
+            { name: "★", big: true },
+            { name: "Mika", big: false },
+            { name: "Jo", big: false },
+            { name: "Sam", big: false },
+            { name: "♥", big: true },
+            { name: "Lou", big: false },
+            { name: "Kim", big: false },
+        ]: Text {
+            y: root.h * (1 + 0.17 * i - 2.2 * root.t);
+            width: root.w;
+            text: line.name;
+            color: line.big ? Theme.accent : white;
+            font-size: root.h * (line.big ? 0.13 : 0.1);
+            font-weight: line.big ? 700 : 400;
+            horizontal-alignment: center;
+        }
+    }
+
     if root.kind == "vtube_studio": Rectangle {
         // An avatar over the game, with a see-through background.
         for i in 48: Rectangle {
@@ -829,6 +926,8 @@ export component AddSourceWindow inherits Window {
     in-out property <SourceKindRow> current;
     // 0: choosing, 1: adding (waiting for the new source), 2: setting it up.
     in property <int> stage;
+    // The window is open.
+    in property <bool> showing;
     // The scenes that can be shown in this one, and the chosen one (its id,
     // or -1), for "Scene".
     in property <[SceneRow]> scenes;
@@ -992,6 +1091,7 @@ export component AddSourceWindow inherits Window {
                 // Nothing chosen (no search match): no empty stage.
                 if root.current.index >= 0: Showcase {
                     kind: root.current.id;
+                    moving: root.showing;
                     height: clamp(self.width * 9 / 16, 120px, max(120px, root.height * 0.4));
                 }
                 HorizontalLayout {

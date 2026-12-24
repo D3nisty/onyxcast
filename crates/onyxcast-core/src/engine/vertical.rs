@@ -41,7 +41,16 @@ fn role(kind: Option<SourceKind>) -> Role {
         Some(K::Camera) => Role::Camera,
         Some(K::Color) => Role::Color,
         Some(
-            K::Image | K::Browser | K::Text | K::Chat | K::Captions | K::NowPlaying | K::PngTuber,
+            K::Image
+            | K::Browser
+            | K::Text
+            | K::Chat
+            | K::Captions
+            | K::NowPlaying
+            | K::PngTuber
+            | K::Timer
+            | K::Label
+            | K::Credits,
         ) => Role::Decoration,
         _ => Role::Content,
     }

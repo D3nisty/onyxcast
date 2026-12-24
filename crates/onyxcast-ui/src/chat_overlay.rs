@@ -165,6 +165,7 @@ pub(crate) fn source_type(feed: Arc<ChatFeed>) -> FrameSourceType {
                 default: 0x0000_0000,
             },
         ],
+        hides: None,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let (style, rx) = mpsc::channel();
             let feed = feed.clone();

@@ -485,6 +485,7 @@ function viewerDid(query) {
     const name = (query.get("name") ?? "Grace") + (times > 1 ? ` ${i}` : "");
     const [type, event] = played();
     const who = { user_id: "9001", user_login: "viewer", user_name: name };
+    if (kind === "follow") state.follower = { ...who, followed_at: iso(Date.now()) };
     notify(type, { broadcaster_user_id: ME.id, ...who, ...event });
   }
   return { kind, amount, times };
@@ -1023,6 +1024,7 @@ const helix = {
   },
   "GET /channels": () =>
     page([{ broadcaster_id: ME.id, title: state.title, game_id: state.category.id, game_name: state.category.name }]),
+  "GET /channels/followers": () => ({ total: 1, ...page(state.follower ? [state.follower] : []) }),
   "PATCH /channels": (_, body) => {
     if (body.title) state.title = body.title;
     state.category = CATEGORIES.find((c) => c.id === body.game_id) ?? state.category;

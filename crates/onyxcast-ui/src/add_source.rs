@@ -274,6 +274,46 @@ fn guide(kind: SourceKind) -> Guide {
             ],
             tr!("Add pictures with blinking eyes to make it feel more alive."),
         ),
+        K::Timer => (
+            C::Stream,
+            tr!(
+                "A countdown to the start of your stream or the end of a break, or a stopwatch, drawn by Onyxcast itself."
+            ),
+            [
+                tr!("Add it, then choose what it shows: a length, a time of day or a stopwatch."),
+                tr!(
+                    "Start it with its button, with a hotkey, or whenever its scene goes on stream."
+                ),
+                tr!("Write a text above it, and one for the end."),
+            ],
+            tr!("The hotkeys for start, pause and reset are in the settings, under Hotkeys."),
+        ),
+        K::Label => (
+            C::Stream,
+            tr!(
+                "Your latest follower, subscriber, tip, bits or raid as text on stream, or a list of the latest events."
+            ),
+            [
+                tr!("Log in to Twitch in the settings, under Accounts & Alerts."),
+                tr!("Add it and choose what it shows."),
+                tr!("Write a text of your own if you like, with {name} and {amount}."),
+            ],
+            tr!(
+                "The names are kept on this PC only. Add one label for each thing you want to show."
+            ),
+        ),
+        K::Credits => (
+            C::Stream,
+            tr!(
+                "The end of your stream like in the cinema: everyone who followed, subscribed, tipped or raided rolls by."
+            ),
+            [
+                tr!("Add it to a scene of its own, for example \u{201c}Goodbye\u{201d}."),
+                tr!("Choose who is named, and write a title and a last sentence."),
+                tr!("Switch to the scene at the end; the credits start from the beginning."),
+            ],
+            tr!("Try it with \u{201c}Play with sample names\u{201d}, so you see how it will look."),
+        ),
         K::VTubeStudio => (
             C::Camera,
             tr!(
@@ -527,6 +567,7 @@ pub(crate) fn open(shell: &Shell) {
         if let Some(first) = shell.add_source.rows.row_data(0) {
             window.set_current(first);
         }
+        window.set_showing(true);
         crate::docking::show(shell, window);
     }
 }
@@ -633,6 +674,7 @@ fn close(shell: &Shell) {
     }
     if let Some(window) = &*shell.add_source_window.borrow() {
         window.set_stage(0);
+        window.set_showing(false);
         let _ = window.hide();
     }
 }

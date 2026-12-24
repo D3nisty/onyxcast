@@ -507,6 +507,7 @@ pub(crate) fn source_type() -> FrameSourceType {
                 default: true,
             },
         ],
+        hides: None,
         create: Arc::new(|sink| -> Box<dyn FrameSource> {
             let (style, rx) = mpsc::channel();
             let watch = watch().clone();

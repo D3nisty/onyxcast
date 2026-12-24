@@ -796,7 +796,7 @@ pub(crate) fn apply(shell: &Shell, update: TwitchUpdate) {
                 defer(send_waiting);
             }
             // `services::apply` shows them.
-            TwitchUpdate::Viewers(_) => {}
+            TwitchUpdate::Viewers(_) | TwitchUpdate::LatestFollower { .. } => {}
             TwitchUpdate::LiveChannels(live) => data.live_channels = live.into_iter().collect(),
             TwitchUpdate::Live(live) => {
                 if data.live != Some(live) {

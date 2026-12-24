@@ -56,7 +56,9 @@ pub use alert_look::{
     ALERT_FONT, AlertAnimation, AlertColor, AlertEvent, AlertEvents, AlertLook, AlertStep,
     EventAlert, FoundLook, VIDEO_ENDINGS, is_video,
 };
-pub use alert_text::{AlertRun, AlertWords, MAX_ALERT_TEXT, clean as clean_alert_text};
+pub use alert_text::{
+    AlertRun, AlertWords, MAX_ALERT_TEXT, clean as clean_alert_text, fill_placeholders,
+};
 pub use bandwidth::{
     BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestError, BandwidthTestState, TWITCH,
     is_twitch_ingest,
@@ -133,7 +135,10 @@ pub use settings::{
     ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
     UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WindowSettings, app_dir, default_device,
 };
-pub use sources::{CAPTIONS_SOURCE, CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
+pub use sources::{
+    CAPTIONS_SOURCE, CHAT_SOURCE, CREDITS_SOURCE, LABEL_SOURCE, NOW_PLAYING_SOURCE,
+    PNGTUBER_SOURCE, SourceKind, TIMER_SOURCE,
+};
 pub use stream_services::{
     OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
     load_stream_services, parse_stream_services, services_file, with_builtin_services,

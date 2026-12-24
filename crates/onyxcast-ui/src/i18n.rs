@@ -56,7 +56,7 @@ impl Shell {
         let locale = select(language);
         self.commands.send(Command::SetLocale {
             locale: locale.to_owned(),
-            kinds: crate::frame_sources(self.services.feed(), self.captions.feed()),
+            kinds: crate::frame_sources(self.services.feed(), self.captions.feed(), &self.widgets),
         });
         self.refresh_texts();
     }

@@ -12,6 +12,12 @@ pub const CAPTIONS_SOURCE: &str = "onyxcast_captions";
 pub const NOW_PLAYING_SOURCE: &str = "onyxcast_now_playing";
 /// The libobs type id of the PNGTuber source (registered by the UI).
 pub const PNGTUBER_SOURCE: &str = "onyxcast_pngtuber";
+/// The libobs type id of the countdown and stopwatch (registered by the UI).
+pub const TIMER_SOURCE: &str = "onyxcast_timer";
+/// The libobs type id of the stream labels (registered by the UI).
+pub const LABEL_SOURCE: &str = "onyxcast_label";
+/// The libobs type id of the end credits (registered by the UI).
+pub const CREDITS_SOURCE: &str = "onyxcast_credits";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -52,11 +58,17 @@ pub enum SourceKind {
     PngTuber,
     /// VTube Studio or another Spout2 sender, with transparency.
     VTubeStudio,
+    /// A countdown or a stopwatch.
+    Timer,
+    /// Who followed, subscribed or tipped last.
+    Label,
+    /// Everyone who supported the stream, rolling by.
+    Credits,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 17] = [
+    pub const ALL: [SourceKind; 20] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -74,6 +86,9 @@ impl SourceKind {
         SourceKind::NowPlaying,
         SourceKind::PngTuber,
         SourceKind::VTubeStudio,
+        SourceKind::Timer,
+        SourceKind::Label,
+        SourceKind::Credits,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -96,6 +111,9 @@ impl SourceKind {
             SourceKind::NowPlaying => tr!("Now Playing"),
             SourceKind::PngTuber => tr!("PNGTuber"),
             SourceKind::VTubeStudio => tr!("VTube Studio"),
+            SourceKind::Timer => tr!("Countdown & Stopwatch"),
+            SourceKind::Label => tr!("Stream Label"),
+            SourceKind::Credits => tr!("End Credits"),
         }
     }
 
@@ -119,6 +137,9 @@ impl SourceKind {
             SourceKind::NowPlaying => "now_playing",
             SourceKind::PngTuber => "pngtuber",
             SourceKind::VTubeStudio => "vtube_studio",
+            SourceKind::Timer => "timer",
+            SourceKind::Label => "label",
+            SourceKind::Credits => "credits",
         }
     }
 
@@ -147,6 +168,9 @@ impl SourceKind {
             SourceKind::NowPlaying => tr!("the song playing, with its cover"),
             SourceKind::PngTuber => tr!("a picture that talks with your mic"),
             SourceKind::VTubeStudio => tr!("your avatar via Spout2, transparent"),
+            SourceKind::Timer => tr!("time until the start, or running"),
+            SourceKind::Label => tr!("latest follower, sub or tip"),
+            SourceKind::Credits => tr!("everyone who supported this stream"),
         }
     }
 
@@ -168,6 +192,9 @@ impl SourceKind {
                 | SourceKind::NowPlaying
                 | SourceKind::PngTuber
                 | SourceKind::VTubeStudio
+                | SourceKind::Timer
+                | SourceKind::Label
+                | SourceKind::Credits
         )
     }
 
@@ -210,6 +237,9 @@ impl SourceKind {
             SourceKind::NowPlaying => NOW_PLAYING_SOURCE,
             SourceKind::PngTuber => PNGTUBER_SOURCE,
             SourceKind::VTubeStudio => SPOUT_SOURCE,
+            SourceKind::Timer => TIMER_SOURCE,
+            SourceKind::Label => LABEL_SOURCE,
+            SourceKind::Credits => CREDITS_SOURCE,
         }
     }
 
@@ -247,6 +277,10 @@ impl SourceKind {
             SourceKind::Window => {
                 Data::new().set_int("method", crate::collections::WINDOW_CAPTURE_WGC)
             }
+            // A column as high as the canvas for the names to roll through.
+            SourceKind::Credits => Data::new()
+                .set_int("width", i64::from(width / 2))
+                .set_int("height", i64::from(height)),
             // No window chosen: the user picks one in Properties.
             SourceKind::Display
             | SourceKind::Camera
@@ -256,7 +290,9 @@ impl SourceKind {
             | SourceKind::Captions
             | SourceKind::NowPlaying
             | SourceKind::PngTuber
-            | SourceKind::VTubeStudio => Data::new(),
+            | SourceKind::VTubeStudio
+            | SourceKind::Timer
+            | SourceKind::Label => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

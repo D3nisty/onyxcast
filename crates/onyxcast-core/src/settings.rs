@@ -706,6 +706,8 @@ pub struct HotkeySettings {
     pub camera_autofocus: Option<String>,
     pub camera_record: Option<String>,
     pub toggle_captions: Option<String>,
+    pub timer_toggle: Option<String>,
+    pub timer_reset: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -743,6 +745,10 @@ pub enum HotkeyAction {
     CameraRecord,
     /// Live captions on or off.
     ToggleCaptions,
+    /// Starts or pauses the countdowns and stopwatches.
+    TimerToggle,
+    /// Puts them back to the start.
+    TimerReset,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -777,7 +783,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -801,6 +807,8 @@ impl HotkeyAction {
         Self::CameraAutofocus,
         Self::CameraRecord,
         Self::ToggleCaptions,
+        Self::TimerToggle,
+        Self::TimerReset,
     ];
 
     pub fn label(self) -> &'static str {
@@ -830,6 +838,8 @@ impl HotkeyAction {
             Self::CameraAutofocus => tr!("Camera: hold/release autofocus"),
             Self::CameraRecord => tr!("Camera: start/stop recording in the camera"),
             Self::ToggleCaptions => tr!("Live captions on/off"),
+            Self::TimerToggle => tr!("Start/pause the countdown or stopwatch"),
+            Self::TimerReset => tr!("Reset the countdown or stopwatch"),
         }
     }
 
@@ -862,6 +872,8 @@ impl HotkeyAction {
             Self::CameraAutofocus => "camera_autofocus",
             Self::CameraRecord => "camera_record",
             Self::ToggleCaptions => "toggle_captions",
+            Self::TimerToggle => "timer_toggle",
+            Self::TimerReset => "timer_reset",
         }
     }
 
@@ -904,6 +916,8 @@ impl HotkeySettings {
             HotkeyAction::CameraAutofocus => &self.camera_autofocus,
             HotkeyAction::CameraRecord => &self.camera_record,
             HotkeyAction::ToggleCaptions => &self.toggle_captions,
+            HotkeyAction::TimerToggle => &self.timer_toggle,
+            HotkeyAction::TimerReset => &self.timer_reset,
         }
     }
 
@@ -927,6 +941,8 @@ impl HotkeySettings {
             HotkeyAction::CameraAutofocus => &mut self.camera_autofocus,
             HotkeyAction::CameraRecord => &mut self.camera_record,
             HotkeyAction::ToggleCaptions => &mut self.toggle_captions,
+            HotkeyAction::TimerToggle => &mut self.timer_toggle,
+            HotkeyAction::TimerReset => &mut self.timer_reset,
         }
     }
 

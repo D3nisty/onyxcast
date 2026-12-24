@@ -137,6 +137,42 @@ pub enum Setting {
         label: &'static str,
         choices: LiveChoices,
     },
+    /// One of the choices, each a value with its text.
+    Choice {
+        name: &'static str,
+        label: &'static str,
+        choices: Vec<(&'static str, &'static str)>,
+        default: &'static str,
+    },
+    /// Text to type in.
+    Text {
+        name: &'static str,
+        label: &'static str,
+        multiline: bool,
+        default: &'static str,
+    },
+    /// Calls [`FrameSource::press`] with its name.
+    Button {
+        name: &'static str,
+        label: &'static str,
+    },
+}
+
+impl Setting {
+    /// Its key in the source's settings.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Int { name, .. }
+            | Self::Bool { name, .. }
+            | Self::Color { name, .. }
+            | Self::Path { name, .. }
+            | Self::List { name, .. }
+            | Self::Live { name, .. }
+            | Self::Choice { name, .. }
+            | Self::Text { name, .. }
+            | Self::Button { name, .. } => name,
+        }
+    }
 }
 
 /// Gives the entries of [`Setting::Live`]: each value with its text.
@@ -154,6 +190,16 @@ impl PartialEq for LiveChoices {
 pub trait FrameSource: Send {
     /// The settings changed; also called once right after creation.
     fn update(&mut self, settings: &SettingsView<'_>);
+
+    /// It is on the program from now on, or no longer.
+    fn live(&mut self, _live: bool) {}
+
+    /// It can be seen from now on, on the program or in a preview, or no
+    /// longer.
+    fn seen(&mut self, _seen: bool) {}
+
+    /// The [`Setting::Button`] called `name` was pressed.
+    fn press(&mut self, _name: &str) {}
 }
 
 type Create = dyn Fn(FrameSink) -> Box<dyn FrameSource> + Send + Sync;
@@ -166,6 +212,9 @@ pub struct FrameSourceType {
     /// The name shown to the user.
     pub name: &'static str,
     pub settings: Vec<Setting>,
+    /// Whether the setting of this name has no effect with these settings,
+    /// so Properties leaves it out. `None`: all are always shown.
+    pub hides: Option<fn(&SettingsView<'_>, &str) -> bool>,
     pub create: Arc<Create>,
 }
 
@@ -189,6 +238,7 @@ impl std::fmt::Debug for FrameSourceType {
 /// libobs frees it at shutdown.
 struct TypeData {
     id: &'static str,
+    hides: Option<fn(&SettingsView<'_>, &str) -> bool>,
     create: Arc<Create>,
 }
 
@@ -214,6 +264,8 @@ impl TypeData {
 /// One instance (`data` in the callbacks). libobs may update it on one
 /// thread while the graphics thread renders it, so it is only used shared.
 struct Instance {
+    /// libobs' own source, which outlives this.
+    raw: *mut sys::obs_source_t,
     source: Mutex<Box<dyn FrameSource>>,
     sink: FrameSink,
     texture: Mutex<Texture>,
@@ -242,7 +294,8 @@ pub(crate) fn set_texts(kind: &FrameSourceType) {
                 } => (*name, *label, *suffix),
                 Setting::Bool { name, label, .. }
                 | Setting::Color { name, label, .. }
-                | Setting::Live { name, label, .. } => (*name, *label, ""),
+                | Setting::Live { name, label, .. }
+                | Setting::Button { name, label } => (*name, *label, ""),
                 // The filter goes where other settings keep their suffix.
                 Setting::Path {
                     name,
@@ -251,6 +304,18 @@ pub(crate) fn set_texts(kind: &FrameSourceType) {
                 } => (*name, *label, *filter),
                 // And here the default.
                 Setting::List {
+                    name,
+                    label,
+                    default,
+                    ..
+                }
+                | Setting::Choice {
+                    name,
+                    label,
+                    default,
+                    ..
+                }
+                | Setting::Text {
                     name,
                     label,
                     default,
@@ -273,6 +338,7 @@ pub(crate) fn register(kind: &FrameSourceType) {
     set_texts(kind);
     let type_data = Box::into_raw(Box::new(TypeData {
         id: kind.id,
+        hides: kind.hides,
         create: kind.create.clone(),
     }));
     // libobs keeps a pointer to the id: it lives as long as the program.
@@ -289,6 +355,10 @@ pub(crate) fn register(kind: &FrameSourceType) {
         get_properties2: Some(get_properties),
         get_defaults2: Some(get_defaults),
         update: Some(update),
+        activate: Some(activate),
+        deactivate: Some(deactivate),
+        show: Some(show),
+        hide: Some(hide),
         video_render: Some(video_render),
         type_data: type_data.cast(),
         free_type_data: Some(free_type_data),
@@ -332,21 +402,23 @@ unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::ob
                 Setting::Path { .. } | Setting::Live { .. } => {
                     sys::obs_data_set_default_string(settings, name.as_ptr(), c"".as_ptr());
                 }
-                Setting::List { .. } => {
+                Setting::List { .. } | Setting::Choice { .. } | Setting::Text { .. } => {
                     sys::obs_data_set_default_string(settings, name.as_ptr(), suffix.as_ptr());
                 }
+                Setting::Button { .. } => {}
             }
         }
     }
 }
 
 unsafe extern "C" fn get_properties(
-    _data: *mut c_void,
+    data: *mut c_void,
     type_data: *mut c_void,
 ) -> *mut sys::obs_properties_t {
     // SAFETY: type_data is our TypeData; libobs takes the new properties.
     unsafe {
-        let Some(kind) = (*type_data.cast::<TypeData>()).shown() else {
+        let type_data = &*type_data.cast::<TypeData>();
+        let Some(kind) = type_data.shown() else {
             return std::ptr::null_mut();
         };
         let props = sys::obs_properties_create();
@@ -407,10 +479,73 @@ unsafe extern "C" fn get_properties(
                         sys::obs_property_list_add_string(list, text.as_ptr(), value.as_ptr());
                     }
                 }
+                Setting::Choice { choices, .. } => {
+                    let list = sys::obs_properties_add_list(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        sys::OBS_COMBO_TYPE_LIST,
+                        sys::OBS_COMBO_FORMAT_STRING,
+                    );
+                    for (value, text) in choices {
+                        let (value, text) = (cstring(value), cstring(text));
+                        sys::obs_property_list_add_string(list, text.as_ptr(), value.as_ptr());
+                    }
+                }
+                Setting::Text { multiline, .. } => {
+                    let kind = if *multiline {
+                        sys::OBS_TEXT_MULTILINE
+                    } else {
+                        sys::OBS_TEXT_DEFAULT
+                    };
+                    sys::obs_properties_add_text(props, name.as_ptr(), label.as_ptr(), kind);
+                }
+                Setting::Button { .. } => {
+                    sys::obs_properties_add_button(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        Some(pressed),
+                    );
+                }
             }
+        }
+        // Asked without an instance (for a type's defaults), all are shown.
+        if let (Some(hides), Some(instance)) = (type_data.hides, data.cast::<Instance>().as_ref()) {
+            let settings = sys::obs_source_get_settings(instance.raw);
+            let view = SettingsView {
+                raw: settings,
+                _life: std::marker::PhantomData,
+            };
+            for (setting, name, ..) in &kind.settings {
+                if hides(&view, setting.name()) {
+                    let property = sys::obs_properties_get(props, name.as_ptr());
+                    sys::obs_property_set_visible(property, false);
+                }
+            }
+            sys::obs_data_release(settings);
         }
         props
     }
+}
+
+/// A button of the properties; `data` is the source's instance.
+unsafe extern "C" fn pressed(
+    _props: *mut sys::obs_properties_t,
+    property: *mut sys::obs_property_t,
+    data: *mut c_void,
+) -> bool {
+    // SAFETY: libobs passes the pressed property, whose name it owns, and
+    // the instance of the source it belongs to.
+    let (name, instance) = unsafe {
+        let name = std::ffi::CStr::from_ptr(sys::obs_property_name(property));
+        (name.to_string_lossy(), &*data.cast::<Instance>())
+    };
+    if let Ok(mut source) = instance.source.lock() {
+        source.press(&name);
+    }
+    // The properties stay as they are.
+    false
 }
 
 unsafe extern "C" fn create(
@@ -421,6 +556,7 @@ unsafe extern "C" fn create(
     let kind = unsafe { &*sys::obs_source_get_type_data(source).cast::<TypeData>() };
     let sink = FrameSink::default();
     let instance = Box::new(Instance {
+        raw: source,
         source: Mutex::new((kind.create)(sink.clone())),
         sink,
         texture: Mutex::new(Texture {
@@ -467,6 +603,38 @@ unsafe extern "C" fn update(data: *mut c_void, settings: *mut sys::obs_data_t) {
     if let Ok(mut source) = instance.source.lock() {
         source.update(&view);
     }
+}
+
+/// Tells the instance `data` something.
+///
+/// # Safety
+/// `data` is one of our instances, alive during the call.
+unsafe fn tell(data: *mut c_void, what: impl FnOnce(&mut dyn FrameSource)) {
+    // SAFETY: per the contract; it is used shared.
+    let instance = unsafe { &*data.cast::<Instance>() };
+    if let Ok(mut source) = instance.source.lock() {
+        what(&mut **source);
+    }
+}
+
+unsafe extern "C" fn activate(data: *mut c_void) {
+    // SAFETY: data is our Instance.
+    unsafe { tell(data, |source| source.live(true)) };
+}
+
+unsafe extern "C" fn deactivate(data: *mut c_void) {
+    // SAFETY: data is our Instance.
+    unsafe { tell(data, |source| source.live(false)) };
+}
+
+unsafe extern "C" fn show(data: *mut c_void) {
+    // SAFETY: data is our Instance.
+    unsafe { tell(data, |source| source.seen(true)) };
+}
+
+unsafe extern "C" fn hide(data: *mut c_void) {
+    // SAFETY: data is our Instance.
+    unsafe { tell(data, |source| source.seen(false)) };
 }
 
 unsafe extern "C" fn get_width(data: *mut c_void) -> u32 {

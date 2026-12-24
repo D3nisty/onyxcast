@@ -1199,6 +1199,7 @@ fn test_frame_source() -> FrameSourceType {
             suffix: " px",
             default: 48,
         }],
+        hides: None,
         create: std::sync::Arc::new(|sink| Box::new(Red(sink))),
     }
 }
