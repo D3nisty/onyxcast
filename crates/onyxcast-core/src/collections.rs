@@ -438,7 +438,7 @@ impl CollectionFile {
             .unwrap_or_else(|| json!([]));
         drop_other_canvases(&mut sources);
         drop_other_canvases(&mut groups);
-        let item_hotkeys = SavedItemHotkeys::take(&mut sources);
+        let item_hotkeys = SavedItemHotkeys::take([&mut sources, &mut groups]);
         let scene_order = object
             .get("scene_order")
             .and_then(Value::as_array)

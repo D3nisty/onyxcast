@@ -225,15 +225,13 @@ impl Engine<'_> {
     /// [`crate::Command::RemoveGuest`]. [`Self::sync_guests`] then forgets
     /// the secret, as when the source is removed any other way.
     pub(super) fn remove_guest(&mut self, id: &str) {
-        for scene in &mut self.scenes {
-            scene.items.retain(|entry| {
-                let gone = entry.guest.as_ref().is_some_and(|g| g.id == id);
-                if gone {
-                    entry.item.remove();
-                }
-                !gone
-            });
+        for scene in &self.scenes {
+            let is_it = |i: &&ItemEntry| i.guest.as_ref().is_some_and(|g| g.id == id);
+            for entry in scene.items.iter().filter(is_it) {
+                scene.take_out(entry);
+            }
         }
+        self.reread_scenes();
         self.publish_sources();
         self.save_collection();
     }

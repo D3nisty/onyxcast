@@ -38,6 +38,7 @@ use slint::{
 
 use crate::dock::PanelId;
 use crate::docking::{Host, panel_visible};
+use crate::groups::{GroupAction, Target};
 use crate::projectors::ScreenLabel;
 use crate::{
     App, AppWindow, ContextMenu, MenuRow, RenameWindow, Shell, current_shell, defer, native_handle,
@@ -45,7 +46,7 @@ use crate::{
 };
 
 /// Glyphs of the icon font, as `Icons` in ui/widgets.slint has them.
-mod icon {
+pub(crate) mod icon {
     pub(super) const SETTINGS: &str = "\u{E713}";
     pub(super) const FILTER: &str = "\u{E71C}";
     pub(super) const INTERACT: &str = "\u{E7C9}";
@@ -84,6 +85,9 @@ mod icon {
     pub(super) const RECORDING: &str = "\u{E8B2}";
     /// "View all", a grid of squares.
     pub(super) const GRID: &str = "\u{E80A}";
+    /// "Group list", and the plain list of a group taken apart.
+    pub(crate) const GROUP: &str = "\u{F168}";
+    pub(crate) const UNGROUP: &str = "\u{E71D}";
     /// "Lightning bolt": automatic scene switching.
     pub(super) const SWITCHER: &str = "\u{E945}";
 }
@@ -172,6 +176,8 @@ pub(crate) enum Action {
     /// What every multiview shows (`crate::multiview`).
     SetMultiview(MultiviewSettings),
     SceneInMultiview(SceneId, bool),
+    /// Groups of sources (`crate::groups`).
+    Grouping(GroupAction),
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -194,7 +200,7 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    fn new(label: &str, icon: &'static str, action: Action) -> Self {
+    pub(crate) fn new(label: &str, icon: &'static str, action: Action) -> Self {
         Self {
             label: label.to_owned(),
             icon,
@@ -212,7 +218,7 @@ impl Entry {
     }
 
     /// A submenu; enabled if any of its entries is.
-    fn submenu(label: &str, icon: &'static str, entries: Vec<Entry>) -> Self {
+    pub(crate) fn submenu(label: &str, icon: &'static str, entries: Vec<Entry>) -> Self {
         Self {
             label: label.to_owned(),
             icon,
@@ -250,14 +256,19 @@ impl Entry {
 
 // --- Which entries ----------------------------------------------------------------
 
-/// A source as its menu needs it: its place in the Sources list (top-most
-/// first), whether it takes input (a browser source), whether it is
-/// locked, and what the clipboards hold for it.
+/// A source as its menu needs it: its place in the scene or its group
+/// (top-most first), whether it takes input (a browser source), whether it
+/// is locked, and what the clipboards hold for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SourceFacts {
+pub(crate) struct SourceFacts<'a> {
     pub(crate) id: ItemId,
     pub(crate) index: usize,
     pub(crate) count: usize,
+    pub(crate) is_group: bool,
+    /// The group it is in.
+    pub(crate) group: Option<ItemId>,
+    /// The scene's groups.
+    pub(crate) groups: &'a [Target],
     pub(crate) interactive: bool,
     pub(crate) locked: bool,
     /// A transform was copied.
@@ -288,7 +299,7 @@ fn turn_entries(action: impl Fn(Turn) -> Action) -> [Entry; 5] {
 
 /// A source's entries, in the Sources list or on the preview (where Delete
 /// removes it).
-pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry> {
+pub(crate) fn source_entries(source: SourceFacts<'_>, on_preview: bool) -> Vec<Entry> {
     let id = source.id;
     let top = source.index == 0;
     let bottom = source.index + 1 >= source.count;
@@ -345,6 +356,12 @@ pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry
             show_and_hide_entries(source),
         ),
     ]);
+    entries.extend(crate::groups::entries(
+        id,
+        source.is_group,
+        source.group,
+        source.groups,
+    ));
     entries.extend(editing_entries(source));
     entries
 }
@@ -408,7 +425,7 @@ fn show_and_hide_entries(source: SourceFacts) -> Vec<Entry> {
 }
 
 /// A source's lock and its filter clipboard, as their own group.
-fn editing_entries(source: SourceFacts) -> Vec<Entry> {
+fn editing_entries(source: SourceFacts<'_>) -> Vec<Entry> {
     let id = source.id;
     let mut entries = vec![
         Entry::separator(),
@@ -471,7 +488,7 @@ pub(crate) fn arrange_cameras(cameras: usize) -> Entry {
 /// preview's own modes; `locked` is Lock preview, `recording` whether it
 /// shows the recording's picture (`None` while that is the stream's too).
 pub(crate) fn preview_menu(
-    selected: Option<SourceFacts>,
+    selected: Option<SourceFacts<'_>>,
     studio: bool,
     safe: bool,
     locked: bool,
@@ -1191,16 +1208,20 @@ pub(crate) fn selection_changed(shell: &Shell) {
     }
 }
 
-/// A source's facts from the Sources list.
-fn source_facts(shell: &Shell, id: ItemId) -> Option<SourceFacts> {
+/// A source's facts from the Sources list; `groups` are the scene's.
+fn source_facts<'a>(shell: &Shell, id: ItemId, groups: &'a [Target]) -> Option<SourceFacts<'a>> {
     let id32 = i32::try_from(id).ok()?;
-    let index = shell.sources.iter().position(|s| s.id == id32)?;
-    let row = shell.sources.row_data(index)?;
+    let rows: Vec<_> = shell.sources.iter().collect();
+    let row = rows.iter().find(|s| s.id == id32)?;
+    let (index, count) = crate::groups::place(&rows, id32)?;
     let menus = &shell.menus;
     Some(SourceFacts {
         id,
         index,
-        count: shell.sources.row_count(),
+        count,
+        is_group: row.is_group,
+        group: ItemId::try_from(row.group).ok(),
+        groups,
         interactive: row.interactive,
         locked: row.locked,
         transform_copied: menus.copied_transform.get().is_some(),
@@ -1211,6 +1232,12 @@ fn source_facts(shell: &Shell, id: ItemId) -> Option<SourceFacts> {
         isolated: row.isolated,
         shown_in: crate::selective::from_name(&row.shown_in),
     })
+}
+
+/// Whether `id` is one of several marked sources.
+fn in_marked(shell: &Shell, id: ItemId) -> bool {
+    let marked = crate::groups::marked(shell);
+    marked.len() > 1 && marked.contains(&id)
 }
 
 /// How many visible cameras the current scene has.
@@ -1266,7 +1293,8 @@ fn with_history(shell: &Shell, mut entries: Vec<Entry>) -> Vec<Entry> {
 fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
     let entries = match subject {
         Subject::Preview => {
-            let selected = (shell.selected.get()).and_then(|id| source_facts(shell, id));
+            let groups = crate::groups::targets(shell);
+            let selected = (shell.selected.get()).and_then(|id| source_facts(shell, id, &groups));
             let app = shell.main.global::<App>();
             let studio = app.get_studio_mode();
             with_projectors(
@@ -1299,8 +1327,15 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                 &monitor_labels(),
             )],
         ),
+        Subject::Source(id) if in_marked(shell, id) => crate::groups::marked_menu(
+            crate::groups::marked(shell).len(),
+            &crate::groups::targets(shell),
+        ),
         Subject::Source(id) => with_projectors(
-            source_entries(source_facts(shell, id)?, false),
+            source_entries(
+                source_facts(shell, id, &crate::groups::targets(shell))?,
+                false,
+            ),
             vec![projector_submenu(
                 tr!("Projector"),
                 ProjectorFor::Source(id),
@@ -2000,6 +2035,7 @@ fn run(shell: &Shell, action: Action) {
         Action::ShownIn(id, shown_in) => send(Command::SetShownIn(id, shown_in)),
         Action::RecordingView(on) => send(Command::SetRecordingView(on)),
         Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
+        Action::Grouping(action) => crate::groups::run(shell, action),
         Action::LockPreview(on) => crate::set_lock_preview(shell, on),
         Action::HideAudio(id) => send(Command::SetAudioHidden(id, true)),
         Action::UnhideAllAudio => crate::unhide_audio(shell),
@@ -2237,11 +2273,14 @@ mod tests {
         );
     }
 
-    fn source(index: usize, count: usize, interactive: bool) -> SourceFacts {
+    fn source(index: usize, count: usize, interactive: bool) -> SourceFacts<'static> {
         SourceFacts {
             id: 7,
             index,
             count,
+            is_group: false,
+            group: None,
+            groups: &[],
             interactive,
             locked: false,
             transform_copied: false,
@@ -2352,6 +2391,7 @@ mod tests {
                 "Order",
                 "Transform",
                 "Show and hide",
+                "Group",
                 "",
                 "Lock",
                 "Copy filters",
@@ -2864,9 +2904,9 @@ mod tests {
         // A submenu's window is sized to its own entries: Order's four.
         let order = &find(&entries, "Order").submenu;
         assert_eq!(menu_height(order, m), 4.0 * 28.0 + 10.0);
-        // Transform: six rows and a separator.
+        // Transform: eleven rows and two separators.
         let transform = &find(&entries, "Transform").submenu;
-        assert_eq!(menu_height(transform, m), 6.0 * 28.0 + 9.0 + 10.0);
+        assert_eq!(menu_height(transform, m), 11.0 * 28.0 + 2.0 * 9.0 + 10.0);
     }
 
     #[test]

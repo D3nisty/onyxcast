@@ -374,6 +374,22 @@ pub enum Command {
         name: String,
         settings: String,
     },
+    /// Shows this scene in the current one (see [`SceneInfo::nestable`]).
+    AddSceneSource(SceneId),
+    /// Makes a group of these sources of the current scene, where the
+    /// top-most of them is, and selects it; an empty one if there are none.
+    GroupSources(Vec<ItemId>),
+    /// Takes a group apart; its sources stay where they show.
+    Ungroup(ItemId),
+    /// Moves a source into a group of its scene, or with `None` out of the
+    /// one it is in; it stays where it shows.
+    MoveToGroup {
+        item: ItemId,
+        group: Option<ItemId>,
+    },
+    /// Closes or opens a group's row. Saved where OBS keeps it.
+    SetGroupCollapsed(ItemId, bool),
+    /// Removes a source from its scene, a group with all that is in it.
     RemoveSource(ItemId),
     SetSourceVisible(ItemId, bool),
     /// Shows a hidden source, hides a shown one; in any scene.
@@ -563,8 +579,8 @@ pub enum Command {
     ArrangeVertical(ItemId, Arrange),
     /// [`Command::NudgeSource`] in the vertical picture.
     NudgeVertical(ItemId, f32, f32),
-    /// Moves a source up or down in its scene's stacking order, in both
-    /// pictures.
+    /// Moves a source up or down in its scene's stacking order, or its
+    /// group's, in both pictures.
     MoveSource(ItemId, Order),
     /// Places a source on the canvas with a preset.
     ArrangeSource(ItemId, Arrange),
@@ -929,6 +945,9 @@ pub struct SceneInfo {
     pub hotkey: Option<String>,
     /// Whether the multiview shows it.
     pub multiview: bool,
+    /// Whether it can be shown in the current scene: that isn't in it, nor
+    /// is it the same.
+    pub nestable: bool,
 }
 
 /// A scene's sources and their hotkeys, top-most first
@@ -952,6 +971,11 @@ pub struct ItemHotkeyInfo {
 pub struct SourceInfo {
     pub id: ItemId,
     pub name: String,
+    /// The group it is in; it comes after that in the list.
+    pub group: Option<ItemId>,
+    pub is_group: bool,
+    /// A group whose row is closed: its sources aren't listed.
+    pub collapsed: bool,
     /// The kind, for sources of a kind Onyxcast can add.
     pub kind: Option<SourceKind>,
     /// The type's name for the user, e.g. "Image"; for a type no loaded
@@ -1229,11 +1253,13 @@ pub enum Event {
     /// The sources of all scenes, in the scenes' order, with the hotkeys
     /// that show and hide them; sent when something of that changes.
     ItemHotkeys(Vec<SceneItemHotkeys>),
-    /// The sources of the current scene changed, top-most first.
+    /// The sources of the current scene changed, top-most first; those in a
+    /// group come right after it.
     Sources(Vec<SourceInfo>),
-    /// The transforms of the current scene's sources, top-most first: sent
-    /// after [`Event::Sources`] and when a source was moved, resized or
-    /// cropped (after a drag, not during it).
+    /// The transforms of the current scene's sources, in the same order:
+    /// sent after [`Event::Sources`] and when a source was moved, resized or
+    /// cropped (after a drag, not during it). In a group they count in the
+    /// group's own pixels, as in OBS.
     Transforms(Vec<ItemTransform>),
     /// The collection's guests, whenever one comes, goes or changes.
     Guests(Vec<GuestInfo>),

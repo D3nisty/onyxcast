@@ -85,7 +85,8 @@ fn objects(engine: &Engine, state: &Document) -> BTreeMap<String, usize> {
 
 #[track_caller]
 fn assert_same(is: &Document, should: &Document, what: &str) {
-    let changes = difference(should, is);
+    let mut changes = difference(should, is);
+    changes.retain(|c| !c.is_rounding());
     if !changes.is_empty() {
         for c in &changes {
             println!("should be -> is: {}", c.describe());
@@ -159,8 +160,8 @@ fn scene_id(engine: &Engine, name: &str) -> SceneId {
 }
 
 fn names<'e>(engine: &'e Engine) -> Vec<&'e str> {
-    let items = &engine.current_scene().unwrap().items;
-    items.iter().map(|i| i.name.as_str()).collect()
+    let scene = engine.current_scene().unwrap();
+    scene.level(None).map(|i| i.name.as_str()).collect()
 }
 
 fn undo_all(engine: &mut Engine) {
@@ -222,6 +223,8 @@ fn undo_on_libobs() {
         let started = objects(engine, &start);
 
         items_and_transforms(engine);
+        groups(engine);
+        scenes_in_scenes(engine);
         properties_and_filters(engine);
         adding_and_removing(engine);
         scenes(engine);
@@ -359,6 +362,71 @@ fn items_and_transforms(engine: &mut Engine) {
     });
 }
 
+/// Groups, with what is in them turned and with hotkeys.
+fn groups(engine: &mut Engine) {
+    let (red, green) = (id(engine, "Red"), id(engine, "Green"));
+    let keys = engine.find_item(red).unwrap().hotkeys.clone();
+    assert_eq!(keys.show.as_deref(), Some("F24"));
+    let seen = |e: &Engine| {
+        let entry = e.find_item(id(e, "Red")).unwrap();
+        e.box_on_canvas(entry)
+    };
+    run(engine, Command::SetRotation(red, 30.0));
+    let before = (seen(engine), names(engine).len());
+    step(engine, "Group sources", |e| {
+        run(e, Command::GroupSources(vec![red, green]))
+    });
+    let group = engine.find_item(id(engine, "Red")).unwrap().group;
+    let group = group.expect("Red is in the group");
+    step(engine, "Turn “Red”", |e| {
+        run(e, Command::SetRotation(id(e, "Red"), 75.0))
+    });
+    run(engine, Command::Undo);
+    let red = id(engine, "Red");
+    step(engine, "Move “Red” into or out of a group", |e| {
+        let command = Command::MoveToGroup {
+            item: red,
+            group: None,
+        };
+        run(e, command);
+    });
+    run(engine, Command::Undo);
+    let entry = engine.find_item(id(engine, "Red")).unwrap();
+    assert_eq!((entry.group, &entry.hotkeys), (Some(group), &keys));
+    let name = engine.find_item(group).unwrap().name.clone();
+    step(engine, &format!("Ungroup “{name}”"), |e| {
+        run(e, Command::Ungroup(group))
+    });
+    let after = (seen(engine), names(engine).len());
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    assert!(
+        near(before.0.x, after.0.x) && near(before.0.y, after.0.y),
+        "{before:?} is not {after:?}"
+    );
+    assert!(near(before.0.rotation, after.0.rotation));
+    assert_eq!(before.1, after.1);
+    let red = id(engine, "Red");
+    assert_eq!(engine.find_item(red).unwrap().hotkeys, keys);
+}
+
+/// A scene in the scene, and several sources moved into a group.
+fn scenes_in_scenes(engine: &mut Engine) {
+    let other = scene_id(engine, "Other");
+    step(engine, "Add “Other”", |e| {
+        run(e, Command::AddSceneSource(other))
+    });
+    run(engine, Command::Undo);
+    let group = id(engine, "Group");
+    let both = [id(engine, "Red"), id(engine, "Clip")];
+    step(engine, "Move “Red” into or out of a group", |e| {
+        for item in both {
+            let group = Some(group);
+            run(e, Command::MoveToGroup { item, group });
+        }
+    });
+    run(engine, Command::Undo);
+}
+
 fn properties_and_filters(engine: &mut Engine) {
     let green = id(engine, "Green");
     step(engine, "Change “Green”", |e| {
@@ -440,7 +508,7 @@ fn adding_and_removing(engine: &mut Engine) {
     for _ in 0..4 {
         run(engine, Command::Undo);
     }
-    assert_eq!(names(engine), ["Green", "Clip", "Group", "Red", "New"]);
+    assert_eq!(names(engine), ["Clip", "Group", "Green", "Red", "New"]);
     let entry = engine.find_any_item(id(engine, "Clip")).unwrap();
     assert_eq!(entry.hotkeys, keys);
     let sound = engine.audio.iter().find(|a| a.name == "Clip").unwrap();

@@ -726,6 +726,53 @@ fn scenes_switch() {
 }
 
 #[test]
+fn a_groups_items_are_asked_for_by_its_name() {
+    let app = Fake::new();
+    app.change(|state| {
+        let mut group = Scene {
+            id: 13,
+            name: "Bar".into(),
+            uuid: "uuid-Bar".into(),
+            ..Scene::default()
+        };
+        state.scenes[0].items.push(Item {
+            id: group.id,
+            number: 3,
+            name: group.name.clone(),
+            uuid: group.uuid.clone(),
+            enabled: true,
+            ..Item::default()
+        });
+        group.items.push(Item {
+            id: 14,
+            number: 1,
+            name: "Clip".into(),
+            uuid: "uuid-Clip".into(),
+            kind: ItemKind::Input("ffmpeg_source".into()),
+            enabled: true,
+            ..Item::default()
+        });
+        state.groups.push(group);
+    });
+    let server = start(&app);
+    let mut client = Client::login(&server);
+    let groups = client.get("GetGroupList", json!({}));
+    assert_eq!(groups["groups"], json!(["Bar"]));
+    let game = client.get("GetSceneItemList", json!({"sceneName": "Game"}));
+    assert_eq!(game["sceneItems"].as_array().unwrap().len(), 3);
+    assert_eq!(game["sceneItems"][2]["isGroup"], true);
+    let bar = client.get("GetGroupSceneItemList", json!({"sceneName": "Bar"}));
+    assert_eq!(bar["sceneItems"][0]["sourceName"], "Clip");
+    // Each request takes only its own.
+    let code = |client: &mut Client, name, scene| client.code(name, json!({"sceneName": scene}));
+    assert_eq!(code(&mut client, "GetGroupSceneItemList", "Game"), 602);
+    assert_eq!(code(&mut client, "GetSceneItemList", "Bar"), 602);
+    let hide = json!({"sceneName": "Bar", "sceneItemId": 1, "sceneItemEnabled": false});
+    assert_eq!(client.code("SetSceneItemEnabled", hide), 100);
+    assert_eq!(app.acted().len(), 1);
+}
+
+#[test]
 fn sound_changes() {
     let app = Fake::new();
     let server = start(&app);

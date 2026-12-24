@@ -192,6 +192,13 @@ impl Engine<'_> {
             C::SetSceneInMultiview(id, _) => scene(What::Multiview, *id).into(),
 
             C::AddSource(_) | C::CreateSource { .. } => Record::new(What::AddSource, "").into(),
+            C::AddSceneSource(_) => Record::new(What::AddSource, "").into(),
+            C::GroupSources(_) => Record::new(What::Group, "").into(),
+            C::Ungroup(id) => item(What::Ungroup, *id).into(),
+            // Several at once come one by one.
+            C::MoveToGroup { item: id, group } => (item(What::MoveToGroup, *id))
+                .joins(group.unwrap_or_default(), "members")
+                .into(),
             C::RemoveSource(id) => item(What::RemoveSource, *id).into(),
             C::RenameSource(id, _) => item(What::Rename, *id).into(),
             C::SetSourceVisible(id, on) => {
@@ -310,6 +317,8 @@ impl Engine<'_> {
             | C::SetAudioChannelState(..)
             // A hotkey is a setting, and a new link replaces a secret.
             | C::SetSceneHotkey(..)
+            // Nor is a closed row a change to the picture.
+            | C::SetGroupCollapsed(..)
             | C::SetItemHotkeys(..)
             | C::NewGuestLink(_)
             | C::ApplyProfile { .. }
@@ -513,7 +522,8 @@ impl Engine<'_> {
         let mut added = None;
         match label.what {
             What::AddSource => {
-                added = self.newest_item(&before);
+                // One that was there already (a scene) is selected now.
+                added = self.newest_item(&before).or(self.selected);
                 if let Some(entry) = added.and_then(|id| self.find_any_item(id)) {
                     label.name.clone_from(&entry.name);
                 }
@@ -776,6 +786,13 @@ impl Engine<'_> {
             .collect();
         drop(created);
         self.refresh_scenes();
+        // libobs doesn't fit a group to items that were put back in it.
+        for group in (self.scenes.iter().flat_map(|s| &s.items)).filter(|i| i.is_group) {
+            let uuid = source_uuid(&group.source);
+            if now.source(&uuid) != wanted.source(&uuid) {
+                drop(group.item.hold_size());
+            }
+        }
         for scene in &mut self.scenes {
             let uuid = uuid_of(scene);
             let Some(want) = wanted.app(&uuid) else {
@@ -795,11 +812,8 @@ impl Engine<'_> {
         };
         self.scenes.sort_by_key(|s| place(s).unwrap_or(usize::MAX));
         self.refresh_audio(wanted);
-        if let Some(preview) = &self.preview {
-            // The item the preview outlines may be a new one.
-            let entry = self.selected.and_then(|id| self.find_item(id));
-            preview.set_selection(entry.filter(|e| e.source.has_video()).map(|e| &e.item));
-        }
+        // The item the preview outlines may be a new one.
+        self.outline_selection();
 
         self.publish_scenes();
         self.publish_sources();
@@ -1046,28 +1060,10 @@ impl Engine<'_> {
     /// Reads the scenes' items again. An item keeps the id the UI knows if
     /// it has the number and the source of one that was there.
     fn refresh_scenes(&mut self) {
-        let mut scenes = std::mem::take(&mut self.scenes);
-        for scene in &mut scenes {
+        for scene in &mut self.scenes {
             scene.multiview = multiview::shown(&scene.scene);
-            let mut old = std::mem::take(&mut scene.items);
-            for item in scene.scene.items() {
-                let Some(source) = item.source() else {
-                    continue;
-                };
-                let known = old.iter().position(|e| {
-                    e.item.number() == item.number() && e.source.source_ptr() == source.source_ptr()
-                });
-                let known = known.map(|at| old.swap_remove(at));
-                let id = known.as_ref().map_or_else(|| self.next_id(), |e| e.id);
-                let mut entry = super::ItemEntry::new(id, item, source);
-                if let Some(known) = known {
-                    entry.vertical = known.vertical;
-                    entry.hotkeys = known.hotkeys;
-                }
-                scene.items.push(entry);
-            }
         }
-        self.scenes = scenes;
+        self.reread_scenes();
     }
 
     /// Removes the scenes that `wanted` doesn't have. If one is the current

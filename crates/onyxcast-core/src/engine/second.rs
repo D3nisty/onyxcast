@@ -5,8 +5,11 @@
 
 use std::time::{Duration, Instant};
 
-use onyxcast_obs::{ActiveSource, AsSource, Canvas, ItemTurn, Scene, SceneItem, Source, Transform};
+use onyxcast_obs::{
+    ActiveSource, AsSource, Canvas, Context, ItemTurn, Scene, SceneItem, Source, Transform,
+};
 
+use super::ItemEntry;
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::{ItemId, SceneId};
 
@@ -22,12 +25,24 @@ pub(super) struct SecondPicture {
     pub(super) transition: Option<(Source, End)>,
     overlay: Option<Overlay>,
     pub(super) scenes: Vec<SecondScene>,
+    /// What the scenes here show for the groups.
+    views: Vec<GroupView>,
     pub(super) canvas: Canvas,
     pub(super) size: (u32, u32),
 }
 
-/// The second version of a scene: the sources that show in it.
+/// A stand-in for a group (see [`Context::group_view`]).
+struct GroupView {
+    id: ItemId,
+    view: Source,
+    /// What its filters were copied from.
+    filters: Vec<String>,
+}
+
+/// The second version of a scene, or of a group's members: the sources that
+/// show in it.
 pub(super) struct SecondScene {
+    /// The scene's, or the group's item's: they never are the same.
     pub(super) id: SceneId,
     pub(super) scene: Scene,
     pub(super) items: Vec<SecondItem>,
@@ -100,6 +115,7 @@ impl SecondPicture {
             transition: None,
             overlay,
             scenes: Vec::new(),
+            views: Vec::new(),
             canvas,
             size,
         }
@@ -122,13 +138,14 @@ impl SecondPicture {
         self.shown.as_ref().map(|(id, _)| *id)
     }
 
-    /// Removes the scenes that aren't there any more.
+    /// Removes the scenes and groups that aren't there any more.
     pub(super) fn keep(&mut self, exists: impl Fn(SceneId) -> bool) {
         if self.scenes.iter().any(|s| !exists(s.id)) {
             // One may be what a transition leaves.
             self.end_transition();
             self.scenes.retain(|s| exists(s.id));
         }
+        self.views.retain(|v| exists(v.id));
     }
 
     /// Lets go of the scenes.
@@ -137,6 +154,7 @@ impl SecondPicture {
         self.canvas.set_channel(0, None);
         self.shown = None;
         self.scenes.clear();
+        self.views.clear();
     }
 
     /// Puts the scene the transition moves to on the canvas itself.
@@ -235,14 +253,16 @@ impl SecondPicture {
 
     /// Makes `id`'s version here hold just what `wanted` says, bottom first.
     /// `hidden` finds the main picture's item of a source that was hidden
-    /// there and is to go like it, with its own transition.
+    /// there and is to go like it, with its own transition. For a group's
+    /// members, `within` is the scene they show in.
     pub(super) fn sync_scene<'m>(
         &mut self,
         id: SceneId,
+        within: SceneId,
         wanted: &[Wanted],
         hidden: impl Fn(ItemId) -> Option<&'m SceneItem>,
     ) {
-        let seen = self.shown.as_ref().is_some_and(|(shown, _)| *shown == id);
+        let seen = self.shows() == Some(within);
         let Some(index) = self.ensure_scene(id) else {
             return;
         };
@@ -335,19 +355,63 @@ impl SecondPicture {
         let Some(scene) = self.scenes.iter_mut().find(|s| s.id == id) else {
             return;
         };
-        let now: Vec<String> = (main.filters().iter())
-            .map(|f| {
-                let (kind, on) = (f.full_type_id(), f.is_enabled());
-                format!("{kind} {on} {} {}", f.name(), f.settings_json())
-            })
-            .collect();
-        if now != scene.filters
-            && let Some(source) = scene.scene.as_source()
-        {
-            source.mirror_filters(main);
-            scene.filters = now;
+        if let Some(source) = scene.scene.as_source() {
+            mirror(main, &source, &mut scene.filters);
         }
     }
+
+    /// What a scene here is to show for `group`: the group as it is in the
+    /// main picture, or if `own` its members' version here, which has to be
+    /// there already, with the group's filters.
+    pub(super) fn group_view(
+        &mut self,
+        ctx: &Context,
+        group: &ItemEntry,
+        own: bool,
+    ) -> Option<Source> {
+        let at = match self.views.iter().position(|v| v.id == group.id) {
+            Some(at) => at,
+            None => {
+                let members = self.scene(group.id).filter(|_| own);
+                if own && members.is_none() {
+                    return None;
+                }
+                let members = members.map(|s| &s.scene as &dyn AsSource);
+                let view = (ctx.group_view(&group.source, members))
+                    .map_err(|err| log::warn!("a group is missing in a second picture: {err}"))
+                    .ok()?;
+                self.views.push(GroupView {
+                    id: group.id,
+                    view,
+                    filters: Vec::new(),
+                });
+                self.views.len() - 1
+            }
+        };
+        let view = &mut self.views[at];
+        if own && mirror(&group.source, &view.view, &mut view.filters) {
+            // Copied along: this picture is where the group shows.
+            view.view.set_withheld(false);
+        }
+        view.view.new_ref()
+    }
+}
+
+/// Gives `to` copies of the filters `from` has, if they aren't the ones it
+/// got before, as noted in `known`. Returns whether it did.
+fn mirror(from: &Source, to: &Source, known: &mut Vec<String>) -> bool {
+    let now: Vec<String> = (from.filters().iter())
+        .map(|f| {
+            let (kind, on) = (f.full_type_id(), f.is_enabled());
+            format!("{kind} {on} {} {}", f.name(), f.settings_json())
+        })
+        .collect();
+    if now == *known {
+        return false;
+    }
+    to.mirror_filters(from);
+    *known = now;
+    true
 }
 
 /// Removes an item, also while its own transition runs: libobs only lets go

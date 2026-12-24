@@ -82,6 +82,16 @@ impl ItemEntry {
     }
 }
 
+/// An item as the main picture has it, but showing `source`.
+fn as_in_main<'a>(item: &'a ItemEntry, source: &'a Source) -> Wanted<'a> {
+    Wanted {
+        id: item.id,
+        source,
+        transform: item.item.transform(),
+        like: Some(&item.item),
+    }
+}
+
 impl Engine<'_> {
     /// [`crate::Command::SetShownIn`].
     pub(super) fn set_shown_in(&mut self, id: ItemId, shown_in: ShownIn) {
@@ -91,20 +101,28 @@ impl Engine<'_> {
         if entry.shown_in == shown_in || !entry.can_be_selective() {
             return;
         }
+        let name = entry.name.clone();
         let was_used = self.selective_used();
-        let entry = self.find_any_item(id).expect("found above");
+        self.mark_source(id, shown_in);
+        self.explain_mark(&name, shown_in, was_used);
+        self.publish_sources();
+        self.save_collection();
+    }
+
+    /// Marks the source of an item, for all its items.
+    pub(super) fn mark_source(&mut self, id: ItemId, shown_in: ShownIn) {
+        let Some(entry) = self.find_any_item(id) else {
+            return;
+        };
         entry.source.set_private_text(KEY, shown_in.key());
         entry.source.set_withheld(shown_in == ShownIn::Recording);
-        let (name, source) = (entry.name.clone(), entry.source.source_ptr());
+        let source = entry.source.source_ptr();
         for item in self.scenes.iter_mut().flat_map(|s| &mut s.items) {
             if item.source.source_ptr() == source {
                 item.shown_in = shown_in;
             }
         }
         log::info!("a source is shown in: {shown_in:?}");
-        self.explain_mark(&name, shown_in, was_used);
-        self.publish_sources();
-        self.save_collection();
     }
 
     /// Says what the change means, where it isn't what the user expects.
@@ -231,8 +249,13 @@ impl Engine<'_> {
     }
 
     pub(super) fn poll_selective(&mut self) {
-        if let Some(picture) = &mut self.selective.picture {
-            picture.poll();
+        let Some(picture) = &mut self.selective.picture else {
+            return;
+        };
+        picture.poll();
+        if self.has_groups() {
+            // libobs moves the members when one gets another size.
+            self.follow_scenes();
         }
     }
 
@@ -293,6 +316,9 @@ impl Engine<'_> {
         };
         for scene in &self.scenes {
             picture.ensure_scene(scene.id);
+            for group in scene.items.iter().filter(|i| i.is_group) {
+                picture.ensure_scene(group.id);
+            }
         }
         // Scenes in scenes show the version here too.
         let nested: Vec<(usize, Source)> = (self.scenes.iter())
@@ -306,25 +332,40 @@ impl Engine<'_> {
             (stand_ins.iter().chain(&nested)).find_map(|(of, here)| (*of == ptr).then_some(here))
         };
         for scene in &self.scenes {
-            let wanted: Vec<Wanted> = (scene.items.iter())
-                .filter(|i| i.visible && i.source.has_video() && i.shown_in.in_recording())
-                .map(|i| Wanted {
-                    id: i.id,
-                    source: instead(&i.source).unwrap_or(&i.source),
-                    transform: i.item.transform(),
-                    like: Some(&i.item),
-                })
-                .collect();
-            picture.sync_scene(scene.id, &wanted, |id| {
+            let hidden = |id: ItemId| {
                 let hidden = scene.items.iter().find(|i| i.id == id && !i.visible)?;
                 Some(&hidden.item)
-            });
+            };
+            let recorded = |group: Option<ItemId>| {
+                (scene.level(group))
+                    .filter(|i| i.visible && i.source.has_video() && i.shown_in.in_recording())
+            };
+            let mut groups: Vec<(ItemId, Source)> = Vec::new();
+            for group in scene.items.iter().filter(|i| i.is_group) {
+                let members: Vec<Wanted> = recorded(Some(group.id))
+                    .map(|i| as_in_main(i, instead(&i.source).unwrap_or(&i.source)))
+                    .collect();
+                picture.sync_scene(group.id, scene.id, &members, hidden);
+                let view = picture.group_view(&self.ctx, group, true);
+                groups.extend(view.map(|view| (group.id, view)));
+            }
+            let wanted: Vec<Wanted> = recorded(None)
+                .filter_map(|i| {
+                    let source = if i.is_group {
+                        &groups.iter().find(|(group, _)| *group == i.id)?.1
+                    } else {
+                        instead(&i.source).unwrap_or(&i.source)
+                    };
+                    Some(as_in_main(i, source))
+                })
+                .collect();
+            picture.sync_scene(scene.id, scene.id, &wanted, hidden);
             if let Some(source) = scene.scene.as_source() {
                 picture.sync_filters(scene.id, &source);
             }
         }
         picture.show(live, through);
-        picture.keep(|id| self.scenes.iter().any(|s| s.id == id));
+        picture.keep(|id| super::groups::has_scene(&self.scenes, id));
         // One may be used up now.
         self.prepare_transitions();
     }
@@ -338,7 +379,11 @@ impl Engine<'_> {
         let mut now: Vec<(usize, Source)> = Vec::new();
         for item in self.scenes.iter().flat_map(|s| &s.items) {
             let ptr = item.source.source_ptr() as usize;
-            if item.shown_in != ShownIn::Recording || now.iter().any(|(of, _)| *of == ptr) {
+            // A group gets a view there anyway.
+            if item.shown_in != ShownIn::Recording
+                || item.is_group
+                || now.iter().any(|(of, _)| *of == ptr)
+            {
                 continue;
             }
             if let Some(at) = old.iter().position(|(of, _)| *of == ptr) {

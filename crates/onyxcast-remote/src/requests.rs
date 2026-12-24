@@ -93,6 +93,7 @@ pub const REQUESTS: &[&str] = &[
     "SetSourceFilterEnabled",
     // Scene items
     "GetSceneItemList",
+    "GetGroupSceneItemList",
     "GetSceneItemId",
     "GetSceneItemSource",
     "CreateSceneItem",
@@ -270,7 +271,7 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
             Found::Input(input) => {
                 json!({"videoActive": input.active, "videoShowing": input.showing})
             }
-            Found::Scene(scene) => {
+            Found::Scene(scene) | Found::Group(scene) => {
                 let live = state.program == Some(scene.id) || is_nested_live(state, scene);
                 let shown = live || state.current == Some(scene.id);
                 json!({"videoActive": live, "videoShowing": shown})
@@ -290,7 +291,10 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
                 "scenes": json::scenes(state),
             })
         }
-        "GetGroupList" => json!({"groups": group_names(state)}),
+        "GetGroupList" => {
+            let names: Vec<&str> = state.groups.iter().map(|g| g.name.as_str()).collect();
+            json!({"groups": names})
+        }
         "GetCurrentProgramScene" => {
             let scene = state.program_scene().ok_or_else(Failure::not_ready)?;
             json!({
@@ -675,8 +679,9 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
 
         // --- Scene items ---
         "GetSceneItemList" => json!({"sceneItems": json::items(call.scene()?)}),
+        "GetGroupSceneItemList" => json!({"sceneItems": json::items(call.group()?)}),
         "GetSceneItemId" => {
-            let scene = call.scene()?;
+            let scene = call.scene_or_group()?;
             let name = fields.text("sourceName")?;
             let skip = fields.number_or_none("searchOffset", -1.0..=8192.0)?;
             let mut matching = scene.items.iter().filter(|i| i.name == name);
@@ -713,7 +718,11 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
             })?;
             json!({"sceneItemId": number})
         }
-        "RemoveSceneItem" => return call.done(Action::RemoveItem(call.item()?.1.id)),
+        "RemoveSceneItem" => {
+            // Not from a group, as in OBS.
+            call.scene()?;
+            return call.done(Action::RemoveItem(call.item()?.1.id));
+        }
         "GetSceneItemTransform" => {
             json!({"sceneItemTransform": json::transform(&call.item()?.1.transform)})
         }
@@ -924,17 +933,10 @@ impl State {
     fn scene_named(&self, name: &str) -> Option<&Scene> {
         self.scenes.iter().find(|s| s.name == name)
     }
-}
 
-/// The groups in the scenes, once each.
-fn group_names(state: &State) -> Vec<&str> {
-    let mut names: Vec<&str> = Vec::new();
-    for item in state.scenes.iter().flat_map(|s| &s.items) {
-        if item.kind == crate::ItemKind::Group && !names.contains(&item.name.as_str()) {
-            names.push(&item.name);
-        }
+    fn scenes_and_groups(&self) -> impl Iterator<Item = &Scene> {
+        self.scenes.iter().chain(&self.groups)
     }
-    names
 }
 
 /// Whether the live scene shows `scene`, itself or through others.
@@ -950,7 +952,7 @@ fn is_nested_live(state: &State, scene: &Scene) -> bool {
             if item.uuid == scene.uuid {
                 return true;
             }
-            open.extend(state.scenes.iter().find(|s| s.uuid == item.uuid));
+            open.extend(state.scenes_and_groups().find(|s| s.uuid == item.uuid));
         }
     }
     false
@@ -960,20 +962,21 @@ fn is_nested_live(state: &State, scene: &Scene) -> bool {
 enum Found<'a> {
     Input(&'a Input),
     Scene(&'a Scene),
+    Group(&'a Scene),
 }
 
 impl<'a> Found<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Input(input) => &input.name,
-            Self::Scene(scene) => &scene.name,
+            Self::Scene(scene) | Self::Group(scene) => &scene.name,
         }
     }
 
     fn filters(&self) -> &'a [Filter] {
         match self {
             Self::Input(input) => &input.filters,
-            Self::Scene(scene) => &scene.filters,
+            Self::Scene(scene) | Self::Group(scene) => &scene.filters,
         }
     }
 }
@@ -1021,6 +1024,9 @@ impl Call<'_> {
         if let Some(scene) = state.scenes.iter().find(|s| is(&s.name, &s.uuid)) {
             return Ok(Found::Scene(scene));
         }
+        if let Some(group) = state.groups.iter().find(|s| is(&s.name, &s.uuid)) {
+            return Ok(Found::Group(group));
+        }
         match state.inputs.iter().find(|i| is(&i.name, &i.uuid)) {
             Some(input) => Ok(Found::Input(input)),
             None => failure(
@@ -1037,6 +1043,10 @@ impl Call<'_> {
     fn scene(&self) -> Result<&Scene> {
         match self.find("sceneName", "sceneUuid")? {
             Found::Scene(scene) => Ok(scene),
+            Found::Group(_) => failure(
+                status::INVALID_RESOURCE_TYPE,
+                "The specified source is not a scene. (Is group)",
+            ),
             Found::Input(_) => failure(
                 status::INVALID_RESOURCE_TYPE,
                 "The specified source is not a scene.",
@@ -1044,10 +1054,26 @@ impl Call<'_> {
         }
     }
 
+    fn group(&self) -> Result<&Scene> {
+        match self.find("sceneName", "sceneUuid")? {
+            Found::Group(group) => Ok(group),
+            _ => failure(
+                status::INVALID_RESOURCE_TYPE,
+                "The specified source is not a group.",
+            ),
+        }
+    }
+
+    /// What requests about one item take: a group is the scene of its
+    /// members.
+    fn scene_or_group(&self) -> Result<&Scene> {
+        self.group().or_else(|_| self.scene())
+    }
+
     fn input(&self) -> Result<&Input> {
         match self.find("inputName", "inputUuid")? {
             Found::Input(input) => Ok(input),
-            Found::Scene(_) => failure(
+            Found::Scene(_) | Found::Group(_) => failure(
                 status::INVALID_RESOURCE_TYPE,
                 "The specified source is not an input.",
             ),
@@ -1103,7 +1129,7 @@ impl Call<'_> {
 
     /// The scene item `sceneItemId` names, with its place.
     fn item(&self) -> Result<(usize, &Item)> {
-        let scene = self.scene()?;
+        let scene = self.scene_or_group()?;
         let number = self.fields.number("sceneItemId", 0.0..=9e15)? as i64;
         let mut items = scene.items.iter().enumerate();
         items.find(|(_, i)| i.number == number).ok_or_else(|| {
@@ -1123,8 +1149,8 @@ impl Call<'_> {
 
     fn need_free_name(&self, name: &str) -> Result<()> {
         let state = &*self.state;
-        let taken =
-            state.scene_named(name).is_some() || state.inputs.iter().any(|i| i.name == name);
+        let taken = state.scenes_and_groups().any(|s| s.name == name)
+            || state.inputs.iter().any(|i| i.name == name);
         if taken {
             return failure(
                 status::RESOURCE_ALREADY_EXISTS,

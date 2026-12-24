@@ -47,12 +47,22 @@ fn role(kind: Option<SourceKind>) -> Role {
     }
 }
 
-fn laid(entry: &ItemEntry) -> Laid {
+/// The same for a group with these sources that can be seen.
+fn group_role(kinds: impl Iterator<Item = Option<SourceKind>>) -> Role {
+    let roles: Vec<Role> = kinds.map(role).collect();
+    // A camera in a frame is still a camera, but a game with one isn't.
+    [Role::Content, Role::Camera]
+        .into_iter()
+        .find(|role| roles.contains(role))
+        .unwrap_or(Role::Decoration)
+}
+
+fn laid(entry: &ItemEntry, role: Role) -> Laid {
     let (width, height) = entry.item.source_size();
     let crop = entry.item.crop();
     let side = |size: u32, a: u32, b: u32| size.saturating_sub(a.saturating_add(b)) as f32;
     Laid {
-        role: role(entry.kind),
+        role,
         // A new source shows where it shows in the horizontal picture.
         visible: entry.vertical.map_or(entry.visible, |p| p.visible),
         size: (
@@ -70,26 +80,39 @@ fn laid(entry: &ItemEntry) -> Laid {
 fn plan(scene: &mut SceneEntry, main: (f32, f32), canvas: (u32, u32)) -> bool {
     let sized = |i: &ItemEntry| {
         let (w, h) = i.item.source_size();
-        w > 0 && h > 0
+        // An empty group never gets one.
+        (w > 0 && h > 0) || (i.is_group && scene.level(Some(i.id)).next().is_none())
     };
-    let layout = &mut scene.vertical;
-    let was_sized = |id: ItemId| layout.laid.contains(&(id, true));
+    let was_sized = |id: ItemId| scene.vertical.laid.contains(&(id, true));
+    // A group is placed as one, so its members aren't.
+    let placed = |i: &ItemEntry| i.group.is_none() && i.source.has_video();
     let mut now: Vec<(ItemId, bool)> = (scene.items.iter())
-        .filter(|i| i.source.has_video())
+        .filter(|i| placed(i))
         .map(|i| (i.id, was_sized(i.id) || sized(i)))
         .collect();
     // Another order isn't another layout.
     now.sort_unstable();
-    let missing = (scene.items.iter()).any(|i| i.source.has_video() && i.vertical.is_none());
-    if !missing && (layout.manual || layout.laid == now) {
+    let missing = (scene.items.iter()).any(|i| placed(i) && i.vertical.is_none());
+    if !missing && (scene.vertical.manual || scene.vertical.laid == now) {
         return false;
     }
-    let items: Vec<&mut ItemEntry> = (scene.items.iter_mut())
-        .filter(|i| i.source.has_video())
+    let laid: Vec<Laid> = (scene.items.iter())
+        .filter(|i| placed(i))
+        .map(|i| {
+            let members = scene.level(Some(i.id));
+            let seen = members.filter(|m| m.visible && m.source.has_video());
+            let role = if i.is_group {
+                group_role(seen.map(|m| m.kind))
+            } else {
+                role(i.kind)
+            };
+            laid(i, role)
+        })
         .collect();
-    let laid: Vec<Laid> = items.iter().map(|i| laid(i)).collect();
+    let layout = &mut scene.vertical;
+    let items = scene.items.iter_mut().filter(|i| placed(i));
     let places = first_layout(&laid, main, (canvas.0 as f32, canvas.1 as f32));
-    for ((entry, laid), transform) in items.into_iter().zip(laid).zip(places) {
+    for ((entry, laid), transform) in items.zip(laid).zip(places) {
         if layout.manual && entry.vertical.is_some() {
             continue;
         }
@@ -242,21 +265,30 @@ impl Engine<'_> {
             return;
         };
         for scene in &self.scenes {
-            let wanted: Vec<Wanted> = (scene.items.iter())
+            let groups: Vec<(ItemId, onyxcast_obs::Source)> = (scene.items.iter())
+                .filter(|i| i.is_group)
+                .filter_map(|i| Some((i.id, vertical.group_view(&self.ctx, i, false)?)))
+                .collect();
+            let wanted: Vec<Wanted> = (scene.level(None))
                 .filter_map(|i| {
                     let place = i.vertical.filter(|p| p.visible)?;
+                    let source = if i.is_group {
+                        &groups.iter().find(|(id, _)| *id == i.id)?.1
+                    } else {
+                        &i.source
+                    };
                     (i.source.has_video()).then_some(Wanted {
                         id: i.id,
-                        source: &i.source,
+                        source,
                         transform: place.transform,
                         like: None,
                     })
                 })
                 .collect();
-            vertical.sync_scene(scene.id, &wanted, |_| None);
+            vertical.sync_scene(scene.id, scene.id, &wanted, |_| None);
         }
         vertical.show(live, through);
-        vertical.keep(|id| self.scenes.iter().any(|s| s.id == id));
+        vertical.keep(|id| super::groups::has_scene(&self.scenes, id));
         self.sync_vertical_view();
         if changed {
             self.publish_sources();
@@ -515,7 +547,8 @@ impl Engine<'_> {
             };
             // By number first: a source can be in a scene twice.
             for exact in [true, false] {
-                for entry in scene.items.iter_mut().filter(|i| i.vertical.is_none()) {
+                let without = |i: &&mut ItemEntry| i.group.is_none() && i.vertical.is_none();
+                for entry in scene.items.iter_mut().filter(without) {
                     let same = |i: &SavedItem| {
                         i.source == entry.name && (!exact || i.number == entry.item.number())
                     };
@@ -585,7 +618,9 @@ pub(super) fn set_layout(scene: &mut SceneEntry, saved: &Value) {
     let Some(saved) = SavedLayouts::from_json(&saved).and_then(|mut s| s.scenes.pop()) else {
         return;
     };
-    for entry in &mut scene.items {
+    // What is in a group has no place of its own, and may have the number
+    // of something else.
+    for entry in scene.items.iter_mut().filter(|i| i.group.is_none()) {
         let number = entry.item.number();
         let place = saved.items.iter().find(|i| i.number == number);
         entry.vertical = place.map(|i| i.placement);

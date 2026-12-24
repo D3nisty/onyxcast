@@ -168,7 +168,7 @@ struct SceneEntry {
     id: SceneId,
     name: String,
     scene: Scene,
-    /// Bottom-most first, as libobs orders them.
+    /// Bottom-most first, as libobs orders them; a group's right before it.
     items: Vec<ItemEntry>,
     /// "Switch to scene" hotkey; kept here, so a rename keeps it.
     hotkey: Option<String>,
@@ -196,6 +196,10 @@ struct ItemEntry {
     is_scene: bool,
     /// Which guest it is, if it is one.
     guest: Option<crate::guests::Note>,
+    /// The group it is in: it follows that in libobs, but stands right
+    /// below it here (see `groups`).
+    group: Option<ItemId>,
+    is_group: bool,
     item: SceneItem,
     source: Source,
 }
@@ -218,6 +222,8 @@ impl ItemEntry {
             vertical: None,
             shown_in: selective::mark_of(&source),
             guest: guests::note(&source),
+            group: None,
+            is_group: item.is_group(),
             item,
             source,
         }
@@ -377,6 +383,10 @@ struct Engine<'a> {
     quick_transitions: Vec<crate::QuickTransition>,
     cpu: Option<CpuUsage>,
     remote: remote::Remote,
+    /// The scenes that can be shown in the current one, as last told.
+    nestable: std::cell::RefCell<Vec<SceneId>>,
+    /// See [`Engine::await_groups`].
+    groups_settle: std::cell::Cell<Option<Instant>>,
     /// The collection's automatic scene switching.
     switching: switching::Switching,
     history: undo::History,
@@ -535,6 +545,8 @@ impl<'a> Engine<'a> {
             quick_transitions: Vec::new(),
             cpu: CpuUsage::start(),
             remote: remote::Remote::default(),
+            nestable: Default::default(),
+            groups_settle: Default::default(),
             switching: Default::default(),
             history: Default::default(),
             overlay,
@@ -825,6 +837,11 @@ impl<'a> Engine<'a> {
                 name,
                 settings,
             } => self.create_source(scene, kind, &name, &settings),
+            C::AddSceneSource(id) => self.add_scene_source(id),
+            C::GroupSources(items) => self.group_sources(&items),
+            C::Ungroup(id) => self.ungroup(id),
+            C::MoveToGroup { item, group } => self.move_to_group(item, group),
+            C::SetGroupCollapsed(id, collapsed) => self.set_group_collapsed(id, collapsed),
             C::RemoveSource(id) => self.remove_source(id),
             C::SetSourceVisible(id, visible) => self.set_source_visible(id, visible),
             C::ToggleSourceVisible(id) => self.toggle_source_visible(id),
@@ -948,7 +965,9 @@ impl<'a> Engine<'a> {
             C::NudgeSource(id, dx, dy) => {
                 if self.can_move(id)
                     && let Some(entry) = self.find_item(id)
+                    && let Some(frame) = self.frame(id)
                 {
+                    let (dx, dy) = frame.distance((dx, dy));
                     entry.item.move_by(dx, dy);
                     self.publish_transforms();
                     self.save_collection();
@@ -995,6 +1014,7 @@ impl<'a> Engine<'a> {
         (own.into_iter().chain(self.remote.look_in()))
             .chain(self.switching.look_in())
             .chain(self.history_look_in())
+            .chain(self.groups_wait())
             .min()
     }
 
@@ -1027,6 +1047,7 @@ impl<'a> Engine<'a> {
         self.poll_camera_install();
         self.poll_stream();
         self.poll_bandwidth_test();
+        self.poll_groups();
         self.poll_vertical();
         self.poll_selective();
         self.send_stats();
@@ -1047,7 +1068,7 @@ impl<'a> Engine<'a> {
             .current_scene()
             .map(|scene| {
                 (scene.items.iter())
-                    .filter(|i| i.visible && i.kind == Some(SourceKind::Game))
+                    .filter(|i| scene.shows(i) && i.kind == Some(SourceKind::Game))
                     .filter_map(|i| game_exe(&i.source.settings_json()))
                     .collect()
             })
@@ -1073,8 +1094,8 @@ impl<'a> Engine<'a> {
         let rect = (self.selected)
             .filter(|&id| self.can_move(id))
             .and_then(|id| self.find_item(id))
-            .filter(|e| e.visible && e.source.has_video())
-            .map(|e| e.item.item_box());
+            .filter(|e| self.current_scene().is_some_and(|s| s.shows(e)) && e.source.has_video())
+            .map(|e| self.box_on_canvas(e));
         if rect != self.sent_selection {
             self.sent_selection = rect;
             self.emit(Event::SelectionRect(rect));
@@ -1112,9 +1133,8 @@ impl<'a> Engine<'a> {
                 if let Some(rgba) = self.safe_area_color {
                     display.set_safe_area_color(rgba);
                 }
-                let selected = self.selected.and_then(|id| self.find_item(id));
-                display.set_selection(selected.map(|e| &e.item));
                 self.preview = Some(display);
+                self.outline_selection();
                 self.recording_view_lost();
                 self.update_preview_source();
             }
@@ -1195,7 +1215,7 @@ impl<'a> Engine<'a> {
                     self.resize_transitions();
                     // Items that filled the old canvas fill the new one;
                     // anything placed otherwise stays where it is.
-                    for item in self.scenes.iter().flat_map(|s| &s.items) {
+                    for item in self.scenes.iter().flat_map(|s| s.level(None)) {
                         if item.item.is_fit_to(old.0, old.1) {
                             item.item.fit_to(wanted.base_width, wanted.base_height);
                         }
@@ -1276,12 +1296,15 @@ impl<'a> Engine<'a> {
             return;
         };
         let was_current = self.current == Some(id);
-        // Dropping the entry removes the scene from libobs, and libobs
-        // removes it from scenes that show it nested.
+        // Dropping the entry removes the scene from libobs; scenes that
+        // show it nested, or in a group, lose it first.
         let removed = self.scenes.remove(index);
-        for scene in &mut self.scenes {
-            scene.items.retain(|i| i.name != removed.name);
+        for scene in &self.scenes {
+            for item in scene.items.iter().filter(|i| i.name == removed.name) {
+                scene.take_out(item);
+            }
         }
+        self.reread_scenes();
         drop(removed);
         if self.studio && self.program == Some(id) {
             // The live scene is gone: the one being edited goes live at once
@@ -1297,6 +1320,8 @@ impl<'a> Engine<'a> {
             self.select_scene(next);
         } else {
             self.publish_scenes();
+            // It may have been in the current one.
+            self.publish_sources();
             self.save_collection();
         }
     }
@@ -1452,6 +1477,8 @@ impl<'a> Engine<'a> {
     }
 
     fn publish_scenes(&self) {
+        self.nestable.replace(self.nestable_scenes());
+        let nestable = self.nestable.borrow();
         self.emit(Event::Scenes {
             scenes: self
                 .scenes
@@ -1461,6 +1488,7 @@ impl<'a> Engine<'a> {
                     name: s.name.clone(),
                     hotkey: s.hotkey.clone(),
                     multiview: s.multiview,
+                    nestable: nestable.contains(&s.id),
                 })
                 .collect(),
             current: self.current,
@@ -1561,6 +1589,8 @@ impl<'a> Engine<'a> {
                 return None;
             }
         };
+        let taken: Vec<i64> = entry.level(None).map(|i| i.item.number()).collect();
+        item.settle_number(&taken);
         if fills {
             item.fit_to(canvas.0, canvas.1);
         }
@@ -1576,12 +1606,11 @@ impl<'a> Engine<'a> {
         let Some(scene) = self.scene_with(id) else {
             return;
         };
-        let Some(index) = scene.items.iter().position(|i| i.id == id) else {
+        let Some(entry) = scene.items.iter().find(|i| i.id == id) else {
             return;
         };
-        let entry = scene.items.remove(index);
-        entry.item.remove();
-        drop(entry);
+        scene.take_out(entry);
+        self.reread_scenes();
         self.publish_sources();
         self.save_collection();
     }
@@ -1606,6 +1635,7 @@ impl<'a> Engine<'a> {
         self.check_game_capture();
         self.check_filter_owner();
         self.check_item_transitions();
+        self.check_nesting();
         let items = self
             .current_scene()
             .map(|scene| {
@@ -1616,6 +1646,9 @@ impl<'a> Engine<'a> {
                     .map(|i| SourceInfo {
                         id: i.id,
                         name: i.name.clone(),
+                        group: i.group,
+                        is_group: i.is_group,
+                        collapsed: i.is_group && i.item.is_collapsed(),
                         kind: i.kind,
                         type_name: i.type_name.clone(),
                         missing_plugin: i.missing_plugin,
@@ -1644,6 +1677,11 @@ impl<'a> Engine<'a> {
 
     /// [`Event::Transforms`] for the current scene.
     fn publish_transforms(&self) {
+        self.emit_transforms();
+        self.await_groups();
+    }
+
+    fn emit_transforms(&self) {
         let items = self
             .current_scene()
             .map(|scene| {
@@ -1688,10 +1726,7 @@ impl<'a> Engine<'a> {
             return;
         }
         self.selected = id;
-        if let Some(preview) = &self.preview {
-            let entry = id.and_then(|id| self.find_item(id));
-            preview.set_selection(entry.filter(|e| e.source.has_video()).map(|e| &e.item));
-        }
+        self.outline_selection();
         self.emit(Event::Selected(id));
         self.publish_properties();
         self.show_in_source_view();
@@ -1782,42 +1817,45 @@ impl<'a> Engine<'a> {
     ) {
         match action {
             MouseAction::Press => {
-                let hit = self.hit_test(picture, x, y, pixel);
-                self.select(hit.map(|(id, _, _)| id));
+                let hit = self.hit_test(picture, (x, y), pixel);
+                self.select(hit.map(|(id, _)| id));
                 // A locked source, or any in a locked preview, is only selected.
-                let hit = hit.filter(|&(id, _, _)| self.can_move(id));
-                self.drag = hit.map(|(item, mut from, handle)| {
+                let hit = hit.filter(|&(id, _)| self.can_move(id));
+                self.drag = hit.and_then(|(id, handle)| {
+                    let frame = self.frame_in(id, picture)?;
+                    let item = self.placed(id, picture)?;
                     let mut start_crop = None;
-                    if crop
-                        && matches!(handle, Some(Handle::Side(..)))
-                        && let Some(item) = self.placed(item, picture)
-                    {
+                    // libobs doesn't crop groups.
+                    if crop && matches!(handle, Some(Handle::Side(..))) && !item.is_group() {
                         // Cropping cuts the picture where it shows now.
                         item.drop_bounds();
-                        from = item.item_box();
                         let t = item.transform();
                         start_crop = Some((t.crop, (t.scale_x, t.scale_y)));
                     }
-                    Drag {
+                    Some(Drag {
                         picture,
-                        item,
-                        start: (x, y),
-                        from,
+                        item: id,
+                        start: frame.in_frame((x, y)),
+                        from: frame.boxed(&item.item_box()),
+                        frame,
                         handle,
                         crop: start_crop,
                         moved: false,
-                    }
+                    })
                 });
             }
             MouseAction::Move => {
-                let canvas = self.canvas_of(picture);
                 let Some(drag) = self.drag.as_mut().filter(|d| d.picture == picture) else {
                     return;
                 };
                 drag.moved = true;
                 let id = drag.item;
-                let crop = cropped(drag, (x, y));
-                let to = dragged(drag, (x, y), pixel, free, canvas);
+                let at = drag.frame.in_frame((x, y));
+                let crop = cropped(drag, at);
+                let area = drag.frame.canvas;
+                let size = (area.width, area.height);
+                let to = dragged(drag, at, pixel * drag.frame.scale, free, size);
+                let to = drag.frame.unboxed(&to);
                 if let Some(item) = self.placed(id, picture) {
                     match crop {
                         Some(crop) => item.crop_to(crop),
@@ -1844,87 +1882,78 @@ impl<'a> Engine<'a> {
     }
 
     /// What a press at `x`, `y` grabs: a handle of the selected source, or
-    /// else the top-most visible source under the point.
+    /// else the top-most visible source under the point. A group is grabbed
+    /// as one, unless a source in it is selected.
     fn hit_test(
         &self,
         picture: Picture,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
         pixel: f32,
-    ) -> Option<(ItemId, ItemBox, Option<Handle>)> {
+    ) -> Option<(ItemId, Option<Handle>)> {
+        let scene = self.current_scene()?;
         // The vertical picture only has the items that show in it.
         let shown = |i: &ItemEntry| {
-            (i.visible || picture == Picture::Vertical)
+            (scene.shows(i) || picture == Picture::Vertical)
                 .then(|| self.placed(i.id, picture))
                 .flatten()
                 .map(SceneItem::item_box)
         };
         if let Some(entry) = self.selected.and_then(|id| self.find_item(id))
-            && let Some(rect) = shown(entry)
+            && let Some(own) = shown(entry)
+            && let Some(frame) = self.frame_in(entry.id, picture)
         {
-            let handle = handle_at(&rect, self.canvas_of(picture), (x, y), pixel);
+            // Where the preview draws them.
+            let seen = match picture {
+                Picture::Horizontal => self.box_on_canvas(entry),
+                Picture::Vertical => own,
+            };
+            let handle = handle_at(&seen, self.canvas_of(picture), (x, y), pixel);
+            let handle = handle.map(|h| frame.handle(h));
             // A locked source has no handles to grab.
             if handle.is_some() && self.can_move(entry.id) {
-                return Some((entry.id, rect, handle));
+                return Some((entry.id, handle));
             }
         }
-        self.current_scene()?
-            .items
-            .iter()
-            .rev()
+        let items: Vec<&ItemEntry> = scene.level(None).collect();
+        let hit = (items.into_iter().rev())
             .filter(|i| i.source.has_video())
             // What can't be seen there is only grabbed once it is selected.
             .filter(|i| match picture {
                 Picture::Horizontal => self.selective.sees(i.shown_in),
                 Picture::Vertical => i.shown_in.in_stream(),
             })
-            .filter_map(|i| Some((i.id, shown(i)?)))
+            .filter_map(|i| Some((i, shown(i)?)))
             .find(|(_, r)| r.contains((x, y)))
-            .map(|(id, rect)| (id, rect, None))
+            .map(|(i, _)| i)?;
+        let member = (picture == Picture::Horizontal && hit.is_group)
+            .then(|| self.selected_member_at(hit.id, (x, y)))
+            .flatten();
+        Some((member.unwrap_or(hit).id, None))
     }
 
-    /// Moves an item to `index` in its scene's stack, 0 at the bottom.
+    /// Moves an item to `index` in its scene's or its group's stack, 0 at
+    /// the bottom.
     fn move_source_to(&mut self, id: ItemId, index: usize) {
-        let Some(scene) = self.scene_with(id) else {
-            return;
-        };
-        let Some(from) = scene.items.iter().position(|i| i.id == id) else {
-            return;
-        };
-        let to = index.min(scene.items.len() - 1);
-        let entry = scene.items.remove(from);
-        entry.item.set_position(to);
-        scene.items.insert(to, entry);
-        self.publish_sources();
-        self.save_collection();
+        self.restack(id, |_, _| index);
     }
 
     fn move_source(&mut self, id: ItemId, order: Order) {
-        let Some(scene) = self.scene_with(id) else {
-            return;
-        };
-        let Some(index) = scene.items.iter().position(|i| i.id == id) else {
-            return;
-        };
-        let entry = scene.items.remove(index);
-        entry.item.move_order(order);
-        // `items` is bottom-most first, like libobs' order.
-        let to = match order {
-            Order::Up => (index + 1).min(scene.items.len()),
-            Order::Down => index.saturating_sub(1),
-            Order::Top => scene.items.len(),
-            Order::Bottom => 0,
-        };
-        scene.items.insert(to, entry);
-        self.publish_sources();
-        self.save_collection();
+        self.restack(id, groups::stacked(order));
     }
 
     fn arrange_source(&mut self, id: ItemId, arrange: Arrange) {
-        let Some(entry) = self.find_item(id) else {
+        let (Some(entry), Some(frame)) = (self.find_item(id), self.frame(id)) else {
             return;
         };
-        arrange_item(&entry.item, arrange, self.canvas_size());
+        let size = (
+            frame.canvas.width.round() as u32,
+            frame.canvas.height.round() as u32,
+        );
+        arrange_item(&entry.item, arrange, size);
+        if arrange != Arrange::Reset {
+            Self::shift_to(&entry.item, &frame);
+        }
+        drop(frame);
         // Reset also clears the crop.
         if self.selected == Some(id) {
             self.publish_properties();
@@ -2012,10 +2041,6 @@ impl<'a> Engine<'a> {
             .load_sources(&with_guests)
             .map_err(|e| e.to_string())?;
         let mut scenes: Vec<Scene> = sources.iter().filter_map(Source::as_scene).collect();
-        // Also the ones that are only in a group, which the app doesn't list.
-        for source in &sources {
-            selective::mark_of(source);
-        }
         drop(sources);
         if scenes.is_empty() {
             return Err(tr!("it has no scenes").into());
@@ -2036,19 +2061,13 @@ impl<'a> Engine<'a> {
         for scene in scenes {
             let scene_id = self.next_id();
             let scene_name = scene.name();
-            let mut items = Vec::new();
-            for item in scene.items() {
-                let Some(source) = item.source() else {
-                    continue;
-                };
-                let mut entry = ItemEntry::new(self.next_id(), item, source);
-                entry.hotkeys =
-                    (file.item_hotkeys).of(&scene_name, entry.item.number(), &entry.name);
+            let mut items = self.read_items(scene.items(), Vec::new());
+            item_hotkeys::give(&file.item_hotkeys, &scene_name, &mut items);
+            for entry in &items {
                 monitoring::hold_if_muted(&entry.source);
                 if entry.missing_plugin && !missing.contains(&entry.type_name) {
                     missing.push(entry.type_name.clone());
                 }
-                items.push(entry);
             }
             let name = scene.name();
             self.scenes.push(SceneEntry {
@@ -2288,15 +2307,7 @@ impl<'a> Engine<'a> {
     /// devices are always listed. Runs again when libobs signals a source's
     /// audio turning on or off.
     fn sync_scene_audio(&mut self) {
-        let wanted: Vec<(String, Source)> = self
-            .current_scene()
-            .map(|scene| {
-                (scene.items.iter().rev())
-                    .filter(|i| i.visible && carries_sound(&i.source))
-                    .filter_map(|i| Some((i.name.clone(), i.source.new_ref()?)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let wanted = self.heard_sources();
         let before: Vec<String> = (self.audio.iter())
             .filter(|a| a.channel.is_none())
             .map(|a| a.name.clone())
@@ -2751,6 +2762,7 @@ mod editing;
 mod enhanced;
 mod file_transitions;
 mod filters;
+mod groups;
 mod guests;
 mod interact;
 mod isolated;

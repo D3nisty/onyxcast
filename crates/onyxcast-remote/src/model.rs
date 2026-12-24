@@ -13,6 +13,9 @@ pub type Id = u64;
 pub struct State {
     /// In the order the app lists them, top first.
     pub scenes: Vec<Scene>,
+    /// The groups in them, once each. A group is a scene of its own with
+    /// its item's id; the scenes only have that item.
+    pub groups: Vec<Scene>,
     /// The scene being edited: in studio mode the preview's.
     pub current: Option<Id>,
     /// The scene that is live.
@@ -42,6 +45,7 @@ pub struct State {
     pub record_dir: String,
 }
 
+/// A scene or a group.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene {
     pub id: Id,

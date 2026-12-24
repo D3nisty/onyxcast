@@ -7,6 +7,8 @@ export struct SceneRow {
     name: string,
     // The multiview shows it.
     multiview: bool,
+    // It can be shown in the current scene.
+    nestable: bool,
 }
 
 // A quick transition button: its id and label ("Fade 300 ms").
@@ -19,6 +21,15 @@ export struct SourceRow {
     id: int,
     name: string,
     kind: string,
+    // The group it is in, or -1; its row comes after the group's.
+    group: int,
+    // A group, and whether its row is closed.
+    is-group: bool,
+    collapsed: bool,
+    // Its group is hidden, so it is too.
+    group-hidden: bool,
+    // Ctrl+clicked, to be grouped.
+    marked: bool,
     visible: bool,
     interactive: bool,
     locked: bool,
@@ -33,6 +44,18 @@ export struct SourceRow {
     // There is a vertical picture and it can be in it; and whether it is.
     has-vertical: bool,
     vertical: bool,
+}
+
+// What the Sources panel's toolbar can do with the selection
+// (src/groups.rs).
+export struct SourcePlace {
+    // The top-most or bottom-most of its scene or group, so it can't move
+    // further that way.
+    top: bool,
+    bottom: bool,
+    is-group: bool,
+    // It, or the marked sources, can go into a new group.
+    groupable: bool,
 }
 
 // Somebody in the scene through a link (docs/concept.md §5.32).
@@ -602,6 +625,7 @@ export global App {
     // The selected source (the core reports changes, e.g. from a click in
     // the preview).
     in-out property <int> selected-source: -1;
+    in property <SourcePlace> selected-place;
 
     // What Ctrl+Z and Ctrl+Y would undo and redo, in words; empty: nothing.
     in property <string> undo-what;
@@ -668,6 +692,14 @@ export global App {
     callback run-quick-transition(int);
     // "up", "down", "top" or "bottom".
     callback move-source(int, string);
+    // Groups (src/groups.rs): closes or opens a group's row; marks a source
+    // or takes the mark off, and off all; groups the marked sources, or
+    // without any the selected one; takes a group apart.
+    callback set-group-collapsed(int, bool);
+    callback mark-source(int);
+    callback unmark-sources();
+    callback group-sources();
+    callback ungroup-source(int);
     // "fit", "stretch", "center" or "reset".
     callback arrange-source(int, string);
     // A property of the selected source changed, by row index.

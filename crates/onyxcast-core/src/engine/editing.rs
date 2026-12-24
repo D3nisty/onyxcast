@@ -3,9 +3,9 @@
 //! pasting a copied transform or filter chain onto a source.
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{SceneItem, Source, Transform};
+use onyxcast_obs::{Source, Transform};
 
-use super::{Engine, ItemEntry, SceneEntry, unique_name};
+use super::{Engine, SceneEntry, unique_name};
 use crate::{AudioId, FilterOwner, ItemId, SceneId};
 
 impl Engine<'_> {
@@ -21,19 +21,13 @@ impl Engine<'_> {
             Err(err) => return self.notice(tr!("Could not duplicate the scene: {0}", err)),
         };
         // libobs copies placement, visibility and order; the lock is made
-        // sure of here, item by item in the same order.
-        let locks: Vec<bool> = (original.scene.items().iter())
-            .map(SceneItem::is_locked)
-            .collect();
-        let mut items = Vec::new();
-        for (n, item) in scene.items().into_iter().enumerate() {
-            let Some(source) = item.source() else {
-                continue;
-            };
-            if let Some(&locked) = locks.get(n) {
-                item.set_locked(locked);
-            }
-            items.push(ItemEntry::new(self.next_id(), item, source));
+        // sure of here, item by item in the same order. A group is a new
+        // one with the same sources in it.
+        let locks: Vec<bool> = original.items.iter().map(|i| i.locked).collect();
+        let mut items = self.read_items(scene.items(), Vec::new());
+        for (item, locked) in items.iter_mut().zip(locks) {
+            item.item.set_locked(locked);
+            item.locked = locked;
         }
         let copy = self.next_id();
         let vertical = self.copied_layout(index, &mut items);
@@ -76,9 +70,13 @@ impl Engine<'_> {
     }
 
     /// Whether the mouse and the arrow keys may move or resize `id`: the
-    /// preview isn't locked, nor is the source.
+    /// preview isn't locked, nor is the source or its group.
     pub(super) fn can_move(&self, id: ItemId) -> bool {
-        !self.preview_locked && self.find_item(id).is_some_and(|e| !e.locked)
+        let locked = |scene: &SceneEntry| {
+            let entry = scene.items.iter().find(|i| i.id == id)?;
+            Some(entry.locked || scene.group_of(entry).is_some_and(|g| g.locked))
+        };
+        !self.preview_locked && self.current_scene().and_then(locked) == Some(false)
     }
 
     /// [`crate::Command::SetAudioHidden`].

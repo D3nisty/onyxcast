@@ -114,6 +114,9 @@ export global Icons {
     // A context menu entry with a submenu, folded and unfolded.
     out property <string> submenu: "\u{E76C}";
     out property <string> submenu-open: "\u{E70D}";
+    // Making a group of sources (GroupList) and taking one apart (AllApps).
+    out property <string> group: "\u{F168}";
+    out property <string> ungroup: "\u{E71D}";
     // The chat's emote picker (Emoji2).
     out property <string> emoji: "\u{E76E}";
     out property <string> search: "\u{E721}";
@@ -615,6 +618,16 @@ export component ListRow inherits Rectangle {
     // Keeps the text whole while the extra children (e.g. a description)
     // still have room to give: they shrink and elide first.
     in property <bool> text-first;
+    // A row under another one, moved in below its text.
+    in property <bool> nested;
+    // A row with others under it: 0 has none, 1 closed, 2 open.
+    in property <int> fold;
+    callback fold-clicked();
+    // Ctrl+click reports `mark-clicked` instead of `clicked`; whether the
+    // row is marked so.
+    in property <bool> markable;
+    in property <bool> marked;
+    callback mark-clicked();
     callback clicked();
     callback double-clicked();
     // A right-click (on release, as Windows does): opens its context menu.
@@ -624,23 +637,43 @@ export component ListRow inherits Rectangle {
 
     height: Theme.row-height;
     border-radius: Theme.radius-md;
+    border-width: root.marked ? 1px : 0px;
+    border-color: Theme.accent;
     background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
     accessible-role: list-item;
     accessible-label: root.text;
     accessible-item-selectable: root.selectable;
-    accessible-item-selected: root.selectable && root.selected;
+    accessible-item-selected: root.selectable && (root.selected || root.marked);
+    accessible-expandable: root.fold > 0;
+    accessible-expanded: root.fold == 2;
     accessible-action-default => {
         root.clicked();
     }
+    accessible-action-expand => {
+        if root.fold > 0 {
+            root.fold-clicked();
+        }
+    }
 
     touch := TouchArea {
+        // Ctrl was held as the button went down.
+        property <bool> marking;
         clicked => {
-            root.clicked();
+            if self.marking {
+                root.mark-clicked();
+            } else {
+                root.clicked();
+            }
         }
         double-clicked => {
-            root.double-clicked();
+            if !self.marking {
+                root.double-clicked();
+            }
         }
         pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                self.marking = root.markable && event.modifiers.control;
+            }
             if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
                 root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -648,9 +681,30 @@ export component ListRow inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: Theme.space-sm;
+        padding-left: root.nested ? Theme.row-height + Theme.space-sm : root.fold > 0 ? Theme.space-xs : Theme.space-sm;
         padding-right: Theme.space-sm;
         spacing: Theme.space-sm;
+        if root.fold > 0: VerticalLayout {
+            alignment: center;
+            Button {
+                height: Theme.row-height - 4px;
+                width: self.height;
+                flat: true;
+                icon: root.fold == 2 ? Icons.submenu-open : Icons.submenu;
+                text: @tr("Open or close {}", root.text);
+                clicked => {
+                    root.fold-clicked();
+                }
+            }
+        }
+        if root.marked: Text {
+            text: Icons.check;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm;
+            color: Theme.accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
         Text {
             text: root.text;
             color: root.dimmed ? Theme.fg-muted : Theme.fg-primary;

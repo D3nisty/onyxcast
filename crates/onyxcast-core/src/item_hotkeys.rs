@@ -50,10 +50,10 @@ impl ItemHotkeys {
 pub(crate) struct SavedItemHotkeys(BTreeMap<String, BTreeMap<String, ItemHotkeys>>);
 
 impl SavedItemHotkeys {
-    /// Takes them out of a `sources` list.
-    pub(crate) fn take(sources: &mut Value) -> Self {
+    /// Takes them out of these lists of sources.
+    pub(crate) fn take<'v>(lists: impl IntoIterator<Item = &'v mut Value>) -> Self {
         let mut found: BTreeMap<String, BTreeMap<String, ItemHotkeys>> = BTreeMap::new();
-        for scene in scenes(sources) {
+        for scene in lists.into_iter().flat_map(scenes) {
             let Some(name) = scene.get("name").and_then(Value::as_str) else {
                 continue;
             };
@@ -103,10 +103,10 @@ pub(crate) fn with_item_hotkeys(
     let Ok(mut saved) = serde_json::from_str::<Value>(&sources) else {
         return sources;
     };
-    let Some(list) = saved.get_mut("sources") else {
-        return sources;
-    };
-    for scene in scenes(list) {
+    // Those of what is in a group are the group's.
+    let lists = (saved.as_object_mut().into_iter().flatten())
+        .filter(|(name, _)| ["sources", "groups"].contains(&name.as_str()));
+    for scene in lists.flat_map(|(_, list)| scenes(list)) {
         let items = (scene.get("name").and_then(Value::as_str)).and_then(|n| hotkeys.get(n));
         let Some(items) = items else {
             continue;
@@ -138,10 +138,10 @@ pub(crate) fn with_item_hotkeys(
     saved.to_string()
 }
 
-/// The scenes in a `sources` list.
+/// The scenes and groups in a `sources` list.
 fn scenes(sources: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
     (sources.as_array_mut().into_iter().flatten())
-        .filter(|s| s.get("id").and_then(Value::as_str) == Some("scene"))
+        .filter(|s| matches!(s.get("id").and_then(Value::as_str), Some("scene" | "group")))
         .filter_map(Value::as_object_mut)
 }
 
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn they_are_taken_from_libobs() {
         let mut sources = collection();
-        let saved = SavedItemHotkeys::take(&mut sources);
+        let saved = SavedItemHotkeys::take([&mut sources]);
         let both = saved.of("Game", 4, "Cam");
         assert_eq!(both, ItemHotkeys::toggle(Some("Ctrl+F5".into())));
         assert!(both.is_toggle());
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn they_are_saved_as_obs_does() {
         let mut sources = collection();
-        let saved = SavedItemHotkeys::take(&mut sources);
+        let saved = SavedItemHotkeys::take([&mut sources]);
         let text = json!({ "sources": sources, "groups": [] }).to_string();
         let hotkeys = BTreeMap::from([
             (
@@ -234,7 +234,7 @@ mod tests {
         );
         assert!(chat.get("libobs.show_scene_item.1").is_none());
         // And read again.
-        let again = SavedItemHotkeys::take(&mut written["sources"]);
+        let again = SavedItemHotkeys::take([&mut written["sources"]]);
         assert_eq!(again.of("Game", 7, "Cam"), saved.of("Game", 7, "Cam"));
         assert_eq!(again.of("Chat", 1, "Cam"), keys(None, Some("Alt+F2")));
         // Nothing to do.

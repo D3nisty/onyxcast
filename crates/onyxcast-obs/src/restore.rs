@@ -152,33 +152,6 @@ unsafe extern "C" fn put_items(job: *mut c_void, scene: *mut sys::obs_scene_t) {
 }
 
 impl Source {
-    /// The items of this scene or group, bottom-most first; none for other
-    /// sources.
-    pub fn scene_items(&self) -> Vec<SceneItem> {
-        unsafe extern "C" fn push(
-            _: *mut sys::obs_scene_t,
-            item: *mut sys::obs_sceneitem_t,
-            param: *mut c_void,
-        ) -> bool {
-            // SAFETY: `param` is the Vec below, alive for the enumeration;
-            // `item` is live during the callback, and we take our own
-            // reference to it.
-            unsafe {
-                sys::obs_sceneitem_addref(item);
-                (*param.cast::<Vec<SceneItem>>()).extend(SceneItem::from_owned(item));
-            }
-            true
-        }
-        let mut items: Vec<SceneItem> = Vec::new();
-        let scene = raw_scene(self);
-        if !scene.is_null() {
-            // SAFETY: the scene is live with its source; the callback only
-            // uses `items`.
-            unsafe { sys::obs_scene_enum_items(scene, Some(push), (&raw mut items).cast()) };
-        }
-        items
-    }
-
     /// Takes items out of this scene or group whose source was removed.
     /// libobs does so itself when it draws the scene next, which may be
     /// never, and until then the source keeps its UUID.

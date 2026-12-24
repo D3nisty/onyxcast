@@ -27,7 +27,7 @@ export component SyncSign inherits Rectangle {
             accessible-role: none;
         }
         if root.room: Text {
-            text: (root.offset > 0 ? "+" : "") + root.offset + " ms";
+            text: @tr("{} ms", (root.offset > 0 ? "+" : "") + root.offset);
             font-family: Theme.family-mono;
             font-size: Theme.size-sm;
             color: Theme.fg-muted;

@@ -218,6 +218,7 @@ impl Engine<'_> {
         let v = &self.video;
         State {
             scenes: self.scenes.iter().map(remote_scene).collect(),
+            groups: self.remote_groups(),
             current: self.current,
             program: self.live_scene().map(|s| s.id),
             studio: self.studio,
@@ -248,6 +249,25 @@ impl Engine<'_> {
                 .display()
                 .to_string(),
         }
+    }
+
+    /// An imported collection may have a group in several scenes.
+    fn remote_groups(&self) -> Vec<onyxcast_remote::Scene> {
+        let mut groups: Vec<onyxcast_remote::Scene> = Vec::new();
+        for scene in &self.scenes {
+            for group in scene.items.iter().filter(|i| i.is_group) {
+                if !groups.iter().any(|g| g.name == group.name) {
+                    groups.push(onyxcast_remote::Scene {
+                        id: group.id,
+                        name: group.name.clone(),
+                        uuid: source_uuid(&group.source),
+                        items: scene.level(Some(group.id)).map(remote_item).collect(),
+                        filters: remote_filters(&group.source),
+                    });
+                }
+            }
+        }
+        groups
     }
 
     /// The mixer's own channels, then the scenes' sources, each once.
@@ -392,7 +412,21 @@ impl Engine<'_> {
                 source,
                 enabled,
             } => {
-                self.need_scene(scene)?;
+                let within = self.need_scene(scene)?;
+                if let Ok(nested) = self.remote_source(&source) {
+                    if nested.is_group() {
+                        return failure(
+                            status::INVALID_RESOURCE_STATE,
+                            "A group can only be in one scene.",
+                        );
+                    }
+                    if nested.shows(&within.scene) {
+                        return failure(
+                            status::RESOURCE_CREATION_FAILED,
+                            "The scene would show itself.",
+                        );
+                    }
+                }
                 if self.is_channel(&source) {
                     return failure(
                         status::INVALID_RESOURCE_STATE,
@@ -882,7 +916,7 @@ fn remote_scene(entry: &SceneEntry) -> onyxcast_remote::Scene {
         id: entry.id,
         name: entry.name.clone(),
         uuid: source_uuid(&entry.scene),
-        items: entry.items.iter().map(remote_item).collect(),
+        items: entry.level(None).map(remote_item).collect(),
         filters: filters.unwrap_or_default(),
     }
 }

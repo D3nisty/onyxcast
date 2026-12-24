@@ -646,6 +646,7 @@ mod tests {
             name: name.into(),
             hotkey: hotkey.map(Into::into),
             multiview: true,
+            nestable: false,
         }
     }
 

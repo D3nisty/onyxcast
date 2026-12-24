@@ -717,13 +717,14 @@ export component PropertiesPanel inherits Panel {
                     font-size: Theme.size-sm;
                     wrap: word-wrap;
                 }
-                Text {
+                if !App.selected-place.is-group: Text {
                     text: @tr("Crop (source pixels cut off each side)");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
                     wrap: word-wrap;
                 }
-                HorizontalLayout {
+                // Groups can't be cropped.
+                if !App.selected-place.is-group: HorizontalLayout {
                     spacing: Theme.space-xs;
                     alignment: start;
                     CropField {
@@ -765,7 +766,7 @@ export component PropertiesPanel inherits Panel {
                         }
                     }
                 }
-                Text {
+                if !App.selected-place.is-group: Text {
                     text: @tr("Or switch the preview to Crop (or hold Alt) and drag a corner or edge inwards to cut that side off, e.g. to show only the game chat.");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;

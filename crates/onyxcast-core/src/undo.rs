@@ -231,6 +231,11 @@ fn keep(list: &mut Value, stays: impl Fn(&Value) -> bool) {
 }
 
 fn key_source(source: &mut Value, own: &[&str]) {
+    // No keys are the same as none: a group has no entry for an item that
+    // was moved there, and one without keys for an item made there.
+    if let Some(hotkeys) = source.get_mut("hotkeys").and_then(Value::as_object_mut) {
+        hotkeys.retain(|_, keys| keys.as_array().is_none_or(|k| !k.is_empty()));
+    }
     key_filters(source, own);
     if !has_items(source) {
         return;
@@ -312,6 +317,14 @@ pub(crate) struct Change {
 #[cfg(test)]
 impl Change {
     /// For the tests' own scenes only: this isn't for a log.
+    /// Whether both are the same number but for what counting a group's
+    /// pixels anew rounds.
+    #[cfg(test)]
+    pub(crate) fn is_rounding(&self) -> bool {
+        let number = |v: &Option<Value>| v.as_ref().and_then(Value::as_f64);
+        (number(&self.before).zip(number(&self.after))).is_some_and(|(a, b)| (a - b).abs() < 1e-3)
+    }
+
     pub(crate) fn describe(&self) -> String {
         let Self {
             path,
@@ -522,6 +535,9 @@ pub(crate) enum What {
     Crop,
     Transform,
     ArrangeCameras,
+    Group,
+    Ungroup,
+    MoveToGroup,
     Properties,
     Guest,
     AddFilter,
@@ -575,6 +591,9 @@ impl Label {
             What::Crop => tr!("Crop “{0}”", name),
             What::Transform => tr!("Place “{0}”", name),
             What::ArrangeCameras => tr!("Arrange cameras").into(),
+            What::Group => tr!("Group sources").into(),
+            What::Ungroup => tr!("Ungroup “{0}”", name),
+            What::MoveToGroup => tr!("Move “{0}” into or out of a group", name),
             What::Properties => tr!("Change “{0}”", name),
             What::Guest => tr!("Change the guest “{0}”", name),
             What::AddFilter => tr!("Add a filter to “{0}”", name),

@@ -9,7 +9,7 @@
 //! transform and crop.
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::align;
+use onyxcast_obs::Rect;
 
 use super::Engine;
 use crate::{CameraLayout, SourceKind};
@@ -88,16 +88,23 @@ impl Engine<'_> {
         };
         // Bottom-most first: the main camera leads.
         let cameras: Vec<_> = (scene.items.iter())
-            .filter(|i| i.visible && (i.kind == Some(SourceKind::Camera) || i.guest.is_some()))
+            .filter(|i| i.kind == Some(SourceKind::Camera) || i.guest.is_some())
+            .filter(|i| scene.shows(i))
             .collect();
         if cameras.len() < 2 {
             self.notice(tr!("Add at least two cameras to this scene first"));
             return;
         }
         for (entry, (x, y, w, h)) in cameras.iter().zip(cells(layout, cameras.len(), canvas)) {
-            entry.item.reset_transform();
-            entry.item.fit_inside(w, h);
-            entry.item.place(x, y, align::LEFT | align::TOP);
+            self.put_in_cell(
+                entry.id,
+                Rect {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                },
+            );
         }
         log::info!("arranged {} cameras: {layout:?}", cameras.len());
         if self.selected.is_some() {

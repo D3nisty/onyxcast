@@ -501,28 +501,39 @@ impl Scene {
 
     /// The scene's items, bottom-most first.
     pub fn items(&self) -> Vec<SceneItem> {
-        unsafe extern "C" fn push(
-            _: *mut sys::obs_scene_t,
-            item: *mut sys::obs_sceneitem_t,
-            param: *mut c_void,
-        ) -> bool {
-            // SAFETY: `param` is the Vec below, alive for the enumeration;
-            // `item` is live while the callback runs, and we take our own
-            // reference to it.
-            unsafe {
-                let items = &mut *param.cast::<Vec<SceneItem>>();
-                sys::obs_sceneitem_addref(item);
-                items.extend(SceneItem::from_owned(item));
-            }
-            true
-        }
-        let mut items: Vec<SceneItem> = Vec::new();
-        // SAFETY: the scene is live; the callback only uses `items`.
-        unsafe {
-            sys::obs_scene_enum_items(self.as_ptr(), Some(push), (&raw mut items).cast::<c_void>())
-        };
-        items
+        // SAFETY: the scene is live.
+        unsafe { items_of(self.as_ptr()) }
     }
+}
+
+/// The items of a scene, or of the one a group is made of, bottom-most
+/// first.
+///
+/// # Safety
+/// `scene` must be live, or null (no items).
+pub(crate) unsafe fn items_of(scene: *mut sys::obs_scene_t) -> Vec<SceneItem> {
+    unsafe extern "C" fn push(
+        _: *mut sys::obs_scene_t,
+        item: *mut sys::obs_sceneitem_t,
+        param: *mut c_void,
+    ) -> bool {
+        // SAFETY: `param` is the Vec below, alive for the enumeration;
+        // `item` is live while the callback runs, and we take our own
+        // reference to it.
+        unsafe {
+            let items = &mut *param.cast::<Vec<SceneItem>>();
+            sys::obs_sceneitem_addref(item);
+            items.extend(SceneItem::from_owned(item));
+        }
+        true
+    }
+    let mut items: Vec<SceneItem> = Vec::new();
+    // SAFETY: per the contract (libobs passes over null); the callback only
+    // uses `items`.
+    unsafe {
+        sys::obs_scene_enum_items(scene, Some(push), (&raw mut items).cast::<c_void>());
+    }
+    items
 }
 
 // --- SceneItem ----------------------------------------------------------------
@@ -895,6 +906,10 @@ impl SceneItem {
     /// picture where it shows: the item gets smaller instead of stretching
     /// what's left.
     pub fn crop_to(&self, crop: Crop) {
+        // libobs doesn't crop groups.
+        if self.is_group() {
+            return;
+        }
         self.drop_bounds();
         let source = self.source_size();
         self.set_transform(&(self.transform()).recropped(crop.fitted(source), source));
@@ -1025,7 +1040,7 @@ pub(crate) unsafe fn item_box(item: *mut sys::obs_sceneitem_t) -> ItemBox {
     unsafe { transform(item).item_box(cropped_size(item)) }
 }
 
-fn vec2(x: f32, y: f32) -> sys::vec2 {
+pub(crate) fn vec2(x: f32, y: f32) -> sys::vec2 {
     sys::vec2 {
         __bindgen_anon_1: sys::vec2__bindgen_ty_1 { ptr: [x, y] },
     }

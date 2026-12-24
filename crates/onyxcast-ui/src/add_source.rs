@@ -14,7 +14,8 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 
 use crate::docking::{Host, place_near_main};
 use crate::{
-    AddSourceWindow, Shell, SourceKindRow, current_shell, defer, init_window, native_handle,
+    AddSourceWindow, SceneRow, Shell, SourceKindRow, current_shell, defer, init_window,
+    native_handle,
 };
 
 /// How long "Add" waits for the new source before giving up.
@@ -35,6 +36,8 @@ pub(crate) struct State {
     kind: Cell<Option<SourceKind>>,
     /// The kinds matching the search.
     rows: Rc<VecModel<SourceKindRow>>,
+    /// The scenes "Scene" offers.
+    scenes: Rc<VecModel<SceneRow>>,
 }
 
 /// The headings of the dialog's list, in order.
@@ -45,6 +48,7 @@ enum Category {
     Media,
     Audio,
     Stream,
+    Scenes,
 }
 
 impl Category {
@@ -55,6 +59,7 @@ impl Category {
             Category::Media => tr!("Pictures, videos and text"),
             Category::Audio => tr!("Sound"),
             Category::Stream => tr!("Stream widgets and web"),
+            Category::Scenes => tr!("Scenes and groups"),
         }
     }
 }
@@ -293,12 +298,21 @@ fn guide(kind: SourceKind) -> Guide {
 /// The place of "Guest" after the kinds: not one of them, as adding it
 /// opens the dialog that makes the link (`crate::guests`).
 const GUEST: usize = SourceKind::ALL.len();
+/// "Scene": another scene shown in this one, chosen in the dialog.
+const SCENE: usize = GUEST + 1;
+/// "Group": an empty one, to move sources into.
+const GROUP: usize = GUEST + 2;
 
-/// Every kind and "Guest", by category, as the dialog lists them.
+/// Every kind, "Guest", "Scene" and "Group", by category, as the dialog
+/// lists them.
 pub(crate) fn rows() -> Vec<SourceKindRow> {
     let mut rows: Vec<(Category, SourceKindRow)> = (SourceKind::ALL.into_iter().enumerate())
         .map(|(index, kind)| (guide(kind).category, row(index, kind)))
-        .chain([(Category::Camera, guest_row())])
+        .chain([
+            (Category::Camera, guest_row()),
+            (Category::Scenes, scene_row()),
+            (Category::Scenes, group_row()),
+        ])
         .collect();
     rows.sort_by_key(|(category, row)| (*category, row.index));
     rows.into_iter().map(|(_, row)| row).collect()
@@ -328,6 +342,60 @@ fn guest_row() -> SourceKindRow {
         steps: ModelRc::new(VecModel::from(steps)),
         tip: tr!("Up to four guests can be invited at once, side by side in a new scene.").into(),
     }
+}
+
+fn scene_row() -> SourceKindRow {
+    let category: SharedString = Category::Scenes.name().into();
+    SourceKindRow {
+        index: SCENE as i32,
+        id: "scene".into(),
+        label: tr!("Scene").into(),
+        hint: tr!("another scene in this one").into(),
+        category: category.clone(),
+        heading: category,
+        description: tr!(
+            "Another of your scenes, with everything in it, as one source. What you change there changes here too."
+        )
+        .into(),
+        steps: steps([
+            tr!("Choose the scene above and add it."),
+            tr!("Place and size it in the preview like any other source."),
+            tr!("Switch to that scene whenever you want to change what is in it."),
+        ]),
+        tip: tr!(
+            "Good for what every scene shares, for example your camera with its frame: build it once and add it to the others."
+        )
+        .into(),
+    }
+}
+
+fn group_row() -> SourceKindRow {
+    let category: SharedString = Category::Scenes.name().into();
+    SourceKindRow {
+        index: GROUP as i32,
+        id: "group".into(),
+        label: tr!("Group").into(),
+        hint: tr!("several sources as one").into(),
+        category: category.clone(),
+        heading: category,
+        description: tr!(
+            "Holds several sources together: move, resize, show, hide, lock or filter them all at once."
+        )
+        .into(),
+        steps: steps([
+            tr!("Add it; it is empty at first."),
+            tr!("Right-click a source in Sources and choose \"Move into group\"."),
+            tr!("Click the arrow beside the group to see what is in it."),
+        ]),
+        tip: tr!(
+            "Quicker with sources you already have: hold Ctrl and click them in Sources, then press Group."
+        )
+        .into(),
+    }
+}
+
+fn steps(steps: [&str; 3]) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(steps.map(SharedString::from).to_vec()))
 }
 
 fn row(index: usize, kind: SourceKind) -> SourceKindRow {
@@ -425,6 +493,7 @@ pub(crate) fn open(shell: &Shell) {
         };
         init_window(shell, &window, Host::Main);
         window.set_kinds(ModelRc::from(shell.add_source.rows.clone()));
+        window.set_scenes(ModelRc::from(shell.add_source.scenes.clone()));
         window.on_search(|text| {
             if let Some(shell) = current_shell() {
                 search(&shell, &text);
@@ -449,6 +518,7 @@ pub(crate) fn open(shell: &Shell) {
     state.pending.set(false);
     state.added.set(None);
     search(shell, "");
+    scenes_changed(shell);
     if let Some(window) = &*shell.add_source_window.borrow() {
         window.set_query(SharedString::new());
         window.set_stage(0);
@@ -461,25 +531,55 @@ pub(crate) fn open(shell: &Shell) {
     }
 }
 
+/// The scenes or the current one changed: which ones "Scene" offers. The
+/// chosen one stays if it can.
+pub(crate) fn scenes_changed(shell: &Shell) {
+    let window = shell.add_source_window.borrow();
+    let Some(window) = &*window else {
+        return;
+    };
+    let scenes: Vec<SceneRow> = shell.scenes.iter().filter(|s| s.nestable).collect();
+    let chosen = window.get_scene();
+    if !scenes.iter().any(|s| s.id == chosen) {
+        window.set_scene(scenes.first().map_or(-1, |s| s.id));
+    }
+    shell.add_source.scenes.set_vec(scenes);
+}
+
 fn add(shell: &Shell, index: i32) {
     if index == GUEST as i32 {
         close(shell);
         // Once this window is gone, so the question belongs to the main one.
         return defer(crate::guests::invite);
     }
-    let Some(&kind) = SourceKind::ALL.get(usize::try_from(index).unwrap_or(usize::MAX)) else {
-        return;
+    if index == GROUP as i32 {
+        // Nothing to set up yet.
+        close(shell);
+        return shell.commands.send(Command::GroupSources(Vec::new()));
+    }
+    let (kind, command) = if index == SCENE as i32 {
+        let scene = (shell.add_source_window.borrow().as_ref())
+            .and_then(|w| u64::try_from(w.get_scene()).ok());
+        let Some(scene) = scene else {
+            return;
+        };
+        (None, Command::AddSceneSource(scene))
+    } else {
+        let Some(&kind) = SourceKind::ALL.get(usize::try_from(index).unwrap_or(usize::MAX)) else {
+            return;
+        };
+        (Some(kind), Command::AddSource(kind))
     };
     let state = &shell.add_source;
     if state.pending.get() || state.added.get().is_some() {
         return;
     }
     state.pending.set(true);
-    state.kind.set(Some(kind));
+    state.kind.set(kind);
     if let Some(window) = &*shell.add_source_window.borrow() {
         window.set_stage(1);
     }
-    shell.commands.send(Command::AddSource(kind));
+    shell.commands.send(command);
     // No new source (it failed, with a notice): back to choosing.
     Timer::single_shot(ADD_TIMEOUT, || {
         if let Some(shell) = current_shell()
@@ -620,15 +720,15 @@ mod tests {
     #[test]
     fn every_kind_is_listed_once_by_category() {
         let rows = rows();
-        // And "Guest".
-        assert_eq!(rows.len(), SourceKind::ALL.len() + 1);
+        // And "Guest", "Scene" and "Group".
+        assert_eq!(rows.len(), SourceKind::ALL.len() + 3);
         let mut seen: Vec<i32> = rows.iter().map(|r| r.index).collect();
         seen.sort_unstable();
-        assert_eq!(seen, (0..=SourceKind::ALL.len() as i32).collect::<Vec<_>>());
+        assert_eq!(seen, (0..=GROUP as i32).collect::<Vec<_>>());
         // Each category's kinds come together.
         let mut headings: Vec<SharedString> = rows.iter().map(|r| r.category.clone()).collect();
         headings.dedup();
-        assert_eq!(headings.len(), 5);
+        assert_eq!(headings.len(), 6);
     }
 
     #[test]
@@ -662,6 +762,8 @@ mod tests {
         assert!(found("webcam").contains(&"camera".into()));
         assert!(found("spotify").contains(&"now_playing".into()));
         assert!(found("vdo.ninja").contains(&"guest".into()));
+        assert!(found("group").contains(&"group".into()));
+        assert!(found("another scene").contains(&"scene".into()));
         assert!(found("zzz").is_empty());
     }
 }

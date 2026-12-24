@@ -33,6 +33,7 @@ mod emotes;
 mod enhanced;
 mod filters;
 mod fonts;
+mod groups;
 mod guests;
 mod hotkeys;
 mod i18n;
@@ -163,6 +164,8 @@ pub(crate) struct Shell {
     vertical: vertical_preview::VerticalPreview,
     /// The Multiview panel.
     multiview: multiview::Panel,
+    /// Groups in the Sources panel.
+    groups: groups::State,
     /// The Guests panel and its dialog.
     guests: guests::State,
     captions: captions::Captions,
@@ -383,6 +386,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         selection: Cell::new(None),
         vertical: vertical_preview::VerticalPreview::default(),
         multiview: multiview::Panel::default(),
+        groups: groups::State::default(),
         guests: guests::State::default(),
         captions,
         menus: context_menu::Menus::default(),
@@ -765,7 +769,6 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
 /// Gives an `App` global the shared models and connects its callbacks.
 fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.set_scenes(ModelRc::from(shell.scenes.clone()));
-    app.set_sources(ModelRc::from(shell.sources.clone()));
     app.set_source_kinds(ModelRc::from(shell.source_kinds.clone()));
     app.set_audio(ModelRc::from(shell.live.audio.clone()));
     app.set_levels(ModelRc::from(shell.live.levels.clone()));
@@ -802,6 +805,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     browser_docks::bind_app(shell, app, host);
     vertical_preview::bind_app(app, host);
     multiview::bind_app(app, host);
+    groups::bind_app(shell, app);
     guests::bind_app(shell, app);
     captions::bind_app(app);
     undo::bind_app(shell, app);
@@ -1083,6 +1087,7 @@ fn apply(shell: &Shell, event: Event) {
                     id: s.id as i32,
                     name: s.name.into(),
                     multiview: s.multiview,
+                    nestable: s.nestable,
                 })
                 .collect();
             shell
@@ -1096,33 +1101,11 @@ fn apply(shell: &Shell, event: Event) {
                 .find(|s| s.id == current)
                 .map(|s| s.name.to_string());
             plugins::event(shell, HostEvent::Scenes { names, current });
+            add_source::scenes_changed(shell);
         }
         Event::Sources(sources) => {
             let for_plugins = plugins::sources(&sources);
-            shell.sources.set_vec(
-                sources
-                    .into_iter()
-                    .map(|s| SourceRow {
-                        id: s.id as i32,
-                        name: s.name.into(),
-                        kind: if s.missing_plugin {
-                            tr!("{0} · plugin missing", s.type_name).into()
-                        } else {
-                            s.type_name.into()
-                        },
-                        visible: s.visible,
-                        interactive: s.interactive,
-                        locked: s.locked,
-                        has_video: s.has_video,
-                        isolated: s.record_separately,
-                        shown_in: s.shown_in.map_or("", selective::name).into(),
-                        camera: s.visible
-                            && (s.guest || s.kind == Some(onyxcast_core::SourceKind::Camera)),
-                        has_vertical: s.vertical.is_some(),
-                        vertical: s.vertical == Some(true),
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            groups::sources_changed(shell, sources);
             let empty = shell.sources.row_count() == 0;
             let flipped = shell.scene_empty.replace(empty) != empty;
             shell.each_app(|app| {
@@ -1248,6 +1231,7 @@ fn apply(shell: &Shell, event: Event) {
             shell.selected.set(item);
             let id = item.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_selected_source(id));
+            groups::selection_changed(shell, item);
             vertical_preview::selection_changed(shell);
             context_menu::selection_changed(shell);
             add_source::selection_changed(shell, item);

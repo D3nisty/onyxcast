@@ -5,6 +5,7 @@
 
 use onyxcast_obs::{Crop, ItemBox};
 
+use super::groups::Frame;
 use crate::ItemId;
 use crate::vertical::Picture;
 
@@ -13,7 +14,10 @@ pub(super) struct Drag {
     /// The preview it is in.
     pub picture: Picture,
     pub item: ItemId,
-    /// Where it started, in canvas pixels, and where the source was then.
+    /// The pixels the source's place is counted in, from the corner of its
+    /// canvas, which the rest is in.
+    pub frame: Frame,
+    /// Where it started, and where the source was then.
     pub start: (f32, f32),
     pub from: ItemBox,
     /// The handle being dragged, or `None` to move.
@@ -240,6 +244,7 @@ mod tests {
         Drag {
             picture: Picture::Horizontal,
             item: 1,
+            frame: Frame::canvas(HD),
             start: (0.0, 0.0),
             from,
             handle,

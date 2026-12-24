@@ -306,13 +306,17 @@ fn filter_changes(out: &mut Events, source: &str, old: &Filter, new: &Filter) {
     }
 }
 
-fn scenes(out: &mut Events, old: &State, new: &State) {
-    let named = |s: &Scene| json!({"sceneName": s.name, "sceneUuid": s.uuid});
-    for scene in &new.scenes {
-        match old.scenes.iter().find(|s| s.id == scene.id) {
+fn named(s: &Scene) -> Value {
+    json!({"sceneName": s.name, "sceneUuid": s.uuid})
+}
+
+/// What became of the scenes, or of the groups.
+fn scenes_or_groups(out: &mut Events, old: &[Scene], new: &[Scene], groups: bool) {
+    for scene in new {
+        match old.iter().find(|s| s.id == scene.id) {
             None => {
                 let mut data = named(scene);
-                data["isGroup"] = json!(false);
+                data["isGroup"] = json!(groups);
                 out.push(intent::SCENES, "SceneCreated", data);
                 // A duplicated scene has its items at once.
                 items(out, scene, &[]);
@@ -328,13 +332,18 @@ fn scenes(out: &mut Events, old: &State, new: &State) {
             }
         }
     }
-    for scene in &old.scenes {
-        if !new.scenes.iter().any(|s| s.id == scene.id) {
+    for scene in old {
+        if !new.iter().any(|s| s.id == scene.id) {
             let mut data = named(scene);
-            data["isGroup"] = json!(false);
+            data["isGroup"] = json!(groups);
             out.push(intent::SCENES, "SceneRemoved", data);
         }
     }
+}
+
+fn scenes(out: &mut Events, old: &State, new: &State) {
+    scenes_or_groups(out, &old.scenes, &new.scenes, false);
+    scenes_or_groups(out, &old.groups, &new.groups, true);
     let list = |s: &State| -> Vec<(u64, String)> {
         (s.scenes.iter().map(|s| (s.id, s.name.clone()))).collect()
     };
@@ -732,6 +741,33 @@ mod tests {
         new.scenes[0].items.remove(0);
         assert_eq!(names(&old, &new), ["SceneItemRemoved"]);
         assert_eq!(names(&new, &old), ["SceneItemCreated"]);
+    }
+
+    #[test]
+    fn groups_are_scenes_of_their_own() {
+        let mut old = base();
+        let member = old.scenes[0].items.remove(1);
+        old.groups = vec![Scene {
+            id: 50,
+            name: "Group".into(),
+            items: vec![member.clone()],
+            ..Scene::default()
+        }];
+        let mut new = old.clone();
+        new.groups[0].items[0].enabled = false;
+        let events = between(&old, &new);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].name, "SceneItemEnableStateChanged");
+        assert_eq!(events[0].data["sceneName"], "Group");
+        // Taken apart.
+        new = old.clone();
+        new.groups.clear();
+        new.scenes[0].items.push(member);
+        let events = between(&old, &new);
+        assert_eq!(events[0].name, "SceneItemCreated");
+        assert_eq!(events[1].name, "SceneRemoved");
+        assert_eq!(events[1].data["isGroup"], true);
+        assert_eq!(events.len(), 2, "the scene list stays");
     }
 
     #[test]

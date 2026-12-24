@@ -763,16 +763,13 @@ export component SourcesPanel inherits Panel {
     property <int> renaming: -1;
     property <string> rename-text;
     property <bool> can-edit: root.engine-ready && root.selected-source >= 0;
-    // The selection is the top-most or bottom-most source, so it can't
-    // move further that way (the list is top-most first).
-    property <bool> is-top: root.sources.length > 0 && root.sources[0].id == root.selected-source;
-    property <bool> is-bottom: root.sources.length > 0 && root.sources[root.sources.length - 1].id == root.selected-source;
     property <bool> interactive: root.selected-source >= 0 && App.source-interactive(root.selected-source);
     // The toolbar (QA F43): one row of icon buttons that always fits the
     // panel's width and never grows taller. The actions, most used first:
     // 0 Add, 1 Remove, 2 Properties, 3 Filters, 4 Interact (browser
-    // sources only), 5 Rename, 6 Move up, 7 Move down.
-    property <[int]> actions: root.interactive ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3, 5, 6, 7];
+    // sources only), 5 Rename, 6 Move up, 7 Move down, 8 Group or, for a
+    // group, 9 Ungroup.
+    property <[int]> actions: App.selected-place.is-group ? [0, 1, 2, 3, 5, 6, 7, 9] : root.interactive ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : [0, 1, 2, 3, 5, 6, 7, 8];
     // How many buttons fit in the row (at least two).
     property <int> slots: max(2, floor((root.width - 2 * Theme.space-sm + Theme.space-xs) / (Theme.control-height + Theme.space-xs)));
     property <bool> roomy: root.actions.length <= root.slots;
@@ -795,7 +792,9 @@ export component SourcesPanel inherits Panel {
         if a == 4 { return @tr("Interact"); }
         if a == 5 { return @tr("Rename"); }
         if a == 6 { return @tr("Move up"); }
-        @tr("Move down")
+        if a == 7 { return @tr("Move down"); }
+        if a == 8 { return @tr("verb" => "Group"); }
+        @tr("Ungroup")
     }
     pure function action-icon(a: int) -> string {
         if a == 0 { return Icons.add; }
@@ -805,12 +804,15 @@ export component SourcesPanel inherits Panel {
         if a == 4 { return Icons.interact; }
         if a == 5 { return Icons.rename; }
         if a == 6 { return Icons.up; }
-        Icons.down
+        if a == 7 { return Icons.down; }
+        if a == 8 { return Icons.group; }
+        Icons.ungroup
     }
     pure function action-enabled(a: int) -> bool {
         if a == 0 || a == 4 { return root.engine-ready; }
-        if a == 6 { return root.can-edit && !root.is-top; }
-        if a == 7 { return root.can-edit && !root.is-bottom; }
+        if a == 6 { return root.can-edit && !App.selected-place.top; }
+        if a == 7 { return root.can-edit && !App.selected-place.bottom; }
+        if a == 8 { return root.engine-ready && App.selected-place.groupable; }
         root.can-edit
     }
     function run(a: int) {
@@ -832,6 +834,10 @@ export component SourcesPanel inherits Panel {
             root.move-source(root.selected-source, "up");
         } else if a == 7 {
             root.move-source(root.selected-source, "down");
+        } else if a == 8 {
+            App.group-sources();
+        } else if a == 9 {
+            App.ungroup-source(root.selected-source);
         }
     }
 
@@ -864,9 +870,21 @@ export component SourcesPanel inherits Panel {
                 }
             }
             text: source.name;
-            dimmed: !source.visible;
+            dimmed: !source.visible || source.group-hidden;
             selected: source.id == root.selected-source;
+            nested: source.group >= 0;
+            fold: !source.is-group ? 0 : source.collapsed ? 1 : 2;
+            fold-clicked => {
+                App.set-group-collapsed(source.id, !source.collapsed);
+            }
+            // Ctrl+click marks several sources, to group them.
+            markable: !source.is-group && source.group < 0;
+            marked: source.marked;
+            mark-clicked => {
+                App.mark-source(source.id);
+            }
             clicked => {
+                App.unmark-sources();
                 root.selected-source = source.id;
                 root.select-source(source.id);
             }

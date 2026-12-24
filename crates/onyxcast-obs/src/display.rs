@@ -38,7 +38,7 @@ pub struct Display {
 /// reference to it, or null) and the source shown instead of the main view
 /// (one reference that also counts as showing it, or null).
 struct Shared {
-    selection: Mutex<*mut sys::obs_sceneitem_t>,
+    selection: Mutex<Selection>,
     source: Mutex<*mut sys::obs_source_t>,
     /// The canvas shown instead of the main one (one reference to it), or
     /// null.
@@ -50,6 +50,9 @@ struct Shared {
     /// Their colour, packed `0xRRGGBBAA`.
     safe_area_color: AtomicU32,
 }
+
+/// The outlined item and the group it is in, one reference to each or null.
+type Selection = (*mut sys::obs_sceneitem_t, *mut sys::obs_sceneitem_t);
 
 /// The safe-area guides' colour until one is set: white at 60 %.
 const DEFAULT_SAFE_AREA_COLOR: [u8; 4] = [0xFF, 0xFF, 0xFF, 0x99];
@@ -76,7 +79,7 @@ impl Display {
             adapter: 0,
         };
         let shared = Box::into_raw(Box::new(Shared {
-            selection: Mutex::new(std::ptr::null_mut()),
+            selection: Mutex::new((std::ptr::null_mut(), std::ptr::null_mut())),
             source: Mutex::new(std::ptr::null_mut()),
             canvas: Mutex::new(std::ptr::null_mut()),
             own_size: AtomicBool::new(false),
@@ -107,24 +110,28 @@ impl Display {
 
     /// Outlines this item in the preview (with resize handles), or nothing.
     pub fn set_selection(&self, item: Option<&SceneItem>) {
-        // SAFETY: the selection lives as long as self. The item (if any) is
-        // live; we take our own reference and release the old one, under
-        // the lock so the draw callback never sees a released item.
+        self.set_member_selection(item, None);
+    }
+
+    /// [`Display::set_selection`] for an item in `group`, an item of the
+    /// scene shown.
+    pub fn set_member_selection(&self, item: Option<&SceneItem>, group: Option<&SceneItem>) {
+        let raw = |item: Option<&SceneItem>| item.map_or(std::ptr::null_mut(), SceneItem::raw);
+        let new = (raw(item), raw(group));
+        // SAFETY: the selection lives as long as self. The items (if any)
+        // are live; we take our own references and release the old ones,
+        // under the lock so the draw callback never sees a released item.
+        // libobs passes over null for both.
         unsafe {
             let mut current = (*self.shared)
                 .selection
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if let Some(item) = item {
-                sys::obs_sceneitem_addref(item.raw());
-            }
-            let old = std::mem::replace(
-                &mut *current,
-                item.map_or(std::ptr::null_mut(), SceneItem::raw),
-            );
-            if !old.is_null() {
-                sys::obs_sceneitem_release(old);
-            }
+            sys::obs_sceneitem_addref(new.0);
+            sys::obs_sceneitem_addref(new.1);
+            let old = std::mem::replace(&mut *current, new);
+            sys::obs_sceneitem_release(old.0);
+            sys::obs_sceneitem_release(old.1);
         }
     }
 
@@ -241,9 +248,8 @@ impl Drop for Display {
                     .selection
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                if !item.is_null() {
-                    sys::obs_sceneitem_release(item);
-                }
+                sys::obs_sceneitem_release(item.0);
+                sys::obs_sceneitem_release(item.1);
                 release_shown(*(*shared).source.lock().unwrap_or_else(|e| e.into_inner()));
                 sys::obs_canvas_release(
                     *(*shared).canvas.lock().unwrap_or_else(|e| e.into_inner()),
@@ -361,10 +367,14 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
                 let rgba = shared.safe_area_color.load(Ordering::Relaxed).to_be_bytes();
                 draw_safe_areas((bw as f32, bh as f32), pixel, rgba);
             }
-            if let Ok(item) = shared.selection.lock()
-                && !item.is_null()
+            if let Ok(selection) = shared.selection.lock()
+                && !selection.0.is_null()
             {
-                draw_selection(&item_box(*item), (bw as f32, bh as f32), pixel);
+                let mut b = item_box(selection.0);
+                if !selection.1.is_null() {
+                    b = crate::groups::matrix_of(selection.1).boxed(&b);
+                }
+                draw_selection(&b, (bw as f32, bh as f32), pixel);
             }
         }
         sys::gs_projection_pop();

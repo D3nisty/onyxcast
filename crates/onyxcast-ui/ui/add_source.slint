@@ -9,7 +9,7 @@
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, ListFrame, ListRow, TextField } from "widgets.slint";
-import { App, SourceKindRow } from "app.slint";
+import { App, SceneRow, SourceKindRow } from "app.slint";
 import { PropertiesPanel } from "properties.slint";
 
 component Glyph inherits Text {
@@ -284,6 +284,71 @@ component Showcase inherits Rectangle {
                 text: Icons.globe;
                 font-size: parent.height * 0.4;
                 color: Theme.fg-muted;
+            }
+        }
+    }
+
+    if root.kind == "scene": Rectangle {
+        // A scene, small in the corner of another one.
+        MiniWindow {
+            x: root.w * 0.12;
+            y: root.h * 0.12;
+            width: root.w * 0.76;
+            height: root.h * 0.76;
+            ink: Theme.accent.with-alpha(0.25);
+        }
+        MiniWindow {
+            property <float> in: clamp((root.t - 0.1) * 4, 0, 1);
+            x: root.w * (0.12 + 0.38 * self.in);
+            y: root.h * (0.12 + 0.36 * self.in);
+            width: root.w * (0.76 - 0.42 * self.in);
+            height: root.h * (0.76 - 0.42 * self.in);
+            opacity: self.in;
+            marked: true;
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height * 0.3;
+                width: parent.height * 0.36;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.fg-muted;
+            }
+        }
+    }
+
+    if root.kind == "group": Rectangle {
+        // Three things in one frame, which move together.
+        Rectangle {
+            x: root.w * (0.24 + 0.08 * sin(root.t * 360deg));
+            y: root.h * 0.2;
+            width: root.w * 0.52;
+            height: root.h * 0.6;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: Theme.accent;
+            Rectangle {
+                x: parent.width * 0.08;
+                y: parent.height * 0.14;
+                width: parent.width * 0.4;
+                height: parent.height * 0.44;
+                border-radius: 4px;
+                background: #5DADE2;
+            }
+            Rectangle {
+                x: parent.width * 0.54;
+                y: parent.height * 0.14;
+                width: parent.width * 0.38;
+                height: parent.height * 0.44;
+                border-radius: 4px;
+                background: #F5B7B1;
+            }
+            Rectangle {
+                x: parent.width * 0.08;
+                y: parent.height * 0.68;
+                width: parent.width * 0.84;
+                height: parent.height * 0.18;
+                border-radius: 4px;
+                background: Theme.fg-muted;
             }
         }
     }
@@ -764,6 +829,10 @@ export component AddSourceWindow inherits Window {
     in-out property <SourceKindRow> current;
     // 0: choosing, 1: adding (waiting for the new source), 2: setting it up.
     in property <int> stage;
+    // The scenes that can be shown in this one, and the chosen one (its id,
+    // or -1), for "Scene".
+    in property <[SceneRow]> scenes;
+    in-out property <int> scene: -1;
     // The search text.
     in-out property <string> query;
     callback search(string);
@@ -791,6 +860,8 @@ export component AddSourceWindow inherits Window {
     in-out property <bool> show-detail;
     property <bool> list-shown: !root.narrow || (!root.show-detail && root.stage == 0);
     property <length> gap: Theme.space-md;
+    // The chosen kind is another scene.
+    property <bool> scene-kind: root.current.id == "scene";
     property <length> list-width: !root.list-shown ? 0px : root.narrow ? root.width - 2 * Theme.space-md : clamp(root.width * 0.32, 200px, 280px);
     property <length> view-height: root.stage == 2 && App.properties-placeable && root.height > 420px ? clamp((root.height - 120px) * 0.42, 110px, 320px) : 0px;
 
@@ -860,7 +931,8 @@ export component AddSourceWindow inherits Window {
                             }
                         }
                         double-clicked => {
-                            if root.stage == 0 {
+                            // "Scene" needs to be told which one first.
+                            if root.stage == 0 && kind.id != "scene" {
                                 root.current = kind;
                                 root.add(kind.index);
                             }
@@ -953,6 +1025,31 @@ export component AddSourceWindow inherits Window {
                     text: root.current.description;
                     color: Theme.fg-primary;
                     wrap: word-wrap;
+                }
+                if root.scene-kind: Heading {
+                    text: @tr("WHICH SCENE");
+                }
+                if root.scene-kind && root.scenes.length == 0: Text {
+                    text: @tr("There is no scene to add here: a scene can't show itself, nor one that shows it.");
+                    color: Theme.fg-muted;
+                    wrap: word-wrap;
+                }
+                if root.scene-kind && root.scenes.length > 0: VerticalLayout {
+                    for scene in root.scenes: ListRow {
+                        text: scene.name;
+                        selected: scene.id == root.scene;
+                        clicked => {
+                            if root.stage == 0 {
+                                root.scene = scene.id;
+                            }
+                        }
+                        double-clicked => {
+                            if root.stage == 0 {
+                                root.scene = scene.id;
+                                root.add(root.current.index);
+                            }
+                        }
+                    }
                 }
                 if root.current.steps.length > 0: Heading {
                     text: @tr("HOW TO");
@@ -1080,7 +1177,7 @@ export component AddSourceWindow inherits Window {
                 icon: Icons.add;
                 show-text: true;
                 primary: true;
-                enabled: root.stage == 0 && root.current.index >= 0;
+                enabled: root.stage == 0 && root.current.index >= 0 && (!root.scene-kind || root.scene >= 0);
                 clicked => {
                     root.add(root.current.index);
                 }
