@@ -363,7 +363,7 @@ impl Data {
     }
 
     fn missing_scope(&self) -> bool {
-        const ALL: [TwitchAction; 9] = [
+        const ALL: [TwitchAction; 10] = [
             TwitchAction::Marker,
             TwitchAction::Clip,
             TwitchAction::AdBreak,
@@ -373,6 +373,7 @@ impl Data {
             TwitchAction::Shoutout,
             TwitchAction::Poll,
             TwitchAction::Prediction,
+            TwitchAction::Rewards,
         ];
         ALL.iter()
             .any(|&a| blocked(a, self.access.as_ref(), self.live) == Some(Blocked::MissingScope))
@@ -391,7 +392,7 @@ impl Data {
         }
         if !access.partner {
             hints.push(
-                tr!("Ads, polls and predictions are for Twitch affiliates and partners.").into(),
+                tr!("Ads, polls, predictions and channel points are for Twitch affiliates and partners.").into(),
             );
         }
         if self.live == Some(false) {
@@ -812,6 +813,8 @@ pub(crate) fn apply(shell: &Shell, update: TwitchUpdate) {
             } => data.ads.started(started_at, seconds, now),
             TwitchUpdate::Poll(poll) => data.poll.take(poll, now),
             TwitchUpdate::Prediction(prediction) => data.prediction.take(prediction, now),
+            // `channel_points` has them.
+            TwitchUpdate::Rewards(_) => {}
             TwitchUpdate::Done(action, result) => {
                 drop(data);
                 done(shell, action, result);

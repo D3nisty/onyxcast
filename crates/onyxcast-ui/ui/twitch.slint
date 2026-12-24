@@ -250,6 +250,28 @@ export component TwitchActionsPanel inherits Panel {
                     }
                 }
             }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                alignment: start;
+                Button {
+                    icon: Icons.star;
+                    text: @tr("Channel points…");
+                    tooltip: self.text;
+                    clicked => {
+                        App.show-channel-points();
+                    }
+                }
+                Button {
+                    icon: Icons.switcher;
+                    text: @tr("Actions of channel points");
+                    tooltip: @tr("Actions of channel points on or off");
+                    toggle: true;
+                    checked: App.reward-actions-on;
+                    clicked => {
+                        App.set-reward-actions(!App.reward-actions-on);
+                    }
+                }
+            }
 
             if App.twitch-panel.clip-state != "": HorizontalLayout {
                 spacing: Theme.space-xs;

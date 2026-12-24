@@ -371,7 +371,7 @@ fn channel_points_against_the_mock() {
     assert_eq!(done(settle(&first, true)), Ok(()));
     assert_eq!(done(settle(&second, false)), Ok(()));
     let twice = done(settle(&first, false));
-    assert!(matches!(twice, Err(ActionError::Other(_))), "done already");
+    assert_eq!(twice, Err(ActionError::Settled));
 
     // What happens on Twitch's site comes by event.
     mock(&format!("reward?change={encoded}&enabled=0"));

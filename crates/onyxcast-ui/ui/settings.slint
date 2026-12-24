@@ -460,6 +460,7 @@ export component SettingsWindow inherits Window {
     // The viewers a raid needs for an automatic shoutout; "0" is off.
     in-out property <string> auto-shoutout: "0";
     callback choose-auto-shoutout(string);
+    callback open-channel-points();
     callback twitch-connect();
     callback twitch-disconnect();
     callback open-activation();
@@ -822,6 +823,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "auto-shoutout" {
             return { top: auto-shoutout-row.y, height: auto-shoutout-hint.y + auto-shoutout-hint.height - auto-shoutout-row.y };
+        }
+        if anchor == "channel-points" {
+            return { top: channel-points-row.y, height: channel-points-hint.y + channel-points-hint.height - channel-points-row.y };
         }
         if anchor == "youtube" {
             return { top: youtube-rows.y, height: youtube-rows.height };
@@ -2229,6 +2233,29 @@ export component SettingsWindow inherits Window {
                     }
                     auto-shoutout-hint := Hint {
                         text: @tr("Automatic shoutout after raids: a channel that raids you with at least this many viewers gets a Twitch shoutout at once. Twitch takes one every 2 minutes, so others wait their turn, for 10 minutes at most.");
+                    }
+                    channel-points-row := StackingRow {
+                        stacked: root.language-stacked;
+                        label: @tr("Channel points");
+                        Button {
+                            text: @tr("Rewards…");
+                            clicked => {
+                                root.open-channel-points();
+                            }
+                        }
+                        Button {
+                            text: @tr("Actions of channel points");
+                            icon: Icons.switcher;
+                            show-text: true;
+                            toggle: true;
+                            checked: App.reward-actions-on;
+                            clicked => {
+                                App.set-reward-actions(!App.reward-actions-on);
+                            }
+                        }
+                    }
+                    channel-points-hint := Hint {
+                        text: @tr("What viewers redeem on Twitch can show a source, go to a scene, play a sound or save the replay. Only for Twitch affiliates and partners. The actions are saved with the scene collection.");
                     }
                     Gap { }
                     youtube-rows := PlatformAccount {

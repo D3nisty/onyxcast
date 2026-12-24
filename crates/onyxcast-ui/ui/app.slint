@@ -302,6 +302,13 @@ export struct ActivityLine {
     raider: string,
     raider-login: string,
     raider-name: string,
+    // A redemption of channel points and its reward, by their ids (empty
+    // for anything else). `can-settle`: it waits, and Onyxcast may mark it
+    // done or give the points back; `outcome`: "done", "points given back".
+    redemption: string,
+    reward: string,
+    can-settle: bool,
+    outcome: string,
 }
 
 export struct CategoryRow {
@@ -449,6 +456,11 @@ export global App {
     in property <string> switcher-status;
     callback set-switcher(bool);
     callback show-switcher();
+    // Whether redeemed channel points do something here, and the window
+    // with the rewards.
+    in property <bool> reward-actions-on: true;
+    callback set-reward-actions(bool);
+    callback show-channel-points();
     // Live captions (src/captions.rs): the switch, how they are doing, and
     // the last words.
     in-out property <bool> captions-on;
@@ -853,6 +865,9 @@ export global App {
     // or keyboard came to its button (fills `twitch-shoutout-why`).
     callback twitch-shoutout(string);
     callback twitch-shoutout-pointed(string);
+    // Marks a redemption in the activity list as done, or gives the points
+    // back (false).
+    callback settle-redemption(string, bool);
     callback twitch-open(string);
     callback twitch-end-poll();
     callback twitch-lock-prediction();

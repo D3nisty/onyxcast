@@ -658,6 +658,8 @@ pub struct TwitchSettings {
     /// A raid with at least this many viewers gets its channel a shoutout
     /// by itself; 0 for never.
     pub auto_shoutout_viewers: u32,
+    /// What rewards for channel points do in the app is turned off.
+    pub reward_actions_off: bool,
 }
 
 /// YouTube settings that are not secret.

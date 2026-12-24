@@ -733,6 +733,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             defer(move |shell| crate::twitch_actions::set_auto_shoutout(shell, viewers));
         }
     });
+    window.on_open_channel_points(|| defer(crate::channel_points::open));
     window.on_twitch_connect(|| defer(services::twitch_connect));
     window.on_twitch_disconnect(|| defer(services::twitch_disconnect));
     window.on_open_activation(|| defer(services::open_activation_page));
