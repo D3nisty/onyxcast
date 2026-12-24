@@ -226,14 +226,48 @@ export struct ChatToken {
 }
 
 // A chat message (docs/concept.md §5.6). `has-color`: the user chose a
-// name colour. `platform`: "twitch", "youtube" or "kick".
+// name colour. `platform`: "twitch", "youtube" or "kick". `key`: which
+// message it is; `acts`: the streamer can do something about it (§5.34).
+// `removed`: `words` are only there while they are `revealed`.
 export struct ChatLine {
+    key: int,
+    acts: bool,
+    removed: bool,
+    revealed: bool,
     platform: string,
     user: string,
     color: color,
     has-color: bool,
     badges: [ChatToken],
     words: [ChatToken],
+}
+
+// What restricts the Twitch chat (docs/concept.md §5.34). `logged-in`:
+// there is a login, `needs-login`: from before moderating, so it may not.
+// `known`: Twitch said what is on. `slow` and `followers`: indices into
+// their lists. `stamp` changes when the values count again, whatever was
+// clicked. `sign`: what is on, in one line; empty: nothing.
+export struct ChatModeData {
+    logged-in: bool,
+    needs-login: bool,
+    known: bool,
+    slow: int,
+    followers: int,
+    subscribers: bool,
+    emotes: bool,
+    unique: bool,
+    shield: bool,
+    stamp: int,
+    sign: string,
+}
+
+// A message AutoMod holds back. `waiting`: the answer is on its way.
+export struct HeldRow {
+    key: int,
+    user: string,
+    text: string,
+    reason: string,
+    waiting: bool,
 }
 
 // A chat platform that is set up. `shown`: its messages are in the Chat
@@ -582,6 +616,12 @@ export global App {
     in property <bool> chat-can-send;
     // The target's chat waits to be opened by hand (YouTube).
     in property <bool> chat-can-open;
+    // Moderating the Twitch chat (docs/concept.md §5.34).
+    in property <ChatModeData> chat-modes;
+    in property <[string]> chat-slow-times;
+    in property <[string]> chat-follow-times;
+    // Oldest first.
+    in property <[HeldRow]> chat-held;
     in property <string> activity-status;
     in property <ChatAccount> youtube-account;
     in property <ChatAccount> kick-account;
@@ -827,6 +867,20 @@ export global App {
     // Which platform messages go to, and whose are shown.
     callback chat-choose(string);
     callback chat-show(string, bool);
+    // Moderating (docs/concept.md §5.34), messages by their keys: the menu
+    // at x, y in logical pixels of the window, a removed message's text
+    // shown or hidden, and a held one allowed or denied.
+    callback chat-menu(int, length, length);
+    callback chat-reveal(int);
+    callback chat-decide(int, /* allow */ bool);
+    // Opens the dialog with the chat's modes. Slow and followers by index;
+    // the others are "subscribers", "emotes", "unique" and "shield".
+    callback chat-settings();
+    callback chat-set-slow(int);
+    callback chat-set-followers(int);
+    callback chat-set-mode(string, bool);
+    // Asks first.
+    callback chat-clear();
     // Opens YouTube's chat without a stream, or closes it.
     callback youtube-chat(bool);
     // The YouTube and Kick accounts, by platform: log in, open the login's

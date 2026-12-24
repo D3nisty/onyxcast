@@ -1,0 +1,431 @@
+// Moderating the Twitch chat (docs/concept.md §5.34): what the Chat panel
+// shows of it, and the dialog with the chat's modes. Rust
+// (src/moderation.rs) knows the values; nothing here runs by itself.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, StackingRow, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { App, HeldRow } from "app.slint";
+
+component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// Stands for a removed message's text; a click shows that, or hides it again.
+export component RemovedNote inherits Rectangle {
+    in property <bool> revealed;
+    in property <length> text-size: Theme.size-md;
+    callback clicked();
+
+    // The same all the time: it may be open while the text shows.
+    property <string> what: @tr("Show or hide the removed text");
+    width: content.preferred-width;
+    height: content.preferred-height;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: button;
+    accessible-label: root.what;
+    accessible-checkable: true;
+    accessible-checked: root.revealed;
+    accessible-action-default => {
+        root.clicked();
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    content := HorizontalLayout {
+        padding-left: 3px;
+        padding-right: 3px;
+        spacing: 3px;
+        Text {
+            text: root.revealed ? Icons.view : Icons.hide;
+            font-family: Theme.family-icon;
+            font-size: root.text-size * 0.9;
+            color: Theme.fg-muted;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        Text {
+            text: @tr("removed");
+            font-size: root.text-size;
+            font-italic: true;
+            color: Theme.fg-muted;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.what;
+                    color: Theme.fg-primary;
+                    font-family: Theme.family-ui;
+                    font-size: Theme.size-sm;
+                    max-width: 280px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// Shows while something restricts the chat; a click opens the settings.
+export component ModeSign inherits Rectangle {
+    height: content.preferred-height;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: button;
+    accessible-label: @tr("The chat is restricted: {}", App.chat-modes.sign);
+    accessible-action-default => {
+        App.chat-settings();
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            App.chat-settings();
+        }
+    }
+    content := HorizontalLayout {
+        padding-left: Theme.space-xs;
+        padding-right: Theme.space-xs;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing: Theme.space-xs;
+        Text {
+            text: Icons.shield;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm + 1px;
+            color: Theme.accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: App.chat-modes.sign;
+            font-size: Theme.size-sm;
+            color: Theme.fg-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+component HeldMessage inherits HorizontalLayout {
+    in property <HeldRow> held;
+    spacing: Theme.space-xs;
+    accessible-role: list-item;
+    accessible-label: root.held.reason + ". " + root.held.user + ": " + root.held.text;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        Text {
+            min-width: 0px;
+            text: root.held.user + ": " + root.held.text;
+            color: Theme.fg-primary;
+            font-size: App.chat-text-size > 0px ? App.chat-text-size : Theme.size-md;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+        Hint {
+            text: root.held.reason;
+            accessible-role: none;
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            spacing: 2px;
+            Button {
+                icon: Icons.check;
+                text: @tr("Allow the message from {}", root.held.user);
+                tooltip: @tr("Allow");
+                enabled: !root.held.waiting;
+                clicked => {
+                    App.chat-decide(root.held.key, true);
+                }
+            }
+            Button {
+                icon: Icons.close;
+                text: @tr("Deny the message from {}", root.held.user);
+                tooltip: @tr("Deny");
+                enabled: !root.held.waiting;
+                clicked => {
+                    App.chat-decide(root.held.key, false);
+                }
+            }
+        }
+    }
+}
+
+// What AutoMod holds back, the oldest first. Only the streamer sees them.
+// Many of them scroll, and in a low panel they leave the chat its room.
+export component HeldMessages inherits Rectangle {
+    property <length> whole: heading.preferred-height + rows.preferred-height + 2 * Theme.space-xs + 2px;
+
+    preferred-height: self.max-height;
+    max-height: min(root.whole, 170px);
+    min-height: min(root.whole, 64px);
+    border-radius: Theme.radius-sm;
+    border-width: Theme.hairline;
+    border-color: Theme.accent;
+    background: Theme.bg-app;
+    clip: true;
+    VerticalLayout {
+        padding: Theme.space-xs;
+        padding-left: Theme.space-sm;
+        spacing: 2px;
+        heading := Text {
+            text: @tr("Held back, only you see this ({})", App.chat-held.length);
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            font-weight: 600;
+            overflow: elide;
+        }
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                width: scroll.visible-width;
+                // The scroll bar's strip, so it covers no buttons.
+                padding-right: 12px;
+                spacing: Theme.space-xs;
+                alignment: start;
+                for held in App.chat-held: HeldMessage {
+                    held: held;
+                }
+            }
+        }
+    }
+}
+
+// A mode that is on or off. A click asks Twitch; what counts is `on`, which
+// a new `stamp` shows again (Twitch may have refused).
+component ModeToggle inherits Toggle {
+    in property <bool> on;
+    in property <int> stamp: App.chat-modes.stamp;
+    callback picked(bool);
+    init => {
+        self.checked = self.on;
+    }
+    changed on => {
+        self.checked = self.on;
+    }
+    changed stamp => {
+        self.checked = self.on;
+    }
+    toggled => {
+        self.picked(self.checked);
+    }
+}
+
+export component ChatSettingsWindow inherits Window {
+    // Why something did not work.
+    in property <string> problem;
+    callback close-window();
+
+    property <bool> usable: App.chat-modes.known && !App.chat-modes.needs-login;
+    property <bool> narrow: root.width < 340px;
+
+    title: @tr("Chat Settings");
+    preferred-width: 380px;
+    preferred-height: 430px;
+    min-width: 240px;
+    min-height: 180px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function focus-first() {
+        scroll.content-y = 0px;
+        keys.focus();
+    }
+
+    // Scrolls just enough to show an opened list, or its start.
+    function reveal(top: length, size: length) {
+        scroll.content-y = clamp(
+            scroll.content-y - (top - scroll.absolute-position.y + size > scroll.visible-height ? top - scroll.absolute-position.y + min(size - scroll.visible-height, 0px) : min(top - scroll.absolute-position.y, 0px)),
+            min(0px, scroll.visible-height - scroll.content-height),
+            0px);
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            scroll := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: content.preferred-height;
+                content := VerticalLayout {
+                    width: scroll.visible-width;
+                    padding-right: 12px;
+                    spacing: Theme.space-sm;
+                    alignment: start;
+
+                    if !App.chat-modes.logged-in || App.twitch-code != "": Hint {
+                        text: App.twitch-status;
+                    }
+                    if App.twitch-code != "": HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Open twitch.tv/activate");
+                            primary: true;
+                            clicked => {
+                                App.open-twitch-activation();
+                            }
+                        }
+                    }
+                    if App.chat-modes.needs-login && App.twitch-code == "": Hint {
+                        text: @tr("To moderate the chat, Onyxcast needs a permission your Twitch login doesn't have yet.");
+                    }
+                    if App.chat-modes.needs-login && App.twitch-code == "": HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Log in again");
+                            clicked => {
+                                App.twitch-login();
+                            }
+                        }
+                    }
+                    if App.chat-modes.logged-in && !App.chat-modes.known: Hint {
+                        text: @tr("Asking Twitch for the chat's settings…");
+                    }
+
+                    if App.chat-modes.logged-in: Rectangle {
+                        opacity: root.usable ? 1 : 0.45;
+                        VerticalLayout {
+                            spacing: Theme.space-sm;
+                            StackingRow {
+                                label: @tr("Slow mode");
+                                stacked: root.narrow;
+                                Choice {
+                                    label: @tr("Slow mode");
+                                    options: App.chat-slow-times;
+                                    current: App.chat-modes.slow;
+                                    enabled: root.usable;
+                                    horizontal-stretch: 1;
+                                    chosen(i) => {
+                                        App.chat-set-slow(i);
+                                    }
+                                    opened(top, size) => {
+                                        root.reveal(top, size);
+                                    }
+                                }
+                            }
+                            StackingRow {
+                                label: @tr("Followers only");
+                                stacked: root.narrow;
+                                Choice {
+                                    label: @tr("Followers only");
+                                    options: App.chat-follow-times;
+                                    current: App.chat-modes.followers;
+                                    enabled: root.usable;
+                                    horizontal-stretch: 1;
+                                    chosen(i) => {
+                                        App.chat-set-followers(i);
+                                    }
+                                    opened(top, size) => {
+                                        root.reveal(top, size);
+                                    }
+                                }
+                            }
+                            ModeToggle {
+                                text: @tr("Subscribers only");
+                                on: App.chat-modes.subscribers;
+                                picked(on) => {
+                                    App.chat-set-mode("subscribers", on);
+                                }
+                            }
+                            ModeToggle {
+                                text: @tr("Emotes only");
+                                on: App.chat-modes.emotes;
+                                picked(on) => {
+                                    App.chat-set-mode("emotes", on);
+                                }
+                            }
+                            ModeToggle {
+                                text: @tr("Unique messages (no repeats)");
+                                on: App.chat-modes.unique;
+                                picked(on) => {
+                                    App.chat-set-mode("unique", on);
+                                }
+                            }
+                            Rectangle {
+                                height: Theme.hairline;
+                                background: Theme.border;
+                            }
+                            ModeToggle {
+                                text: @tr("Shield Mode");
+                                on: App.chat-modes.shield;
+                                picked(on) => {
+                                    App.chat-set-mode("shield", on);
+                                }
+                            }
+                            Hint {
+                                text: @tr("Against harassment: switches on all the protection you chose for it on Twitch.");
+                            }
+                        }
+                        // The toggles take no clicks while nothing can change.
+                        if !root.usable: TouchArea { }
+                    }
+                }
+            }
+
+            if root.problem != "": Text {
+                text: root.problem;
+                color: Theme.live;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    text: @tr("Clear chat…");
+                    enabled: App.chat-modes.logged-in && !App.chat-modes.needs-login;
+                    clicked => {
+                        App.chat-clear();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: @tr("Close");
+                    primary: true;
+                    clicked => {
+                        root.close-window();
+                    }
+                }
+            }
+        }
+    }
+}

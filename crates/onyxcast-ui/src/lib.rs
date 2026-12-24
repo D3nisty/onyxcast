@@ -47,6 +47,7 @@ mod layouts;
 mod levels;
 mod library;
 mod live;
+mod moderation;
 mod multiview;
 mod notices;
 mod now_playing;
@@ -538,6 +539,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         twitch_actions::stop(shell);
         viewers::stop(shell);
         channel_points::stop(shell);
+        moderation::stop(shell);
         camera::stop(shell);
         context_menu::hide_all(shell);
         confirm::close(shell);
@@ -596,6 +598,7 @@ app_window!(
     BrowserDockWindow,
     GuestWindow,
     TwitchWindow,
+    ChatSettingsWindow,
     CameraWindow,
     ContextMenu,
     RenameWindow,
@@ -647,6 +650,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.services.actions.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.services.moderation.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.camera.dialog.window.borrow() {

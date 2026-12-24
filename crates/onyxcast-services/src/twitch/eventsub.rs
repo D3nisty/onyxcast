@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::actions::{self, PollStatus, RaidTarget, TwitchAction, TwitchUpdate};
 use super::api::{ApiError, Session, User};
 use super::catalog::{Catalog, SharedCatalog};
+use super::moderation::{self, ModUpdate, Removals};
 use super::rewards;
 use crate::net::{self, Backoff, Read, StopFlag};
 use crate::{Activity, ActivityKind, ChatMessage, Connection, EventSink, Service, ServiceEvent};
@@ -23,10 +24,12 @@ pub(crate) fn run(
 ) {
     let mut backoff = Backoff::new();
     let mut raids = Raids::default();
+    let mut removals = Removals::default();
     let mut url = session.endpoints.eventsub.clone();
     loop {
         let started = Instant::now();
-        match connection(session, user, catalog, events, stop, &url, &mut raids) {
+        let seen = (&mut raids, &mut removals);
+        match connection(session, user, catalog, events, stop, &url, seen) {
             Ended::Stopped => return,
             Ended::Unauthorized => {
                 events(ServiceEvent::Connection(
@@ -78,7 +81,7 @@ fn connection(
     events: &EventSink,
     stop: &StopFlag,
     url: &str,
-    raids: &mut Raids,
+    (raids, removals): (&mut Raids, &mut Removals),
 ) -> Ended {
     let resumed = url != session.endpoints.eventsub;
     let mut socket = match net::connect(url) {
@@ -129,6 +132,15 @@ fn connection(
                         account: user.display_name.clone(),
                     },
                 ));
+                // Subscribed first, so no change falls in between; after a
+                // lost connection they may have changed meanwhile.
+                if !resumed {
+                    let news = |update| events(ServiceEvent::Moderation(update));
+                    if let Err(e) = session.read_modes(&news) {
+                        log::warn!("Twitch: cannot read the chat's modes ({})", e.name());
+                    }
+                    last_seen = Instant::now();
+                }
             }
             Some("session_reconnect") => {
                 if let Some(next) = payload["session"]["reconnect_url"].as_str() {
@@ -159,8 +171,18 @@ fn connection(
                     Ok(catalog) => parse(kind, &payload["event"], &catalog),
                     Err(_) => parse(kind, &payload["event"], &Catalog::default()),
                 };
+                let sent = message["metadata"]["message_timestamp"].as_str();
+                let sent = sent.unwrap_or_default();
                 match parsed {
+                    Some(Parsed::Chat(chat)) if removals.cover(&chat, sent) => {
+                        let removed = ModUpdate::RemovedMessage(chat);
+                        events(ServiceEvent::Moderation(removed));
+                    }
                     Some(Parsed::Chat(chat)) => events(ServiceEvent::Chat(chat)),
+                    Some(Parsed::Moderation(update)) => {
+                        removals.note(&update, sent);
+                        events(ServiceEvent::Moderation(update));
+                    }
                     Some(Parsed::Activity(mut activity)) => {
                         log::info!("Twitch: {}", activity.kind.name());
                         let sent = &message["metadata"]["message_timestamp"];
@@ -311,6 +333,19 @@ fn subscribe_all(session: &Session, user: &User, session_id: &str) -> Result<(),
             log::warn!("Twitch: no {kind} events: {e}");
         }
     }
+    // For moderating: no reason either.
+    for (kind, version, moderator) in moderation::events(&session.access()) {
+        let mut condition = json!({ "broadcaster_user_id": user.id });
+        let reader = if moderator {
+            "moderator_user_id"
+        } else {
+            "user_id"
+        };
+        condition[reader] = json!(user.id);
+        if let Err(e) = session.subscribe(session_id, kind, version, condition) {
+            log::warn!("Twitch: no {kind} events: {e}");
+        }
+    }
     Ok(())
 }
 
@@ -347,6 +382,7 @@ enum Parsed {
     Chat(ChatMessage),
     Activity(Activity),
     Update(TwitchUpdate),
+    Moderation(ModUpdate),
 }
 
 fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
@@ -472,7 +508,7 @@ fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
             };
             actions::poll(e, status).map(|p| Parsed::Update(TwitchUpdate::Prediction(p)))
         }
-        _ => None,
+        _ => moderation::parse(kind, e).map(Parsed::Moderation),
     }
 }
 

@@ -16,6 +16,7 @@ import { SyncRow, SyncSign } from "sync_offset.slint";
 import { GuestsPanel } from "guests.slint";
 import { CaptionsPanel } from "captions.slint";
 import { ViewerCount } from "viewers.slint";
+import { HeldMessages, ModeSign, RemovedNote } from "moderation.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
 import { DestinationLine } from "destinations.slint";
 import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
@@ -2061,6 +2062,82 @@ component EmotePicker inherits FocusScope {
     }
 }
 
+// A chat message. Badges, the name and the words wrap like text; emotes
+// sit between the words. A right-click, or the button that shows under the
+// mouse, opens the menu to moderate it (docs/concept.md §5.34).
+component ChatMessage inherits Rectangle {
+    in property <ChatLine> line;
+    in property <length> text-size;
+    in property <bool> platform;
+
+    height: flow.preferred-height;
+    background: self.pointed ? Theme.bg-raised.with-alpha(0.5) : transparent;
+    property <bool> pointed: root.line.acts && (touch.has-hover || more.has-hover);
+
+    touch := TouchArea {
+        enabled: root.line.acts;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                App.chat-menu(root.line.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    flow := FlexboxLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing-horizontal: 4px;
+        spacing-vertical: 1px;
+        alignment: start;
+        cross-axis-alignment: center;
+        if root.platform || root.line.platform != "twitch": PlatformBadge {
+            platform: root.line.platform;
+            text-size: root.text-size;
+        }
+        for token in root.line.badges: ChatPiece {
+            token: token;
+            text-size: root.text-size;
+            picture-height: root.text-size + 5px;
+        }
+        Text {
+            text: root.line.user + ":";
+            color: root.line.removed ? Theme.fg-muted : root.line.has-color ? root.line.color : Theme.fg-primary;
+            font-size: root.text-size;
+            font-weight: 600;
+            // A long name must not make the list wider than a narrow panel.
+            overflow: elide;
+        }
+        if root.line.removed: RemovedNote {
+            revealed: root.line.revealed;
+            text-size: root.text-size;
+            clicked => {
+                App.chat-reveal(root.line.key);
+            }
+        }
+        for token in root.line.words: ChatPiece {
+            token: token;
+            text-size: root.text-size;
+            picture-height: root.text-size * 2;
+            opacity: root.line.removed ? 0.55 : 1;
+        }
+    }
+    more := Button {
+        x: parent.width - self.width - 2px;
+        y: 0px;
+        width: 26px;
+        height: min(24px, parent.height);
+        visible: root.pointed;
+        icon: Icons.more;
+        text: @tr("Moderate the message from {}", root.line.user);
+        tooltip: @tr("Moderate");
+        takes-focus: false;
+        clicked => {
+            App.chat-menu(root.line.key, self.absolute-position.x, self.absolute-position.y + self.height);
+        }
+    }
+}
+
 // The chats, newest message at the bottom (docs/concept.md §5.6). Follows
 // new messages unless the user scrolled up to read. The emote button opens
 // the picker in the list's place; picking puts the code in at the cursor.
@@ -2149,40 +2226,15 @@ export component ChatPanel inherits Panel {
                     self.content-y = min(0px, self.visible-height - self.content-height);
                 }
             }
-            // Badges, the name and the words wrap like text; emotes sit
-            // between the words.
-            for line in root.chat: FlexboxLayout {
-                padding-left: Theme.space-sm;
-                padding-right: Theme.space-sm;
-                padding-top: 2px;
-                padding-bottom: 2px;
-                spacing-horizontal: 4px;
-                spacing-vertical: 1px;
-                alignment: start;
-                cross-axis-alignment: center;
-                if root.several || line.platform != "twitch": PlatformBadge {
-                    platform: line.platform;
-                    text-size: root.text-size;
-                }
-                for token in line.badges: ChatPiece {
-                    token: token;
-                    text-size: root.text-size;
-                    picture-height: root.text-size + 5px;
-                }
-                Text {
-                    text: line.user + ":";
-                    color: line.has-color ? line.color : Theme.fg-primary;
-                    font-size: root.text-size;
-                    font-weight: 600;
-                }
-                for token in line.words: ChatPiece {
-                    token: token;
-                    text-size: root.text-size;
-                    picture-height: root.text-size * 2;
-                }
+            for line in root.chat: ChatMessage {
+                line: line;
+                text-size: root.text-size;
+                platform: root.several;
             }
         }
     }
+    if App.chat-held.length > 0 && !root.picking: HeldMessages { }
+    if App.chat-modes.sign != "": ModeSign { }
     if root.several && root.narrow: ChatTarget { }
     HorizontalLayout {
         spacing: Theme.space-xs;
@@ -2215,6 +2267,15 @@ export component ChatPanel inherits Panel {
                 } else {
                     root.open-picker();
                 }
+            }
+        }
+        if App.chat-modes.logged-in: Button {
+            icon: Icons.settings;
+            text: @tr("Chat settings");
+            tooltip: self.text;
+            flat: true;
+            clicked => {
+                App.chat-settings();
             }
         }
     }

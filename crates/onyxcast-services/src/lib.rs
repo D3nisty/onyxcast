@@ -46,6 +46,9 @@ pub use twitch::enhanced::ask_for_qualities;
 pub use twitch::ingests::{Ingest, nearest_ingests};
 #[cfg(debug_assertions)]
 pub use twitch::mock::secrets as twitch_mock_secrets;
+pub use twitch::moderation::{
+    ChatModes, HeldMessage, HeldReason, ModRequest, ModUpdate, ModeChange,
+};
 pub use twitch::rewards::{
     MAX_REWARDS, REWARD_COOLDOWN, REWARD_COST, REWARD_PROMPT, REWARD_TITLE, Reward, RewardNews,
     RewardParts, RewardRequest,
@@ -436,6 +439,8 @@ pub enum ServiceEvent {
     Emotes(EmoteLists),
     /// News for the quick actions (clips, ads, raids, polls, …).
     Twitch(TwitchUpdate),
+    /// News for moderating the Twitch chat (removed messages, modes, …).
+    Moderation(ModUpdate),
     /// Something the user asked for failed (sending chat, changing the
     /// title, …). For a notice.
     Problem(Service, String),

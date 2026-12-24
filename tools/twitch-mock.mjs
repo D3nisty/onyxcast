@@ -54,6 +54,28 @@
 //   /mock/event?kind=cheer&amount=100&message=Cheer100
 // GET /mock/log lists the requests that came in.
 //
+// Moderating the chat (docs/concept.md §5.34), all GET or POST:
+//   /mock/chat?from=LOGIN&text=TEXT  a viewer writes: one of the channels
+//                    below, mia (a moderator: Twitch refuses to delete what
+//                    she writes) or sam (Twitch staff: can't be banned).
+//                    &n=N writes N messages, &twice=1 sends the event twice,
+//                    &removed_first=1 sends the message's removal before it
+//   /mock/delete     another moderator deletes the latest message;
+//                    ?from=LOGIN the latest one of that viewer
+//   /mock/timeout?user=LOGIN  another moderator times a viewer out (or bans
+//                    them: the event is the same); all their messages go
+//   /mock/clear      another moderator clears the chat
+//   /mock/hold?from=LOGIN&text=TEXT  AutoMod holds a message; &n=N as above,
+//                    &reason=automod|blocked_term|blocked_link
+//   /mock/decide?allow=0|1  another moderator decides the oldest held one
+//   /mock/set?expire=1  the held messages' time runs out: no event, and
+//                    allowing or denying one is refused
+//   /mock/set?slow=SECONDS&followers=MINUTES&subscribers=0|1&emotes=0|1&unique=0|1
+//                    another moderator changes the chat's modes (any of
+//                    them; slow=off and followers=off switch those off)
+//   /mock/set?shield=0|1  another moderator switches Shield Mode
+// Messages the app sends count as yours, the streamer's.
+//
 // A raid's countdown ends with the EventSub event channel.raid, for whoever
 // subscribed to it with from_broadcaster_user_id; a cancelled one sends
 // nothing. Without the event (raid_events=0) Onyxcast counts a raid itself,
@@ -129,6 +151,9 @@ const CHANNELS = {
   barbara: { id: "3002", login: "barbara", display_name: "Barbara" },
   katherine: { id: "3003", login: "katherine", display_name: "Katherine" },
 };
+// Viewers without a channel to raid.
+const MODERATOR = { id: "4000", login: "mia", display_name: "Mia" };
+const STAFF = { id: "4001", login: "sam", display_name: "Sam" };
 const CATEGORIES = [
   { id: "509658", name: "Just Chatting" },
   { id: "27471", name: "Minecraft" },
@@ -164,6 +189,22 @@ const state = {
   redemptions: [],
   fail: null,
   approveAt: 0,
+  modes: {
+    emote_mode: false,
+    follower_mode: false,
+    follower_mode_duration: null,
+    slow_mode: false,
+    slow_mode_wait_time: null,
+    subscriber_mode: false,
+    unique_chat_mode: false,
+  },
+  shield: false,
+  // The chat's messages by id, oldest first: who wrote them.
+  messages: new Map(),
+  // By user id: true for a ban, or when the time-out ends.
+  bans: new Map(),
+  // What AutoMod holds, by message id: { who, text, expired }.
+  held: new Map(),
 };
 const log = [];
 const sockets = new Set();
@@ -215,7 +256,7 @@ function envelope(type, payload, more = {}) {
 function notify(kind, event, wanted = kind, times = 1, sentAt = Date.now()) {
   const more = {
     subscription_type: kind,
-    subscription_version: "1",
+    subscription_version: kind.startsWith("automod.") ? "2" : "1",
     message_timestamp: iso(sentAt),
   };
   const message = envelope("notification", { subscription: { type: kind }, event }, more);
@@ -683,6 +724,249 @@ for (const [title, cost] of Object.entries({ "Say hi": 100, "Hydrate!": 300 })) 
   makeReward({ title, cost, prompt: "Made on Twitch's site" }, false);
 }
 
+// --- Moderating the chat ------------------------------------------------------------
+
+const viewers = () => [...Object.values(CHANNELS), MODERATOR, STAFF];
+function viewer(login) {
+  const found = viewers().find((v) => v.login === (login ?? "ada"));
+  if (!found) throw new Refused(404, "Unknown viewer");
+  return found;
+}
+const target = (who) => ({
+  broadcaster_user_id: ME.id,
+  broadcaster_user_login: ME.login,
+  broadcaster_user_name: ME.display_name,
+  target_user_id: who.id,
+  target_user_login: who.login,
+  target_user_name: who.display_name,
+});
+const times = (query) => Math.min(Math.max(Number(query.get("n") ?? 1), 1), 1000);
+
+// Someone's message arrives in the chat.
+function say(who, text, { id = randomUUID(), twice = false } = {}) {
+  state.messages.set(id, who);
+  const badge = { [ME.id]: "broadcaster", [MODERATOR.id]: "moderator", [STAFF.id]: "staff" }[who.id];
+  const event = {
+    broadcaster_user_id: ME.id,
+    chatter_user_id: who.id,
+    chatter_user_login: who.login,
+    chatter_user_name: who.display_name,
+    message_id: id,
+    message: { text, fragments: [{ type: "text", text }] },
+    color: who === ME ? "#9146FF" : "",
+    badges: badge ? [{ set_id: badge, id: "1", info: "" }] : [],
+  };
+  notify("channel.chat.message", event, undefined, twice ? 2 : 1);
+  return id;
+}
+
+function unsay(id) {
+  const who = state.messages.get(id);
+  state.messages.delete(id);
+  notify("channel.chat.message_delete", { ...target(who), message_id: id });
+}
+
+function unsayAllOf(who) {
+  for (const [id, by] of state.messages) if (by.id === who.id) state.messages.delete(id);
+  notify("channel.chat.clear_user_messages", target(who));
+}
+
+function clearChat() {
+  state.messages.clear();
+  notify("channel.chat.clear", { broadcaster_user_id: ME.id });
+}
+
+function chat(query) {
+  const who = viewer(query.get("from"));
+  const text = query.get("text") ?? "Hello chat";
+  const count = times(query);
+  const ids = [];
+  for (let n = 1; n <= count; n++) {
+    const id = randomUUID();
+    if (query.get("removed_first") === "1") {
+      notify("channel.chat.message_delete", { ...target(who), message_id: id });
+    }
+    say(who, count > 1 ? `${text} ${n}` : text, { id, twice: query.get("twice") === "1" });
+    ids.push(id);
+  }
+  return { from: who.login, ids };
+}
+
+function deleteLatest(query) {
+  const from = query.get("from");
+  const found = [...state.messages].filter(([, who]) => !from || who.login === from).pop();
+  if (!found) throw new Refused(404, "No such message");
+  unsay(found[0]);
+  return { id: found[0] };
+}
+
+function held(id, { who, text, reason }) {
+  return {
+    broadcaster_user_id: ME.id,
+    user_id: who.id,
+    user_login: who.login,
+    user_name: who.display_name,
+    message_id: id,
+    message: { text, fragments: [{ type: "text", text, emote: null, cheermote: null }] },
+    held_at: iso(Date.now()),
+    reason,
+    automod: reason === "automod" ? { category: "swearing", level: 1, boundaries: [] } : null,
+    blocked_term: reason === "blocked_term" ? { terms_found: [] } : null,
+  };
+}
+
+function hold(query) {
+  const who = viewer(query.get("from"));
+  const text = query.get("text") ?? "Something rude";
+  const reason = query.get("reason") ?? "automod";
+  const count = times(query);
+  const ids = [];
+  for (let n = 1; n <= count; n++) {
+    const id = randomUUID();
+    const message = { who, text: count > 1 ? `${text} ${n}` : text, reason, expired: false };
+    state.held.set(id, message);
+    notify("automod.message.hold", held(id, message));
+    ids.push(id);
+  }
+  return { from: who.login, ids };
+}
+
+function decide(id, allow) {
+  const message = state.held.get(id);
+  if (!message) throw new Refused(404, "The message was not found.");
+  if (message.expired) throw new Refused(400, "The message has already been processed or has expired.");
+  // Kept: a second answer is refused.
+  message.expired = true;
+  const status = allow ? "approved" : "denied";
+  notify("automod.message.update", { ...held(id, message), moderator_user_id: ME.id, status });
+  // An allowed one arrives like any other.
+  if (allow) setTimeout(() => say(message.who, message.text, { id }), 200);
+}
+
+function decideOldest(query) {
+  const found = [...state.held].find(([, message]) => !message.expired);
+  if (!found) throw new Refused(404, "Nothing is held");
+  decide(found[0], query.get("allow") === "1");
+  return { id: found[0] };
+}
+
+// One event for each mode that changed, as Twitch does.
+function changeModes(change) {
+  for (const [key, value] of Object.entries(change)) {
+    if (!(key in state.modes)) throw new Refused(400, `Unknown setting ${key}`);
+    if (key.endsWith("_mode") && typeof value !== "boolean") throw new Refused(400, `Invalid ${key}`);
+  }
+  const wait = change.slow_mode_wait_time ?? 30;
+  const duration = change.follower_mode_duration ?? 0;
+  if ("slow_mode_wait_time" in change && !change.slow_mode) {
+    throw new Refused(400, "slow_mode must be true to set slow_mode_wait_time");
+  }
+  if ("follower_mode_duration" in change && !change.follower_mode) {
+    throw new Refused(400, "follower_mode must be true to set follower_mode_duration");
+  }
+  if (wait < 3 || wait > 120) throw new Refused(400, "slow_mode_wait_time must be between 3 and 120");
+  if (duration < 0 || duration > 129600) throw new Refused(400, "Invalid follower_mode_duration");
+  const modes = { ...state.modes, ...change };
+  modes.slow_mode_wait_time = modes.slow_mode ? (change.slow_mode ? wait : state.modes.slow_mode_wait_time) : null;
+  modes.follower_mode_duration = modes.follower_mode
+    ? change.follower_mode
+      ? duration
+      : state.modes.follower_mode_duration
+    : null;
+  state.modes = modes;
+  notify("channel.chat_settings.update", {
+    broadcaster_user_id: ME.id,
+    emote_mode: modes.emote_mode,
+    follower_mode: modes.follower_mode,
+    // Named differently than in Helix.
+    follower_mode_duration_minutes: modes.follower_mode_duration,
+    slow_mode: modes.slow_mode,
+    slow_mode_wait_time_seconds: modes.slow_mode_wait_time,
+    subscriber_mode: modes.subscriber_mode,
+    unique_chat_mode: modes.unique_chat_mode,
+  });
+}
+
+function switchShield(on) {
+  if (state.shield === on) return;
+  state.shield = on;
+  notify(`channel.shield_mode.${on ? "begin" : "end"}`, { broadcaster_user_id: ME.id, moderator_user_id: ME.id });
+}
+
+function needModerator(query) {
+  if (query.get("broadcaster_id") !== ME.id) throw new Refused(400, "Invalid broadcaster_id");
+  if (query.get("moderator_id") !== ME.id) {
+    throw new Refused(401, "The ID in moderator_id must match the user ID in the access token.");
+  }
+}
+
+const shieldNow = () => page([{ is_active: state.shield, moderator_id: ME.id }]);
+const modesNow = () => page([{ broadcaster_id: ME.id, moderator_id: ME.id, ...state.modes }]);
+const banned = (id) => {
+  const until = state.bans.get(id);
+  return until === true || until > Date.now();
+};
+
+const moderation = {
+  "DELETE /moderation/chat": (query) => {
+    needScope("moderator:manage:chat_messages");
+    needModerator(query);
+    if (!query.has("message_id")) return clearChat();
+    const who = state.messages.get(query.get("message_id"));
+    if (!who) throw new Refused(404, "The ID in message_id was not found.");
+    if (who === ME) throw new Refused(400, "You may not delete the broadcaster's messages.");
+    if (who === MODERATOR) throw new Refused(400, "You may not delete another moderator's messages.");
+    unsay(query.get("message_id"));
+  },
+  "POST /moderation/bans": (query, body) => {
+    needScope("moderator:manage:banned_users");
+    needModerator(query);
+    const { user_id, duration } = body.data ?? {};
+    const who = viewers().find((v) => v.id === user_id);
+    const field = "The user specified in the user_id field";
+    if (!who) throw new Refused(400, `${field} was not found.`);
+    if (who === STAFF) throw new Refused(400, `${field} may not be ${duration ? "put in a timeout" : "banned"}.`);
+    if (duration !== undefined && !(duration >= 1 && duration <= 1209600)) throw new Refused(400, "Invalid duration");
+    if (state.bans.get(user_id) === true) throw new Refused(400, `${field} is already banned.`);
+    const end = duration ? Date.now() + duration * 1000 : null;
+    state.bans.set(user_id, end ?? true);
+    unsayAllOf(who);
+    return page([{ broadcaster_id: ME.id, moderator_id: ME.id, user_id, created_at: iso(Date.now()), end_time: end && iso(end) }]);
+  },
+  "DELETE /moderation/bans": (query) => {
+    needScope("moderator:manage:banned_users");
+    needModerator(query);
+    const id = query.get("user_id");
+    if (!banned(id)) throw new Refused(400, "The user specified in the user_id query parameter is not banned.");
+    state.bans.delete(id);
+  },
+  "GET /chat/settings": () => modesNow(),
+  "PATCH /chat/settings": (query, body) => {
+    needScope("moderator:manage:chat_settings");
+    needModerator(query);
+    changeModes(body);
+    return modesNow();
+  },
+  "GET /moderation/shield_mode": (query) => {
+    needScope("moderator:manage:shield_mode");
+    needModerator(query);
+    return shieldNow();
+  },
+  "PUT /moderation/shield_mode": (query, body) => {
+    needScope("moderator:manage:shield_mode");
+    needModerator(query);
+    if (typeof body.is_active !== "boolean") throw new Refused(400, "is_active is required");
+    switchShield(body.is_active);
+    return shieldNow();
+  },
+  "POST /moderation/automod/message": (_, body) => {
+    needScope("moderator:manage:automod");
+    if (body.user_id !== ME.id) throw new Refused(401, "The ID in user_id must match the user ID in the access token.");
+    if (!["ALLOW", "DENY"].includes(body.action)) throw new Refused(400, "Invalid action");
+    decide(body.msg_id, body.action === "ALLOW");
+  },
+};
+
 // --- Ads ------------------------------------------------------------------------
 
 function runAd(length, automatic) {
@@ -727,6 +1011,7 @@ function stream(channel, title, category, viewers) {
 }
 
 const helix = {
+  ...moderation,
   "GET /users": (query) => {
     const [login, id] = [query.get("login"), query.get("id")];
     if (login || id) {
@@ -747,18 +1032,9 @@ const helix = {
     return page(CATEGORIES.filter((c) => c.name.toLowerCase().includes(wanted)));
   },
   "POST /chat/messages": (_, body) => {
-    const event = {
-      broadcaster_user_id: ME.id,
-      chatter_user_id: ME.id,
-      chatter_user_login: ME.login,
-      chatter_user_name: ME.display_name,
-      message_id: randomUUID(),
-      message: { text: body.message, fragments: [{ type: "text", text: body.message }] },
-      color: "#9146FF",
-      badges: [],
-    };
-    setTimeout(() => notify("channel.chat.message", event), 100);
-    return page([{ message_id: event.message_id, is_sent: true }]);
+    const id = randomUUID();
+    setTimeout(() => say(ME, body.message, { id }), 100);
+    return page([{ message_id: id, is_sent: true }]);
   },
   "GET /streams": (query) => {
     const ids = query.getAll("user_id");
@@ -946,6 +1222,17 @@ const helix = {
       needScope("channel:manage:redemptions");
       needPartner();
     }
+    if (body.type.startsWith("automod.")) {
+      needScope("moderator:manage:automod");
+      if (body.version !== "2") throw new Refused(400, "Invalid subscription version");
+    }
+    if (body.type.startsWith("channel.shield_mode.")) needScope("moderator:manage:shield_mode");
+    if (/^(automod|channel\.shield_mode)\./.test(body.type) && body.condition?.moderator_user_id !== ME.id) {
+      throw new Refused(400, "moderator_user_id is required");
+    }
+    if (/^channel\.chat(_settings)?\./.test(body.type) && body.condition?.user_id !== ME.id) {
+      throw new Refused(400, "user_id is required");
+    }
     socket.kinds.add(outgoing ? RAIDS_OUT : body.type);
     return [202, page([{ id: randomUUID(), status: "enabled", type: body.type }])];
   },
@@ -1041,12 +1328,28 @@ function set(query) {
     delete CHANNELS[from];
     CHANNELS[to.toLowerCase()] = { ...channel, login: to.toLowerCase(), display_name: to };
   }
+  // As from another moderator.
+  const time = (key) => (query.get(key) === "off" ? null : Number(query.get(key)));
+  if (query.has("slow")) {
+    const wait = time("slow");
+    changeModes(wait === null ? { slow_mode: false } : { slow_mode: true, slow_mode_wait_time: wait });
+  }
+  if (query.has("followers")) {
+    const minutes = time("followers");
+    changeModes(minutes === null ? { follower_mode: false } : { follower_mode: true, follower_mode_duration: minutes });
+  }
+  if (query.has("subscribers")) changeModes({ subscriber_mode: on("subscribers") });
+  if (query.has("emotes")) changeModes({ emote_mode: on("emotes") });
+  if (query.has("unique")) changeModes({ unique_chat_mode: on("unique") });
+  if (query.has("shield")) switchShield(on("shield"));
+  if (query.has("expire")) for (const message of state.held.values()) message.expired = true;
   if (query.has("drop")) for (const socket of sockets) socket.destroy();
   const { live, partner, old, nextAd, snoozes, clip, fail, raidAfter, raidTwice, raidEvents } = state;
   const { viewers, shoutoutEvery, shoutoutSame } = state;
   const raids = { raidAfter, raidTwice, raidEvents };
   const shoutouts = { viewers, shoutoutEvery, shoutoutSame };
-  return { live, partner, old, nextAd, snoozes, clip, fail, ...raids, ...shoutouts };
+  const chatNow = { modes: state.modes, shield: state.shield };
+  return { live, partner, old, nextAd, snoozes, clip, fail, ...raids, ...shoutouts, ...chatNow };
 }
 
 function planned(path) {
@@ -1068,6 +1371,18 @@ function answer(method, url, headers, text) {
   }
   if (path === "/mock/event") return viewerDid(url.searchParams);
   if (path === "/mock/log") return log;
+  if (path === "/mock/chat") return chat(url.searchParams);
+  if (path === "/mock/delete") return deleteLatest(url.searchParams);
+  if (path === "/mock/timeout") {
+    unsayAllOf(viewer(url.searchParams.get("user")));
+    return {};
+  }
+  if (path === "/mock/clear") {
+    clearChat();
+    return {};
+  }
+  if (path === "/mock/hold") return hold(url.searchParams);
+  if (path === "/mock/decide") return decideOldest(url.searchParams);
   if (path.startsWith("/oauth2/")) return login(path, new URLSearchParams(text));
   if (!path.startsWith("/helix/")) throw new Refused(404, "Not found");
   if (headers.authorization !== "Bearer mock-access") throw new Refused(401, "Invalid OAuth token");
