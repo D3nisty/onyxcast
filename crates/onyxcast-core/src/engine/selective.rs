@@ -9,6 +9,7 @@
 //! that the feature costs nothing otherwise.
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, Canvas, Data, IMAGE_TRANSITION, Source};
@@ -222,7 +223,7 @@ impl Engine<'_> {
         let mut picture = SecondPicture::new(canvas, size, overlay);
         let seen = &self.selective;
         if let Some(overlay) = picture.overlay() {
-            overlay.show_alert(seen.recorded_alert());
+            overlay.join_alert(&self.ctx, seen.recorded_alert());
             overlay.set_goal(seen.recorded_goal());
         }
         Ok(picture)
@@ -462,20 +463,41 @@ impl Engine<'_> {
         let streamed = self.selective.alerts.in_stream();
         if let Some(overlay) = self.vertical.as_mut().and_then(|v| v.overlay()) {
             let alert = alert.clone().filter(|_| streamed);
-            overlay.show_alert(alert.map(AlertView::silent));
+            overlay.show_alert(&self.ctx, alert.map(AlertView::silent), true);
         }
         let recorded = self.selective.recorded_alert();
         if let Some(overlay) = self.selective.picture.as_mut().and_then(|p| p.overlay()) {
-            overlay.show_alert(recorded);
+            overlay.show_alert(&self.ctx, recorded, true);
         }
         if let Some(overlay) = &mut self.overlay {
             // The sound is the same for all.
-            overlay.show_alert(if streamed {
-                alert
-            } else {
-                alert.map(AlertView::only_sound)
-            });
+            overlay.show_alert(&self.ctx, alert, streamed);
         }
+        self.poll_alerts();
+    }
+
+    fn overlays(&mut self) -> impl Iterator<Item = &mut Overlay> {
+        let vertical = self.vertical.as_mut().and_then(|v| v.overlay());
+        let recorded = self.selective.picture.as_mut().and_then(|p| p.overlay());
+        vertical
+            .into_iter()
+            .chain(recorded)
+            .chain(&mut self.overlay)
+    }
+
+    /// Frees alerts that have gone.
+    pub(super) fn poll_alerts(&mut self) {
+        let mut leave = false;
+        for overlay in self.overlays() {
+            overlay.poll();
+            leave |= overlay.waits();
+        }
+        self.alerts_leave = leave;
+    }
+
+    /// When to call [`Engine::poll_alerts`] next.
+    pub(super) fn alerts_wait(&self) -> Option<Duration> {
+        self.alerts_leave.then_some(Duration::from_millis(50))
     }
 
     /// [`crate::Command::SetGoal`].
@@ -517,7 +539,11 @@ impl Engine<'_> {
         }
         let recorded = self.selective.recorded_alert();
         if let Some(overlay) = self.selective.picture.as_mut().and_then(|p| p.overlay()) {
-            overlay.show_alert(recorded);
+            match recorded {
+                None => overlay.hide_picture(),
+                Some(_) if overlay.shows_alert() => {}
+                recorded => overlay.join_alert(&self.ctx, recorded),
+            }
         }
     }
 

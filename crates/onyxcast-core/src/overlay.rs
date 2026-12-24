@@ -1,8 +1,8 @@
 //! On-stream alerts and the goal bar (`docs/concept.md` §5.7).
 //!
 //! A private scene on its own output channel holds a few libobs sources:
-//! text, an image and a sound for alerts, two colour rectangles and a label
-//! for the goal bar. libobs draws every output channel on top of the
+//! those of the alert that shows (`alert_card.rs`), two colour rectangles
+//! and a label for the goal bar. libobs draws every output channel on top of the
 //! current scene, so the overlay shows in every scene, in the preview, the
 //! stream and recordings, without touching the user's scenes. No browser
 //! engine is involved.
@@ -15,27 +15,28 @@ use std::path::PathBuf;
 
 use onyxcast_obs::{ActiveSource, Canvas, Context, Data, Scene, SceneItem, Source, align};
 
-use crate::OverlayPosition;
+use crate::alert_card::{Card, Screen};
+use crate::{ALERT_FONT, AlertLook, AlertRun, OverlayPosition};
 
 /// The output channel the overlay scene sits on. 0 is the program scene,
 /// 1–6 are the global audio sources.
 pub(crate) const OVERLAY_CHANNEL: u32 = 10;
 
 /// An alert to show.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AlertView {
-    /// The big line, e.g. "Ada followed!".
-    pub title: String,
+    /// The big line, e.g. "Ada followed!", in pieces.
+    pub title: Vec<AlertRun>,
     /// A smaller line under it (a tip or resub message), may be empty.
     pub message: String,
-    pub image: Option<PathBuf>,
+    /// What to play with it. The look's `sound` doesn't count here.
     pub sound: Option<PathBuf>,
-    /// The sound's volume, 0 to 1.
-    pub volume: f32,
     /// Play the sound on the streamer's speakers too (audio monitoring),
     /// not only into the stream and recordings.
     pub monitor: bool,
-    pub position: OverlayPosition,
+    /// The picture and the font it names have to be there. How long the
+    /// alert stays is up to who shows it.
+    pub look: AlertLook,
 }
 
 /// The goal bar.
@@ -61,7 +62,7 @@ impl Part {
     }
 }
 
-/// Text colours: white with a black outline reads on any background.
+/// The goal's text: white with a black outline reads on any background.
 const TEXT_COLOR: i64 = 0xFFFF_FFFF;
 const OUTLINE_COLOR: i64 = 0xFF00_0000;
 /// 0xAABBGGRR: dark and see-through behind the bar.
@@ -77,11 +78,9 @@ pub(crate) struct Overlay {
     goal_back: Option<Part>,
     goal_fill: Option<Part>,
     goal_label: Option<Part>,
-    image: Option<Part>,
-    title: Option<Part>,
-    message: Option<Part>,
-    sound: Option<Part>,
+    card: Option<Card>,
     canvas: (u32, u32),
+    /// What the card shows, until it goes; `None` also if it is only heard.
     alert: Option<AlertView>,
     goal: Option<GoalView>,
 }
@@ -93,7 +92,7 @@ impl Overlay {
         let scene = ctx
             .create_private_scene("Onyxcast overlay")
             .map_err(|e| e.to_string())?;
-        let overlay = Self::build(ctx, scene, canvas, true);
+        let overlay = Self::build(ctx, scene, canvas);
         ctx.set_output_source(OVERLAY_CHANNEL, Some(&overlay.scene));
         Ok(overlay)
     }
@@ -108,22 +107,22 @@ impl Overlay {
         let scene = canvas
             .create_scene("Onyxcast overlay")
             .map_err(|e| e.to_string())?;
-        let mut overlay = Self::build(ctx, scene, size, false);
-        // A GIF only moves while it is active.
+        let mut overlay = Self::build(ctx, scene, size);
+        // GIFs and videos only move while they are active.
         overlay.active = overlay
             .scene
             .as_source()
             .as_ref()
             .and_then(ActiveSource::new);
         if let Some(main) = main {
-            overlay.show_alert(main.alert.clone().map(AlertView::silent));
+            overlay.join_alert(ctx, main.alert.clone().map(AlertView::silent));
             overlay.set_goal(main.goal.clone());
         }
         canvas.set_channel(OVERLAY_CHANNEL, Some(&overlay.scene));
         Ok(overlay)
     }
 
-    fn build(ctx: &Context, scene: Scene, canvas: (u32, u32), sound: bool) -> Self {
+    fn build(ctx: &Context, scene: Scene, canvas: (u32, u32)) -> Self {
         let part = |id: &str, name: &str, settings: Data| -> Option<Part> {
             let source = ctx
                 .create_private_source(id, name, &settings)
@@ -143,31 +142,9 @@ impl Overlay {
             goal_label: part(
                 "text_gdiplus_v3",
                 "goal label",
-                text("", goal_text(height), 0.0),
+                text("", goal_text(height), ALERT_FONT),
             ),
-            image: part("image_source", "alert image", Data::new()),
-            title: part(
-                "text_gdiplus_v3",
-                "alert title",
-                text("", title_text(height), 0.0),
-            ),
-            message: part(
-                "text_gdiplus_v3",
-                "alert message",
-                text("", message_text(height), message_width(canvas)),
-            ),
-            sound: (sound.then(|| {
-                part(
-                    "ffmpeg_source",
-                    "alert sound",
-                    Data::new()
-                        .set_bool("is_local_file", true)
-                        .set_bool("restart_on_activate", true)
-                        .set_bool("close_when_inactive", true)
-                        .set_bool("looping", false),
-                )
-            }))
-            .flatten(),
+            card: None,
             active: None,
             scene,
             canvas,
@@ -177,93 +154,68 @@ impl Overlay {
     }
 
     /// The canvas changed size: everything is laid out again.
-    pub(crate) fn set_canvas(&mut self, canvas: (u32, u32)) {
+    pub(crate) fn set_canvas(&mut self, ctx: &Context, canvas: (u32, u32)) {
         if canvas == self.canvas {
             return;
         }
         self.canvas = canvas;
-        let alert = self.alert.take();
-        self.show_alert(alert);
+        self.card.take_if(|card| card.is_leaving());
+        if let Some(card) = &mut self.card {
+            card.set_canvas(screen(ctx, &self.scene, canvas));
+        }
         let goal = self.goal.take();
         self.set_goal(goal);
     }
 
-    /// Shows an alert, replacing the one shown; `None` hides it.
-    pub(crate) fn show_alert(&mut self, alert: Option<AlertView>) {
-        for part in [&self.image, &self.title, &self.message, &self.sound]
-            .into_iter()
-            .flatten()
-        {
-            part.show(false);
-        }
-        self.alert = alert;
-        let Some(alert) = &self.alert else {
+    /// Shows an alert, replacing the one shown; `None` lets it go. Not
+    /// `seen`, it is only heard.
+    pub(crate) fn show_alert(&mut self, ctx: &Context, alert: Option<AlertView>, seen: bool) {
+        let Some(alert) = alert else {
+            self.alert = None;
+            if let Some(card) = &mut self.card {
+                card.leave();
+            }
+            self.poll();
             return;
         };
-        let (width, height) = (self.canvas.0 as f32, self.canvas.1 as f32);
-        let basis = text_basis(self.canvas);
-        let mut y = height
-            * match alert.position {
-                OverlayPosition::Top => 0.06,
-                OverlayPosition::Center => 0.3,
-                OverlayPosition::Bottom => 0.55,
-            };
-        let x = width / 2.0;
+        self.put(ctx, alert, seen, false);
+    }
 
-        if let (Some(part), Some(path)) = (&self.image, &alert.image) {
-            part.source
-                .update(&Data::new().set_string("file", &path.to_string_lossy()));
-            let size = height * 0.22;
-            part.item.fit_inside(size * 1.6, size);
-            part.item.place(x, y, align::TOP);
-            part.show(true);
-            y += size + height * 0.02;
-        }
-        if let Some(part) = &self.title {
-            let style = title_text(basis);
-            part.source.update(&text(&alert.title, style, 0.0));
-            // A long line (a long name) in a narrow picture gets smaller.
-            let mut title_height = text_height(&part.source, style.size);
-            let (own, room) = (part.source.size().0 as f32, width * 0.92);
-            part.item.reset_transform();
-            if own > room {
-                title_height *= room / own;
-                part.item.fit_inside(room, title_height);
-            }
-            part.item.place(x, y, align::TOP);
-            part.show(true);
-            y += title_height + height * 0.01;
-        }
-        if let Some(part) = &self.message
-            && !alert.message.is_empty()
-        {
-            part.source.update(&text(
-                &alert.message,
-                message_text(basis),
-                message_width(self.canvas),
-            ));
-            part.item.place(x, y, align::TOP);
-            part.show(true);
-        }
-        if let (Some(part), Some(path)) = (&self.sound, &alert.sound) {
-            part.source
-                .update(&Data::new().set_string("local_file", &path.to_string_lossy()));
-            part.source.set_volume(alert.volume.clamp(0.0, 1.0));
-            part.source.set_monitoring(alert.monitor);
-            part.show(true);
-            // Showing the item activates the source, which restarts it, but
-            // only if it was really off: libobs hides an item with sound at
-            // its next audio tick, so an alert replacing a playing one
-            // (hidden and shown above in one go) would not start again.
-            part.source.media_restart();
+    /// Shows what already shows elsewhere, without coming in.
+    pub(crate) fn join_alert(&mut self, ctx: &Context, alert: Option<AlertView>) {
+        if let Some(alert) = alert {
+            self.put(ctx, alert, true, true);
         }
     }
 
+    fn put(&mut self, ctx: &Context, alert: AlertView, seen: bool, settled: bool) {
+        // The old one goes first, so its sound can't play on with the new.
+        self.card = None;
+        let screen = screen(ctx, &self.scene, self.canvas);
+        self.card = Some(Card::new(screen, &alert, seen, settled));
+        self.alert = seen.then_some(alert);
+    }
+
+    /// Whether [`Overlay::poll`] has something to do soon.
+    pub(crate) fn waits(&self) -> bool {
+        self.card.as_ref().is_some_and(Card::is_leaving)
+    }
+
+    /// Frees an alert that has gone.
+    pub(crate) fn poll(&mut self) {
+        self.card.take_if(|card| card.is_gone());
+    }
+
+    /// Whether an alert is to be seen.
+    pub(crate) fn shows_alert(&self) -> bool {
+        self.alert.is_some()
+    }
+
     /// Takes away what an alert that shows now looks like; its sound goes on.
-    pub(crate) fn hide_picture(&self) {
-        let parts = [&self.image, &self.title, &self.message];
-        for part in parts.into_iter().flatten() {
-            part.show(false);
+    pub(crate) fn hide_picture(&mut self) {
+        self.alert = None;
+        if let Some(card) = &mut self.card {
+            card.hide();
         }
     }
 
@@ -286,7 +238,7 @@ impl Overlay {
         let gap = basis as f32 * 0.008;
         let style = goal_text(basis);
         if let Some(part) = &self.goal_label {
-            part.source.update(&text(&goal.label, style, 0.0));
+            part.source.update(&text(&goal.label, style, ALERT_FONT));
         }
         let label_height =
             (self.goal_label.as_ref()).map_or(0.0, |p| text_height(&p.source, style.size));
@@ -328,88 +280,68 @@ impl Overlay {
 
 impl AlertView {
     /// For a second picture, whose sound is the main one's.
-    pub(crate) fn silent(self) -> Self {
-        Self {
-            sound: None,
-            ..self
-        }
-    }
-
-    /// For the main picture if the alerts aren't to be seen there.
-    pub(crate) fn only_sound(self) -> Self {
-        Self {
-            title: String::new(),
-            message: String::new(),
-            image: None,
-            ..self
-        }
+    pub(crate) fn silent(mut self) -> Self {
+        self.sound = None;
+        self.look.video_sound = false;
+        self
     }
 }
 
-fn is_tall(canvas: (u32, u32)) -> bool {
+fn screen<'a>(ctx: &'a Context, scene: &'a Scene, canvas: (u32, u32)) -> Screen<'a> {
+    Screen { ctx, scene, canvas }
+}
+
+pub(crate) fn is_tall(canvas: (u32, u32)) -> bool {
     canvas.1 > canvas.0
 }
 
 /// What texts are sized by: the canvas's height, or its width if that is
 /// less, so they fit a vertical picture.
-fn text_basis(canvas: (u32, u32)) -> u32 {
+pub(crate) fn text_basis(canvas: (u32, u32)) -> u32 {
     canvas.0.min(canvas.1)
-}
-
-/// How wide the message's lines get.
-fn message_width(canvas: (u32, u32)) -> f32 {
-    canvas.0 as f32 * if is_tall(canvas) { 0.86 } else { 0.6 }
 }
 
 /// A text style: font size in canvas pixels.
 #[derive(Clone, Copy)]
-struct TextStyle {
-    size: u32,
+pub(crate) struct TextStyle {
+    pub size: u32,
 }
 
-fn scaled(height: u32, at_1080: f32) -> TextStyle {
-    TextStyle {
-        size: ((height as f32 / 1080.0) * at_1080).round().max(8.0) as u32,
+impl TextStyle {
+    /// How thick the outline is.
+    pub(crate) fn outline(self) -> u32 {
+        (self.size / 14).max(2)
     }
 }
 
-fn title_text(height: u32) -> TextStyle {
-    scaled(height, 72.0)
-}
-
-fn message_text(height: u32) -> TextStyle {
-    scaled(height, 40.0)
+pub(crate) fn scaled(height: u32, at_1080: f32) -> TextStyle {
+    TextStyle {
+        size: ((height as f32 / 1080.0) * at_1080).round().max(8.0) as u32,
+    }
 }
 
 fn goal_text(height: u32) -> TextStyle {
     scaled(height, 34.0)
 }
 
-/// Settings for a GDI+ text source. `wrap_width` > 0 wraps lines at that width.
-fn text(content: &str, style: TextStyle, wrap_width: f32) -> Data {
+/// Settings for a GDI+ text source, on one line.
+pub(crate) fn text(content: &str, style: TextStyle, font: &str) -> Data {
     let font = Data::new()
-        .set_string("face", "Segoe UI")
+        .set_string("face", font)
         .set_string("style", "Bold")
         .set_int("size", i64::from(style.size))
         .set_int("flags", 1);
-    let data = Data::new()
+    Data::new()
         .set_string("text", content)
         .set_obj("font", &font)
         .set_int("color", TEXT_COLOR)
         .set_int("opacity", 100)
         .set_string("align", "center")
         .set_bool("outline", true)
-        .set_int("outline_size", i64::from((style.size / 14).max(2)))
+        .set_int("outline_size", i64::from(style.outline()))
         .set_int("outline_color", OUTLINE_COLOR)
-        .set_int("outline_opacity", 100);
-    if wrap_width > 0.0 {
-        data.set_bool("extents", true)
-            .set_bool("extents_wrap", true)
-            .set_int("extents_cx", wrap_width as i64)
-            .set_int("extents_cy", i64::from(style.size) * 4)
-    } else {
-        data.set_bool("extents", false)
-    }
+        .set_int("outline_opacity", 100)
+        .set_bool("extents", false)
 }
 
 /// The text's height once rendered, or an estimate from the font size.

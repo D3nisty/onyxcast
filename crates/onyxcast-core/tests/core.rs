@@ -560,13 +560,9 @@ fn scenes_sources_and_recording() {
         position: OverlayPosition::Bottom,
     })));
     core.send(Command::ShowAlert(Some(AlertView {
-        title: "Ada followed!".into(),
+        title: vec!["Ada followed!".into()],
         message: "A longer message that should wrap onto a second line on the canvas".into(),
-        image: None,
-        sound: None,
-        volume: 0.5,
-        monitor: false,
-        position: OverlayPosition::Center,
+        ..AlertView::default()
     })));
 
     // The profile's recording format.

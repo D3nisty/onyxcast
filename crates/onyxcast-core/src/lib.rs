@@ -18,6 +18,9 @@
 
 #![cfg(windows)]
 
+mod alert_card;
+mod alert_look;
+mod alert_text;
 mod bandwidth;
 mod camera_settings;
 mod captions;
@@ -48,6 +51,11 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use alert_look::{
+    ALERT_FONT, AlertAnimation, AlertColor, AlertEvent, AlertEvents, AlertLook, AlertStep,
+    EventAlert, FoundLook, VIDEO_ENDINGS, is_video,
+};
+pub use alert_text::{AlertRun, AlertWords, MAX_ALERT_TEXT, clean as clean_alert_text};
 pub use bandwidth::{
     BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestError, BandwidthTestState, TWITCH,
     is_twitch_ingest,
@@ -89,12 +97,12 @@ pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, Monitor, NativeView, NativeWindow, OutputStats,
     PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement, activate_if_app_in_front,
-    activate_instead, client_origin, cursor_position, delete_secret, enforce_min_size,
-    font_families, foreground_window, is_foreground, is_minimized, is_on_a_monitor,
-    is_process_running, is_visible, load_secret, local_clock, local_time, make_popup,
-    monitor_scale, monitors, own_foreground_window, restored_rect, set_dark_title_bar, set_owner,
-    set_window_enabled, show_again, started_without_activation, store_secret, user_ui_language,
-    utc_offset_minutes, window_at, window_placement, work_area, z_depth,
+    activate_instead, client_origin, cursor_position, delete_secret, drawable_font_families,
+    enforce_min_size, font_families, foreground_window, is_foreground, is_minimized,
+    is_on_a_monitor, is_process_running, is_visible, load_secret, local_clock, local_time,
+    make_popup, monitor_scale, monitors, own_foreground_window, restored_rect, set_dark_title_bar,
+    set_owner, set_window_enabled, show_again, started_without_activation, store_secret,
+    user_ui_language, utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{

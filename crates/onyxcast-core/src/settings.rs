@@ -7,8 +7,8 @@ use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AudioChannel, AudioState, CameraSettings, CaptionSettings, GuestSettings, MultiviewSettings,
-    ShownIn,
+    AlertEvents, AlertLook, AudioChannel, AudioState, CameraSettings, CaptionSettings,
+    GuestSettings, MultiviewSettings, ShownIn, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -502,63 +502,47 @@ pub enum OverlayPosition {
 #[serde(default)]
 pub struct AlertSettings {
     pub enabled: bool,
-    /// How long one alert stays, in seconds.
-    pub duration_secs: u32,
-    pub position: OverlayPosition,
+    /// The default look, for every event without one of its own.
+    #[serde(flatten)]
+    pub look: AlertLook,
     /// Who sees them, the stream, the recording or both. The sound is in
     /// both.
     pub shown_in: ShownIn,
-    /// An image shown above the text (PNG, JPG, GIF).
-    pub image: Option<PathBuf>,
-    /// The sound played with each alert: `sound = "default"` (the built-in
-    /// chime; also when the key is missing), `"none"` or a file's path.
-    pub sound: AlertSound,
-    /// The sound's volume, 0 to 1.
-    pub volume: f32,
     /// Play the sound on the streamer's own speakers too (audio
     /// monitoring), not only into the stream.
     pub monitor_sound: bool,
+    // The switch of each event; see `is_on` and `set_on`.
     pub follows: bool,
+    /// New subs, and resubs if they have no switch of their own.
     pub subs: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resubs: Option<bool>,
     pub gifts: bool,
     pub cheers: bool,
     pub raids: bool,
     pub tips: bool,
+    pub redemptions: bool,
+    /// What is special about each event's alerts.
+    #[serde(skip_serializing_if = "alert_look::is_default")]
+    pub events: AlertEvents,
 }
 
 impl Default for AlertSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            duration_secs: 5,
-            position: OverlayPosition::Center,
+            look: AlertLook::default(),
             shown_in: ShownIn::Both,
-            image: None,
-            sound: AlertSound::Default,
-            volume: 0.75,
             monitor_sound: true,
             follows: true,
             subs: true,
+            resubs: None,
             gifts: true,
             cheers: true,
             raids: true,
             tips: true,
-        }
-    }
-}
-
-impl AlertSettings {
-    /// The file to play with an alert: the built-in chime (written when
-    /// needed), the chosen file if it is there, or `None`.
-    pub fn sound_file(&self) -> Option<PathBuf> {
-        match &self.sound {
-            AlertSound::Default => crate::chime::default_alert_sound(),
-            AlertSound::None => None,
-            AlertSound::File(path) if path.is_file() => Some(path.clone()),
-            AlertSound::File(path) => {
-                log::warn!("alert sound {} is missing", path.display());
-                None
-            }
+            redemptions: false,
+            events: AlertEvents::default(),
         }
     }
 }
@@ -1235,17 +1219,18 @@ mod tests {
 
         // Older files: no `sound` key means the chime, heard locally.
         let alerts = load("[alerts]\nvolume = 0.5\n");
-        assert_eq!(alerts.sound, AlertSound::Default);
+        assert_eq!(alerts.look.sound, AlertSound::Default);
         assert!(alerts.monitor_sound);
-        assert_eq!(alerts.volume, 0.5);
+        assert_eq!(alerts.look.volume, 0.5);
         // A path from before keeps working.
         let alerts = load("[alerts]\nsound = 'C:\\Sounds\\ding.mp3'\n");
         assert_eq!(
-            alerts.sound,
+            alerts.look.sound,
             AlertSound::File(PathBuf::from(r"C:\Sounds\ding.mp3"))
         );
-        assert_eq!(load("[alerts]\nsound = \"none\"\n").sound, AlertSound::None);
-        assert_eq!(load("[alerts]\nsound = \"\"\n").sound, AlertSound::Default);
+        let sound = |text: &str| load(text).look.sound;
+        assert_eq!(sound("[alerts]\nsound = \"none\"\n"), AlertSound::None);
+        assert_eq!(sound("[alerts]\nsound = \"\"\n"), AlertSound::Default);
 
         for sound in [
             AlertSound::Default,
@@ -1253,7 +1238,7 @@ mod tests {
             AlertSound::File(PathBuf::from(r"D:\My Sounds\tada.wav")),
         ] {
             let mut settings = Settings::default();
-            settings.alerts.sound = sound;
+            settings.alerts.look.sound = sound;
             settings.alerts.monitor_sound = false;
             settings.save(&path).unwrap();
             assert_eq!(Settings::load(&path), settings);
@@ -1262,13 +1247,11 @@ mod tests {
         assert!(text.contains("monitor_sound = false"), "{text}");
 
         // "none" plays nothing; a missing file neither.
-        let mut alerts = AlertSettings {
-            sound: AlertSound::None,
-            ..AlertSettings::default()
-        };
-        assert_eq!(alerts.sound_file(), None);
-        alerts.sound = AlertSound::File(dir.join("gone.wav"));
-        assert_eq!(alerts.sound_file(), None);
+        let mut alerts = AlertSettings::default();
+        alerts.look.sound = AlertSound::None;
+        assert_eq!(alerts.find(None, None).sound, None);
+        alerts.look.sound = AlertSound::File(dir.join("gone.wav"));
+        assert_eq!(alerts.find(None, None).sound, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
