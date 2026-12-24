@@ -206,13 +206,11 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Streamlabs token"), "streamlabs", &["tips", "donations", "socket api", "token"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("StreamElements JWT"), "streamelements", &["tips", "donations", "jwt", "token"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts"), "alerts", &["notifications", "test alert", "on stream", "popup"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Show for"), "alert-events", &["follows", "subs", "gifted subs", "cheers", "bits", "raids", "tips", "events"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Duration"), "alert-duration", &["alert duration", "seconds", "how long"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Position"), "alert-position", &["alert position", "top", "centre", "center", "bottom", "place"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Alerts for each event"), "alert-events", &["show for", "follows", "subs", "resubs", "gifted subs", "cheers", "bits", "raids", "tips", "Channel points", "redemptions", "events", "steps", "text", "own look"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Default look and sound"), "alert-events", &["alert duration", "seconds", "how long", "alert position", "Position", "top", "centre", "center", "bottom", "font", "Text size", "Text colour", "color", "animation", "fade", "slide", "pop"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts shown in"), "alert-shown-in", &["alerts only in the stream", "only in the recording", "selective recording", "clean recording", "saubere aufnahme"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Image"), "alert-image", &["alert image", "gif", "png", "picture", "animation"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Sound"), "alert-sound", &["alert sound", "mp3", "wav", "ogg", "audio", "chime", "Default chime", "default sound", "no sound"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Sound volume"), "alert-volume", &["alert volume", "loudness", "volume"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Alert picture or video"), "alert-events", &["alert image", "Picture or video", "gif", "png", "webm", "picture", "animation"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Alert sound"), "alert-events", &["Sound", "Sound volume", "mp3", "wav", "ogg", "audio", "chime", "Default chime", "default sound", "no sound", "alert volume", "loudness"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Play alert sounds on my speakers"), "alert-monitor", &["Hear it", "monitoring", "monitor", "hear", "speakers", "headphones", "listen", "locally"]),
     entry(Tab::Accounts, GOAL, tr_noop!("Goal bar"), "goal", &["goal", "progress", "target", "follower goal", "sub goal", "bits", "tips", "selective recording"]),
     // Hotkeys
@@ -455,7 +453,7 @@ mod tests {
         let hear = german("mithören");
         assert_eq!(hear[0].label, "Mithörgerät");
         assert!(hear.iter().any(|hit| hit.anchor == "alert-monitor"));
-        assert_eq!(german("gong")[0].anchor, "alert-sound");
+        assert_eq!(german("gong")[0].label, "Alert-Ton");
         assert_eq!(german("farbe")[0].anchor, "theme");
         assert_eq!(german("schrift")[0].anchor, "theme");
         assert_eq!(german("zoom")[0].anchor, "ui-scale");

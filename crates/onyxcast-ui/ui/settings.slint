@@ -23,6 +23,7 @@ import { ColorPicker } from "color_picker.slint";
 import { DestinationList, Destinations } from "destinations.slint";
 import { PlatformAccount } from "platforms.slint";
 import { UpdatesSection } from "updates.slint";
+import { AlertEventRow, AlertList } from "alerts.slint";
 
 // A colour of the theme being edited.
 export struct ThemeColorRow {
@@ -476,22 +477,12 @@ export component SettingsWindow inherits Window {
 
     // --- Alerts and goal bar (saved with Save) -------------------------------------
     in-out property <string> alerts-enabled: "on";
-    in-out property <string> alert-duration: "5";
-    in-out property <string> alert-position: "center";
     // "both", "stream" or "recording"
     in-out property <string> alert-shown-in: "both";
-    in-out property <bool> alert-follows: true;
-    in-out property <bool> alert-subs: true;
-    in-out property <bool> alert-gifts: true;
-    in-out property <bool> alert-cheers: true;
-    in-out property <bool> alert-raids: true;
-    in-out property <bool> alert-tips: true;
-    in-out property <string> alert-image;
-    // "default" (the built-in chime), "none" or "file" (alert-sound).
-    in-out property <string> alert-sound-kind: "default";
-    in-out property <string> alert-sound;
-    // 0 to 1.
-    in-out property <float> alert-volume: 0.75;
+    // Every kind of event, with its switch.
+    in-out property <[AlertEventRow]> alert-events;
+    // Opens the dialog for one of them; -1: the default look.
+    callback edit-alert(int);
     // The interface size in percent (zoom.rs), 100 to 200; it applies when
     // the slider is let go.
     in-out property <int> ui-scale: 100;
@@ -531,11 +522,8 @@ export component SettingsWindow inherits Window {
     in-out property <bool> alert-monitor: true;
     // Shows a sample alert with the form's settings (not saved).
     callback test-alert();
-    // The alert sound's kind was changed (clears a problem with it).
-    callback alert-sound-kind-changed();
-    // Opens a file dialog for a path field: "alert-image", "alert-sound" or
-    // "rec-folder".
-    callback browse(string);
+    // Lets the user pick the recordings' folder.
+    callback browse();
     in-out property <string> goal-kind: "off";
     in-out property <string> goal-title;
     in-out property <string> goal-target;
@@ -841,23 +829,8 @@ export component SettingsWindow inherits Window {
         if anchor == "alert-events" {
             return { top: alert-events-row.y, height: alert-events-row.height };
         }
-        if anchor == "alert-duration" {
-            return { top: alert-duration-row.y, height: alert-duration-row.height };
-        }
-        if anchor == "alert-position" {
-            return { top: alert-position-row.y, height: alert-position-row.height };
-        }
         if anchor == "alert-shown-in" {
             return { top: alert-shown-in-row.y, height: alert-shown-in-hint.y + alert-shown-in-hint.height - alert-shown-in-row.y };
-        }
-        if anchor == "alert-image" {
-            return { top: alert-image-row.y, height: alert-image-row.height };
-        }
-        if anchor == "alert-sound" {
-            return { top: alert-sound-row.y, height: alert-sound-row.height };
-        }
-        if anchor == "alert-volume" {
-            return { top: alert-volume-row.y, height: alert-volume-row.height };
         }
         if anchor == "alert-monitor" {
             return { top: alert-monitor-row.y, height: alert-monitor-row.height };
@@ -1908,7 +1881,7 @@ export component SettingsWindow inherits Window {
                             Button {
                                 text: @tr("Browse…");
                                 clicked => {
-                                    root.browse("rec-folder");
+                                    root.browse();
                                 }
                             }
                         }
@@ -2309,7 +2282,7 @@ export component SettingsWindow inherits Window {
                         text: @tr("ALERTS");
                     }
                     Hint {
-                        text: @tr("Shown over every scene, on stream and in recordings, for the events of the Activity panel. Saved with Save; Test alert tries the form as it is.");
+                        text: @tr("Shown over every scene, on stream and in recordings, for the events of the Activity panel. Test alert shows the default look; each event can have its own look, sound and text (the pen).");
                     }
                     alerts-row := FormRow {
                         label: @tr("Alerts");
@@ -2328,58 +2301,12 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-                    alert-events-row := FormRow {
-                        label: @tr("Show for");
-                        VerticalLayout {
-                            spacing: Theme.space-xs;
-                            HorizontalLayout {
-                                spacing: Theme.space-md;
-                                alignment: start;
-                                Toggle {
-                                    text: @tr("Follows");
-                                    checked <=> root.alert-follows;
-                                }
-                                Toggle {
-                                    text: @tr("Subs");
-                                    checked <=> root.alert-subs;
-                                }
-                                Toggle {
-                                    text: @tr("Gifted subs");
-                                    checked <=> root.alert-gifts;
-                                }
+                    alert-events-row := VerticalLayout {
+                        AlertList {
+                            events: root.alert-events;
+                            edit(index) => {
+                                root.edit-alert(index);
                             }
-                            HorizontalLayout {
-                                spacing: Theme.space-md;
-                                alignment: start;
-                                Toggle {
-                                    text: @tr("Cheers");
-                                    checked <=> root.alert-cheers;
-                                }
-                                Toggle {
-                                    text: @tr("Raids");
-                                    checked <=> root.alert-raids;
-                                }
-                                Toggle {
-                                    text: @tr("Tips");
-                                    checked <=> root.alert-tips;
-                                }
-                            }
-                        }
-                    }
-                    alert-duration-row := FormRow {
-                        label: @tr("Duration");
-                        Choice {
-                            options: ["3", "5", "8", "12"];
-                            labels: [@tr("{} s", 3), @tr("{} s", 5), @tr("{} s", 8), @tr("{} s", 12)];
-                            value <=> root.alert-duration;
-                        }
-                    }
-                    alert-position-row := FormRow {
-                        label: @tr("Position");
-                        Choice {
-                            options: ["top", "center", "bottom"];
-                            labels: [@tr("Top"), @tr("Centre"), @tr("Bottom")];
-                            value <=> root.alert-position;
                         }
                     }
                     alert-shown-in-row := StackingRow {
@@ -2393,72 +2320,6 @@ export component SettingsWindow inherits Window {
                     }
                     alert-shown-in-hint := Hint {
                         text: @tr("With “only”, the recording gets a picture of its own, encoded separately from the stream. That takes some more of the graphics card. The alerts' sound is in both. For sources: right-click one.");
-                    }
-                    alert-image-row := FormRow {
-                        label: @tr("Image");
-                        HorizontalLayout {
-                            spacing: Theme.space-xs;
-                            TextField {
-                                placeholder: @tr("Optional: a PNG, JPG or GIF");
-                                text <=> root.alert-image;
-                            }
-                            Button {
-                                text: @tr("Browse…");
-                                clicked => {
-                                    root.browse("alert-image");
-                                }
-                            }
-                        }
-                    }
-                    alert-sound-row := PickerRow {
-                        label: @tr("Sound");
-                        VerticalLayout {
-                            spacing: Theme.space-xs;
-                            HorizontalLayout {
-                                spacing: Theme.space-xs;
-                                Choice {
-                                    options: ["default", "none", "file"];
-                                    labels: [@tr("Default chime"), @tr("None"), @tr("File")];
-                                    value <=> root.alert-sound-kind;
-                                    changed value => {
-                                        root.alert-sound-kind-changed();
-                                    }
-                                }
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                }
-                                Button {
-                                    text: @tr("Browse…");
-                                    clicked => {
-                                        root.browse("alert-sound");
-                                    }
-                                }
-                            }
-                            if root.alert-sound-kind == "file": TextField {
-                                placeholder: @tr("An MP3, WAV or OGG file");
-                                text <=> root.alert-sound;
-                            }
-                        }
-                    }
-                    alert-volume-row := FormRow {
-                        label: @tr("Sound volume");
-                        HorizontalLayout {
-                            spacing: Theme.space-sm;
-                            Slider {
-                                label: @tr("Sound volume");
-                                value-text: @tr("{} %", Math.round(root.alert-volume * 100));
-                                value <=> root.alert-volume;
-                            }
-                            Text {
-                                min-width: 40px;
-                                text: @tr("{} %", Math.round(root.alert-volume * 100));
-                                color: Theme.fg-muted;
-                                font-size: Theme.size-md;
-                                horizontal-alignment: right;
-                                vertical-alignment: center;
-                                accessible-role: none;
-                            }
-                        }
                     }
                     alert-monitor-row := FormRow {
                         label: @tr("Hear it");
