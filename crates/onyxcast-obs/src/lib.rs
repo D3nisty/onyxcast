@@ -68,6 +68,7 @@ mod selective;
 mod source_recording;
 mod speech;
 mod spout;
+mod stage;
 mod sync_offset;
 mod system;
 mod transitions;
@@ -94,7 +95,7 @@ pub use custom::{
 pub use data::Data;
 pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
-pub use fonts::font_families;
+pub use fonts::{drawable_font_families, font_families};
 pub use front::{AppWindow, FrontWatch, open_windows};
 pub use geometry::{ItemBox, Turn, lies_on_its_side, nearest_quarter};
 pub use groups::{HeldSize, Matrix, Place};
@@ -133,6 +134,7 @@ pub use speech::{
     SpeechFiles, SpeechToken,
 };
 pub use spout::{SPOUT_SOURCE, SenderInfo, spout_sender, spout_senders};
+pub use stage::{Actor, Stage};
 pub use sys::PINNED_VERSION;
 pub use system::{cpu_name, refresh_rate};
 pub use transitions::TransitionType;
