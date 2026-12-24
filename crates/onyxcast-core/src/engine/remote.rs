@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::{
     Engine, ItemEntry, Recording, SceneEntry, audio_devices, guests, monitoring, streaming,
 };
-use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
+use crate::mixer::{fader_to_multiplier, multiplier_to_fader, sync_offset_within};
 use crate::{AudioState, FilterOwner, ItemId, SceneId, SourceKind, StreamState, Tracks, profile};
 
 /// How often to look for changes nobody announced.
@@ -453,6 +453,9 @@ impl Engine<'_> {
             Action::SetTracks(name, tracks) => {
                 self.set_remote_audio(&name, |s| s.tracks = Tracks::from_mask(tracks))?;
             }
+            Action::SetSyncOffset(name, ms) => {
+                self.set_remote_audio(&name, |s| s.sync_offset = ms)?;
+            }
             Action::ListItems { name, property } => {
                 return list_items(&self.remote_source(&name)?, &property).map(Reply::Json);
             }
@@ -822,6 +825,7 @@ impl Engine<'_> {
             fader: multiplier_to_fader(source.volume()),
             tracks: Tracks::from_mask(source.audio_mixers()),
             monitor: monitoring::chosen(&source),
+            sync_offset: sync_offset_within(source.sync_offset_ms()),
             ..AudioState::default()
         };
         let mut state = before;
@@ -832,6 +836,9 @@ impl Engine<'_> {
         }
         if state.tracks != before.tracks {
             source.set_audio_mixers(state.tracks.mask());
+        }
+        if state.sync_offset != before.sync_offset {
+            source.set_sync_offset_ms(sync_offset_within(state.sync_offset.into()).into());
         }
         monitoring::choose(&source, state.monitor);
         self.save_collection();

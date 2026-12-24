@@ -130,6 +130,7 @@ const SETUP: &str = tr_noop!("Setup");
 const PROFILE: &str = tr_noop!("Profile");
 const COLLECTION: &str = tr_noop!("Scene collection");
 const LANGUAGE: &str = tr_noop!("Language");
+const UPDATES: &str = tr_noop!("New versions");
 const INTERFACE: &str = tr_noop!("Interface");
 const THEME: &str = tr_noop!("Theme");
 const STREAM: &str = tr_noop!("Stream");
@@ -158,6 +159,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
     // The languages by their own names too, so either finds the row.
     entry(Tab::General, LANGUAGE, tr_noop!("Language"), "language", &["sprache", "english", "englisch", "deutsch", "german", "translation", "locale", "system language"]),
+    entry(Tab::General, UPDATES, tr_noop!("Look for a new version once a day"), "updates", &["update", "updates", "upgrade", "Check now", "release", "what's new", "changelog", "github", "aktualisierung", "aktualisieren"]),
     // Appearance
     entry(Tab::Appearance, INTERFACE, tr_noop!("Interface size"), "ui-scale", &["zoom", "scale", "bigger", "larger", "smaller", "text size", "button size", "ui size", "accessibility", "größer", "groß", "skalierung", "barrierefreiheit"]),
     entry(Tab::Appearance, THEME, tr_noop!("Theme"), "theme", &["themes", "dark", "light", "colours", "colors", "colour", "color", "colour picker", "font", "fonts", "font size", "design", "customize", "look", "skin", "corners", "spacing", "farbe", "farben", "farbwähler", "schrift", "schriftart", "schriftgröße", "aussehen", "thema", "ecken", "abstand", "hell", "dunkel"]),

@@ -18,6 +18,7 @@ mod net;
 mod speech;
 mod tips;
 mod twitch;
+mod updates;
 mod youtube;
 
 use std::sync::Arc;
@@ -45,6 +46,9 @@ pub use twitch::enhanced::ask_for_qualities;
 pub use twitch::ingests::{Ingest, nearest_ingests};
 #[cfg(debug_assertions)]
 pub use twitch::mock::secrets as twitch_mock_secrets;
+pub use updates::{
+    NewVersion, is_newer_version, may_look_for_versions, newer_version, release_page,
+};
 pub use youtube::YouTube;
 
 /// Where the secrets live (the Windows Credential Manager in the app).

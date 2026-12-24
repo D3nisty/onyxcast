@@ -17,7 +17,7 @@ use onyxcast_obs::{
 
 use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
 use crate::item_hotkeys::{ItemHotkeys, with_item_hotkeys};
-use crate::mixer::{fader_to_multiplier, multiplier_to_fader};
+use crate::mixer::{fader_to_multiplier, multiplier_to_fader, sync_offset_within};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, VideoEncoder, VideoProfile};
 use crate::vertical::{Picture, Placement};
@@ -203,6 +203,7 @@ impl ItemEntry {
     fn new(id: ItemId, item: SceneItem, source: Source) -> Self {
         let type_id = source.type_id();
         let type_name = source.type_name();
+        source.prepare_sync_offset();
         Self {
             id,
             name: source.name(),
@@ -845,6 +846,7 @@ impl<'a> Engine<'a> {
             C::SetAudioFader(id, fader) => self.set_audio(id, |s| s.fader = fader.clamp(0.0, 1.0)),
             C::SetAudioDevice(channel, device) => self.set_audio_device(channel, &device),
             C::SetAudioTracks(id, tracks) => self.set_audio(id, |s| s.tracks = tracks),
+            C::SetAudioSyncOffset(id, ms) => self.set_audio(id, |s| s.sync_offset = ms),
             C::SetAudioGate(id, gate) => self.set_audio(id, |s| {
                 s.gate = Gate {
                     threshold: gate.threshold.clamp(GATE_MIN_DB, GATE_MAX_DB),
@@ -2157,7 +2159,8 @@ impl<'a> Engine<'a> {
 
     /// Creates a mixer channel on `device` and puts it in the mixer, in
     /// channel order before the scene's sources.
-    fn add_audio(&mut self, channel: AudioChannel, state: AudioState, device: &str) {
+    fn add_audio(&mut self, channel: AudioChannel, mut state: AudioState, device: &str) {
+        state.sync_offset = sync_offset_within(state.sync_offset.into());
         let (kind, obs_channel) = audio_devices::source_type(channel);
         let source = match self.ctx.create_source(
             kind,
@@ -2175,6 +2178,7 @@ impl<'a> Engine<'a> {
         source.set_muted(state.muted);
         source.set_volume(fader_to_multiplier(state.fader));
         source.set_audio_mixers(state.tracks.mask());
+        source.set_sync_offset_ms(state.sync_offset.into());
         self.restore_mixer_filters(channel, &source);
         let gate = (!channel.is_desktop())
             .then(|| self.ctx.add_voice_gate(&source, tr!("Voice activation")))
@@ -2216,6 +2220,7 @@ impl<'a> Engine<'a> {
         };
         let before = entry.state;
         change(&mut entry.state);
+        entry.state.sync_offset = sync_offset_within(entry.state.sync_offset.into());
         if entry.state == before {
             return;
         }
@@ -2238,9 +2243,14 @@ impl<'a> Engine<'a> {
                 entry.state.tracks.numbers()
             );
         }
-        // The collection keeps a scene source's tracks (`mixers`) and Hide
-        // (a private setting, as in OBS); the UI saves a global channel's
-        // in the settings.
+        let sync_changed = entry.state.sync_offset != before.sync_offset;
+        if sync_changed {
+            (entry.source).set_sync_offset_ms(entry.state.sync_offset.into());
+            log::info!("{}: sync offset {} ms", entry.name, entry.state.sync_offset);
+        }
+        // The collection keeps a scene source's tracks (`mixers`), sync
+        // offset (`sync`) and Hide (a private setting, as in OBS); the UI
+        // saves a global channel's in the settings.
         let scene_source = entry.channel.is_none();
         let hidden_changed = entry.state.hidden != before.hidden;
         if hidden_changed && scene_source {
@@ -2257,7 +2267,7 @@ impl<'a> Engine<'a> {
         }
         self.sync_monitoring(monitor_changed);
         self.publish_mixer();
-        if (tracks_changed || hidden_changed || monitor_changed) && scene_source {
+        if (tracks_changed || sync_changed || hidden_changed || monitor_changed) && scene_source {
             self.save_collection();
         }
     }
@@ -2306,6 +2316,7 @@ impl<'a> Engine<'a> {
                 tracks: Tracks::from_mask(source.audio_mixers()),
                 monitor: monitoring::chosen(&source),
                 hidden: source.private_flag(crate::mixer::MIXER_HIDDEN),
+                sync_offset: sync_offset_within(source.sync_offset_ms()),
                 ..AudioState::default()
             };
             kept.push(AudioEntry {

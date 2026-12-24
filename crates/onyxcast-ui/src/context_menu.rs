@@ -74,6 +74,8 @@ mod icon {
     pub(super) const SCREENSHOT: &str = "\u{E722}";
     /// "Headphone": hearing a channel yourself.
     pub(super) const HEADPHONES: &str = "\u{E7F6}";
+    /// "Stopwatch", for a channel's sync offset.
+    pub(super) const SYNC: &str = "\u{E916}";
     /// A filled circle, as the record button.
     pub(super) const RECORD: &str = "\u{E7C8}";
     /// "Movies", what only the recording has.
@@ -117,6 +119,8 @@ pub(crate) enum Action {
     Mute(AudioId, bool),
     /// Audio monitoring: the streamer hears the channel too.
     Monitor(AudioId, bool),
+    /// Opens the row that sets its sync offset.
+    AudioSync(AudioId),
     AudioFilters(AudioId),
     AudioProperties(AudioId),
     // OBS's editing extras (`docs/concept.md` §5.1).
@@ -681,6 +685,7 @@ pub(crate) fn audio_menu(id: AudioId, muted: bool, monitored: bool, hidden: usiz
             Action::Monitor(id, !monitored),
         )
         .checked(monitored),
+        Entry::new(tr!("Sync offset…"), icon::SYNC, Action::AudioSync(id)),
         Entry::separator(),
         Entry::new(tr!("Filters"), icon::FILTER, Action::AudioFilters(id)),
         Entry::new(
@@ -1958,6 +1963,7 @@ fn run(shell: &Shell, action: Action) {
         Action::MoveScene(id, order) => send(Command::MoveScene(id, order)),
         Action::Mute(id, on) => send(Command::SetAudioMuted(id, on)),
         Action::Monitor(id, on) => send(Command::SetAudioMonitor(id, on)),
+        Action::AudioSync(id) => crate::sync_offset::ask(shell, id),
         Action::AudioFilters(id) => crate::filters::open(shell, FilterOwner::Audio(id)),
         Action::AudioProperties(id) => audio_properties(shell, id),
         Action::DuplicateScene(id) => send(Command::DuplicateScene(id)),
@@ -2565,6 +2571,7 @@ mod tests {
             [
                 "Mute",
                 "Audio monitoring",
+                "Sync offset…",
                 "",
                 "Filters",
                 "Properties",
@@ -2586,6 +2593,10 @@ mod tests {
             assert_eq!(monitor.checked, Some(on));
             assert_eq!(monitor.action, Some(Action::Monitor(4, !on)));
         }
+        assert_eq!(
+            find(&entries, "Sync offset…").action,
+            Some(Action::AudioSync(4))
+        );
         assert_eq!(find(&entries, "Hide").action, Some(Action::HideAudio(4)));
         // Nothing hidden: nothing to bring back.
         assert!(!find(&entries, "Unhide all").enabled);

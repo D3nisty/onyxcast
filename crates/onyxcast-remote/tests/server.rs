@@ -82,6 +82,11 @@ impl App for Fake {
             Action::SetVolume(name, volume) => {
                 self.input(&name, |i| i.audio.as_mut().unwrap().volume = volume);
             }
+            Action::SetSyncOffset(name, ms) => {
+                self.input(&name, |i| {
+                    i.audio.as_mut().unwrap().sync_offset_ms = ms.into();
+                });
+            }
             Action::CreateScene(name) => self.change(|s| {
                 s.scenes.push(Scene {
                     id: 77,
@@ -753,6 +758,30 @@ fn sound_changes() {
         client.code("SetInputVolume", json!({"inputName": "Clip"})),
         300
     );
+}
+
+#[test]
+fn sync_offsets_are_checked_and_set() {
+    let app = Fake::new();
+    let server = start(&app);
+    let mut client = Client::login(&server);
+    let set = |ms: Value| json!({"inputName": "Mic/Aux", "inputAudioSyncOffset": ms});
+    client.get("SetInputAudioSyncOffset", set(json!(-950)));
+    assert_eq!(app.acted(), [Action::SetSyncOffset("Mic/Aux".into(), -950)]);
+    let event = client.event();
+    assert_eq!(event["eventType"], "InputAudioSyncOffsetChanged");
+    assert_eq!(event["eventData"]["inputAudioSyncOffset"], -950);
+    let mic = json!({"inputName": "Mic/Aux"});
+    let now = client.get("GetInputAudioSyncOffset", mic.clone());
+    assert_eq!(now["inputAudioSyncOffset"], -950);
+
+    let mut code = |data| client.code("SetInputAudioSyncOffset", data);
+    assert_eq!(code(set(json!(-951))), 402);
+    assert_eq!(code(set(json!(20_001))), 402);
+    assert_eq!(code(set(json!("5"))), 401);
+    assert_eq!(code(mic), 300);
+    let silent = json!({"inputName": "Colour", "inputAudioSyncOffset": 5});
+    assert_eq!(code(silent), 604);
 }
 
 #[test]

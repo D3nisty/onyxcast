@@ -3628,6 +3628,7 @@ dependencies = [
  "onyxcast-i18n",
  "ring",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "tungstenite",

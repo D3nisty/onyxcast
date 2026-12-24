@@ -13,7 +13,7 @@ use onyxcast_i18n::tr;
 use serde_json::{Map, Value, json};
 
 use crate::item_hotkeys::SavedItemHotkeys;
-use crate::mixer::multiplier_to_fader;
+use crate::mixer::{multiplier_to_fader, sync_offset_within};
 use crate::profile::is_plain_name;
 use crate::vertical::SavedLayouts;
 use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
@@ -190,7 +190,7 @@ pub fn obs_audio_devices(file: &Path) -> Vec<ObsAudioDevice> {
 
 /// [`obs_audio_devices`] of a parsed collection. Each entry is a source as
 /// `obs_save_source` writes it: `id`, `settings.device_id`, `volume`,
-/// `muted` and `mixers`. Sources of another type (another platform's
+/// `muted`, `mixers` and `sync` (ns). Sources of another type (another platform's
 /// capture) are skipped.
 pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
     AudioChannel::ALL
@@ -223,6 +223,8 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
                     .and_then(Value::as_bool)
                     .unwrap_or(defaults.hidden),
                 monitor: obs_monitoring(source),
+                sync_offset: (source.get("sync").and_then(Value::as_i64))
+                    .map_or(0, |ns| sync_offset_within(ns / 1_000_000)),
                 gate: defaults.gate,
             };
             Some(ObsAudioDevice {
@@ -1470,7 +1472,7 @@ mod tests {
               "AuxAudioDevice1": {"id": "wasapi_input_capture", "name": "Mic/Aux",
                 "settings": {"device_id": "{0.0.1.00000000}.{mic}"}, "muted": true,
                 "mixers": 255, "private_settings": {"mixer_hidden": true},
-                "monitoring_type": 2},
+                "monitoring_type": 2, "sync": 120000000},
               "AuxAudioDevice3": {"id": "wasapi_input_capture", "name": "Mic/Aux 3",
                 "settings": {}}
             }"#,
@@ -1496,6 +1498,7 @@ mod tests {
         // OBS keeps "Hide" in the mixer in its private settings.
         assert!(mic.state.hidden && !desktop.state.hidden);
         assert!(mic.state.monitor && !desktop.state.monitor);
+        assert_eq!((mic.state.sync_offset, desktop.state.sync_offset), (120, 0));
         // No device id is the default device; no mixers is track 1.
         assert_eq!(devices[2].device, AUDIO_DEFAULT);
         assert_eq!(devices[2].state, AudioState::default());

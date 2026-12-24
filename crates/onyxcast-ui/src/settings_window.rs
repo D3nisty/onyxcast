@@ -574,6 +574,8 @@ pub(crate) enum Scroll {
     Captions,
     /// The Hotkeys tab with just what shows and hides this source.
     ItemHotkey(ItemId),
+    /// The General tab's NEW VERSIONS section.
+    Updates,
 }
 
 /// The row of `channel`'s device picker in the AUDIO section.
@@ -592,6 +594,7 @@ fn scroll(window: &SettingsWindow, to: Scroll) {
         Scroll::Vertical => window.invoke_show_option(Tab::Video.index(), "vertical".into()),
         Scroll::Captions => window.invoke_show_option(Tab::Captions.index(), "captions".into()),
         Scroll::ItemHotkey(_) => window.invoke_show_option(Tab::Hotkeys.index(), "hotkey".into()),
+        Scroll::Updates => window.invoke_show_option(Tab::General.index(), "updates".into()),
     }
 }
 
@@ -622,6 +625,7 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
         // The Language row: a choice switches the language at once.
         crate::i18n::init_picker(window, true);
         fill(shell, window);
+        crate::updates::opened(shell, window);
         window.set_message("".into());
         // A fresh start: no search, every page at its top, the last tab.
         window.set_search("".into());
@@ -664,6 +668,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     window.set_hotkeys(ModelRc::from(shell.hotkey_rows.clone()));
     crate::remote::connect(&window);
     crate::captions::connect(&window);
+    crate::updates::connect(&window);
     window.on_choose_profile(|name| defer(move |shell| choose_profile(shell, &name)));
     window.on_choose_collection(|name| {
         defer(move |shell| {

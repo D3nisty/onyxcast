@@ -66,12 +66,6 @@ impl Source {
         unsafe { sys::obs_source_get_balance_value(self.as_ptr()) }
     }
 
-    /// How much later the sound comes, in milliseconds.
-    pub fn sync_offset_ms(&self) -> i64 {
-        // SAFETY: the source is live.
-        unsafe { sys::obs_source_get_sync_offset(self.as_ptr()) / 1_000_000 }
-    }
-
     /// Replaces the settings: what `settings` leaves out is at its default
     /// again (see [`Self::update`] to keep it).
     pub fn reset_settings(&self, settings: &Data) {

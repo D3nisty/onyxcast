@@ -225,6 +225,19 @@ impl From<Vec<u8>> for Tracks {
     }
 }
 
+/// How far a channel's sound can be moved, in ms: OBS's limits.
+pub const SYNC_OFFSET_MIN: i32 = -950;
+pub const SYNC_OFFSET_MAX: i32 = 20_000;
+
+/// `ms` within the limits (a settings file may say anything).
+pub(crate) fn sync_offset_within(ms: i64) -> i32 {
+    ms.clamp(SYNC_OFFSET_MIN.into(), SYNC_OFFSET_MAX.into()) as i32
+}
+
+fn is_zero(ms: &i32) -> bool {
+    *ms == 0
+}
+
 /// The saved mixer state of one source.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -242,6 +255,10 @@ pub struct AudioState {
     /// Left out of the mixer (OBS's "Hide"); it keeps working.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// How many ms later its sound comes in the stream and the recordings,
+    /// so that it fits the picture; negative: earlier.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sync_offset: i32,
     /// Voice activation (a mic's input sensitivity).
     pub gate: Gate,
 }
@@ -254,6 +271,7 @@ impl Default for AudioState {
             tracks: Tracks::FIRST,
             monitor: false,
             hidden: false,
+            sync_offset: 0,
             gate: Gate::default(),
         }
     }
@@ -547,6 +565,21 @@ mod tests {
         // Settings from before: off.
         let old: AudioState = toml::from_str("muted = true\nfader = 0.5").unwrap();
         assert!(!old.monitor);
+    }
+
+    #[test]
+    fn sync_offset_is_saved_with_the_channel() {
+        let mut state = AudioState::default();
+        assert!(!toml::to_string(&state).unwrap().contains("sync_offset"));
+        state.sync_offset = -120;
+        let text = toml::to_string(&state).unwrap();
+        assert!(text.contains("sync_offset = -120"), "{text}");
+        assert_eq!(toml::from_str::<AudioState>(&text).unwrap(), state);
+        let old: AudioState = toml::from_str("muted = true").unwrap();
+        assert_eq!(old.sync_offset, 0);
+        assert_eq!(sync_offset_within(-951), SYNC_OFFSET_MIN);
+        assert_eq!(sync_offset_within(i64::MAX), SYNC_OFFSET_MAX);
+        assert_eq!(sync_offset_within(35), 35);
     }
 
     #[test]

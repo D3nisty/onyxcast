@@ -371,6 +371,8 @@ pub enum Action {
     SetVolume(String, f32),
     SetMonitor(String, bool),
     SetTracks(String, u32),
+    /// In ms, −950 to 20000.
+    SetSyncOffset(String, i32),
     /// The choices of a list property: [`Reply::Json`].
     ListItems {
         name: String,

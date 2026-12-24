@@ -11,6 +11,7 @@ import { TwitchActionsPanel } from "twitch.slint";
 import { VerticalPanel } from "vertical.slint";
 import { CameraPanel } from "camera.slint";
 import { MultiviewPanel } from "multiview.slint";
+import { SyncRow, SyncSign } from "sync_offset.slint";
 import { GuestsPanel } from "guests.slint";
 import { CaptionsPanel } from "captions.slint";
 import { ActivityLine, App, AudioRow, CategoryRow, ChatLine, ChatToken, EmoteCell, EmoteGroupCell, PanelKind, PanelRef, PluginPanelData, PluginWidget, SceneRow, SourceRow, StatLine } from "app.slint";
@@ -1257,6 +1258,12 @@ export component MixerPanel inherits Panel {
     callback show-filters(int);
     // A channel's audio tracks: its id and the new mask (bit 0: track 1).
     callback set-tracks(int, int);
+    // A channel's sync offset: its id and the time as text, "120 ms".
+    callback set-sync(int, string);
+    // The sync offset asked for elsewhere (the context menu): the channel's
+    // row opens when the count changes.
+    in property <int> sync-request-id: -1;
+    in property <int> sync-request-count;
     // A right-click on a channel, at x, y in logical pixels of the window.
     callback channel-menu(int, length, length);
     // Hidden channels (OBS's "Hide") stay in `audio`, so rows keep their
@@ -1288,8 +1295,19 @@ export component MixerPanel inherits Panel {
                     }
                 }
                 VerticalLayout {
-                    // The Tracks button shows the channel's track row below it.
+                    // The Tracks button shows the channel's tracks and its
+                    // sync offset below it.
                     property <bool> show-tracks;
+                    // Not 0: the offset's field takes the cursor.
+                    property <int> sync-focus;
+                    property <int> sync-request: root.sync-request-count;
+                    changed sync-request => {
+                        if root.sync-request-id == channel.id {
+                            sync-focus = root.sync-request-count;
+                            channel-box.reveal = !show-tracks;
+                            show-tracks = true;
+                        }
+                    }
                     // The mic button shows the input sensitivity row.
                     property <bool> show-gate;
                     padding: Theme.space-xs;
@@ -1338,6 +1356,11 @@ export component MixerPanel inherits Panel {
                                 }
                             }
                         }
+                        if channel.sync != 0: SyncSign {
+                            offset: channel.sync;
+                            // Not at the cost of the channel's name.
+                            room: root.width >= 280px;
+                        }
                         Text {
                             text: channel.muted ? @tr("muted") : channel.fader-label;
                             color: channel.muted ? Theme.live : Theme.fg-muted;
@@ -1385,12 +1408,14 @@ export component MixerPanel inherits Panel {
                             }
                         }
                         Button {
-                            text: @tr("Tracks for {}", channel.name);
+                            text: @tr("Tracks and sync offset of {}", channel.name);
+                            tooltip: @tr("Tracks and sync offset");
                             icon: Icons.tracks;
                             toggle: true;
                             checked: show-tracks;
                             clicked => {
                                 channel-box.reveal = !show-tracks;
+                                sync-focus = 0;
                                 show-tracks = !show-tracks;
                             }
                         }
@@ -1450,6 +1475,15 @@ export component MixerPanel inherits Panel {
                             changed(mask) => {
                                 root.set-tracks(channel.id, mask);
                             }
+                        }
+                    }
+                    if show-tracks: SyncRow {
+                        channel-name: channel.name;
+                        offset: channel.sync;
+                        unheard: channel.sync-unheard;
+                        focus-count: sync-focus;
+                        changed(text) => {
+                            root.set-sync(channel.id, text);
                         }
                     }
                 }
@@ -2755,6 +2789,11 @@ export component PanelContent inherits Rectangle {
         set-tracks(id, mask) => {
             App.set-audio-tracks(id, mask);
         }
+        set-sync(id, text) => {
+            App.set-audio-sync(id, text);
+        }
+        sync-request-id: App.sync-request-id;
+        sync-request-count: App.sync-request-count;
         channel-menu(id, mx, my) => {
             App.audio-menu(id, mx, my);
         }

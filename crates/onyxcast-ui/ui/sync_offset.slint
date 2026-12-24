@@ -1,0 +1,162 @@
+// A mixer channel's sync offset, as OBS's Advanced Audio Properties: its
+// sound comes later (or earlier) than the picture. The sign in the
+// channel's header while there is one, and the row that sets it.
+
+import { Theme } from "theme.slint";
+import { Button, Icons } from "widgets.slint";
+import { SyncedField } from "properties.slint";
+
+// Shown while a channel has an offset: a stopwatch, and the time beside it
+// where there is `room`.
+export component SyncSign inherits Rectangle {
+    // In ms, never 0 here; below 0: the sound comes earlier.
+    in property <int> offset;
+    in property <bool> room;
+
+    property <string> tip: root.offset < 0 ? @tr("Sync offset: the sound comes {} ms earlier", -root.offset) : @tr("Sync offset: the sound comes {} ms later", root.offset);
+    accessible-role: image;
+    accessible-label: root.tip;
+    HorizontalLayout {
+        spacing: 3px;
+        Text {
+            text: Icons.stopwatch;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md;
+            color: Theme.accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if root.room: Text {
+            text: (root.offset > 0 ? "+" : "") + root.offset + " ms";
+            font-family: Theme.family-mono;
+            font-size: Theme.size-sm;
+            color: Theme.fg-muted;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.tip;
+                    color: Theme.fg-primary;
+                    font-family: Theme.family-ui;
+                    font-size: Theme.size-sm;
+                    max-width: 280px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// Sets the offset: a field (Enter applies it), steps of 10 ms and back to
+// none. On two rows, so it fits a narrow mixer.
+export component SyncRow inherits VerticalLayout {
+    in property <string> channel-name;
+    in property <int> offset;
+    // The user hears the channel without the offset.
+    in property <bool> unheard;
+    // Not 0: opened to type into the field; another count asks again.
+    in property <int> focus-count;
+    // The new offset as text, "120 ms".
+    callback changed(string);
+
+    // The range OBS allows (onyxcast_core::SYNC_OFFSET_MIN and _MAX).
+    property <int> least: -950;
+    property <int> most: 20000;
+
+    spacing: Theme.space-xs;
+    accessible-role: groupbox;
+    accessible-label: @tr("Sync offset of {}", root.channel-name);
+
+    init => {
+        if root.focus-count != 0 {
+            field.focus-input();
+        }
+    }
+    changed focus-count => {
+        if root.focus-count != 0 {
+            field.focus-input();
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Text {
+            min-width: 0;
+            horizontal-stretch: 1;
+            text: @tr("Sync offset");
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            overflow: elide;
+        }
+        // Which way it goes, for those who don't know the signs.
+        Text {
+            min-width: 0;
+            text: root.offset > 0 ? @tr("sound later") : root.offset < 0 ? @tr("sound earlier") : "";
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            overflow: elide;
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            text: @tr("10 ms earlier");
+            tooltip: self.text;
+            icon: Icons.minus;
+            enabled: root.offset > root.least;
+            clicked => {
+                root.changed(max(root.least, root.offset - 10) + " ms");
+            }
+        }
+        field := SyncedField {
+            min-width: 48px;
+            preferred-width: 84px;
+            max-width: 100px;
+            value: root.offset + " ms";
+            accessible-label: @tr("Sync offset in milliseconds, from {} to {}", root.least, root.most);
+            // The core answers with the new offset; until then (and after a
+            // refusal) the field shows the one in use.
+            accepted(text) => {
+                root.changed(text);
+                self.resync();
+            }
+        }
+        Button {
+            text: @tr("10 ms later");
+            tooltip: self.text;
+            icon: Icons.add;
+            enabled: root.offset < root.most;
+            clicked => {
+                root.changed(min(root.most, root.offset + 10) + " ms");
+            }
+        }
+        // Stays where it is without an offset, so nothing moves.
+        Button {
+            text: @tr("No sync offset");
+            tooltip: self.text;
+            icon: Icons.reset;
+            enabled: root.offset != 0;
+            clicked => {
+                root.changed("0 ms");
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+    if root.unheard: Text {
+        text: @tr("Audio monitoring plays it without the offset.");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+}

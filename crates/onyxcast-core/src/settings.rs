@@ -93,6 +93,9 @@ pub struct Settings {
     /// Windows Credential Manager, never here.
     #[serde(skip_serializing_if = "RemoteSettings::is_default")]
     pub remote: RemoteSettings,
+    /// The notice about a new version (`docs/concept.md` §8.5).
+    #[serde(skip_serializing_if = "UpdateSettings::is_default")]
+    pub updates: UpdateSettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -163,6 +166,43 @@ impl Default for RemoteSettings {
 }
 
 impl RemoteSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Looking for a new version (`[updates]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// Once a day.
+    pub check: bool,
+    /// When GitHub was last asked, in seconds since 1970.
+    pub last_check: u64,
+    /// The newer version it named, e.g. `0.3.0`; empty for none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub version: String,
+    /// What is new in it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    /// A version the user doesn't want to hear of.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub skipped: String,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check: true,
+            last_check: 0,
+            version: String::new(),
+            notes: String::new(),
+            skipped: String::new(),
+        }
+    }
+}
+
+impl UpdateSettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -951,6 +991,7 @@ impl Default for Settings {
             alerts: AlertSettings::default(),
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),
+            updates: UpdateSettings::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),
@@ -1152,6 +1193,17 @@ mod tests {
         let settings: Settings = toml::from_str("[remote]\nenabled = true\n").unwrap();
         assert!(settings.remote.enabled && !settings.remote.local_network);
         assert_eq!(settings.remote.port, 4455);
+        let text = toml::to_string(&settings).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn new_versions_are_looked_for_unless_switched_off() {
+        let settings: Settings = toml::from_str("").unwrap();
+        assert!(settings.updates.check);
+        assert!(!toml::to_string(&settings).unwrap().contains("[updates]"));
+        let settings: Settings = toml::from_str("[updates]\ncheck = false\n").unwrap();
+        assert!(!settings.updates.check);
         let text = toml::to_string(&settings).unwrap();
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), settings);
     }

@@ -78,8 +78,8 @@ pub use guests::{
 pub use item_hotkeys::ItemHotkeys;
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
-    GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, TRACK_COUNT, Tracks,
-    db_to_meter, fader_to_db, fader_to_multiplier,
+    GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, SYNC_OFFSET_MAX,
+    SYNC_OFFSET_MIN, TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use multiview::{BigPictures, MULTIVIEW_COUNTS, MultiviewColors, MultiviewSettings};
 pub use onyxcast_i18n::{Language, LanguageSetting};
@@ -117,7 +117,7 @@ pub use settings::{
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
     HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind,
     ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
-    UI_SCALE_MAX, UI_SCALE_MIN, WindowSettings, app_dir, default_device,
+    UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WindowSettings, app_dir, default_device,
 };
 pub use sources::{CAPTIONS_SOURCE, CHAT_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind};
 pub use stream_services::{
@@ -476,6 +476,10 @@ pub enum Command {
     /// The audio tracks a mixer entry is mixed into (OBS's Advanced Audio
     /// Properties). A scene's source keeps them in the collection.
     SetAudioTracks(AudioId, Tracks),
+    /// How many ms later a mixer entry's sound comes ([`SYNC_OFFSET_MIN`] to
+    /// [`SYNC_OFFSET_MAX`], OBS's "Sync Offset"). A scene's source keeps it
+    /// in the collection.
+    SetAudioSyncOffset(AudioId, i32),
     /// A mic's voice activation ("input sensitivity").
     SetAudioGate(AudioId, Gate),
     /// Monitors a mixer entry: it also plays on the monitoring device, so

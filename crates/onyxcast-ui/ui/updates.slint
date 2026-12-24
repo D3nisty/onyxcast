@@ -1,0 +1,149 @@
+// The notice about a new version (docs/concept.md §8.5): its section in
+// Settings → General. The button in the main window's top bar is in
+// main.slint. src/updates.rs fills it.
+
+import { Theme } from "theme.slint";
+import { Button, Icons, Toggle } from "widgets.slint";
+
+export global UpdatesUi {
+    // Look for new versions once a day.
+    in-out property <bool> check: true;
+    in property <bool> checking;
+    // What "Check now" found out; empty before.
+    in property <string> result;
+    in property <bool> failed;
+    in property <string> current;
+    // The newest version, if it is newer than this one; and its notes.
+    in property <string> version;
+    in property <string> notes;
+    in property <bool> skipped;
+    // The top bar shows its button.
+    in property <bool> offered;
+    callback check-changed();
+    callback check-now();
+    callback open-page();
+    callback skip(bool);
+    // Shows the section in the settings.
+    callback show();
+}
+
+component Note inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// What to do about the new version.
+component PageButton inherits Button {
+    text: @tr("Download page");
+    icon: Icons.globe;
+    show-text: true;
+    primary: !UpdatesUi.skipped;
+    clicked => {
+        UpdatesUi.open-page();
+    }
+}
+
+component SkipButton inherits Button {
+    text: UpdatesUi.skipped ? @tr("Don't skip it") : @tr("Skip this version");
+    clicked => {
+        UpdatesUi.skip(!UpdatesUi.skipped);
+    }
+}
+
+export component UpdatesSection inherits VerticalLayout {
+    // A narrow window: the buttons one under the other.
+    in property <bool> stacked;
+    property <bool> show-notes;
+
+    spacing: Theme.space-sm;
+
+    Text {
+        text: @tr("NEW VERSIONS");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        font-weight: 600;
+    }
+    Toggle {
+        text: @tr("Look for a new version once a day");
+        checked <=> UpdatesUi.check;
+        toggled => {
+            UpdatesUi.check-changed();
+        }
+    }
+    Note {
+        text: @tr("This asks GitHub, where Onyxcast is published, and says nothing but the app's name. Nothing is downloaded or installed by itself.");
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Button {
+            text: @tr("Check now");
+            enabled: !UpdatesUi.checking;
+            clicked => {
+                UpdatesUi.check-now();
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: UpdatesUi.checking ? @tr("Asking GitHub…") : UpdatesUi.result;
+            color: UpdatesUi.failed && !UpdatesUi.checking ? Theme.live : Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            accessible-role: text;
+        }
+    }
+    if UpdatesUi.version != "": VerticalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            text: UpdatesUi.skipped ? @tr("Onyxcast {} is out; you skip it. You have {}.", UpdatesUi.version, UpdatesUi.current) : @tr("Onyxcast {} is out. You have {}.", UpdatesUi.version, UpdatesUi.current);
+            color: Theme.fg-primary;
+            font-size: Theme.size-md;
+            wrap: word-wrap;
+        }
+        if !root.stacked: HorizontalLayout {
+            spacing: Theme.space-xs;
+            alignment: start;
+            PageButton { }
+            if UpdatesUi.notes != "": Button {
+                text: @tr("What's new");
+                toggle: true;
+                checked: root.show-notes;
+                clicked => {
+                    root.show-notes = !root.show-notes;
+                }
+            }
+            SkipButton { }
+        }
+        if root.stacked: VerticalLayout {
+            spacing: Theme.space-xs;
+            PageButton { }
+            if UpdatesUi.notes != "": Button {
+                text: @tr("What's new");
+                toggle: true;
+                checked: root.show-notes;
+                clicked => {
+                    root.show-notes = !root.show-notes;
+                }
+            }
+            SkipButton { }
+        }
+        // From the internet: shown as it is, never as markup or links.
+        if root.show-notes && UpdatesUi.notes != "": Rectangle {
+            background: Theme.bg-panel;
+            border-radius: Theme.radius-md;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-sm;
+                Text {
+                    text: UpdatesUi.notes;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

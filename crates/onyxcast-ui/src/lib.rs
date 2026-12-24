@@ -58,9 +58,11 @@ mod selective;
 mod services;
 mod settings_window;
 mod shoutouts;
+mod sync_offset;
 mod theming;
 mod transition;
 mod twitch_actions;
+mod updates;
 mod vertical_preview;
 mod window_places;
 mod wizard;
@@ -173,6 +175,7 @@ pub(crate) struct Shell {
     confirm: confirm::Confirm,
     remote: remote::Remote,
     camera: camera::State,
+    updates: updates::State,
 }
 
 /// How many scenes mini mode shows as buttons.
@@ -387,6 +390,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         confirm: confirm::Confirm::default(),
         remote: remote::Remote::default(),
         camera: camera::State::default(),
+        updates: updates::State::default(),
     });
     SHELL.set(Some(shell.clone()));
 
@@ -445,6 +449,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     window_places::after_show(&shell);
     docking::start(&shell);
     ingests::refresh_soon(&shell);
+    updates::start(&shell);
     wizard::start(&shell, background);
     drop(shell);
     slint::run_event_loop()?;
@@ -668,6 +673,7 @@ impl Shell {
         // The settings window's lists and search results.
         settings_window::refresh_texts(self);
         wizard::refresh_texts(self);
+        updates::refresh_texts(self);
     }
 }
 
@@ -898,6 +904,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
             commands.send(Command::SetAudioTracks(id(audio), tracks));
         }
     });
+    sync_offset::bind(app);
     app.on_set_audio_gate({
         let commands = commands.clone();
         move |audio, mode, position| {

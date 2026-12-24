@@ -22,6 +22,7 @@ import { LanguagePicker } from "language.slint";
 import { ColorPicker } from "color_picker.slint";
 import { DestinationList, Destinations } from "destinations.slint";
 import { PlatformAccount } from "platforms.slint";
+import { UpdatesSection } from "updates.slint";
 
 // A colour of the theme being edited.
 export struct ThemeColorRow {
@@ -721,6 +722,9 @@ export component SettingsWindow inherits Window {
         if anchor == "language" {
             return { top: language-heading.y, height: language-row.y + language-row.height - language-heading.y };
         }
+        if anchor == "updates" {
+            return { top: updates-section.y, height: updates-section.height };
+        }
         // Stream
         if anchor == "service" {
             return { top: service-block.y, height: service-block.height };
@@ -1207,6 +1211,12 @@ export component SettingsWindow inherits Window {
                         }
                     }
 
+                    Gap { }
+                    updates-section := UpdatesSection {
+                        stacked: root.language-stacked;
+                    }
+
+                    Gap { }
                     Section {
                         text: @tr("ABOUT");
                     }

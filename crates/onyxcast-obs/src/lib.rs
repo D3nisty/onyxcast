@@ -66,6 +66,7 @@ mod selective;
 mod source_recording;
 mod speech;
 mod spout;
+mod sync_offset;
 mod system;
 mod transitions;
 mod upload_test;

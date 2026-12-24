@@ -156,7 +156,7 @@ unsafe extern "C" fn on_audio(
 ) {
     // SAFETY: param is the queue we registered; audio and source are live
     // for the call, and libobs' audio output exists while sources play.
-    let (queue, packet, channels, rate, volume) = unsafe {
+    let (queue, packet, channels, rate, volume, offset) = unsafe {
         let output = sys::obs_get_audio();
         (
             &*param.cast::<SoundQueue>(),
@@ -164,6 +164,7 @@ unsafe extern "C" fn on_audio(
             sys::audio_output_get_channels(output),
             sys::audio_output_get_sample_rate(output),
             sys::obs_source_get_volume(source),
+            sys::obs_source_get_sync_offset(source),
         )
     };
     let frames = packet.frames as usize;
@@ -186,6 +187,8 @@ unsafe extern "C" fn on_audio(
     } else {
         now.saturating_sub(packet.frames as u64 * 1_000_000_000 / u64::from(rate.max(1)))
     };
+    // The mix gets it later by the sync offset, and so do the subtitles.
+    let at = at.saturating_add_signed(offset);
     queue.push(
         rate,
         SoundPiece {

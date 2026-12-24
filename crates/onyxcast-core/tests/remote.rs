@@ -245,7 +245,9 @@ fn clients_see_and_change_the_app() {
     client.ok(Action::SetMonitor("Clip".into(), true));
     client.ok(Action::SetVolume("Clip".into(), 0.5));
     client.ok(Action::SetTracks("Clip".into(), 0b101));
+    client.ok(Action::SetSyncOffset("Clip".into(), -80));
     let audio = input(&client.state(), "Clip").audio.unwrap();
+    assert_eq!(audio.sync_offset_ms, -80);
     assert!(
         audio.muted && audio.monitor && audio.tracks == 0b101,
         "{audio:?}"
@@ -256,8 +258,10 @@ fn clients_see_and_change_the_app() {
     client.ok(Action::SetItemEnabled(clip, true));
     client.ok(Action::SetVolume("Clip".into(), 0.25));
     client.ok(Action::SetMonitor("Clip".into(), false));
+    client.ok(Action::SetSyncOffset("Clip".into(), 250));
     let audio = input(&client.state(), "Clip").audio.unwrap();
     assert!(audio.muted && !audio.monitor, "{audio:?}");
+    assert_eq!(audio.sync_offset_ms, 250);
     assert!((audio.volume - 0.25).abs() < 0.001, "{audio:?}");
     let media = client.ok(Action::MediaStatus("Clip".into()));
     assert!(
