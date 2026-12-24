@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use onyxcast_i18n::tr;
 use serde_json::{Map, Value, json};
 
+use crate::item_hotkeys::SavedItemHotkeys;
 use crate::mixer::multiplier_to_fader;
 use crate::profile::is_plain_name;
 use crate::vertical::SavedLayouts;
@@ -310,7 +311,7 @@ const SELECT_SCENE: &str = "OBSBasic.SelectScene";
 /// The first key combination of an OBS hotkey (a list such as
 /// `[{"key": "OBS_KEY_F1", "control": true}]`) that Onyxcast can register,
 /// as an accelerator like `"Ctrl+F1"`.
-fn hotkey_from_obs(bindings: &Value) -> Option<String> {
+pub(crate) fn hotkey_from_obs(bindings: &Value) -> Option<String> {
     bindings.as_array()?.iter().find_map(|binding| {
         let on = |name| binding.get(name).and_then(Value::as_bool) == Some(true);
         let key = binding.get("key")?.as_str()?;
@@ -321,7 +322,7 @@ fn hotkey_from_obs(bindings: &Value) -> Option<String> {
 
 /// An accelerator as an OBS key combination list (empty for none), with
 /// only the modifiers that are on, as OBS writes them.
-fn hotkey_to_obs(hotkey: Option<&str>) -> Value {
+pub(crate) fn hotkey_to_obs(hotkey: Option<&str>) -> Value {
     let Some(acc) = hotkey.and_then(|h| h.parse::<Accelerator>().ok()) else {
         return json!([]);
     };
@@ -360,7 +361,7 @@ fn scene_hotkeys(sources: &Value) -> BTreeMap<String, String> {
 /// [`onyxcast_obs::Context::save_sources`]) as OBS saves them: in each
 /// scene's `hotkeys`, under `OBSBasic.SelectScene`. A scene without one
 /// loses a binding libobs kept from the file. The scene items' own hotkeys
-/// stay as libobs wrote them.
+/// are `crate::item_hotkeys`' part.
 pub(crate) fn with_scene_hotkeys(sources: &str, hotkeys: &BTreeMap<String, String>) -> String {
     let Ok(mut saved) = serde_json::from_str::<Value>(sources) else {
         return sources.to_owned();
@@ -402,6 +403,8 @@ pub(crate) struct CollectionFile {
     pub transitions: SavedTransitions,
     /// The scenes' "Switch to scene" hotkeys, by scene name.
     pub scene_hotkeys: BTreeMap<String, String>,
+    /// The hotkeys that show and hide the scenes' items.
+    pub item_hotkeys: SavedItemHotkeys,
     pub switcher: SwitcherConfig,
     /// The scenes' layouts in the vertical picture, if it has any.
     pub vertical: Option<SavedLayouts>,
@@ -433,6 +436,7 @@ impl CollectionFile {
             .unwrap_or_else(|| json!([]));
         drop_other_canvases(&mut sources);
         drop_other_canvases(&mut groups);
+        let item_hotkeys = SavedItemHotkeys::take(&mut sources);
         let scene_order = object
             .get("scene_order")
             .and_then(Value::as_array)
@@ -469,6 +473,7 @@ impl CollectionFile {
                 .map(str::to_owned),
             scene_order,
             scene_hotkeys: scene_hotkeys(&sources),
+            item_hotkeys,
             sources: json!({ "sources": sources, "groups": groups }).to_string(),
             transitions,
             switcher: (object.get("onyxcast"))
@@ -1304,7 +1309,7 @@ mod tests {
                 "OBSBasic.SelectScene":[
                     {"key":"OBS_KEY_MOUSE3"},
                     {"control":true,"alt":true,"key":"OBS_KEY_1"}],
-                "libobs.show_scene_item.1":[{"key":"OBS_KEY_F7"}]}},
+                "libobs.show_scene_item.1":[{"key":"OBS_KEY_MOUSE4"}]}},
             {"name":"Chat","id":"scene","hotkeys":{"OBSBasic.SelectScene":[]}},
             {"name":"Mic","id":"wasapi_input_capture","hotkeys":{
                 "OBSBasic.SelectScene":[{"key":"OBS_KEY_F2"}]}}
@@ -1330,7 +1335,7 @@ mod tests {
         let saved: Value = serde_json::from_str(&sources).unwrap();
         let game = &saved["sources"][0]["hotkeys"];
         assert_eq!(game[SELECT_SCENE], json!([{ "key": "OBS_KEY_F9" }]));
-        assert_eq!(game["libobs.show_scene_item.1"][0]["key"], "OBS_KEY_F7");
+        assert_eq!(game["libobs.show_scene_item.1"][0]["key"], "OBS_KEY_MOUSE4");
         assert_eq!(
             saved["sources"][1]["hotkeys"][SELECT_SCENE],
             json!([{ "shift": true, "control": true, "key": "OBS_KEY_PAGEUP" }])

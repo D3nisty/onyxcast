@@ -67,7 +67,7 @@ impl App {
             Event::Transforms(list) => {
                 self.transforms = list.into_iter().map(|t| (t.name, t.transform)).collect();
             }
-            Event::VerticalSelectionRect(rect) => self.selection = rect,
+            Event::VerticalSelectionRect(at) => self.selection = at.map(|b| b.area()),
             Event::Stream(state) => self.stream = state,
             Event::Destinations(list) => self.destinations = list,
             Event::Recording(state) => self.recording = state,

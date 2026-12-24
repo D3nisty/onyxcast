@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use onyxcast_core::{
-    Arrange, Command, Crop, ItemId, ItemTurn, ListFormat, MouseAction, Order, Property,
-    PropertyKind, PropertyValue, Rect, SourceProperties, handle_at,
+    Arrange, Command, Crop, Handle, ItemBox, ItemId, ItemTurn, ListFormat, MouseAction, Order,
+    Property, PropertyKind, PropertyValue, SourceProperties, handle_at,
 };
 use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -82,13 +82,29 @@ pub(crate) fn show(shell: &Shell, properties: Option<SourceProperties>) {
         |p| (p.name.clone(), p.type_name.clone(), p.has_video),
     );
     let crop = crop_row(properties.as_ref().and_then(|p| p.crop).unwrap_or_default());
+    let rotation = degrees_text(properties.as_ref().and_then(|p| p.rotation).unwrap_or(0.0));
     shell.each_app(|app| {
         app.set_properties_name(name.as_str().into());
         app.set_properties_type(type_name.as_str().into());
         app.set_properties_placeable(placeable);
         app.set_properties_crop(crop.clone());
+        app.set_properties_rotation(rotation.as_str().into());
     });
     *shell.properties.borrow_mut() = properties;
+}
+
+/// A rotation as Properties shows it: to a tenth of a degree, from 0 up to
+/// 360.
+fn degrees_text(degrees: f32) -> String {
+    let tenths = (degrees.rem_euclid(360.0) * 10.0).round() % 3600.0;
+    format!("{}", tenths / 10.0)
+}
+
+/// What was typed as a rotation; a decimal comma and a ° are fine.
+fn degrees_from(text: &str) -> Option<f32> {
+    let text = text.trim().trim_end_matches('°').trim_end();
+    let degrees: f32 = text.replace(',', ".").parse().ok()?;
+    degrees.is_finite().then(|| degrees.rem_euclid(360.0))
 }
 
 fn crop_row(crop: Crop) -> CropRow {
@@ -494,6 +510,11 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
         send_for(id, |item| Command::ArrangeSource(item, arrange));
     });
     app.on_crop_source(|id, row| send_for(id, |item| Command::SetCrop(item, crop_from(&row))));
+    app.on_rotate_source(|id, text| {
+        if let Some(degrees) = degrees_from(&text) {
+            send_for(id, |item| Command::SetRotation(item, degrees));
+        }
+    });
 
     app.on_prop_checked(|i, on| prop_checked(Rows::Source, i, on));
     app.on_prop_number(|i, v| prop_number(Rows::Source, i, v));
@@ -732,8 +753,11 @@ pub(crate) fn select_at(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
 /// pixels of the preview area): a resize arrow over a handle of the
 /// selected source, a move cross over the rest of it.
 fn preview_hover(shell: &Shell, (x, y): (i32, i32), area: (i32, i32)) {
-    let cursor = to_canvas(shell.canvas.get(), area, (x, y))
-        .and_then(|(cx, cy, pixel)| Some(cursor_for(shell.selection.get()?, (cx, cy), pixel)))
+    let canvas = shell.canvas.get();
+    let cursor = to_canvas(canvas, area, (x, y))
+        .and_then(|(cx, cy, pixel)| {
+            Some(cursor_for(&shell.selection.get()?, canvas, (cx, cy), pixel))
+        })
         .unwrap_or("");
     shell.each_app(|app| {
         if app.get_preview_cursor() != cursor {
@@ -743,19 +767,25 @@ fn preview_hover(shell: &Shell, (x, y): (i32, i32), area: (i32, i32)) {
 }
 
 /// The cursor (see `PreviewPanel.cursor`) for the mouse at `point` (canvas
-/// pixels) and a selected source at `rect`.
-pub(crate) fn cursor_for(rect: Rect, point: (f32, f32), pixel: f32) -> &'static str {
-    match handle_at(rect, point, pixel) {
-        Some((-1, -1) | (1, 1)) => "nwse",
-        Some((1, -1) | (-1, 1)) => "nesw",
-        Some((0, _)) => "ns",
-        Some(_) => "ew",
-        None => {
-            let (x, y) = point;
-            let inside =
-                x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
-            if inside { "move" } else { "" }
+/// pixels) and a selected source at `source`. The arrows turn with it, as
+/// far as there are arrows for it.
+pub(crate) fn cursor_for(
+    source: &ItemBox,
+    canvas: (u32, u32),
+    point: (f32, f32),
+    pixel: f32,
+) -> &'static str {
+    let canvas = (canvas.0 as f32, canvas.1 as f32);
+    match handle_at(source, canvas, point, pixel) {
+        Some(Handle::Rotate) => "rotate",
+        Some(Handle::Side(x, y)) => {
+            // Which way it pulls, in steps of 45° from the right clockwise.
+            let pulls = f32::from(y).atan2(f32::from(x)).to_degrees() + source.rotation;
+            let steps = (pulls / 45.0).round() as i32;
+            ["ew", "nwse", "ns", "nesw"][steps.rem_euclid(4) as usize]
         }
+        None if source.contains(point) => "move",
+        None => "",
     }
 }
 
@@ -876,14 +906,30 @@ mod tests {
     }
 
     #[test]
+    fn rotations_as_text() {
+        assert_eq!(degrees_text(0.0), "0");
+        assert_eq!(degrees_text(-90.0), "270");
+        assert_eq!(degrees_text(12.34), "12.3");
+        assert_eq!(degrees_text(359.98), "0");
+        assert_eq!(degrees_from(" 12,5° "), Some(12.5));
+        assert_eq!(degrees_from("-90"), Some(270.0));
+        assert_eq!(degrees_from("450"), Some(90.0));
+        for bad in ["", "-", "x", "inf", "NaN"] {
+            assert_eq!(degrees_from(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn cursors() {
-        let rect = Rect {
-            x: 100.0,
-            y: 100.0,
+        let source = ItemBox {
+            x: 300.0,
+            y: 200.0,
             width: 400.0,
             height: 200.0,
+            rotation: 0.0,
         };
-        let at = |x, y| cursor_for(rect, (x, y), 1.0);
+        let on = |source: &ItemBox, x, y| cursor_for(source, (1920, 1080), (x, y), 1.0);
+        let at = |x, y| on(&source, x, y);
         assert_eq!(at(100.0, 100.0), "nwse");
         assert_eq!(at(505.0, 295.0), "nwse");
         assert_eq!(at(500.0, 100.0), "nesw");
@@ -894,6 +940,17 @@ mod tests {
         assert_eq!(at(500.0, 200.0), "ew");
         assert_eq!(at(250.0, 150.0), "move");
         assert_eq!(at(50.0, 50.0), "");
+        assert_eq!(at(300.0, 76.0), "rotate");
+        // On its side, it covers 200×400 from 200, 0.
+        let turned = ItemBox {
+            rotation: 90.0,
+            ..source
+        };
+        assert_eq!(on(&turned, 400.0, 0.0), "nesw");
+        assert_eq!(on(&turned, 400.0, 200.0), "ew");
+        assert_eq!(on(&turned, 300.0, 400.0), "ns");
+        assert_eq!(on(&turned, 424.0, 200.0), "rotate");
+        assert_eq!(on(&turned, 150.0, 200.0), "");
     }
 
     #[test]

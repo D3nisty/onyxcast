@@ -27,7 +27,7 @@ use std::time::Duration;
 use onyxcast_core::{
     Arrange, AudioId, BigPictures, CameraLayout, Command, FilterOwner, ItemId, ItemTransform,
     MULTIVIEW_COUNTS, MultiviewSettings, NativeWindow, Order, ProjectorTarget, SceneId, ShownIn,
-    Transform, make_popup, monitors, work_area,
+    Transform, Turn, make_popup, monitors, work_area,
 };
 use onyxcast_i18n::tr;
 use slint::platform::WindowEvent;
@@ -104,6 +104,9 @@ pub(crate) enum Action {
     RemoveSource(ItemId),
     MoveSource(ItemId, Order),
     ArrangeSource(ItemId, Arrange),
+    TurnSource(ItemId, Turn),
+    /// Sets the hotkey that shows and hides it, in the settings.
+    ItemHotkey(ItemId),
     StudioMode(bool),
     SafeAreas(bool),
     /// Saves a PNG of the program.
@@ -155,6 +158,7 @@ pub(crate) enum Action {
     // The vertical picture (`crate::vertical_preview`).
     VerticalVisible(ItemId, bool),
     ArrangeVertical(ItemId, Arrange),
+    TurnVertical(ItemId, Turn),
     ResetVertical,
     VerticalSettings,
     /// What every multiview shows (`crate::multiview`).
@@ -262,6 +266,18 @@ pub(crate) struct SourceFacts {
     pub(crate) shown_in: Option<ShownIn>,
 }
 
+/// What turns and mirrors a source.
+fn turn_entries(action: impl Fn(Turn) -> Action) -> [Entry; 5] {
+    [
+        (tr!("Rotate 90° clockwise"), Turn::Right),
+        (tr!("Rotate 90° counter-clockwise"), Turn::Left),
+        (tr!("Rotate 180°"), Turn::Half),
+        (tr!("Flip horizontally"), Turn::FlipHorizontal),
+        (tr!("Flip vertically"), Turn::FlipVertical),
+    ]
+    .map(|(label, turn)| Entry::new(label, "", action(turn)))
+}
+
 /// A source's entries, in the Sources list or on the preview (where Delete
 /// removes it).
 pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry> {
@@ -314,68 +330,72 @@ pub(crate) fn source_entries(source: SourceFacts, on_preview: bool) -> Vec<Entry
                 .enabled(!bottom),
             ],
         ),
+        Entry::submenu(tr!("Transform"), icon::TRANSFORM, transform_entries(source)),
         Entry::submenu(
-            tr!("Transform"),
-            icon::TRANSFORM,
-            vec![
-                Entry::new(
-                    tr!("Reset transform"),
-                    "",
-                    Action::ArrangeSource(id, Arrange::Reset),
-                ),
-                Entry::new(
-                    tr!("Fit to screen"),
-                    "",
-                    Action::ArrangeSource(id, Arrange::Fit),
-                ),
-                Entry::new(
-                    tr!("Stretch to screen"),
-                    "",
-                    Action::ArrangeSource(id, Arrange::Stretch),
-                ),
-                Entry::new(
-                    tr!("Centre on screen"),
-                    "",
-                    Action::ArrangeSource(id, Arrange::Center),
-                ),
-                Entry::separator(),
-                Entry::new(tr!("Copy transform"), icon::COPY, Action::CopyTransform(id)),
-                Entry::new(
-                    tr!("Paste transform"),
-                    icon::PASTE,
-                    Action::PasteTransform(id),
-                )
-                .enabled(source.transform_copied),
-            ],
-        ),
-    ]);
-    // Without a picture there is nothing to fade.
-    if source.has_video {
-        entries.push(Entry::submenu(
             tr!("Show and hide"),
             icon::TURN,
-            vec![
-                Entry::new(
-                    tr!("Transitions…"),
-                    icon::SETTINGS,
-                    Action::SourceTransitions(id),
-                ),
-                Entry::separator(),
-                Entry::new(
-                    tr!("Copy transitions"),
-                    icon::COPY,
-                    Action::CopyTransitions(id),
-                ),
-                Entry::new(
-                    tr!("Paste transitions"),
-                    icon::PASTE,
-                    Action::PasteTransitions(id),
-                )
-                .enabled(source.transitions_copied),
-            ],
-        ));
-    }
+            show_and_hide_entries(source),
+        ),
+    ]);
     entries.extend(editing_entries(source));
+    entries
+}
+
+fn transform_entries(source: SourceFacts) -> Vec<Entry> {
+    let id = source.id;
+    let arrange = |label, how| Entry::new(label, "", Action::ArrangeSource(id, how));
+    let mut entries = vec![
+        arrange(tr!("Reset transform"), Arrange::Reset),
+        arrange(tr!("Fit to screen"), Arrange::Fit),
+        arrange(tr!("Stretch to screen"), Arrange::Stretch),
+        arrange(tr!("Centre on screen"), Arrange::Center),
+        Entry::separator(),
+    ];
+    entries.extend(turn_entries(|turn| Action::TurnSource(id, turn)));
+    entries.extend([
+        Entry::separator(),
+        Entry::new(tr!("Copy transform"), icon::COPY, Action::CopyTransform(id)),
+        Entry::new(
+            tr!("Paste transform"),
+            icon::PASTE,
+            Action::PasteTransform(id),
+        )
+        .enabled(source.transform_copied),
+    ]);
+    entries
+}
+
+fn show_and_hide_entries(source: SourceFacts) -> Vec<Entry> {
+    let id = source.id;
+    let mut entries = Vec::new();
+    // Without a picture there is nothing to fade.
+    if source.has_video {
+        entries.extend([
+            Entry::new(
+                tr!("Transitions…"),
+                icon::SETTINGS,
+                Action::SourceTransitions(id),
+            ),
+            Entry::separator(),
+            Entry::new(
+                tr!("Copy transitions"),
+                icon::COPY,
+                Action::CopyTransitions(id),
+            ),
+            Entry::new(
+                tr!("Paste transitions"),
+                icon::PASTE,
+                Action::PasteTransitions(id),
+            )
+            .enabled(source.transitions_copied),
+            Entry::separator(),
+        ]);
+    }
+    entries.push(Entry::new(
+        tr!("Hotkey…"),
+        icon::SETTINGS,
+        Action::ItemHotkey(id),
+    ));
     entries
 }
 
@@ -523,17 +543,17 @@ pub(crate) fn vertical_menu(selected: Option<(ItemId, Option<bool>)>, locked: bo
         );
         let arrange =
             |text, how| Entry::new(text, "", Action::ArrangeVertical(id, how)).enabled(on);
-        entries.push(Entry::submenu(
-            tr!("Transform"),
-            icon::TRANSFORM,
-            vec![
-                arrange(tr!("Reset transform"), Arrange::Reset),
-                arrange(tr!("Fit to screen"), Arrange::Fit),
-                arrange(tr!("Fill the screen"), Arrange::Fill),
-                arrange(tr!("Stretch to screen"), Arrange::Stretch),
-                arrange(tr!("Centre on screen"), Arrange::Center),
-            ],
-        ));
+        let mut transform = vec![
+            arrange(tr!("Reset transform"), Arrange::Reset),
+            arrange(tr!("Fit to screen"), Arrange::Fit),
+            arrange(tr!("Fill the screen"), Arrange::Fill),
+            arrange(tr!("Stretch to screen"), Arrange::Stretch),
+            arrange(tr!("Centre on screen"), Arrange::Center),
+            Entry::separator(),
+        ];
+        let turns = turn_entries(|turn| Action::TurnVertical(id, turn));
+        transform.extend(turns.map(|e| e.enabled(on)));
+        entries.push(Entry::submenu(tr!("Transform"), icon::TRANSFORM, transform));
         entries.push(Entry::separator());
     }
     entries.push(
@@ -1913,6 +1933,11 @@ fn run(shell: &Shell, action: Action) {
         Action::ArrangeSource(id, arrange) => send(Command::ArrangeSource(id, arrange)),
         Action::VerticalVisible(id, on) => send(Command::SetVerticalVisible(id, on)),
         Action::ArrangeVertical(id, arrange) => send(Command::ArrangeVertical(id, arrange)),
+        Action::TurnSource(id, turn) => send(Command::TurnSource(id, turn)),
+        Action::TurnVertical(id, turn) => send(Command::TurnVertical(id, turn)),
+        Action::ItemHotkey(id) => {
+            crate::settings_window::open_at(shell, crate::settings_window::Scroll::ItemHotkey(id));
+        }
         Action::ResetVertical => crate::vertical_preview::ask_reset(shell),
         Action::VerticalSettings => {
             crate::settings_window::open_at(shell, crate::settings_window::Scroll::Vertical);
@@ -2266,6 +2291,10 @@ mod tests {
             find(&transform.submenu, "Fill the screen").action,
             Some(Action::ArrangeVertical(7, Arrange::Fill))
         );
+        assert_eq!(
+            find(&transform.submenu, "Flip vertically").action,
+            Some(Action::TurnVertical(7, Turn::FlipVertical))
+        );
         // Hidden there: nothing to place, but it can be shown.
         let entries = vertical_menu(Some((7, Some(false))), false);
         assert!(!find(&entries, "Transform").selectable());
@@ -2289,6 +2318,7 @@ mod tests {
                 "",
                 "Order",
                 "Transform",
+                "Show and hide",
                 "",
                 "Lock",
                 "Copy filters",
@@ -2364,9 +2394,12 @@ mod tests {
     }
 
     #[test]
-    fn show_and_hide_for_sources_with_a_picture() {
+    fn show_and_hide() {
+        // Sound only: no transitions, but a hotkey.
         let entries = source_entries(source(0, 1, false), false);
-        assert!(!entries.iter().any(|e| e.label == "Show and hide"));
+        let menu = &find(&entries, "Show and hide").submenu;
+        assert_eq!(labels(menu), ["Hotkey…"]);
+        assert_eq!(menu[0].action, Some(Action::ItemHotkey(7)));
         let camera = SourceFacts {
             has_video: true,
             ..source(0, 1, false)
@@ -2375,6 +2408,7 @@ mod tests {
             let entries = source_entries(facts, false);
             let menu = find(&entries, "Show and hide");
             assert_eq!(menu.submenu[0].action, Some(Action::SourceTransitions(7)));
+            find(&menu.submenu, "Hotkey…");
             find(&menu.submenu, "Paste transitions").clone()
         };
         assert!(!paste(camera).enabled);
@@ -2435,6 +2469,12 @@ mod tests {
                 Some(Action::ArrangeSource(7, Arrange::Fit)),
                 Some(Action::ArrangeSource(7, Arrange::Stretch)),
                 Some(Action::ArrangeSource(7, Arrange::Center)),
+                None,
+                Some(Action::TurnSource(7, Turn::Right)),
+                Some(Action::TurnSource(7, Turn::Left)),
+                Some(Action::TurnSource(7, Turn::Half)),
+                Some(Action::TurnSource(7, Turn::FlipHorizontal)),
+                Some(Action::TurnSource(7, Turn::FlipVertical)),
                 None,
                 Some(Action::CopyTransform(7)),
                 Some(Action::PasteTransform(7)),

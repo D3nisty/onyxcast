@@ -35,6 +35,7 @@ mod display;
 mod filters;
 mod fonts;
 mod front;
+mod geometry;
 mod gif_length;
 mod hotkeys;
 mod image_plan;
@@ -92,6 +93,7 @@ pub use display::{Display, NativeWindow};
 pub use filters::FilterType;
 pub use fonts::font_families;
 pub use front::{AppWindow, FrontWatch, open_windows};
+pub use geometry::{ItemBox, Turn, lies_on_its_side, nearest_quarter};
 pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,

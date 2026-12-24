@@ -15,11 +15,11 @@ use std::sync::OnceLock;
 use onyxcast_core::{
     AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AlertSound, AudioChannel, Command,
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
-    ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection, OverlayPosition, OwnServer,
-    Profile, RecordingFormat, RecordingSettings, SplitMode, StreamService, StreamSettings,
-    StreamState, Tracks, VerticalSettings, VideoEncoder, check_collection_name, check_name,
-    load_stream_key, load_stream_services, obs_audio_devices, obs_collections, services_file,
-    store_stream_key, with_builtin_services,
+    ItemId, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection, OverlayPosition,
+    OwnServer, Profile, RecordingFormat, RecordingSettings, SplitMode, StreamService,
+    StreamSettings, StreamState, Tracks, VerticalSettings, VideoEncoder, check_collection_name,
+    check_name, load_stream_key, load_stream_services, obs_audio_devices, obs_collections,
+    services_file, store_stream_key, with_builtin_services,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Service;
@@ -572,6 +572,8 @@ pub(crate) enum Scroll {
     Vertical,
     /// The Captions tab.
     Captions,
+    /// The Hotkeys tab with just what shows and hides this source.
+    ItemHotkey(ItemId),
 }
 
 /// The row of `channel`'s device picker in the AUDIO section.
@@ -589,6 +591,7 @@ fn scroll(window: &SettingsWindow, to: Scroll) {
         }
         Scroll::Vertical => window.invoke_show_option(Tab::Video.index(), "vertical".into()),
         Scroll::Captions => window.invoke_show_option(Tab::Captions.index(), "captions".into()),
+        Scroll::ItemHotkey(_) => window.invoke_show_option(Tab::Hotkeys.index(), "hotkey".into()),
     }
 }
 
@@ -627,6 +630,9 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
         window.invoke_scroll_to_top();
         let tab = Tab::from_key(&shell.settings.borrow().settings_window.tab);
         window.set_tab(tab.index());
+        if let Scroll::ItemHotkey(item) = to {
+            crate::hotkeys::pick_item(shell, window, item);
+        }
         scroll(window, to);
         show(shell, window);
         crate::zoom::rescale_others_soon();
@@ -860,6 +866,11 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     window.on_hotkey_cleared(|index| {
         if let (Some(shell), Ok(index)) = (current_shell(), usize::try_from(index)) {
             set_hotkey_row(&shell, index, "", false);
+        }
+    });
+    window.on_hotkey_fold_toggled(|index| {
+        if let (Some(shell), Ok(index)) = (current_shell(), usize::try_from(index)) {
+            with_window(&shell, |w| crate::hotkeys::toggle_fold(&shell, w, index));
         }
     });
     window.on_hotkey_filter_edited(|text| {

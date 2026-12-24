@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Duration;
 
-use onyxcast_core::{Arrange, Command, ItemId, MouseAction, NativeView, Rect, VerticalPicture};
+use onyxcast_core::{Arrange, Command, ItemBox, ItemId, MouseAction, NativeView, VerticalPicture};
 use onyxcast_i18n::tr;
 use slint::{ComponentHandle, Model, Timer};
 
@@ -42,7 +42,7 @@ pub(crate) struct VerticalPreview {
     /// The picture's size; `None` while it is off.
     canvas: Cell<Option<(u32, u32)>>,
     /// Where the selected source is in it, for the mouse cursor.
-    selection: Cell<Option<Rect>>,
+    selection: Cell<Option<ItemBox>>,
 }
 
 // --- What the core says ---------------------------------------------------------
@@ -55,7 +55,7 @@ pub(crate) fn picture_changed(shell: &Shell, picture: Option<VerticalPicture>) {
     update(shell);
 }
 
-pub(crate) fn selection_rect(shell: &Shell, rect: Option<Rect>) {
+pub(crate) fn selection_rect(shell: &Shell, rect: Option<ItemBox>) {
     shell.vertical.selection.set(rect);
 }
 
@@ -271,8 +271,9 @@ pub(crate) fn select_at(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
 
 fn hover(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
     let own = &shell.vertical;
-    let cursor = to_canvas(own.canvas.get().unwrap_or_default(), area, point)
-        .and_then(|(x, y, pixel)| Some(cursor_for(own.selection.get()?, (x, y), pixel)))
+    let canvas = own.canvas.get().unwrap_or_default();
+    let cursor = to_canvas(canvas, area, point)
+        .and_then(|(x, y, pixel)| Some(cursor_for(&own.selection.get()?, canvas, (x, y), pixel)))
         .unwrap_or("");
     shell.each_app(|app| {
         if app.get_vertical_cursor() != cursor {

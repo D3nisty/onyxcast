@@ -155,7 +155,7 @@ pub(crate) struct Shell {
     /// The canvas size, for turning preview clicks into canvas pixels.
     canvas: Cell<(u32, u32)>,
     /// Where the selected source is on the canvas, for the preview's cursor.
-    selection: Cell<Option<onyxcast_core::Rect>>,
+    selection: Cell<Option<onyxcast_core::ItemBox>>,
     /// The Vertical preview panel.
     vertical: vertical_preview::VerticalPreview,
     /// The Multiview panel.
@@ -745,6 +745,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_properties_type(main.get_properties_type());
     app.set_properties_placeable(main.get_properties_placeable());
     app.set_properties_crop(main.get_properties_crop());
+    app.set_properties_rotation(main.get_properties_rotation());
     app.set_crop_mode(main.get_crop_mode());
     app.set_keep_aspect(main.get_keep_aspect());
     app.set_vertical_on(main.get_vertical_on());
@@ -1251,6 +1252,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::FileTransitionAdded(_) => transition::added(shell),
         Event::Guests(list) => guests::show(shell, list),
         Event::ItemTransitions(transitions) => item_transitions::show(shell, transitions),
+        Event::ItemHotkeys(items) => hotkeys::items_changed(shell, items),
         Event::Switcher(state) => scene_switch::show(shell, *state),
         Event::Pc(pc) => wizard::pc_checked(shell, pc),
         Event::BandwidthTest(state) => wizard::test_changed(shell, state),

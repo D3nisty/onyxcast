@@ -42,6 +42,8 @@ export struct ThemeNumberRow {
 // their index keeps naming the action; `header` puts the group's title
 // above the first shown row of a group. `group` is the group's English
 // key (compared with "Scenes"), `title` its heading in the UI language.
+// A `foldable` scene's row has its sources' rows (`nested`) below it, shown
+// while it is `open`; they have the scene's `open`, too.
 export struct HotkeyRow {
     label: string,
     value: string,
@@ -50,6 +52,9 @@ export struct HotkeyRow {
     title: string,
     header: bool,
     shown: bool,
+    nested: bool,
+    foldable: bool,
+    open: bool,
 }
 
 // A global audio channel's device picker: "Default", "Disabled", then the
@@ -600,6 +605,8 @@ export component SettingsWindow inherits Window {
     callback clear-key();
     callback hotkey-captured(int, string, bool, bool, bool, bool);
     callback hotkey-cleared(int);
+    // Shows or folds away the sources of a scene's row.
+    callback hotkey-fold-toggled(int);
     callback save();
     callback close-window();
 
@@ -2528,7 +2535,7 @@ export component SettingsWindow inherits Window {
                         text: @tr("GLOBAL HOTKEYS");
                     }
                     Hint {
-                        text: @tr("These work while a game has focus. Click a field, then press the keys. Scene and quick transition hotkeys belong to the scene collection.");
+                        text: @tr("These work while a game has focus. Click a field, then press the keys. Hotkeys of scenes, their sources and quick transitions belong to the scene collection.");
                     }
                     hotkeys-filter := TextField {
                         placeholder: @tr("Filter hotkeys");
@@ -2567,6 +2574,19 @@ export component SettingsWindow inherits Window {
                                 preferred-height: hotkey-row.preferred-height;
                                 hotkey-row := HorizontalLayout {
                                     spacing: Theme.space-sm;
+                                    padding-left: hotkey.nested ? Theme.space-md : 0px;
+                                    if hotkey.foldable: Button {
+                                        width: Theme.control-height - 6px;
+                                        flat: true;
+                                        toggle: true;
+                                        checked: hotkey.open;
+                                        text: @tr("Hotkeys that show or hide this scene's sources");
+                                        tooltip: self.text;
+                                        icon: hotkey.open ? Icons.submenu-open : Icons.submenu;
+                                        clicked => {
+                                            root.hotkey-fold-toggled(i);
+                                        }
+                                    }
                                     Text {
                                         horizontal-stretch: 1;
                                         min-width: 0px;

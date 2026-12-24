@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use onyxcast_obs_sys as sys;
 
 use crate::context::{current_generation, release_if_alive};
-use crate::objects::item_rect;
+use crate::geometry::{HANDLE, ItemBox};
+use crate::objects::item_box;
 use crate::{AsSource, Canvas, SceneItem};
 
 /// A native window handle (`HWND`) as a plain number, so it can be sent to
@@ -363,7 +364,7 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
             if let Ok(item) = shared.selection.lock()
                 && !item.is_null()
             {
-                draw_selection(item_rect(*item), pixel);
+                draw_selection(&item_box(*item), (bw as f32, bh as f32), pixel);
             }
         }
         sys::gs_projection_pop();
@@ -371,26 +372,31 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
     }
 }
 
-/// Outlines `r` (canvas pixels) in the accent colour, with a square handle
-/// on each corner. `pixel` is one preview pixel in canvas pixels.
+/// Outlines `b` in the accent colour, turned as it is, with a square handle
+/// on each corner and edge and a round one that turns it. `canvas` is the
+/// canvas' size and `pixel` one preview pixel in canvas pixels.
 ///
 /// # Safety
 /// Only inside a display's draw callback (graphics context entered).
-unsafe fn draw_selection(r: crate::Rect, pixel: f32) {
-    let quad = |x0: f32, y0: f32, x1: f32, y1: f32| {
+unsafe fn draw_selection(b: &ItemBox, canvas: (f32, f32), pixel: f32) {
+    let strip = |points: &[(f32, f32)]| {
         // SAFETY: per the function's contract.
         unsafe {
             sys::gs_render_start(true);
-            sys::gs_vertex2f(x0, y0);
-            sys::gs_vertex2f(x1, y0);
-            sys::gs_vertex2f(x0, y1);
-            sys::gs_vertex2f(x1, y1);
+            for &(x, y) in points {
+                sys::gs_vertex2f(x, y);
+            }
             sys::gs_render_stop(sys::GS_TRISTRIP);
         }
     };
+    // Along the box's own sides, from its middle.
+    let quad = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        strip(&[(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|p| b.on_canvas(p)));
+    };
     let line = 2.0 * pixel;
-    let handle = 4.0 * pixel;
-    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+    let handle = HANDLE * pixel;
+    let (x1, y1) = (b.width / 2.0, b.height / 2.0);
+    let (x0, y0) = (-x1, -y1);
     // SAFETY: per the contract; the solid effect is a libobs built-in.
     unsafe {
         let effect = sys::obs_get_base_effect(sys::OBS_EFFECT_SOLID);
@@ -410,22 +416,42 @@ unsafe fn draw_selection(r: crate::Rect, pixel: f32) {
             quad(x0 - line, y1, x1 + line, y1 + line);
             quad(x0 - line, y0, x0, y1);
             quad(x1, y0, x1 + line, y1);
-            let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             // Corners, then the middle of each edge.
             for (cx, cy) in [
                 (x0, y0),
                 (x1, y0),
                 (x0, y1),
                 (x1, y1),
-                (mx, y0),
-                (mx, y1),
-                (x0, my),
-                (x1, my),
+                (0.0, y0),
+                (0.0, y1),
+                (x0, 0.0),
+                (x1, 0.0),
             ] {
                 quad(cx - handle, cy - handle, cx + handle, cy + handle);
             }
+            // The round one, joined to the side it belongs to.
+            let (cx, cy) = b.rotate_handle(canvas, pixel);
+            let (_, ly) = b.local((cx, cy));
+            let side = if ly > y1 { y1 } else { y0 };
+            quad(-line / 2.0, side.min(ly), line / 2.0, side.max(ly));
+            strip(&disc(cx, cy, 1.25 * handle));
         }
     }
+}
+
+/// A disc as a triangle strip.
+fn disc(x: f32, y: f32, radius: f32) -> [(f32, f32); 16] {
+    const CORNERS: usize = 16;
+    // From one side to the other, by turns along both halves.
+    std::array::from_fn(|i| {
+        let corner = if i % 2 == 1 {
+            i.div_ceil(2)
+        } else {
+            CORNERS - i / 2
+        };
+        let angle = corner as f32 / CORNERS as f32 * std::f32::consts::TAU;
+        (x + radius * angle.cos(), y + radius * angle.sin())
+    })
 }
 
 /// Draws the safe-area guides of a `canvas`-sized canvas, one preview pixel
@@ -498,6 +524,22 @@ mod tests {
         // A source without a size yet doesn't divide by zero.
         let (_, _, w, h) = letterbox((0, 0), (1920, 1080));
         assert!(w >= 0 && h >= 0);
+    }
+
+    #[test]
+    fn a_disc_is_one_strip_without_gaps() {
+        let points = disc(100.0, 50.0, 10.0);
+        // Every triangle turns the same way (each other one is reversed in
+        // a strip), and together they have a disc's area.
+        let mut area = 0.0;
+        for (i, t) in points.windows(3).enumerate() {
+            let (a, b, c) = (t[0], t[1], t[2]);
+            let twice = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+            let twice = if i % 2 == 0 { twice } else { -twice };
+            assert!(twice > 0.0, "triangle {i}");
+            area += twice / 2.0;
+        }
+        assert!((area - 306.0).abs() < 1.0, "{area}");
     }
 
     #[test]

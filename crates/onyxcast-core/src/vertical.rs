@@ -9,7 +9,10 @@
 //! on libobs' canvas.
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{BoundsKind, Crop, Rect, Transform, align, canvas_size};
+use onyxcast_obs::{
+    BoundsKind, Crop, ItemBox, Rect, Transform, align, canvas_size, lies_on_its_side,
+    nearest_quarter,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -100,14 +103,20 @@ impl Placement {
         let y = to.1 as f32 / from.1.max(1) as f32;
         let size = x.min(y);
         let t = self.transform;
+        // The width of a source on its side goes along the height.
+        let (across, along) = if lies_on_its_side(t.rotation) {
+            (y, x)
+        } else {
+            (x, y)
+        };
         Self {
             transform: Transform {
                 x: t.x * x,
                 y: t.y * y,
                 scale_x: t.scale_x * size,
                 scale_y: t.scale_y * size,
-                bounds_width: t.bounds_width * x,
-                bounds_height: t.bounds_height * y,
+                bounds_width: t.bounds_width * across,
+                bounds_height: t.bounds_height * along,
                 ..t
             },
             ..self
@@ -137,7 +146,7 @@ pub(crate) struct Laid {
     pub visible: bool,
     /// Its picture's width and height as cropped; 0 while it has none.
     pub size: (f32, f32),
-    /// Where it is in the horizontal picture.
+    /// Where it is in the horizontal picture, and what it covers there.
     pub transform: Transform,
     pub rect: Rect,
 }
@@ -213,7 +222,11 @@ pub(crate) fn first_layout(items: &[Laid], main: (f32, f32), canvas: (f32, f32))
 /// filling would reach over the box's top and bottom (or sides, when
 /// `sides` says that something is there).
 fn boxed(item: &Laid, area: (f32, f32, f32, f32), sides: bool) -> Transform {
-    let (w, h) = item.size;
+    let (w, h) = if lies_on_its_side(item.transform.rotation) {
+        (item.size.1, item.size.0)
+    } else {
+        item.size
+    };
     // A source without a picture yet is likely 16:9.
     let aspect = if w > 0.0 && h > 0.0 {
         w / h
@@ -233,18 +246,30 @@ fn boxed(item: &Laid, area: (f32, f32, f32, f32), sides: bool) -> Transform {
     fitted(item, area, kind)
 }
 
-/// `item` in a bounding box, unrotated, keeping its crop.
+/// `item` in a bounding box, keeping its crop. A camera mounted on its side
+/// stays turned and a mirrored one mirrored, but a tilted source becomes
+/// upright: it couldn't fill the box.
 fn fitted(item: &Laid, (x, y, w, h): (f32, f32, f32, f32), bounds: BoundsKind) -> Transform {
-    Transform {
-        x,
-        y,
-        rotation: 0.0,
-        alignment: align::LEFT | align::TOP,
+    let rotation = nearest_quarter(item.transform.rotation);
+    let (width, height) = if lies_on_its_side(rotation) {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    let boxed = Transform {
         bounds,
-        bounds_width: w,
-        bounds_height: h,
         ..item.transform
-    }
+    };
+    boxed.placed(
+        &ItemBox {
+            x: x + w / 2.0,
+            y: y + h / 2.0,
+            width,
+            height,
+            rotation,
+        },
+        item.size,
+    )
 }
 
 /// `item` at its size in the horizontal picture, smaller if it wouldn't
@@ -259,40 +284,17 @@ fn small(item: &Laid, main: (f32, f32), canvas: (f32, f32)) -> Transform {
         let share = if room > 1.0 { start / room } else { 0.5 };
         share.clamp(0.0, 1.0) * (canvas - new)
     };
-    let place = Rect {
-        x: along(r.x, r.width, main.0, w, canvas.0),
-        y: along(r.y, r.height, main.1, h, canvas.1),
-        width: w,
-        height: h,
-    };
     let t = item.transform;
-    let (x, y) = anchor(place, t.alignment);
     Transform {
-        x,
-        y,
+        // Its position can be anywhere in or on what it covers.
+        x: along(r.x, r.width, main.0, w, canvas.0) + (t.x - r.x) * scale,
+        y: along(r.y, r.height, main.1, h, canvas.1) + (t.y - r.y) * scale,
         scale_x: t.scale_x * scale,
         scale_y: t.scale_y * scale,
         bounds_width: t.bounds_width * scale,
         bounds_height: t.bounds_height * scale,
         ..t
     }
-}
-
-/// The point of `r` that `alignment` (see [`align`]) places.
-fn anchor(r: Rect, alignment: u32) -> (f32, f32) {
-    let along = |start: f32, size: f32, low: u32, high: u32| {
-        if alignment & low != 0 {
-            start
-        } else if alignment & high != 0 {
-            start + size
-        } else {
-            start + size / 2.0
-        }
-    };
-    (
-        along(r.x, r.width, align::LEFT, align::RIGHT),
-        along(r.y, r.height, align::TOP, align::BOTTOM),
-    )
 }
 
 // --- Saving ------------------------------------------------------------------
@@ -534,8 +536,58 @@ mod tests {
         // Placed by its centre: the centre moves.
         let mut centred = laid(Role::Decoration, (810.0, 490.0, 300.0, 100.0));
         centred.transform.alignment = align::CENTER;
+        (centred.transform.x, centred.transform.y) = (960.0, 540.0);
         let t = first_layout(&[centred], HD, TALL)[0];
         assert_eq!((t.x, t.y), (540.0, 960.0));
+    }
+
+    /// A 16:9 source turned by `rotation`, in the middle of the picture.
+    fn turned(role: Role, rotation: f32, scale: f32) -> Laid {
+        let size = (1920.0, 1080.0);
+        let transform = Transform {
+            x: 960.0,
+            y: 540.0,
+            scale_x: -scale,
+            scale_y: scale,
+            rotation,
+            alignment: align::CENTER,
+            ..Transform::default()
+        };
+        Laid {
+            role,
+            visible: true,
+            size,
+            rect: transform.item_box(size).area(),
+            transform,
+        }
+    }
+
+    #[test]
+    fn turned_sources_stay_turned() {
+        // A camera on its side covers the canvas it is made for.
+        let camera = turned(Role::Camera, 90.0, 0.5);
+        let t = first_layout(&[camera], HD, TALL)[0];
+        assert_eq!(t.rotation, 90.0);
+        assert!(t.scale_x < 0.0, "still mirrored: {t:?}");
+        assert_eq!(t.bounds, BoundsKind::ScaleOuter);
+        let r = t.item_box(camera.size).area();
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 1080.0, 1920.0));
+        // Its box follows the canvas's size.
+        let place = Placement {
+            visible: true,
+            transform: t,
+        };
+        let r = (place.rescaled((1080, 1920), (1080, 1080)).transform)
+            .item_box(camera.size)
+            .area();
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 1080.0, 1080.0));
+        // A tilted one is put upright to fill its part.
+        let t = first_layout(&[turned(Role::Camera, 10.0, 0.5)], HD, TALL)[0];
+        assert_eq!(t.rotation, 0.0);
+        // A small one keeps its angle.
+        let t = first_layout(&[turned(Role::Decoration, 33.0, 0.1)], HD, TALL)[0];
+        assert_eq!((t.x, t.y, t.rotation), (540.0, 960.0, 33.0));
+        assert_eq!((t.scale_x, t.scale_y), (-0.1, 0.1));
     }
 
     #[test]

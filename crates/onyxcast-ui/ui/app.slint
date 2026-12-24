@@ -581,6 +581,8 @@ export global App {
     // The selected source shows video, so it can be placed on the canvas.
     in property <bool> properties-placeable;
     in property <CropRow> properties-crop;
+    // How far it is turned, in degrees clockwise.
+    in property <string> properties-rotation;
     // The preview's mouse cursor (see PreviewPanel.cursor), set on hover.
     in property <string> preview-cursor;
     // The vertical picture is on, the selected source shows in it, and the
@@ -676,6 +678,8 @@ export global App {
     callback preview-hover(int, int, int, int);
     // Exact crop for a source, from the Properties window.
     callback crop-source(int, CropRow);
+    // Turns a source to the degrees typed there; nothing if they are none.
+    callback rotate-source(int, string);
     // Delete or arrow keys in the preview: "delete", "left", "right", "up", "down".
     callback preview-key(string, /* shift */ bool);
     // The same for the Vertical preview panel (src/vertical_preview.rs).

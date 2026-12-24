@@ -1,0 +1,63 @@
+//! The hotkeys that show or hide a source in its scene
+//! (`crate::item_hotkeys`): kept with the scenes' items, so they follow a
+//! rename and go with the source. The UI registers them.
+
+use std::collections::BTreeMap;
+
+use super::Engine;
+use crate::item_hotkeys::ItemHotkeys;
+use crate::{Event, ItemHotkeyInfo, ItemId, SceneItemHotkeys};
+
+impl Engine<'_> {
+    /// [`crate::Command::SetItemHotkeys`].
+    pub(super) fn set_item_hotkeys(&mut self, id: ItemId, hotkeys: ItemHotkeys) {
+        let entry = (self.scene_with(id)).and_then(|s| s.items.iter_mut().find(|i| i.id == id));
+        let Some(entry) = entry.filter(|e| e.hotkeys != hotkeys) else {
+            return;
+        };
+        entry.hotkeys = hotkeys;
+        self.save_collection();
+    }
+
+    /// [`crate::Command::ToggleSourceVisible`].
+    pub(super) fn toggle_source_visible(&mut self, id: ItemId) {
+        if let Some(visible) = self.find_any_item(id).map(|e| e.visible) {
+            self.set_source_visible(id, !visible);
+        }
+    }
+
+    /// Tells the UI which sources there are to set hotkeys for, if that
+    /// changed. Whatever changes it also saves the collection.
+    pub(super) fn publish_item_hotkeys(&self) {
+        let now: Vec<SceneItemHotkeys> = (self.scenes.iter())
+            .map(|s| SceneItemHotkeys {
+                scene: s.id,
+                items: (s.items.iter().rev())
+                    .map(|i| ItemHotkeyInfo {
+                        id: i.id,
+                        name: i.name.clone(),
+                        hotkeys: i.hotkeys.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        if *self.sent_item_hotkeys.borrow() != now {
+            self.sent_item_hotkeys.replace(now.clone());
+            self.emit(Event::ItemHotkeys(now));
+        }
+    }
+
+    /// The hotkeys to save, by scene name and item number.
+    pub(super) fn saved_item_hotkeys(&self) -> BTreeMap<String, Vec<(i64, ItemHotkeys)>> {
+        (self.scenes.iter())
+            .map(|s| {
+                let items: Vec<_> = (s.items.iter())
+                    .filter(|i| !i.hotkeys.is_empty())
+                    .map(|i| (i.item.number(), i.hotkeys.clone()))
+                    .collect();
+                (s.name.clone(), items)
+            })
+            .filter(|(_, items)| !items.is_empty())
+            .collect()
+    }
+}

@@ -27,6 +27,7 @@ mod destinations;
 mod engine;
 mod enhanced;
 mod guests;
+mod item_hotkeys;
 pub use engine::{Handle, handle_at};
 mod mixer;
 mod multiview;
@@ -74,6 +75,7 @@ pub use guests::{
     GuestInfo, GuestLink, GuestOptions, GuestQuality, GuestSettings, GuestSound, MAX_NEW_GUESTS,
     clean_guest_name,
 };
+pub use item_hotkeys::ItemHotkeys;
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
     GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, TRACK_COUNT, Tracks,
@@ -95,9 +97,9 @@ pub use onyxcast_obs::{
 };
 pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{
-    BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemTurn, ListFormat,
-    ListItem, LiveChoices, Order, Property, PropertyKind, PropertyValue, Rect, Setting,
-    SettingsView, Transform,
+    BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemBox, ItemTurn,
+    ListFormat, ListItem, LiveChoices, Order, Property, PropertyKind, PropertyValue, Rect, Setting,
+    SettingsView, Transform, Turn,
 };
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
@@ -373,6 +375,12 @@ pub enum Command {
     },
     RemoveSource(ItemId),
     SetSourceVisible(ItemId, bool),
+    /// Shows a hidden source, hides a shown one; in any scene.
+    ToggleSourceVisible(ItemId),
+    /// Sets or clears the hotkeys that show and hide a source in its scene
+    /// (accelerators like `"Ctrl+F1"`). Saved with the collection; the UI
+    /// registers them.
+    SetItemHotkeys(ItemId, ItemHotkeys),
     /// Shows or hides a source in the vertical picture only.
     SetVerticalVisible(ItemId, bool),
     /// Arranges the vertical version of the current scene anew from the
@@ -557,6 +565,12 @@ pub enum Command {
     ArrangeSource(ItemId, Arrange),
     /// Moves a source by this many canvas pixels (arrow keys).
     NudgeSource(ItemId, f32, f32),
+    /// Turns a source by a quarter or half, or mirrors it.
+    TurnSource(ItemId, Turn),
+    /// [`Command::TurnSource`] in the vertical picture.
+    TurnVertical(ItemId, Turn),
+    /// Turns a source to this many degrees, clockwise, around its middle.
+    SetRotation(ItemId, f32),
     /// Cuts the sides off a source, keeping the rest of its picture in place.
     SetCrop(ItemId, Crop),
     /// Changes parts of a source's transform, like OBS's "Edit Transform".
@@ -888,6 +902,8 @@ pub struct SourceProperties {
     pub has_video: bool,
     /// What the source cuts off its sides; `None` if it has no video.
     pub crop: Option<Crop>,
+    /// How far it is turned, in degrees clockwise; `None` without video.
+    pub rotation: Option<f32>,
     pub properties: Vec<Property>,
 }
 
@@ -900,6 +916,22 @@ pub struct SceneInfo {
     pub hotkey: Option<String>,
     /// Whether the multiview shows it.
     pub multiview: bool,
+}
+
+/// A scene's sources and their hotkeys, top-most first
+/// ([`Event::ItemHotkeys`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneItemHotkeys {
+    pub scene: SceneId,
+    pub items: Vec<ItemHotkeyInfo>,
+}
+
+/// A source in a scene and what shows and hides it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemHotkeyInfo {
+    pub id: ItemId,
+    pub name: String,
+    pub hotkeys: ItemHotkeys,
 }
 
 /// A source of the current scene as the UI lists it.
@@ -1180,6 +1212,9 @@ pub enum Event {
         /// the current scene is live.
         program: Option<SceneId>,
     },
+    /// The sources of all scenes, in the scenes' order, with the hotkeys
+    /// that show and hide them; sent when something of that changes.
+    ItemHotkeys(Vec<SceneItemHotkeys>),
     /// The sources of the current scene changed, top-most first.
     Sources(Vec<SourceInfo>),
     /// The transforms of the current scene's sources, top-most first: sent
@@ -1248,7 +1283,7 @@ pub enum Event {
     },
     /// Where the selected source is, in canvas pixels, while it shows in
     /// the preview; sent when it changes (for the mouse cursor there).
-    SelectionRect(Option<Rect>),
+    SelectionRect(Option<ItemBox>),
     /// The vertical picture was turned on or off or has another size; also
     /// sent at start.
     Vertical(Option<VerticalPicture>),
@@ -1260,7 +1295,7 @@ pub enum Event {
         shown: bool,
     },
     /// [`Event::SelectionRect`] in the vertical picture.
-    VerticalSelectionRect(Option<Rect>),
+    VerticalSelectionRect(Option<ItemBox>),
     /// A projector's display is gone, asked for or because its scene or
     /// source was removed (with a notice): its window may go now.
     ProjectorClosed(u64),

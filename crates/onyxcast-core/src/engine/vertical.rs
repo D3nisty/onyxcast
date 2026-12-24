@@ -11,7 +11,7 @@
 //! canvas have a size and coordinates of their own.
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{AsSource, IMAGE_TRANSITION, NativeWindow, Rect, SceneItem};
+use onyxcast_obs::{AsSource, IMAGE_TRANSITION, ItemBox, NativeWindow, SceneItem};
 
 use super::second::{End, SecondPicture, Through, Wanted};
 use super::transitions::{self, CUT, FADE};
@@ -387,11 +387,11 @@ impl Engine<'_> {
 
     /// The selected source's place in the vertical picture, for the cursor
     /// over its preview (see [`Engine::send_selection`]).
-    pub(super) fn vertical_selection(&self) -> Option<Rect> {
+    pub(super) fn vertical_selection(&self) -> Option<ItemBox> {
         (self.selected)
             .filter(|&id| self.can_move(id))
             .and_then(|id| self.placed(id, Picture::Vertical))
-            .map(SceneItem::rect)
+            .map(SceneItem::item_box)
     }
 
     /// Item `id` was moved, resized or cropped on the canvas: its place is
@@ -427,12 +427,7 @@ impl Engine<'_> {
             return;
         }
         if let Some(item) = self.placed(id, Picture::Vertical) {
-            let r = item.rect();
-            item.set_rect(Rect {
-                x: r.x + dx,
-                y: r.y + dy,
-                ..r
-            });
+            item.move_by(dx, dy);
             self.vertical_changed(id);
         }
     }

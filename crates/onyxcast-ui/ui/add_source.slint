@@ -1016,6 +1016,10 @@ export component AddSourceWindow inherits Window {
             crop-changed(crop) => {
                 App.crop-source(App.selected-source, crop);
             }
+            rotation: App.properties-rotation;
+            rotated(text) => {
+                App.rotate-source(App.selected-source, text);
+            }
             checked(i, on) => {
                 App.prop-checked(i, on);
             }

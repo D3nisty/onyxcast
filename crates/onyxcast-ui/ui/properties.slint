@@ -549,6 +549,8 @@ export component PropertiesPanel inherits Panel {
     in property <bool> placeable;
     in property <CropRow> crop;
     callback crop-changed(CropRow);
+    in property <string> rotation;
+    callback rotated(string);
     callback checked(int, bool);
     callback number(int, float);
     callback fraction(int, float);
@@ -690,6 +692,28 @@ export component PropertiesPanel inherits Panel {
                     wrap: word-wrap;
                 }
                 Text {
+                    text: @tr("Rotation (degrees)");
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    SyncedField {
+                        width: 64px;
+                        value: root.rotation;
+                        accessible-label: @tr("Rotation (degrees)");
+                        edited(text) => {
+                            root.rotated(text);
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("Or drag the round handle in the preview. It catches at every 45°; with “Keep aspect ratio” off (or Shift held) it turns freely.");
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    wrap: word-wrap;
+                }
+                Text {
                     text: @tr("Crop (source pixels cut off each side)");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
@@ -779,6 +803,10 @@ export component PropertiesWindow inherits Window {
             crop: App.properties-crop;
             crop-changed(crop) => {
                 App.crop-source(App.selected-source, crop);
+            }
+            rotation: App.properties-rotation;
+            rotated(text) => {
+                App.rotate-source(App.selected-source, text);
             }
             checked(i, on) => {
                 App.prop-checked(i, on);

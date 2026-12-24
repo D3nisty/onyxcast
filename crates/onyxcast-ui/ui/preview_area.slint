@@ -10,7 +10,7 @@ export component PreviewArea inherits Rectangle {
     in property <bool> crop-mode;
     // Corners keep the aspect ratio. Shift does the other one while held.
     in property <bool> keep-aspect: true;
-    // The mouse cursor: "move", "nwse", "nesw", "ew", "ns" or "".
+    // The mouse cursor: "move", "nwse", "nesw", "ew", "ns", "rotate" or "".
     in property <string> cursor;
 
     // In physical pixels, relative to the window's client area. Being
@@ -45,7 +45,7 @@ export component PreviewArea inherits Rectangle {
     // The native preview window lets the mouse through to here.
     touch := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: root.cursor == "move" ? MouseCursor.move : root.cursor == "nwse" ? MouseCursor.nwse-resize : root.cursor == "nesw" ? MouseCursor.nesw-resize : root.cursor == "ew" ? MouseCursor.ew-resize : root.cursor == "ns" ? MouseCursor.ns-resize : MouseCursor.default;
+        mouse-cursor: root.cursor == "move" ? MouseCursor.move : root.cursor == "nwse" ? MouseCursor.nwse-resize : root.cursor == "nesw" ? MouseCursor.nesw-resize : root.cursor == "ew" ? MouseCursor.ew-resize : root.cursor == "ns" ? MouseCursor.ns-resize : root.cursor == "rotate" ? MouseCursor.pointer : MouseCursor.default;
         pointer-event(event) => {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 keys.focus();

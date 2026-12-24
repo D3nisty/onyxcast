@@ -12,7 +12,7 @@ use std::time::Duration;
 use onyxcast_obs_sys as sys;
 
 use crate::context::{current_generation, release_if_alive};
-use crate::{Data, Error, bpm};
+use crate::{Data, Error, ItemBox, Turn, bpm};
 
 macro_rules! handle {
     ($(#[$meta:meta])* $name:ident, $raw:ty, $release:path) => {
@@ -540,45 +540,30 @@ handle!(
 
 impl SceneItem {
     /// Scales the item to fit inside `width`×`height` (keeping its aspect
-    /// ratio) and centres it, like OBS's "Fit to screen".
+    /// ratio) and centres it, like OBS's "Fit to screen". It stays turned
+    /// and mirrored, which OBS would undo.
     pub fn fit_to(&self, width: u32, height: u32) {
-        let pos = vec2(0.0, 0.0);
-        let bounds = vec2(width as f32, height as f32);
-        // SAFETY: the item is live (we hold a reference).
-        unsafe {
-            sys::obs_sceneitem_set_pos(self.as_ptr(), &pos);
-            sys::obs_sceneitem_set_bounds_type(self.as_ptr(), sys::OBS_BOUNDS_SCALE_INNER);
-            sys::obs_sceneitem_set_bounds_alignment(self.as_ptr(), 0); // OBS_ALIGN_CENTER
-            sys::obs_sceneitem_set_bounds(self.as_ptr(), &bounds);
-        }
+        self.fill(BoundsKind::ScaleInner, width, height);
     }
 
     /// Whether [`SceneItem::fit_to`] with this size placed the item, so it
     /// can follow a canvas size change. Items the user or an imported
     /// collection positioned otherwise stay where they are.
     pub fn is_fit_to(&self, width: u32, height: u32) -> bool {
-        let mut pos = vec2(0.0, 0.0);
-        let mut bounds = vec2(0.0, 0.0);
-        // SAFETY: the item is live; pos and bounds are valid out-pointers.
-        unsafe {
-            sys::obs_sceneitem_get_pos(self.as_ptr(), &mut pos);
-            sys::obs_sceneitem_get_bounds(self.as_ptr(), &mut bounds);
-            let kind = sys::obs_sceneitem_get_bounds_type(self.as_ptr());
-            let ([px, py], [bw, bh]) = (pos.__bindgen_anon_1.ptr, bounds.__bindgen_anon_1.ptr);
-            kind == sys::OBS_BOUNDS_SCALE_INNER
-                && px == 0.0
-                && py == 0.0
-                && bw == width as f32
-                && bh == height as f32
-        }
+        (self.transform()).fits((width as f32, height as f32), self.cropped_size())
     }
 
     /// Covers all of `width`×`height`, keeping the aspect ratio: what
     /// doesn't fit is outside.
     pub fn cover(&self, width: u32, height: u32) {
-        self.fit_to(width, height);
+        self.fill(BoundsKind::ScaleOuter, width, height);
+    }
+
+    fn fill(&self, how: BoundsKind, width: u32, height: u32) {
+        let canvas = (width as f32, height as f32);
+        self.set_transform(&(self.transform()).filling(how, canvas, self.cropped_size()));
         // SAFETY: the item is live.
-        unsafe { sys::obs_sceneitem_set_bounds_type(self.as_ptr(), sys::OBS_BOUNDS_SCALE_OUTER) };
+        unsafe { sys::obs_sceneitem_set_bounds_alignment(self.as_ptr(), align::CENTER) };
     }
 
     /// The item's source (for a nested scene or a group, that scene's source).
@@ -744,8 +729,8 @@ pub struct Transform {
     /// Where the item's alignment point is, in canvas pixels.
     pub x: f32,
     pub y: f32,
-    /// Source pixels to canvas pixels; negative flips. Ignored while the
-    /// item has a bounding box.
+    /// Source pixels to canvas pixels; negative mirrors. While the item has
+    /// a bounding box only the shape and the signs count.
     pub scale_x: f32,
     pub scale_y: f32,
     /// Degrees, clockwise.
@@ -792,49 +777,58 @@ impl Crop {
 }
 
 impl SceneItem {
-    /// The rectangle the item covers on the canvas (its bounding box, or
-    /// its scaled and cropped source). Rotation is ignored.
-    pub fn rect(&self) -> Rect {
+    /// The box the item takes up on the canvas: its bounding box, or its
+    /// scaled and cropped source.
+    pub fn item_box(&self) -> ItemBox {
         // SAFETY: the item is live (we hold a reference).
-        unsafe { item_rect(self.as_ptr()) }
+        unsafe { item_box(self.as_ptr()) }
     }
 
-    /// Moves and sizes the item so it covers `rect`. Items with a bounding
-    /// box get a new box; others are scaled.
-    pub fn set_rect(&self, rect: Rect) {
-        let width = rect.width.max(1.0);
-        let height = rect.height.max(1.0);
-        let item = self.as_ptr();
-        // SAFETY: the item is live; the vectors are valid for each call.
-        unsafe {
-            sys::obs_sceneitem_set_alignment(item, align::TOP | align::LEFT);
-            sys::obs_sceneitem_set_pos(item, &vec2(rect.x, rect.y));
-            if sys::obs_sceneitem_get_bounds_type(item) == sys::OBS_BOUNDS_NONE {
-                let (sw, sh) = cropped_size(item);
-                if sw > 0.0 && sh > 0.0 {
-                    sys::obs_sceneitem_set_scale(item, &vec2(width / sw, height / sh));
-                }
-            } else {
-                sys::obs_sceneitem_set_bounds(item, &vec2(width, height));
-            }
-        }
+    /// The upright rectangle around [`SceneItem::item_box`].
+    pub fn rect(&self) -> Rect {
+        self.item_box().area()
     }
 
-    /// Fills `width`×`height` exactly, ignoring the aspect ratio.
+    /// Moves, sizes and turns the item so it takes up `to`. Items with a
+    /// bounding box get a new box; others are scaled.
+    pub fn set_item_box(&self, to: &ItemBox) {
+        self.set_transform(&(self.transform()).placed(to, self.cropped_size()));
+    }
+
+    /// Moves the item by this many canvas pixels.
+    pub fn move_by(&self, dx: f32, dy: f32) {
+        let t = self.transform();
+        // SAFETY: the item is live; the vector is valid for the call.
+        unsafe { sys::obs_sceneitem_set_pos(self.as_ptr(), &vec2(t.x + dx, t.y + dy)) };
+    }
+
+    /// Turns or mirrors the item.
+    pub fn turn(&self, turn: Turn) {
+        self.set_transform(&(self.transform()).turned(turn, self.cropped_size()));
+    }
+
+    /// Turns the item to `degrees` around its middle.
+    pub fn turn_to(&self, degrees: f32) {
+        self.set_transform(&(self.transform()).turned_to(degrees, self.cropped_size()));
+    }
+
+    /// Fills `width`×`height` exactly, ignoring the aspect ratio. One that
+    /// is tilted covers it.
     pub fn stretch_to(&self, width: u32, height: u32) {
-        self.fit_to(width, height);
-        // SAFETY: the item is live.
-        unsafe { sys::obs_sceneitem_set_bounds_type(self.as_ptr(), sys::OBS_BOUNDS_STRETCH) };
+        self.fill(BoundsKind::Stretch, width, height);
     }
 
     /// Centres the item on a `width`×`height` canvas, keeping its size.
     pub fn center_in(&self, width: u32, height: u32) {
-        let r = self.rect();
-        self.set_rect(Rect {
-            x: (width as f32 - r.width) / 2.0,
-            y: (height as f32 - r.height) / 2.0,
-            ..r
-        });
+        let mut to = self.item_box();
+        (to.x, to.y) = (width as f32 / 2.0, height as f32 / 2.0);
+        self.set_item_box(&to);
+    }
+
+    /// The source's size as the item crops it; 0 while it has none.
+    fn cropped_size(&self) -> (f32, f32) {
+        // SAFETY: the item is live.
+        unsafe { cropped_size(self.as_ptr()) }
     }
 
     /// Natural size, top-left corner, no bounding box.
@@ -867,16 +861,8 @@ impl SceneItem {
     }
 
     pub fn crop(&self) -> Crop {
-        let mut crop = sys::obs_sceneitem_crop::default();
-        // SAFETY: the item is live; crop is a valid out-pointer.
-        unsafe { sys::obs_sceneitem_get_crop(self.as_ptr(), &mut crop) };
-        let side = |v: i32| v.max(0) as u32;
-        Crop {
-            left: side(crop.left),
-            top: side(crop.top),
-            right: side(crop.right),
-            bottom: side(crop.bottom),
-        }
+        // SAFETY: the item is live.
+        unsafe { crop(self.as_ptr()) }
     }
 
     /// Sets the crop as is; see [`Crop::fitted`] to keep it valid.
@@ -892,79 +878,26 @@ impl SceneItem {
         unsafe { sys::obs_sceneitem_set_crop(self.as_ptr(), &crop) };
     }
 
-    /// The scale from source pixels to canvas pixels, (x, y). Only exact
-    /// for items without a bounding box (see [`SceneItem::drop_bounds`]).
-    pub fn scale(&self) -> (f32, f32) {
-        let mut scale = vec2(1.0, 1.0);
-        // SAFETY: the item is live; scale is a valid out-pointer; vec2 is
-        // plain floats, so reading it as an array is always valid.
-        let [x, y] = unsafe {
-            sys::obs_sceneitem_get_scale(self.as_ptr(), &mut scale);
-            scale.__bindgen_anon_1.ptr
-        };
-        (x.abs(), y.abs())
-    }
-
     /// Replaces the item's bounding box by a plain scale that shows the
     /// picture where it is now, so cropping cuts the picture instead of
     /// rescaling it to fill the box again.
     pub fn drop_bounds(&self) {
-        let item = self.as_ptr();
-        // SAFETY: the item is live.
-        let (kind, alignment) = unsafe {
-            (
-                sys::obs_sceneitem_get_bounds_type(item),
-                sys::obs_sceneitem_get_bounds_alignment(item),
-            )
-        };
-        if kind == sys::OBS_BOUNDS_NONE {
+        let transform = self.transform();
+        if transform.bounds == BoundsKind::None {
             return;
         }
-        let bounds = self.rect();
         // SAFETY: the item is live.
-        let (sw, sh) = unsafe { cropped_size(item) };
-        if sw <= 0.0 || sh <= 0.0 {
-            // Nothing to show yet: keep the box's corner, natural size.
-            // SAFETY: the item is live.
-            unsafe { sys::obs_sceneitem_set_bounds_type(item, sys::OBS_BOUNDS_NONE) };
-            self.set_rect(Rect {
-                width: sw.max(1.0),
-                height: sh.max(1.0),
-                ..bounds
-            });
-            return;
-        }
-        let (fit_x, fit_y) = (bounds.width / sw, bounds.height / sh);
-        let (sx, sy) = match kind {
-            sys::OBS_BOUNDS_STRETCH => (fit_x, fit_y),
-            sys::OBS_BOUNDS_SCALE_OUTER => (fit_x.max(fit_y), fit_x.max(fit_y)),
-            sys::OBS_BOUNDS_SCALE_TO_WIDTH => (fit_x, fit_x),
-            sys::OBS_BOUNDS_SCALE_TO_HEIGHT => (fit_y, fit_y),
-            sys::OBS_BOUNDS_MAX_ONLY => {
-                let s = fit_x.min(fit_y).min(1.0);
-                (s, s)
-            }
-            _ => (fit_x.min(fit_y), fit_x.min(fit_y)),
-        };
-        let (w, h) = (sw * sx, sh * sy);
-        let place = |start: f32, room: f32, size: f32, low: u32, high: u32| {
-            if alignment & low != 0 {
-                start
-            } else if alignment & high != 0 {
-                start + room - size
-            } else {
-                start + (room - size) / 2.0
-            }
-        };
-        let rect = Rect {
-            x: place(bounds.x, bounds.width, w, align::LEFT, align::RIGHT),
-            y: place(bounds.y, bounds.height, h, align::TOP, align::BOTTOM),
-            width: w,
-            height: h,
-        };
-        // SAFETY: the item is live.
-        unsafe { sys::obs_sceneitem_set_bounds_type(item, sys::OBS_BOUNDS_NONE) };
-        self.set_rect(rect);
+        let alignment = unsafe { sys::obs_sceneitem_get_bounds_alignment(self.as_ptr()) };
+        self.set_transform(&transform.without_bounds(alignment, self.cropped_size()));
+    }
+
+    /// Sets the crop, made valid for the source, and keeps the rest of the
+    /// picture where it shows: the item gets smaller instead of stretching
+    /// what's left.
+    pub fn crop_to(&self, crop: Crop) {
+        self.drop_bounds();
+        let source = self.source_size();
+        self.set_transform(&(self.transform()).recropped(crop.fitted(source), source));
     }
 
     /// Moves the item in its scene's stacking order.
@@ -981,35 +914,8 @@ impl SceneItem {
 
     /// The item's position, scale, rotation, bounding box and crop.
     pub fn transform(&self) -> Transform {
-        let item = self.as_ptr();
-        let (mut pos, mut scale, mut bounds) = (vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0));
-        // SAFETY: the item is live; the vectors are valid out-pointers, and
-        // vec2 is plain floats, so reading it as an array is always valid.
-        let (pos, scale, bounds, rotation, alignment, kind) = unsafe {
-            sys::obs_sceneitem_get_pos(item, &mut pos);
-            sys::obs_sceneitem_get_scale(item, &mut scale);
-            sys::obs_sceneitem_get_bounds(item, &mut bounds);
-            (
-                pos.__bindgen_anon_1.ptr,
-                scale.__bindgen_anon_1.ptr,
-                bounds.__bindgen_anon_1.ptr,
-                sys::obs_sceneitem_get_rot(item),
-                sys::obs_sceneitem_get_alignment(item),
-                sys::obs_sceneitem_get_bounds_type(item),
-            )
-        };
-        Transform {
-            x: pos[0],
-            y: pos[1],
-            scale_x: scale[0],
-            scale_y: scale[1],
-            rotation,
-            alignment,
-            bounds: BoundsKind::from_raw(kind),
-            bounds_width: bounds[0],
-            bounds_height: bounds[1],
-            crop: self.crop(),
-        }
+        // SAFETY: the item is live (we hold a reference).
+        unsafe { transform(self.as_ptr()) }
     }
 
     /// Sets everything [`SceneItem::transform`] returns at once. The crop is
@@ -1037,70 +943,86 @@ impl SceneItem {
     }
 }
 
+/// See [`SceneItem::transform`].
+///
+/// # Safety
+/// `item` must be live.
+unsafe fn transform(item: *mut sys::obs_sceneitem_t) -> Transform {
+    let (mut pos, mut scale, mut bounds) = (vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0));
+    // SAFETY: per the contract; the vectors are valid out-pointers, and
+    // vec2 is plain floats, so reading it as an array is always valid.
+    let (pos, scale, bounds, rotation, alignment, kind) = unsafe {
+        sys::obs_sceneitem_get_pos(item, &mut pos);
+        sys::obs_sceneitem_get_scale(item, &mut scale);
+        sys::obs_sceneitem_get_bounds(item, &mut bounds);
+        (
+            pos.__bindgen_anon_1.ptr,
+            scale.__bindgen_anon_1.ptr,
+            bounds.__bindgen_anon_1.ptr,
+            sys::obs_sceneitem_get_rot(item),
+            sys::obs_sceneitem_get_alignment(item),
+            sys::obs_sceneitem_get_bounds_type(item),
+        )
+    };
+    Transform {
+        x: pos[0],
+        y: pos[1],
+        scale_x: scale[0],
+        scale_y: scale[1],
+        rotation,
+        alignment,
+        bounds: BoundsKind::from_raw(kind),
+        bounds_width: bounds[0],
+        bounds_height: bounds[1],
+        // SAFETY: per the contract.
+        crop: unsafe { crop(item) },
+    }
+}
+
+/// See [`SceneItem::crop`].
+///
+/// # Safety
+/// `item` must be live.
+unsafe fn crop(item: *mut sys::obs_sceneitem_t) -> Crop {
+    let mut crop = sys::obs_sceneitem_crop::default();
+    // SAFETY: per the contract; crop is a valid out-pointer.
+    unsafe { sys::obs_sceneitem_get_crop(item, &mut crop) };
+    let side = |v: i32| v.max(0) as u32;
+    Crop {
+        left: side(crop.left),
+        top: side(crop.top),
+        right: side(crop.right),
+        bottom: side(crop.bottom),
+    }
+}
+
 /// The source's size minus the item's crop, unscaled.
 ///
 /// # Safety
 /// `item` must be live.
 unsafe fn cropped_size(item: *mut sys::obs_sceneitem_t) -> (f32, f32) {
-    let mut crop = sys::obs_sceneitem_crop::default();
     // SAFETY: per the contract; the source is borrowed from the item.
     unsafe {
         let source = sys::obs_sceneitem_get_source(item);
         if source.is_null() {
             return (0.0, 0.0);
         }
-        sys::obs_sceneitem_get_crop(item, &mut crop);
-        let w = sys::obs_source_get_width(source) as i32 - crop.left - crop.right;
-        let h = sys::obs_source_get_height(source) as i32 - crop.top - crop.bottom;
-        (w.max(0) as f32, h.max(0) as f32)
+        let size = (
+            sys::obs_source_get_width(source),
+            sys::obs_source_get_height(source),
+        );
+        crate::geometry::cropped_size(crop(item), size)
     }
 }
 
-/// See [`SceneItem::rect`]. Also used on the graphics thread to outline
+/// See [`SceneItem::item_box`]. Also used on the graphics thread to outline
 /// the selected item.
 ///
 /// # Safety
 /// `item` must be live.
-pub(crate) unsafe fn item_rect(item: *mut sys::obs_sceneitem_t) -> Rect {
-    let mut pos = vec2(0.0, 0.0);
-    let mut size = vec2(0.0, 0.0);
-    // SAFETY: per the contract; the vectors are valid out-pointers.
-    let (alignment, [px, py], [w, h]) = unsafe {
-        sys::obs_sceneitem_get_pos(item, &mut pos);
-        if sys::obs_sceneitem_get_bounds_type(item) == sys::OBS_BOUNDS_NONE {
-            let (sw, sh) = cropped_size(item);
-            sys::obs_sceneitem_get_scale(item, &mut size);
-            let [sx, sy] = size.__bindgen_anon_1.ptr;
-            size = vec2(sw * sx.abs(), sh * sy.abs());
-        } else {
-            sys::obs_sceneitem_get_bounds(item, &mut size);
-        }
-        (
-            sys::obs_sceneitem_get_alignment(item),
-            pos.__bindgen_anon_1.ptr,
-            size.__bindgen_anon_1.ptr,
-        )
-    };
-    let x = if alignment & align::LEFT != 0 {
-        px
-    } else if alignment & align::RIGHT != 0 {
-        px - w
-    } else {
-        px - w / 2.0
-    };
-    let y = if alignment & align::TOP != 0 {
-        py
-    } else if alignment & align::BOTTOM != 0 {
-        py - h
-    } else {
-        py - h / 2.0
-    };
-    Rect {
-        x,
-        y,
-        width: w,
-        height: h,
-    }
+pub(crate) unsafe fn item_box(item: *mut sys::obs_sceneitem_t) -> ItemBox {
+    // SAFETY: per the contract.
+    unsafe { transform(item).item_box(cropped_size(item)) }
 }
 
 fn vec2(x: f32, y: f32) -> sys::vec2 {
