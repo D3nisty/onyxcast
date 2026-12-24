@@ -11,6 +11,7 @@
 //   ?live=0|1        the channel goes offline or live
 //   ?partner=0|1     affiliate or not (from the next login on)
 //   ?old=0|1         a login from before the quick actions (next login)
+//   ?before_moderation=0|1  a login from before moderation and channel points
 //   ?next_ad=SECONDS when the next scheduled ad comes (0: none)
 //   ?snoozes=N       snoozes left
 //   ?clip=ok|fail    whether new clips get done
@@ -82,6 +83,15 @@ const NEW_SCOPES = [
   "channel:manage:predictions",
   "moderator:manage:shoutouts",
 ];
+// Moderation and channel points.
+const NEWEST_SCOPES = [
+  "moderator:manage:banned_users",
+  "moderator:manage:chat_messages",
+  "moderator:manage:chat_settings",
+  "moderator:manage:automod",
+  "moderator:manage:shield_mode",
+  "channel:manage:redemptions",
+];
 
 const ME = { id: "1000", login: "mock_streamer", display_name: "Mock_Streamer" };
 // By login, with the viewers of those that are live.
@@ -110,6 +120,7 @@ const state = {
   live: !flag("offline"),
   partner: !flag("not-affiliate"),
   old: flag("old-login"),
+  before_moderation: false,
   startedAt: Date.now() - 25 * 60_000,
   title: "Testing Onyxcast",
   category: CATEGORIES[0],
@@ -150,7 +161,10 @@ class Refused extends Error {
   }
 }
 
-const scopes = () => (state.old ? OLD_SCOPES : [...OLD_SCOPES, ...NEW_SCOPES]);
+const scopes = () =>
+  state.old
+    ? OLD_SCOPES
+    : [...OLD_SCOPES, ...NEW_SCOPES, ...(state.before_moderation ? [] : NEWEST_SCOPES)];
 function needScope(scope) {
   if (!scopes().includes(scope)) throw new Refused(401, `Missing scope: ${scope}`);
 }
@@ -688,6 +702,7 @@ function login(path, form) {
       }
       if (Date.now() < state.approveAt) throw new Refused(400, "authorization_pending");
       state.old = false;
+      state.before_moderation = false;
       return tokens();
     case "/oauth2/revoke":
       return {};
@@ -705,6 +720,7 @@ function set(query) {
   }
   if (query.has("partner")) state.partner = on("partner");
   if (query.has("old")) state.old = on("old");
+  if (query.has("before_moderation")) state.before_moderation = on("before_moderation");
   if (query.has("next_ad")) {
     const wait = Number(query.get("next_ad"));
     state.nextAd = wait > 0 ? seconds() + wait : 0;

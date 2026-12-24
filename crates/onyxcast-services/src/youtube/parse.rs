@@ -32,6 +32,7 @@ pub(super) fn events(item: &Value) -> Vec<ServiceEvent> {
             service: Service::YouTube,
             id: text(&item["id"]),
             user: user.clone(),
+            user_id: String::new(),
             color: None,
             badges: badges.into_iter().flatten().collect(),
             parts: vec![ChatPart::Text(words.clone())],

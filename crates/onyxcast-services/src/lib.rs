@@ -158,6 +158,8 @@ pub struct ChatMessage {
     /// The platform's message id.
     pub id: String,
     pub user: String,
+    /// Who wrote it, as the platform's user id; empty if it isn't known.
+    pub user_id: String,
     /// The name's colour as `#rrggbb`, if the user chose one.
     pub color: Option<String>,
     pub badges: Vec<Badge>,
@@ -303,6 +305,16 @@ pub enum ActivityKind {
     Kicks {
         amount: u32,
     },
+    /// Twitch: a viewer spent channel points on a reward. What they typed
+    /// with it is the activity's message.
+    Redemption {
+        /// The redemption's own id, to mark it done or give the points back.
+        id: String,
+        reward_id: String,
+        /// The reward's title.
+        reward: String,
+        cost: u32,
+    },
 }
 
 impl ActivityKind {
@@ -321,6 +333,7 @@ impl ActivityKind {
             Self::MemberMilestone { .. } => "membership_milestone",
             Self::GiftMemberships { .. } => "membership_gift",
             Self::Kicks { .. } => "kicks",
+            Self::Redemption { .. } => "redemption",
         }
     }
 }
@@ -388,6 +401,7 @@ impl Activity {
             ActivityKind::Kicks { amount } => {
                 trn!("{0} sent {n} KICK", "{0} sent {n} KICKs", *amount, who)
             }
+            ActivityKind::Redemption { reward, .. } => tr!("{0} redeemed “{1}”", who, reward),
         }
     }
 }

@@ -1874,109 +1874,113 @@ msgstr "Ein anderes Programm nutzt Port {0}; läuft Onyxcast zweimal?"
 msgid "Connect Kick in Settings first"
 msgstr "Verbinde Kick zuerst in den Einstellungen"
 
-#: crates/onyxcast-services/src/kick/mod.rs:549
+#: crates/onyxcast-services/src/kick/mod.rs:550
 msgid "Onyxcast isn't waiting for this login."
 msgstr "Onyxcast wartet nicht auf diese Anmeldung."
 
-#: crates/onyxcast-services/src/kick/mod.rs:553
+#: crates/onyxcast-services/src/kick/mod.rs:554
 #: crates/onyxcast-services/src/youtube/api.rs:212
 msgid "the login was declined"
 msgstr "die Anmeldung wurde abgelehnt"
 
-#: crates/onyxcast-services/src/kick/mod.rs:556
+#: crates/onyxcast-services/src/kick/mod.rs:557
 msgid "Done. You can close this page and go back to Onyxcast."
 msgstr "Fertig. Du kannst diese Seite schließen und zu Onyxcast zurückkehren."
 
-#: crates/onyxcast-services/src/kick/mod.rs:558
+#: crates/onyxcast-services/src/kick/mod.rs:559
 msgid "The login was declined. You can close this page."
 msgstr "Die Anmeldung wurde abgelehnt. Du kannst diese Seite schließen."
 
-#: crates/onyxcast-services/src/lib.rs:331
-#: crates/onyxcast-ui/src/alerts.rs:150
+#: crates/onyxcast-services/src/lib.rs:344
+#: crates/onyxcast-ui/src/alerts.rs:151
 msgid "Anonymous"
 msgstr "Anonym"
 
-#: crates/onyxcast-services/src/lib.rs:333
+#: crates/onyxcast-services/src/lib.rs:346
 msgid "{0} followed"
 msgstr "{0} folgt jetzt"
 
-#: crates/onyxcast-services/src/lib.rs:334
+#: crates/onyxcast-services/src/lib.rs:347
 msgid "{0} subscribed"
 msgstr "{0} hat abonniert"
 
-#: crates/onyxcast-services/src/lib.rs:335
+#: crates/onyxcast-services/src/lib.rs:348
 msgid "{0} resubscribed for {n} month"
 msgid_plural "{0} resubscribed for {n} months"
 msgstr[0] "{0} hat {n} Monat verlängert"
 msgstr[1] "{0} hat {n} Monate verlängert"
 
-#: crates/onyxcast-services/src/lib.rs:342
+#: crates/onyxcast-services/src/lib.rs:355
 msgid "{0} gifted {n} sub"
 msgid_plural "{0} gifted {n} subs"
 msgstr[0] "{0} hat {n} Abo verschenkt"
 msgstr[1] "{0} hat {n} Abos verschenkt"
 
-#: crates/onyxcast-services/src/lib.rs:344
+#: crates/onyxcast-services/src/lib.rs:357
 msgid "{0} subscribed (Tier {1})"
 msgstr "{0} hat abonniert (Stufe {1})"
 
-#: crates/onyxcast-services/src/lib.rs:345
+#: crates/onyxcast-services/src/lib.rs:358
 msgid "{0} resubscribed for {n} month (Tier {1})"
 msgid_plural "{0} resubscribed for {n} months (Tier {1})"
 msgstr[0] "{0} hat {n} Monat verlängert (Stufe {1})"
 msgstr[1] "{0} hat {n} Monate verlängert (Stufe {1})"
 
-#: crates/onyxcast-services/src/lib.rs:352
+#: crates/onyxcast-services/src/lib.rs:365
 msgid "{0} gifted {n} Tier {1} sub"
 msgid_plural "{0} gifted {n} Tier {1} subs"
 msgstr[0] "{0} hat {n} Abo der Stufe {1} verschenkt"
 msgstr[1] "{0} hat {n} Abos der Stufe {1} verschenkt"
 
-#: crates/onyxcast-services/src/lib.rs:360
+#: crates/onyxcast-services/src/lib.rs:373
 msgid "{0} cheered {n} bit"
 msgid_plural "{0} cheered {n} bits"
 msgstr[0] "{0} hat {n} Bit gecheert"
 msgstr[1] "{0} hat {n} Bits gecheert"
 
-#: crates/onyxcast-services/src/lib.rs:362
+#: crates/onyxcast-services/src/lib.rs:375
 msgid "{0} raided with {n} viewer"
 msgid_plural "{0} raided with {n} viewers"
 msgstr[0] "{0} raidet mit {n} Zuschauer"
 msgstr[1] "{0} raidet mit {n} Zuschauern"
 
-#: crates/onyxcast-services/src/lib.rs:368
+#: crates/onyxcast-services/src/lib.rs:381
 msgid "{0} tipped {1}"
 msgstr "{0} hat {1} gespendet"
 
-#: crates/onyxcast-services/src/lib.rs:370
+#: crates/onyxcast-services/src/lib.rs:383
 msgid "{0} sent a Super Chat: {1}"
 msgstr "{0} hat einen Super Chat geschickt: {1}"
 
-#: crates/onyxcast-services/src/lib.rs:373
+#: crates/onyxcast-services/src/lib.rs:386
 msgid "{0} became a member"
 msgstr "{0} ist jetzt Mitglied"
 
-#: crates/onyxcast-services/src/lib.rs:375
+#: crates/onyxcast-services/src/lib.rs:388
 msgid "{0} became a member ({1})"
 msgstr "{0} ist jetzt Mitglied ({1})"
 
-#: crates/onyxcast-services/src/lib.rs:376
+#: crates/onyxcast-services/src/lib.rs:389
 msgid "{0} has been a member for {n} month"
 msgid_plural "{0} has been a member for {n} months"
 msgstr[0] "{0} ist seit {n} Monat Mitglied"
 msgstr[1] "{0} ist seit {n} Monaten Mitglied"
 
-#: crates/onyxcast-services/src/lib.rs:382
+#: crates/onyxcast-services/src/lib.rs:395
 msgid "{0} gifted {n} membership"
 msgid_plural "{0} gifted {n} memberships"
 msgstr[0] "{0} hat {n} Mitgliedschaft verschenkt"
 msgstr[1] "{0} hat {n} Mitgliedschaften verschenkt"
 
-#: crates/onyxcast-services/src/lib.rs:389
+#: crates/onyxcast-services/src/lib.rs:402
 msgid "{0} sent {n} KICK"
 msgid_plural "{0} sent {n} KICKs"
 msgstr[0] "{0} hat {n} KICK geschickt"
 msgstr[1] "{0} hat {n} KICKs geschickt"
+
+#: crates/onyxcast-services/src/lib.rs:404
+msgid "{0} redeemed “{1}”"
+msgstr "{0} hat „{1}“ eingelöst"
 
 #: crates/onyxcast-services/src/net.rs:59
 #: crates/onyxcast-services/src/net.rs:71
@@ -2186,39 +2190,39 @@ msgstr "Twitch hat keinen Clip erstellt"
 msgid "Twitch did not finish the clip; try again"
 msgstr "Twitch hat den Clip nicht fertiggestellt; versuch es noch einmal"
 
-#: crates/onyxcast-services/src/twitch/api.rs:96
+#: crates/onyxcast-services/src/twitch/api.rs:100
 msgid "Twitch refused the login; connect again"
 msgstr "Twitch hat die Anmeldung abgelehnt; erneut verbinden"
 
-#: crates/onyxcast-services/src/twitch/api.rs:200
+#: crates/onyxcast-services/src/twitch/api.rs:204
 #: crates/onyxcast-services/src/youtube/api.rs:177
 msgid "no device code"
 msgstr "kein Gerätecode"
 
-#: crates/onyxcast-services/src/twitch/api.rs:201
+#: crates/onyxcast-services/src/twitch/api.rs:205
 #: crates/onyxcast-services/src/youtube/api.rs:178
 msgid "no user code"
 msgstr "kein Benutzercode"
 
-#: crates/onyxcast-services/src/twitch/api.rs:202
+#: crates/onyxcast-services/src/twitch/api.rs:206
 #: crates/onyxcast-services/src/youtube/api.rs:181
 msgid "no verification URI"
 msgstr "keine Bestätigungs-URI"
 
-#: crates/onyxcast-services/src/twitch/api.rs:221
-#: crates/onyxcast-services/src/twitch/api.rs:296
+#: crates/onyxcast-services/src/twitch/api.rs:225
+#: crates/onyxcast-services/src/twitch/api.rs:300
 msgid "Twitch sent no token"
 msgstr "Twitch hat kein Token gesendet"
 
-#: crates/onyxcast-services/src/twitch/api.rs:250
+#: crates/onyxcast-services/src/twitch/api.rs:254
 msgid "Twitch sent no account"
 msgstr "Twitch hat kein Konto gesendet"
 
-#: crates/onyxcast-services/src/twitch/api.rs:399
+#: crates/onyxcast-services/src/twitch/api.rs:403
 msgid "Twitch did not send the message"
 msgstr "Twitch hat die Nachricht nicht gesendet"
 
-#: crates/onyxcast-services/src/twitch/api.rs:490
+#: crates/onyxcast-services/src/twitch/api.rs:494
 msgid "Twitch answered {0}"
 msgstr "Twitch antwortete mit {0}"
 
@@ -2784,39 +2788,39 @@ msgstr "Zuletzt verwendet"
 msgid "This is a test alert"
 msgstr "Dies ist ein Test-Alert"
 
-#: crates/onyxcast-ui/src/alerts.rs:152
+#: crates/onyxcast-ui/src/alerts.rs:153
 msgid "{0} followed!"
 msgstr "{0} folgt jetzt!"
 
-#: crates/onyxcast-ui/src/alerts.rs:153
+#: crates/onyxcast-ui/src/alerts.rs:154
 msgid "{0} subscribed!"
 msgstr "{0} hat abonniert!"
 
-#: crates/onyxcast-ui/src/alerts.rs:154
+#: crates/onyxcast-ui/src/alerts.rs:155
 msgid "{0} resubscribed for {n} month!"
 msgid_plural "{0} resubscribed for {n} months!"
 msgstr[0] "{0} hat erneut abonniert: {n} Monat!"
 msgstr[1] "{0} hat erneut abonniert: {n} Monate!"
 
-#: crates/onyxcast-ui/src/alerts.rs:161
+#: crates/onyxcast-ui/src/alerts.rs:162
 msgid "{0} gifted a sub!"
 msgid_plural "{0} gifted {n} subs!"
 msgstr[0] "{0} hat ein Abo verschenkt!"
 msgstr[1] "{0} hat {n} Abos verschenkt!"
 
-#: crates/onyxcast-ui/src/alerts.rs:164
+#: crates/onyxcast-ui/src/alerts.rs:165
 msgid "{0} cheered {n} bit!"
 msgid_plural "{0} cheered {n} bits!"
 msgstr[0] "{0} hat {n} Bit gecheert!"
 msgstr[1] "{0} hat {n} Bits gecheert!"
 
-#: crates/onyxcast-ui/src/alerts.rs:166
+#: crates/onyxcast-ui/src/alerts.rs:167
 msgid "{0} is raiding with {n} viewer!"
 msgid_plural "{0} is raiding with {n} viewers!"
 msgstr[0] "{0} raidet mit {n} Zuschauer!"
 msgstr[1] "{0} raidet mit {n} Zuschauern!"
 
-#: crates/onyxcast-ui/src/alerts.rs:172
+#: crates/onyxcast-ui/src/alerts.rs:173
 msgid "{0} tipped {1}!"
 msgstr "{0} hat {1} gespendet!"
 

@@ -351,6 +351,7 @@ fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
             service: Service::Twitch,
             id: text(&e["message_id"]),
             user: text(&e["chatter_user_name"]),
+            user_id: text(&e["chatter_user_id"]),
             color: e["color"]
                 .as_str()
                 .filter(|c| !c.is_empty())

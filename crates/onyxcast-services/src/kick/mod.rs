@@ -475,6 +475,7 @@ impl Manager {
                     service: Service::Kick,
                     id,
                     user: user.name.clone(),
+                    user_id: String::new(),
                     color: None,
                     badges: vec![Badge {
                         name: "broadcaster".into(),

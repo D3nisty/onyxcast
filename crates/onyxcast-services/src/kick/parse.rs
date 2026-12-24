@@ -112,6 +112,7 @@ pub(super) fn event(kind: &str, e: &Value, me: u64) -> Option<ServiceEvent> {
                 service: Service::Kick,
                 id: text(&e["message_id"]),
                 user: text(&sender["username"]),
+                user_id: String::new(),
                 color: Some(text(&identity["username_color"])).filter(|c| !c.is_empty()),
                 badges: (identity["badges"].as_array().into_iter().flatten())
                     .map(|b| Badge {

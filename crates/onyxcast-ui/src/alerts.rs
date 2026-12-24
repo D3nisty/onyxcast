@@ -132,7 +132,8 @@ fn wanted(settings: &AlertSettings, kind: &ActivityKind) -> bool {
         ActivityKind::Raid { .. } => settings.raids,
         ActivityKind::Tip { .. } => settings.tips,
         // Only on YouTube and Kick, which get no alerts.
-        ActivityKind::SuperChat { .. }
+        ActivityKind::Redemption { .. }
+        | ActivityKind::SuperChat { .. }
         | ActivityKind::Membership { .. }
         | ActivityKind::MemberMilestone { .. }
         | ActivityKind::GiftMemberships { .. }
@@ -174,7 +175,8 @@ fn view(
         | ActivityKind::Membership { .. }
         | ActivityKind::MemberMilestone { .. }
         | ActivityKind::GiftMemberships { .. }
-        | ActivityKind::Kicks { .. } => activity.summary(),
+        | ActivityKind::Kicks { .. }
+        | ActivityKind::Redemption { .. } => activity.summary(),
     };
     AlertView {
         title: clean(&title, MAX_TITLE),
