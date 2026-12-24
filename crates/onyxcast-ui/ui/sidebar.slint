@@ -78,9 +78,6 @@ component RowButton inherits Rectangle {
     callback clicked();
     width: Theme.row-height - 4px;
     height: self.width;
-    border-radius: Theme.radius-sm;
-    background: touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-panel : transparent;
-    opacity: root.enabled && (root.shown || touch.has-hover) ? 1 : 0;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -96,14 +93,21 @@ component RowButton inherits Rectangle {
             root.clicked();
         }
     }
-    Text {
-        text: root.icon;
-        font-family: Theme.family-icon;
-        font-size: Theme.size-sm;
-        color: touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        accessible-role: none;
+    // Not on the root, as in Button.
+    face := Rectangle {
+        border-radius: Theme.radius-sm;
+        background: touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-panel : transparent;
+        opacity: root.enabled && (root.shown || touch.has-hover) ? 1 : 0;
+
+        Text {
+            text: root.icon;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm;
+            color: touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
     }
 }
 

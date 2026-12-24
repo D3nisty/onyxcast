@@ -3657,14 +3657,22 @@ dependencies = [
  "onyxcast-remote",
  "onyxcast-services",
  "onyxcast-themes",
+ "onyxcast-ui-slint",
  "raw-window-handle",
  "rfd",
  "serde",
  "slint",
- "slint-build",
  "toml",
  "ttf-parser",
  "windows",
+]
+
+[[package]]
+name = "onyxcast-ui-slint"
+version = "0.2.0-beta.2"
+dependencies = [
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

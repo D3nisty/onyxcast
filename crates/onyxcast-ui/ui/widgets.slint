@@ -185,15 +185,6 @@ export component Button inherits Rectangle {
     // Icon buttons give up some width before a row runs out of room.
     min-width: root.icon-only ? Theme.control-height - 6px : content.min-width + 2 * Theme.space-md;
     preferred-width: root.icon-only ? Theme.control-height : content.preferred-width + 2 * Theme.space-md;
-    border-radius: Theme.radius-md;
-    border-width: focus.has-focus ? 2px : 0px;
-    border-color: Theme.focus;
-    background: root.filled
-        ? (touch.pressed ? root.fill.darker(0.2) : touch.has-hover ? root.fill.brighter(0.12) : root.fill)
-        : root.checked
-            ? Theme.accent.with-alpha(touch.has-hover ? 0.38 : 0.28)
-            : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.flat ? transparent : Theme.bg-raised;
-    opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.full-text != "" ? root.full-text : root.text;
     accessible-enabled: root.enabled;
@@ -202,6 +193,43 @@ export component Button inherits Rectangle {
     accessible-action-default => {
         if root.enabled {
             root.clicked();
+        }
+    }
+
+    // The look is on an element of its own: with `opacity` on the root, Slint
+    // copies the whole button into every place that uses one, and those
+    // copies made up most of the program's generated code.
+    face := Rectangle {
+        border-radius: Theme.radius-md;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.focus;
+        background: root.filled
+            ? (touch.pressed ? root.fill.darker(0.2) : touch.has-hover ? root.fill.brighter(0.12) : root.fill)
+            : root.checked
+                ? Theme.accent.with-alpha(touch.has-hover ? 0.38 : 0.28)
+                : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.flat ? transparent : Theme.bg-raised;
+        opacity: root.enabled ? 1 : 0.45;
+
+        content := HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-xs + 2px;
+            if root.icon != "": Text {
+                text: root.icon;
+                font-family: Theme.family-icon;
+                color: root.filled ? root.on-fill : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
+                font-size: root.icon-size;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            if !root.icon-only: Text {
+                text: root.text;
+                color: root.filled ? root.on-fill : Theme.fg-primary;
+                font-size: Theme.size-md;
+                font-weight: root.filled ? 600 : 500;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
         }
     }
 
@@ -228,28 +256,6 @@ export component Button inherits Rectangle {
                 return accept;
             }
             reject
-        }
-    }
-
-    content := HorizontalLayout {
-        alignment: center;
-        spacing: Theme.space-xs + 2px;
-        if root.icon != "": Text {
-            text: root.icon;
-            font-family: Theme.family-icon;
-            color: root.filled ? root.on-fill : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
-            font-size: root.icon-size;
-            vertical-alignment: center;
-            accessible-role: none;
-        }
-        if !root.icon-only: Text {
-            text: root.text;
-            color: root.filled ? root.on-fill : Theme.fg-primary;
-            font-size: Theme.size-md;
-            font-weight: root.filled ? 600 : 500;
-            vertical-alignment: center;
-            overflow: elide;
-            accessible-role: none;
         }
     }
 
@@ -783,11 +789,6 @@ export component TextField inherits Rectangle {
     height: Theme.control-height;
     min-width: 60px;
     horizontal-stretch: 1;
-    border-radius: Theme.radius-sm;
-    border-width: input.has-focus ? 2px : Theme.hairline;
-    border-color: root.invalid ? Theme.live : input.has-focus ? Theme.focus : Theme.border;
-    background: Theme.bg-app;
-    opacity: root.enabled ? 1 : 0.45;
     accessible-role: text-input;
     accessible-label: root.label;
     accessible-value: root.password ? "" : root.text;
@@ -797,51 +798,60 @@ export component TextField inherits Rectangle {
         root.edited(value);
     }
 
-    // A click on the padding beside the text goes to the field, not to
-    // whatever is behind it (QA run 20, B5: the page background took the
-    // focus away).
-    TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: MouseCursor.text;
-        clicked => {
-            input.focus();
-        }
-    }
+    // Not on the root, as in Button.
+    face := Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: input.has-focus ? 2px : Theme.hairline;
+        border-color: root.invalid ? Theme.live : input.has-focus ? Theme.focus : Theme.border;
+        background: Theme.bg-app;
+        opacity: root.enabled ? 1 : 0.45;
 
-    if root.text == "" && !input.has-focus: Text {
-        x: Theme.space-sm;
-        width: parent.width - 2 * Theme.space-sm;
-        height: parent.height;
-        text: root.placeholder;
-        color: Theme.fg-muted;
-        font-size: Theme.size-md;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-role: none;
-    }
+        // A click on the padding beside the text goes to the field, not to
+        // whatever is behind it (QA run 20, B5: the page background took the
+        // focus away).
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: MouseCursor.text;
+            clicked => {
+                input.focus();
+            }
+        }
 
-    input := TextInput {
-        accessible-role: none;
-        x: Theme.space-sm;
-        width: parent.width - 2 * Theme.space-sm;
-        height: parent.height;
-        enabled: root.enabled;
-        single-line: true;
-        input-type: root.password ? InputType.password : InputType.text;
-        color: Theme.fg-primary;
-        selection-background-color: Theme.accent.with-alpha(0.5);
-        selection-foreground-color: Theme.fg-primary;
-        font-size: Theme.size-md;
-        vertical-alignment: center;
-        // Fields redo with Ctrl+Y; this one mustn't reach the scenes' redo.
-        key-pressed(event) => {
-            event.modifiers.control && event.modifiers.shift && (event.text == "z" || event.text == "Z") ? accept : reject
+        if root.text == "" && !input.has-focus: Text {
+            x: Theme.space-sm;
+            width: parent.width - 2 * Theme.space-sm;
+            height: parent.height;
+            text: root.placeholder;
+            color: Theme.fg-muted;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
         }
-        edited => {
-            root.edited(self.text);
-        }
-        accepted => {
-            root.accepted(self.text);
+
+        input := TextInput {
+            accessible-role: none;
+            x: Theme.space-sm;
+            width: parent.width - 2 * Theme.space-sm;
+            height: parent.height;
+            enabled: root.enabled;
+            single-line: true;
+            input-type: root.password ? InputType.password : InputType.text;
+            color: Theme.fg-primary;
+            selection-background-color: Theme.accent.with-alpha(0.5);
+            selection-foreground-color: Theme.fg-primary;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            // Fields redo with Ctrl+Y; this one mustn't reach the scenes' redo.
+            key-pressed(event) => {
+                event.modifiers.control && event.modifiers.shift && (event.text == "z" || event.text == "Z") ? accept : reject
+            }
+            edited => {
+                root.edited(self.text);
+            }
+            accepted => {
+                root.accepted(self.text);
+            }
         }
     }
 }

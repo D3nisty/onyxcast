@@ -36,12 +36,10 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        # Not the windows' generated code: some 500,000 lines nobody wrote.
+        run: cargo clippy --workspace --exclude onyxcast-ui-slint --all-targets -- -D warnings
 
-      # The interface crate takes many gigabytes to compile. Everything else is
-      # built first, then one crate at a time, or the runner's memory runs out.
-      - name: Build what the tests need
-        run: cargo test --workspace --exclude onyxcast-ui --exclude onyxcast --no-run
-
+      # One crate at a time: the windows' generated code and the interface take
+      # gigabytes each, and together the runner's memory could run out.
       - name: Test
         run: cargo test --workspace -j 1

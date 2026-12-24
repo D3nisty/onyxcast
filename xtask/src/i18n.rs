@@ -3,7 +3,7 @@
 //!
 //! Collects every `@tr(…)` of the `.slint` files and every `tr!`/`trc!`/`trn!`
 //! (and line marked `// i18n`) of the Rust sources, then rewrites
-//! `crates/onyxcast-ui/translations/<lang>/LC_MESSAGES/onyxcast-ui.po`:
+//! `crates/onyxcast-ui/translations/<lang>/LC_MESSAGES/onyxcast-ui-slint.po`:
 //! new texts come in untranslated, texts no longer used go, translations of
 //! the others stay. `--with <file.po>` (repeatable) also takes translations
 //! from other `.po` files, e.g. a translator's copy.
@@ -23,7 +23,7 @@ const LANGUAGES: [&str; 1] = ["de"];
 fn catalog_path(root: &Path, language: &str) -> PathBuf {
     root.join("crates/onyxcast-ui/translations")
         .join(language)
-        .join("LC_MESSAGES/onyxcast-ui.po")
+        .join("LC_MESSAGES/onyxcast-ui-slint.po")
 }
 
 fn header(language: &str) -> String {

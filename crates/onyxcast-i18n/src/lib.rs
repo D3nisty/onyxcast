@@ -2,7 +2,7 @@
 //!
 //! English is the source language. All texts, from `.slint` files and from
 //! Rust, are in one gettext catalog per language:
-//! `crates/onyxcast-ui/translations/<lang>/LC_MESSAGES/onyxcast-ui.po`.
+//! `crates/onyxcast-ui/translations/<lang>/LC_MESSAGES/onyxcast-ui-slint.po`.
 //! Slint bundles it at build time for `@tr(…)`; this crate embeds the same
 //! file for texts shown from Rust:
 //!
@@ -31,7 +31,7 @@ pub mod po;
 
 /// The German catalog, as Slint bundles it too.
 pub const GERMAN_PO: &str =
-    include_str!("../../onyxcast-ui/translations/de/LC_MESSAGES/onyxcast-ui.po");
+    include_str!("../../onyxcast-ui/translations/de/LC_MESSAGES/onyxcast-ui-slint.po");
 
 /// A language the UI is shown in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

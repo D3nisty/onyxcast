@@ -13,13 +13,17 @@ test = false
 doctest = false
 
 [dependencies]
-# Its features are set by onyxcast-ui.
+# The same features as in onyxcast-ui, which says why: with others, cargo
+# would build the windows twice.
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "compat-1-2",
     "accessibility",
     "backend-winit",
     "renderer-software",
+    "raw-window-handle-06",
+    "unstable-fontique-012",
+    "unstable-winit-030",
 ] }
 
 [build-dependencies]

@@ -77,6 +77,7 @@ Testers unpack the zip anywhere and start `Onyxcast.exe`; the README inside expl
 | `onyxcast-remote` | Remote control: a server for the obs-websocket 5 protocol |
 | `onyxcast-camera` | Camera control: talks to the camera helper, a separate program ([helpers/sony-camera](helpers/sony-camera/README.md), MIT, built on its own with Sony's camera library) |
 | `onyxcast-ui` | Slint UI: the dock layout model, floating windows, layout presets, mini mode, the embedded native preview, the settings window, global hotkeys, plugin panels and the Chat, Activity and Stream Info panels |
+| `onyxcast-ui-slint` | The windows in `onyxcast-ui/ui`, compiled by Slint into some 500,000 lines of Rust. On its own, so a change to other code doesn't compile them again |
 | `onyxcast` | The application binary |
 | `onyxcast-launcher` | `Onyxcast.exe` at the top of a tester package: starts `bin\64bit\onyxcast.exe` without a console |
 | `xtask` | Dev tasks: `fetch-obs`, `bindgen`, `i18n`, `icon`, `package` |
