@@ -658,7 +658,13 @@ fn there_are_only_so_many_clients() {
         stream
             .set_read_timeout(Some(Duration::from_secs(1)))
             .unwrap();
-        tungstenite::client(url, stream).is_err()
+        let refused = tungstenite::client(url, stream).is_err();
+        if !refused {
+            // The third client's place may not have been free yet for one
+            // of these.
+            idle.push(TcpStream::connect(("127.0.0.1", server.port())).unwrap());
+        }
+        refused
     });
 }
 
@@ -1149,6 +1155,30 @@ fn many_requests_at_once_are_all_answered() {
                 }
             });
         }
+    });
+}
+
+#[test]
+fn the_login_is_answered_before_any_event() {
+    let app = Fake::new();
+    let server = start(&app);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut busy = Client::login(&server);
+            for round in 0_u32.. {
+                if done.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let on = json!({"inputName": "Clip", "inputMuted": round % 2 == 0});
+                busy.code("SetInputMute", on);
+            }
+        });
+        // `login` checks that the first answer is the one to the login.
+        for _ in 0..60 {
+            drop(Client::login(&server));
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
     });
 }
 

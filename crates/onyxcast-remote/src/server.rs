@@ -349,15 +349,19 @@ impl Shared {
         lock(&self.state).clone()
     }
 
-    /// A client logged in.
-    fn join(&self, client: &Arc<Client>) {
+    /// A client logged in. `welcome` is what it gets first: before any event.
+    fn join(&self, client: &Arc<Client>, welcome: Option<&Value>) {
         {
             let mut watch = lock(&self.watch);
             watch.clients += 1;
             self.start_watching(&mut watch);
         }
         let count = {
+            // Events go out under the same lock.
             let mut clients = lock(&self.clients);
+            if let Some(welcome) = welcome {
+                client.send(welcome);
+            }
             clients.push(client.clone());
             clients.len()
         };
@@ -731,7 +735,10 @@ impl Talk<'_> {
                 });
                 lock(&shared.failures).remove(&self.ip);
                 log::info!("remote control: client {} connected", self.ip);
-                shared.join(client);
+                shared.join(client, answer.as_ref().ok());
+                if answer.is_ok() {
+                    continue;
+                }
             }
             match answer {
                 Ok(answer) => client.send(&answer),
