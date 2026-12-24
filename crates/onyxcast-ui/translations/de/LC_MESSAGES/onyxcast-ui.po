@@ -384,6 +384,7 @@ msgid "Couldn't save the mixer's filters: {0}"
 msgstr "Die Filter des Audiomixers konnten nicht gespeichert werden: {0}"
 
 #: crates/onyxcast-core/src/engine/groups.rs:246
+#: crates/onyxcast-core/src/engine.rs:213
 #: crates/onyxcast-ui/src/add_source.rs:377
 msgid "Group"
 msgstr "Gruppe"
@@ -561,7 +562,7 @@ msgid "The replay buffer failed to start: {0}"
 msgstr "Der Wiederholungspuffer konnte nicht gestartet werden: {0}"
 
 #: crates/onyxcast-core/src/engine/replay.rs:74
-#: crates/onyxcast-core/src/engine.rs:2403
+#: crates/onyxcast-core/src/engine.rs:2408
 msgid "cannot create {0}: {1}"
 msgstr "{0} kann nicht erstellt werden: {1}"
 
@@ -733,17 +734,17 @@ msgid "Slide over the nearest edge"
 msgstr "Über den nächsten Rand schieben"
 
 #: crates/onyxcast-core/src/engine/transitions.rs:429
-#: crates/onyxcast-core/src/engine.rs:1377
+#: crates/onyxcast-core/src/engine.rs:1382
 msgid "A name can't be empty"
 msgstr "Ein Name darf nicht leer sein"
 
 #: crates/onyxcast-core/src/engine/transitions.rs:432
-#: crates/onyxcast-core/src/engine.rs:1380
+#: crates/onyxcast-core/src/engine.rs:1385
 msgid "A name can have at most {0} characters"
 msgstr "Ein Name darf höchstens {0} Zeichen lang sein"
 
 #: crates/onyxcast-core/src/engine/transitions.rs:438
-#: crates/onyxcast-core/src/engine.rs:1386
+#: crates/onyxcast-core/src/engine.rs:1391
 msgid "A name can't contain control characters"
 msgstr "Ein Name darf keine Steuerzeichen enthalten"
 
@@ -751,19 +752,19 @@ msgstr "Ein Name darf keine Steuerzeichen enthalten"
 msgid "There is already a transition called “{0}”"
 msgstr "Es gibt bereits einen Übergang namens „{0}“"
 
-#: crates/onyxcast-core/src/engine/undo.rs:722
+#: crates/onyxcast-core/src/engine/undo.rs:726
 msgid "Nothing is left to undo here: {0}"
 msgstr "Hier gibt es nichts mehr rückgängig zu machen: {0}"
 
-#: crates/onyxcast-core/src/engine/undo.rs:724
+#: crates/onyxcast-core/src/engine/undo.rs:728
 msgid "Nothing is left to redo here: {0}"
 msgstr "Hier gibt es nichts mehr zu wiederholen: {0}"
 
-#: crates/onyxcast-core/src/engine/undo.rs:749
+#: crates/onyxcast-core/src/engine/undo.rs:753
 msgid "Undone in the scene “{0}”: {1}"
 msgstr "In der Szene „{0}“ rückgängig gemacht: {1}"
 
-#: crates/onyxcast-core/src/engine/undo.rs:751
+#: crates/onyxcast-core/src/engine/undo.rs:755
 msgid "Redone in the scene “{0}”: {1}"
 msgstr "In der Szene „{0}“ wiederholt: {1}"
 
@@ -776,7 +777,7 @@ msgid "The vertical picture could not start: {0}"
 msgstr "Das Hochformat konnte nicht gestartet werden: {0}"
 
 #: crates/onyxcast-core/src/engine/vertical.rs:344
-#: crates/onyxcast-core/src/engine.rs:1141
+#: crates/onyxcast-core/src/engine.rs:1146
 #: crates/onyxcast-ui/src/docking.rs:1471
 msgid "Preview unavailable: {0}"
 msgstr "Vorschau nicht verfügbar: {0}"
@@ -809,228 +810,229 @@ msgstr "Virtuelle Kamera installiert. Zum Starten Onyxcast neu starten; Apps fü
 msgid "The virtual camera was not installed: {0}"
 msgstr "Die virtuelle Kamera wurde nicht installiert: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:404
-msgid "libobs runtime not found at {0} (run `cargo xtask fetch-obs`)"
-msgstr "libobs-Laufzeit nicht gefunden unter {0} (`cargo xtask fetch-obs` ausführen)"
-
-#: crates/onyxcast-core/src/engine.rs:436
-msgid "The profile's video settings failed ({0}); using 1920×1080 at 60 fps"
-msgstr "Die Videoeinstellungen des Profils sind fehlgeschlagen ({0}); 1920×1080 bei 60 FPS wird verwendet"
-
-#: crates/onyxcast-core/src/engine.rs:450
-#: crates/onyxcast-core/src/engine.rs:2210
-msgid "Voice activation"
-msgstr "Sprachaktivierung"
-
-#: crates/onyxcast-core/src/engine.rs:1029
-msgid "“{0}” is damaged and can't be shown; choose another file"
-msgstr "„{0}“ ist beschädigt und kann nicht angezeigt werden; wähle eine andere Datei"
-
-#: crates/onyxcast-core/src/engine.rs:1033
-msgid "“{0}” is an animated WebP, which can't be shown here; save it as a GIF"
-msgstr "„{0}“ ist ein animiertes WebP, das hier nicht angezeigt werden kann; speichere es als GIF"
-
-#: crates/onyxcast-core/src/engine.rs:1081
-msgid "{0} runs as administrator, so Game Capture can't reach it. Start Onyxcast as administrator too (right-click, Run as administrator), or use Window Capture instead."
-msgstr "{0} läuft als Administrator, daher kann die Spielaufnahme nicht darauf zugreifen. Onyxcast ebenfalls als Administrator starten (Rechtsklick, Als Administrator ausführen) oder stattdessen die Fensteraufnahme verwenden."
-
-#: crates/onyxcast-core/src/engine.rs:1155
-msgid "NVENC is not available on this PC; using x264"
-msgstr "NVENC ist auf diesem PC nicht verfügbar; x264 wird verwendet"
-
-#: crates/onyxcast-core/src/engine.rs:1158
-msgid "The new stream delay applies the next time the stream starts"
-msgstr "Die neue Streamverzögerung gilt beim nächsten Streamstart"
-
-#: crates/onyxcast-core/src/engine.rs:1186
-msgid "New video settings apply when streaming, recording, the replay buffer and the virtual camera have stopped"
-msgstr "Neue Videoeinstellungen gelten, sobald Stream, Aufnahme, Wiederholungspuffer und virtuelle Kamera beendet sind"
-
-#: crates/onyxcast-core/src/engine.rs:1227
-msgid "Video settings could not be applied: {0}"
-msgstr "Videoeinstellungen konnten nicht übernommen werden: {0}"
-
-#: crates/onyxcast-core/src/engine.rs:1262
+#: crates/onyxcast-core/src/engine.rs:212
+#: crates/onyxcast-core/src/engine.rs:1267
 #: crates/onyxcast-core/src/settings.rs:269
 #: crates/onyxcast-ui/src/add_source.rs:352
 msgid "Scene"
 msgstr "Szene"
 
-#: crates/onyxcast-core/src/engine.rs:1273
+#: crates/onyxcast-core/src/engine.rs:409
+msgid "libobs runtime not found at {0} (run `cargo xtask fetch-obs`)"
+msgstr "libobs-Laufzeit nicht gefunden unter {0} (`cargo xtask fetch-obs` ausführen)"
+
+#: crates/onyxcast-core/src/engine.rs:441
+msgid "The profile's video settings failed ({0}); using 1920×1080 at 60 fps"
+msgstr "Die Videoeinstellungen des Profils sind fehlgeschlagen ({0}); 1920×1080 bei 60 FPS wird verwendet"
+
+#: crates/onyxcast-core/src/engine.rs:455
+#: crates/onyxcast-core/src/engine.rs:2215
+msgid "Voice activation"
+msgstr "Sprachaktivierung"
+
+#: crates/onyxcast-core/src/engine.rs:1034
+msgid "“{0}” is damaged and can't be shown; choose another file"
+msgstr "„{0}“ ist beschädigt und kann nicht angezeigt werden; wähle eine andere Datei"
+
+#: crates/onyxcast-core/src/engine.rs:1038
+msgid "“{0}” is an animated WebP, which can't be shown here; save it as a GIF"
+msgstr "„{0}“ ist ein animiertes WebP, das hier nicht angezeigt werden kann; speichere es als GIF"
+
+#: crates/onyxcast-core/src/engine.rs:1086
+msgid "{0} runs as administrator, so Game Capture can't reach it. Start Onyxcast as administrator too (right-click, Run as administrator), or use Window Capture instead."
+msgstr "{0} läuft als Administrator, daher kann die Spielaufnahme nicht darauf zugreifen. Onyxcast ebenfalls als Administrator starten (Rechtsklick, Als Administrator ausführen) oder stattdessen die Fensteraufnahme verwenden."
+
+#: crates/onyxcast-core/src/engine.rs:1160
+msgid "NVENC is not available on this PC; using x264"
+msgstr "NVENC ist auf diesem PC nicht verfügbar; x264 wird verwendet"
+
+#: crates/onyxcast-core/src/engine.rs:1163
+msgid "The new stream delay applies the next time the stream starts"
+msgstr "Die neue Streamverzögerung gilt beim nächsten Streamstart"
+
+#: crates/onyxcast-core/src/engine.rs:1191
+msgid "New video settings apply when streaming, recording, the replay buffer and the virtual camera have stopped"
+msgstr "Neue Videoeinstellungen gelten, sobald Stream, Aufnahme, Wiederholungspuffer und virtuelle Kamera beendet sind"
+
+#: crates/onyxcast-core/src/engine.rs:1232
+msgid "Video settings could not be applied: {0}"
+msgstr "Videoeinstellungen konnten nicht übernommen werden: {0}"
+
+#: crates/onyxcast-core/src/engine.rs:1278
 msgid "Could not add a scene: {0}"
 msgstr "Szene konnte nicht hinzugefügt werden: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:1292
+#: crates/onyxcast-core/src/engine.rs:1297
 msgid "The last scene can't be removed"
 msgstr "Die letzte Szene kann nicht entfernt werden"
 
-#: crates/onyxcast-core/src/engine.rs:1392
-#: crates/onyxcast-core/src/engine.rs:1528
+#: crates/onyxcast-core/src/engine.rs:1397
+#: crates/onyxcast-core/src/engine.rs:1533
 msgid "\"{0}\" is already the name of a scene or source"
 msgstr "„{0}“ ist bereits der Name einer Szene oder Quelle"
 
-#: crates/onyxcast-core/src/engine.rs:1429
+#: crates/onyxcast-core/src/engine.rs:1434
 msgid "Could not rename the scene: {0}"
 msgstr "Szene konnte nicht umbenannt werden: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:1466
+#: crates/onyxcast-core/src/engine.rs:1471
 msgid "Could not rename {0}: {1}"
 msgstr "{0} konnte nicht umbenannt werden: {1}"
 
-#: crates/onyxcast-core/src/engine.rs:1525
+#: crates/onyxcast-core/src/engine.rs:1530
 msgid "Could not add {0}: invalid name"
 msgstr "{0} konnte nicht hinzugefügt werden: ungültiger Name"
 
-#: crates/onyxcast-core/src/engine.rs:1538
+#: crates/onyxcast-core/src/engine.rs:1543
 msgid "Could not add {0}: invalid settings"
 msgstr "{0} konnte nicht hinzugefügt werden: ungültige Einstellungen"
 
-#: crates/onyxcast-core/src/engine.rs:1556
-#: crates/onyxcast-core/src/engine.rs:1588
+#: crates/onyxcast-core/src/engine.rs:1561
+#: crates/onyxcast-core/src/engine.rs:1593
 msgid "Could not add {0}: {1}"
 msgstr "{0} konnte nicht hinzugefügt werden: {1}"
 
-#: crates/onyxcast-core/src/engine.rs:2012
+#: crates/onyxcast-core/src/engine.rs:2017
 msgid "Scene collection “{0}” could not be loaded ({1}); starting it anew. The old file is kept as {2}"
 msgstr "Szenensammlung „{0}“ konnte nicht geladen werden ({1}); sie wird neu begonnen. Die alte Datei bleibt als {2} erhalten"
 
-#: crates/onyxcast-core/src/engine.rs:2046
+#: crates/onyxcast-core/src/engine.rs:2051
 msgid "it has no scenes"
 msgstr "sie enthält keine Szenen"
 
-#: crates/onyxcast-core/src/engine.rs:2104
+#: crates/onyxcast-core/src/engine.rs:2109
 msgid "Some sources need plugins that aren't installed and show nothing: {0}"
 msgstr "Einige Quellen benötigen Plugins, die nicht installiert sind, und zeigen nichts an: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2128
+#: crates/onyxcast-core/src/engine.rs:2133
 #: crates/onyxcast-ui/src/settings_window.rs:109
 msgid "The only scene collection can't be deleted"
 msgstr "Die einzige Szenensammlung kann nicht gelöscht werden"
 
-#: crates/onyxcast-core/src/engine.rs:2136
+#: crates/onyxcast-core/src/engine.rs:2141
 #: crates/onyxcast-ui/src/settings_window.rs:92
 msgid "Scene collection “{0}” deleted"
 msgstr "Szenensammlung „{0}“ gelöscht"
 
-#: crates/onyxcast-core/src/engine.rs:2137
+#: crates/onyxcast-core/src/engine.rs:2142
 msgid "Could not delete “{0}”: {1}"
 msgstr "„{0}“ konnte nicht gelöscht werden: {1}"
 
-#: crates/onyxcast-core/src/engine.rs:2391
+#: crates/onyxcast-core/src/engine.rs:2396
 msgid "Recording failed to start: {0}"
 msgstr "Aufnahme konnte nicht gestartet werden: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2538
+#: crates/onyxcast-core/src/engine.rs:2543
 msgid "Recording saved to {0}, the vertical picture to {1}"
 msgstr "Aufnahme gespeichert in {0}, das Hochformat in {1}"
 
-#: crates/onyxcast-core/src/engine.rs:2543
+#: crates/onyxcast-core/src/engine.rs:2548
 msgid "Recording saved to {0}"
 msgstr "Aufnahme gespeichert unter {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2546
+#: crates/onyxcast-core/src/engine.rs:2551
 msgid "Recording stopped with an error: {0}"
 msgstr "Aufnahme mit einem Fehler beendet: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2550
+#: crates/onyxcast-core/src/engine.rs:2555
 msgid "The recording did not finish in time; the file may be cut short"
 msgstr "Die Aufnahme wurde nicht rechtzeitig abgeschlossen; die Datei ist möglicherweise unvollständig"
 
-#: crates/onyxcast-core/src/engine.rs:2685
+#: crates/onyxcast-core/src/engine.rs:2690
 msgid "unknown encoder"
 msgstr "unbekannter Encoder"
 
-#: crates/onyxcast-core/src/engine.rs:2692
+#: crates/onyxcast-core/src/engine.rs:2697
 msgid "it ended normally"
 msgstr "normal beendet"
 
-#: crates/onyxcast-core/src/engine.rs:2693
+#: crates/onyxcast-core/src/engine.rs:2698
 msgid "the server address is invalid"
 msgstr "die Serveradresse ist ungültig"
 
-#: crates/onyxcast-core/src/engine.rs:2694
+#: crates/onyxcast-core/src/engine.rs:2699
 msgid "could not connect to the server (check the address and your connection)"
 msgstr "keine Verbindung zum Server möglich (Adresse und Internetverbindung prüfen)"
 
-#: crates/onyxcast-core/src/engine.rs:2695
+#: crates/onyxcast-core/src/engine.rs:2700
 msgid "the server rejected the stream (check the stream key)"
 msgstr "der Server hat den Stream abgelehnt (Streamschlüssel prüfen)"
 
-#: crates/onyxcast-core/src/engine.rs:2696
+#: crates/onyxcast-core/src/engine.rs:2701
 msgid "the connection to the server was lost"
 msgstr "die Verbindung zum Server wurde unterbrochen"
 
-#: crates/onyxcast-core/src/engine.rs:2697
+#: crates/onyxcast-core/src/engine.rs:2702
 msgid "the server doesn't support these settings"
 msgstr "der Server unterstützt diese Einstellungen nicht"
 
-#: crates/onyxcast-core/src/engine.rs:2698
+#: crates/onyxcast-core/src/engine.rs:2703
 msgid "the disk is full"
 msgstr "der Datenträger ist voll"
 
-#: crates/onyxcast-core/src/engine.rs:2699
+#: crates/onyxcast-core/src/engine.rs:2704
 msgid "the encoder failed"
 msgstr "der Encoder ist fehlgeschlagen"
 
-#: crates/onyxcast-core/src/engine.rs:2700
+#: crates/onyxcast-core/src/engine.rs:2705
 msgid "an error occurred"
 msgstr "ein Fehler ist aufgetreten"
 
-#: crates/onyxcast-core/src/engine.rs:2793
+#: crates/onyxcast-core/src/engine.rs:2798
 msgid "Background removal"
 msgstr "Hintergrund entfernen"
 
-#: crates/onyxcast-core/src/engine.rs:2794
+#: crates/onyxcast-core/src/engine.rs:2799
 #: crates/onyxcast-ui/src/caption_source.rs:113
 #: crates/onyxcast-ui/src/chat_overlay.rs:147
 #: crates/onyxcast-ui/src/now_playing.rs:480
 msgid "Background"
 msgstr "Hintergrund"
 
-#: crates/onyxcast-core/src/engine.rs:2795
+#: crates/onyxcast-core/src/engine.rs:2800
 msgctxt "background"
 msgid "Transparent"
 msgstr "Durchsichtig"
 
-#: crates/onyxcast-core/src/engine.rs:2796
+#: crates/onyxcast-core/src/engine.rs:2801
 msgctxt "background"
 msgid "Blurred"
 msgstr "Unscharf"
 
-#: crates/onyxcast-core/src/engine.rs:2797
+#: crates/onyxcast-core/src/engine.rs:2802
 msgid "Blur strength"
 msgstr "Stärke der Unschärfe"
 
-#: crates/onyxcast-core/src/engine.rs:2798
+#: crates/onyxcast-core/src/engine.rs:2803
 msgid "Cut closer to the person"
 msgstr "Näher an der Person ausschneiden"
 
-#: crates/onyxcast-core/src/engine.rs:2799
+#: crates/onyxcast-core/src/engine.rs:2804
 msgid "Edge softness"
 msgstr "Weiche Kanten"
 
-#: crates/onyxcast-core/src/engine.rs:2800
+#: crates/onyxcast-core/src/engine.rs:2805
 msgid "Smooth out flicker"
 msgstr "Flackern glätten"
 
-#: crates/onyxcast-core/src/engine.rs:2801
+#: crates/onyxcast-core/src/engine.rs:2806
 msgid "Updates per second"
 msgstr "Aktualisierungen pro Sekunde"
 
-#: crates/onyxcast-core/src/engine.rs:2802
+#: crates/onyxcast-core/src/engine.rs:2807
 msgid "Keeps who is in front of the camera and hides what is behind them, without a green screen. Good light helps. More updates per second follow movement better but take more of the processor."
 msgstr "Zeigt nur, wer vor der Kamera ist, und versteckt, was dahinter ist, ganz ohne Greenscreen. Gutes Licht hilft. Mehr Aktualisierungen pro Sekunde folgen Bewegungen besser, brauchen aber mehr Prozessorleistung."
 
-#: crates/onyxcast-core/src/engine.rs:2811
+#: crates/onyxcast-core/src/engine.rs:2816
 #: crates/onyxcast-core/src/sources.rs:98
 msgid "VTube Studio"
 msgstr "VTube Studio"
 
-#: crates/onyxcast-core/src/engine.rs:2812
+#: crates/onyxcast-core/src/engine.rs:2817
 msgid "Sender"
 msgstr "Sender"
 
-#: crates/onyxcast-core/src/engine.rs:2813
+#: crates/onyxcast-core/src/engine.rs:2818
 msgid "Automatic (VTube Studio first)"
 msgstr "Automatisch (VTube Studio zuerst)"
 
@@ -4450,11 +4452,11 @@ msgstr "Layout „{0}“ nicht gefunden"
 msgid "Plugins not loaded: {0}"
 msgstr "Plugins nicht geladen: {0}"
 
-#: crates/onyxcast-ui/src/lib.rs:1039
+#: crates/onyxcast-ui/src/lib.rs:1040
 msgid "Theme “{0}” reloaded"
 msgstr "Design „{0}“ neu geladen"
 
-#: crates/onyxcast-ui/src/lib.rs:1044
+#: crates/onyxcast-ui/src/lib.rs:1045
 msgid "Theme not reloaded: {0}"
 msgstr "Design nicht neu geladen: {0}"
 

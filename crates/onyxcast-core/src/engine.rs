@@ -207,7 +207,12 @@ struct ItemEntry {
 impl ItemEntry {
     fn new(id: ItemId, item: SceneItem, source: Source) -> Self {
         let type_id = source.type_id();
-        let type_name = source.type_name();
+        // libobs names these two in English only.
+        let type_name = match type_id.as_str() {
+            "scene" => Some(tr!("Scene").to_owned()),
+            "group" => Some(tr!("Group").to_owned()),
+            _ => source.type_name(),
+        };
         source.prepare_sync_offset();
         Self {
             id,

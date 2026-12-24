@@ -754,6 +754,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_upload_warning(main.get_upload_warning());
     app.set_profile_name(main.get_profile_name());
     app.set_selected_source(main.get_selected_source());
+    app.set_selected_place(main.get_selected_place());
     app.set_properties_type(main.get_properties_type());
     app.set_properties_placeable(main.get_properties_placeable());
     app.set_properties_crop(main.get_properties_crop());

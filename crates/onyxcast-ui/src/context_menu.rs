@@ -1627,6 +1627,12 @@ fn zoom(window: &ContextMenu, scale: f32) {
         slint_window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
         });
+        // A window that already has its size gets no resize from Windows, and
+        // would lay out for the size at the old factor: the first menu of a
+        // zoomed window lost its last rows (QA run 61).
+        slint_window.dispatch_event(WindowEvent::Resized {
+            size: slint_window.size().to_logical(scale),
+        });
     }
 }
 
