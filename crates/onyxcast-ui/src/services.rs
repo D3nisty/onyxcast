@@ -500,6 +500,8 @@ fn apply(shell: &Shell, event: ServiceEvent) {
         ),
         ServiceEvent::Emotes(lists) => crate::emotes::set_lists(shell, lists),
         ServiceEvent::Twitch(update) => crate::twitch_actions::apply(shell, update),
+        // The Chat panel follows in the next step.
+        ServiceEvent::Moderation(_) => {}
         ServiceEvent::ChatLink(service, link) => {
             crate::platforms::link_changed(shell, service, link);
         }

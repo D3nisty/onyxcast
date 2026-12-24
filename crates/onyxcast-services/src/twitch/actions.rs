@@ -123,7 +123,7 @@ impl TwitchAccess {
         }
     }
 
-    fn has(&self, scope: &str) -> bool {
+    pub(crate) fn has(&self, scope: &str) -> bool {
         self.scopes.iter().any(|s| s == scope)
     }
 

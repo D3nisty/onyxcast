@@ -12,6 +12,7 @@ mod eventsub;
 pub(crate) mod ingests;
 #[cfg(debug_assertions)]
 pub(crate) mod mock;
+pub(crate) mod moderation;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 use actions::{ActionError, ClipWait, TwitchAction, TwitchDone, TwitchRequest, TwitchUpdate};
 use api::{ApiError, Poll, Session};
 use catalog::{Catalog, SharedCatalog};
+use moderation::{ModRequest, ModUpdate};
 use onyxcast_i18n::tr;
 
 use crate::net::StopFlag;
@@ -39,6 +41,7 @@ enum Command {
     SearchCategories(String),
     RefreshEmotes,
     Act(TwitchRequest),
+    Moderate(ModRequest),
     Quit,
 }
 
@@ -120,6 +123,12 @@ impl Twitch {
     /// answers with a [`TwitchUpdate::Done`].
     pub fn act(&self, request: TwitchRequest) {
         let _ = self.commands.send(Command::Act(request));
+    }
+
+    /// Moderates the chat (`moderation.rs`); each request is answered with
+    /// a [`ModUpdate::Done`].
+    pub fn moderate(&self, request: ModRequest) {
+        let _ = self.commands.send(Command::Moderate(request));
     }
 }
 
@@ -244,6 +253,10 @@ impl Manager {
             self.act(&request);
             return true;
         }
+        if let Command::Moderate(request) = command {
+            self.moderate(request);
+            return true;
+        }
         let needs_login = !matches!(command, Command::Login | Command::Logout | Command::Quit);
         if needs_login && self.session.user().is_none() {
             (self.events)(ServiceEvent::Problem(
@@ -254,7 +267,7 @@ impl Manager {
         }
         match command {
             Command::Quit => return false,
-            Command::RefreshEmotes | Command::Act(_) => {}
+            Command::RefreshEmotes | Command::Act(_) | Command::Moderate(_) => {}
             Command::Login if !self.enabled => self.state(Connection::Failed {
                 reason: tr!("set a Client ID first").into(),
             }),
@@ -326,6 +339,25 @@ impl Manager {
         }
     }
 
+    /// Runs one of the streamer's moderation requests.
+    fn moderate(&mut self, request: ModRequest) {
+        let news = |update| (self.events)(ServiceEvent::Moderation(update));
+        let result = if self.session.user().is_none() {
+            Err(ActionError::NotConnected)
+        } else {
+            self.session.moderate(&request, &news)
+        };
+        match &result {
+            Ok(()) => log::info!("Twitch: {} done", request.name()),
+            Err(e) => log::info!("Twitch: {} failed ({})", request.name(), e.name()),
+        }
+        let expired = matches!(result, Err(ActionError::LoginExpired));
+        news(ModUpdate::Done(request, result));
+        if expired {
+            self.problem(&ApiError::Unauthorized);
+        }
+    }
+
     /// Waits for a clip on its own thread, so chat and the other actions go
     /// on meanwhile.
     fn wait_for_clip(&self, id: String) {
@@ -390,6 +422,10 @@ impl Manager {
                         let error = ActionError::NotConnected;
                         self.update(TwitchUpdate::Done(action, Err(error)));
                     }
+                }
+                Ok(Command::Moderate(request)) => {
+                    let update = ModUpdate::Done(request, Err(ActionError::NotConnected));
+                    (self.events)(ServiceEvent::Moderation(update));
                 }
                 Ok(_) => (self.events)(ServiceEvent::Problem(
                     Service::Twitch,

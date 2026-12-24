@@ -354,6 +354,7 @@ impl Session {
             let request = |method: &str| match method {
                 "POST" => self.agent.post(&url),
                 "PATCH" => self.agent.patch(&url),
+                "PUT" => self.agent.put(&url),
                 _ => self.agent.post(&url),
             };
             let result = match (method, body) {
