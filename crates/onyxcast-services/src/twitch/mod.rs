@@ -12,6 +12,7 @@ mod eventsub;
 pub(crate) mod ingests;
 #[cfg(debug_assertions)]
 pub(crate) mod mock;
+pub(crate) mod rewards;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +24,7 @@ use actions::{ActionError, ClipWait, TwitchAction, TwitchDone, TwitchRequest, Tw
 use api::{ApiError, Poll, Session};
 use catalog::{Catalog, SharedCatalog};
 use onyxcast_i18n::tr;
+use rewards::RewardRequest;
 
 use crate::net::StopFlag;
 use crate::{Connection, EventSink, SecretStore, Service, ServiceEvent};
@@ -39,6 +41,7 @@ enum Command {
     SearchCategories(String),
     RefreshEmotes,
     Act(TwitchRequest),
+    Rewards(RewardRequest),
     Quit,
 }
 
@@ -120,6 +123,12 @@ impl Twitch {
     /// answers with a [`TwitchUpdate::Done`].
     pub fn act(&self, request: TwitchRequest) {
         let _ = self.commands.send(Command::Act(request));
+    }
+
+    /// Runs a request about channel points (`rewards.rs`), which ends with a
+    /// [`rewards::RewardNews::Done`].
+    pub fn rewards(&self, request: RewardRequest) {
+        let _ = self.commands.send(Command::Rewards(request));
     }
 }
 
@@ -244,6 +253,10 @@ impl Manager {
             self.act(&request);
             return true;
         }
+        if let Command::Rewards(request) = command {
+            self.rewards(request);
+            return true;
+        }
         let needs_login = !matches!(command, Command::Login | Command::Logout | Command::Quit);
         if needs_login && self.session.user().is_none() {
             (self.events)(ServiceEvent::Problem(
@@ -254,7 +267,7 @@ impl Manager {
         }
         match command {
             Command::Quit => return false,
-            Command::RefreshEmotes | Command::Act(_) => {}
+            Command::RefreshEmotes | Command::Act(_) | Command::Rewards(_) => {}
             Command::Login if !self.enabled => self.state(Connection::Failed {
                 reason: tr!("set a Client ID first").into(),
             }),
@@ -391,6 +404,7 @@ impl Manager {
                         self.update(TwitchUpdate::Done(action, Err(error)));
                     }
                 }
+                Ok(Command::Rewards(request)) => self.no_rewards(request),
                 Ok(_) => (self.events)(ServiceEvent::Problem(
                     Service::Twitch,
                     tr!("Finish connecting Twitch first").into(),

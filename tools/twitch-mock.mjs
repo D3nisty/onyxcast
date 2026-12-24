@@ -34,6 +34,18 @@
 // GET or POST /mock/raid?from=LOGIN&viewers=N plays a raid to your channel,
 // from one of the channels below. With &twice=1 the event comes twice, as the
 // same message; with &late=SECONDS it was sent that long ago.
+// GET or POST /mock/redeem?reward=TITLE&text=…&from=NAME plays a redemption of
+// channel points (without reward: "Say hi"). With &count=N so many of them, one
+// every &every=MS (50 at first); &twice=1 and &late=SECONDS as for raids. It
+// answers with their ids.
+// GET or POST /mock/reward changes the rewards on Twitch's site:
+//   ?new=TITLE&cost=N  makes one there, which Onyxcast can't change
+//   ?change=TITLE&title=…&cost=N&enabled=0|1&paused=0|1  changes any
+//   ?delete=TITLE      deletes any
+//   ?fill=N            makes as many as it takes for N in all (the limit is 50)
+//   ?settle=ID&status=FULFILLED|CANCELED  settles a redemption there
+// GET /mock/redemptions lists all redemptions with their status, so what
+// Onyxcast marked as done or gave back can be looked up.
 // GET /mock/log lists the requests that came in.
 //
 // A raid's countdown ends with the EventSub event channel.raid, for whoever
@@ -142,6 +154,8 @@ const state = {
   shoutoutAgain: new Map(),
   poll: null,
   prediction: null,
+  rewards: [],
+  redemptions: [],
   fail: null,
   approveAt: 0,
 };
@@ -441,6 +455,201 @@ function shoutOut(channel) {
   setTimeout(() => notify("channel.shoutout.create", event), 200);
 }
 
+// --- Channel points -----------------------------------------------------------------
+
+const REWARD = "channel.channel_points_custom_reward";
+const REDEMPTION = "channel.channel_points_custom_reward_redemption";
+const MAX_REWARDS = 50;
+
+// `ours`: the app asking made it, so the app may change it.
+function makeReward(body, ours) {
+  if (state.rewards.length >= MAX_REWARDS) {
+    throw new Refused(400, "CREATE_CUSTOM_REWARD_TOO_MANY_REWARDS");
+  }
+  const reward = {
+    id: randomUUID(),
+    ours,
+    title: "",
+    prompt: "",
+    cost: 0,
+    background_color: "#00E5CB",
+    is_enabled: true,
+    is_paused: false,
+    is_in_stock: true,
+    is_user_input_required: false,
+    should_redemptions_skip_request_queue: false,
+    per_stream: { on: false, value: 0 },
+    per_user: { on: false, value: 0 },
+    cooldown: { on: false, value: 0 },
+  };
+  applyReward(reward, body);
+  state.rewards.push(reward);
+  setTimeout(() => notify(`${REWARD}.add`, rewardEvent(reward)), 200);
+  return reward;
+}
+
+function applyReward(reward, body) {
+  const title = (body.title ?? reward.title).trim();
+  const taken = (r) => r !== reward && r.title.toLowerCase() === title.toLowerCase();
+  if (!title || title.length > 45) throw new Refused(400, "The title must contain 1 to 45 characters");
+  if (state.rewards.some(taken)) throw new Refused(400, "CREATE_CUSTOM_REWARD_DUPLICATE_REWARD");
+  const cost = body.cost ?? reward.cost;
+  if (!(cost >= 1)) throw new Refused(400, "The cost must be at least 1");
+  if ((body.prompt ?? "").length > 200) throw new Refused(400, "The prompt is too long");
+  if (body.background_color && !/^#[0-9A-F]{6}$/i.test(body.background_color)) {
+    throw new Refused(400, "Invalid background_color");
+  }
+  const limits = [
+    ["per_stream", "is_max_per_stream_enabled", "max_per_stream"],
+    ["per_user", "is_max_per_user_per_stream_enabled", "max_per_user_per_stream"],
+    ["cooldown", "is_global_cooldown_enabled", "global_cooldown_seconds"],
+  ];
+  for (const [, on, value] of limits) {
+    if (on in body !== value in body) throw new Refused(400, `${on} and ${value} belong together`);
+    if (body[on] && !(body[value] >= 1)) throw new Refused(400, `${value} must be at least 1`);
+  }
+  for (const [name, on, value] of limits) {
+    if (on in body) reward[name] = { on: body[on], value: body[value] };
+  }
+  Object.assign(reward, { title, cost });
+  // An empty description changes nothing, as on Twitch.
+  if (body.prompt?.trim()) reward.prompt = body.prompt;
+  const plain = [
+    "background_color",
+    "is_enabled",
+    "is_paused",
+    "is_user_input_required",
+    "should_redemptions_skip_request_queue",
+  ];
+  for (const key of plain) if (key in body) reward[key] = body[key];
+}
+
+function removeReward(reward) {
+  state.rewards = state.rewards.filter((r) => r !== reward);
+  for (const r of state.redemptions) {
+    if (r.reward.id === reward.id && r.status === "UNFULFILLED") r.status = "FULFILLED";
+  }
+  setTimeout(() => notify(`${REWARD}.remove`, rewardEvent(reward)), 200);
+}
+
+const broadcaster = {
+  broadcaster_user_id: ME.id,
+  broadcaster_user_login: ME.login,
+  broadcaster_user_name: ME.display_name,
+};
+
+// EventSub and Helix name the limits differently.
+function rewardEvent({ ours, per_stream, per_user, cooldown, ...rest }) {
+  return {
+    ...broadcaster,
+    ...rest,
+    max_per_stream: { is_enabled: per_stream.on, value: per_stream.value },
+    max_per_user_per_stream: { is_enabled: per_user.on, value: per_user.value },
+    global_cooldown: { is_enabled: cooldown.on, seconds: cooldown.value },
+    cooldown_expires_at: null,
+    redemptions_redeemed_current_stream: null,
+  };
+}
+
+function rewardShown({ ours, per_stream, per_user, cooldown, ...rest }) {
+  return {
+    broadcaster_id: ME.id,
+    ...rest,
+    max_per_stream_setting: { is_enabled: per_stream.on, max_per_stream: per_stream.value },
+    max_per_user_per_stream_setting: { is_enabled: per_user.on, max_per_user_per_stream: per_user.value },
+    global_cooldown_setting: { is_enabled: cooldown.on, global_cooldown_seconds: cooldown.value },
+  };
+}
+
+function ownReward(id) {
+  const reward = state.rewards.find((r) => r.id === id);
+  if (!reward) throw new Refused(404, "The custom reward specified in the id query parameter was not found.");
+  if (!reward.ours) {
+    throw new Refused(403, "The ID in the Client-Id header must match the client ID used to create the custom reward.");
+  }
+  return reward;
+}
+
+const rewardCalled = (title) => {
+  const reward = state.rewards.find((r) => r.title.toLowerCase() === title.toLowerCase());
+  if (!reward) throw new Refused(404, "Unknown reward");
+  return reward;
+};
+
+function redemptionEvent({ id, user, user_input, status, redeemed_at, reward }) {
+  const { title, cost, prompt } = reward;
+  return {
+    ...broadcaster,
+    id,
+    user_id: user.id,
+    user_login: user.login,
+    user_name: user.display_name,
+    user_input,
+    status: status.toLowerCase(),
+    redeemed_at,
+    reward: { id: reward.id, title, cost, prompt },
+  };
+}
+
+function redeem(query) {
+  const reward = rewardCalled(query.get("reward") ?? "Say hi");
+  if (!reward.is_enabled || reward.is_paused) throw new Refused(400, "Nobody can redeem it now");
+  const count = Math.min(Number(query.get("count") ?? 1), 1000);
+  const sentAt = Date.now() - Number(query.get("late") ?? 0) * 1000;
+  const name = query.get("from") ?? "Ada";
+  const made = Array.from({ length: count }, () => ({
+    id: randomUUID(),
+    user: { id: "2001", login: name.toLowerCase(), display_name: name },
+    user_input: query.get("text") ?? "",
+    status: reward.should_redemptions_skip_request_queue ? "FULFILLED" : "UNFULFILLED",
+    redeemed_at: iso(sentAt),
+    reward,
+  }));
+  state.redemptions.push(...made);
+  const times = query.get("twice") === "1" ? 2 : 1;
+  const play = (r) => notify(`${REDEMPTION}.add`, redemptionEvent(r), undefined, times, sentAt);
+  made.forEach((r, i) => setTimeout(play, i * Number(query.get("every") ?? 50), r));
+  return made.map((r) => r.id);
+}
+
+function settle(redemption, status) {
+  if (!["FULFILLED", "CANCELED"].includes(status)) throw new Refused(400, "Invalid status");
+  redemption.status = status;
+  setTimeout(() => notify(`${REDEMPTION}.update`, redemptionEvent(redemption)), 100);
+}
+
+// What happens on Twitch's site.
+function onTheSite(query) {
+  if (query.has("new")) makeReward({ title: query.get("new"), cost: Number(query.get("cost") ?? 100) }, false);
+  if (query.has("fill")) {
+    for (let n = 1; state.rewards.length < Number(query.get("fill")); n++) {
+      makeReward({ title: `Filler ${n}`, cost: n }, false);
+    }
+  }
+  if (query.has("change")) {
+    const reward = rewardCalled(query.get("change"));
+    const body = {};
+    if (query.has("title")) body.title = query.get("title");
+    if (query.has("cost")) body.cost = Number(query.get("cost"));
+    if (query.has("enabled")) body.is_enabled = query.get("enabled") === "1";
+    if (query.has("paused")) body.is_paused = query.get("paused") === "1";
+    applyReward(reward, body);
+    notify(`${REWARD}.update`, rewardEvent(reward));
+  }
+  if (query.has("delete")) removeReward(rewardCalled(query.get("delete")));
+  if (query.has("settle")) {
+    const redemption = state.redemptions.find((r) => r.id === query.get("settle"));
+    if (!redemption) throw new Refused(404, "Unknown redemption");
+    settle(redemption, query.get("status") ?? "FULFILLED");
+  }
+  return state.rewards.map(({ ours, title, cost, is_enabled, is_paused }) => ({ ours, title, cost, is_enabled, is_paused }));
+}
+
+// At the start there are two from Twitch's site.
+for (const [title, cost] of Object.entries({ "Say hi": 100, "Hydrate!": 300 })) {
+  makeReward({ title, cost, prompt: "Made on Twitch's site" }, false);
+}
+
 // --- Ads ------------------------------------------------------------------------
 
 function runAd(length, automatic) {
@@ -653,6 +862,45 @@ const helix = {
     needScope("channel:manage:predictions");
     return page([shown(changePrediction(body))]);
   },
+  "GET /channel_points/custom_rewards": (query) => {
+    needScope("channel:manage:redemptions");
+    needPartner();
+    const own = query.get("only_manageable_rewards") === "true";
+    const id = query.get("id");
+    const wanted = (r) => (!own || r.ours) && (!id || r.id === id);
+    return page(state.rewards.filter(wanted).map(rewardShown));
+  },
+  "POST /channel_points/custom_rewards": (_, body) => {
+    needScope("channel:manage:redemptions");
+    needPartner();
+    return page([rewardShown(makeReward(body, true))]);
+  },
+  "PATCH /channel_points/custom_rewards": (query, body) => {
+    needScope("channel:manage:redemptions");
+    needPartner();
+    const reward = ownReward(query.get("id"));
+    applyReward(reward, body);
+    setTimeout(() => notify(`${REWARD}.update`, rewardEvent(reward)), 200);
+    return page([rewardShown(reward)]);
+  },
+  "DELETE /channel_points/custom_rewards": (query) => {
+    needScope("channel:manage:redemptions");
+    needPartner();
+    removeReward(ownReward(query.get("id")));
+  },
+  "PATCH /channel_points/custom_rewards/redemptions": (query, body) => {
+    needScope("channel:manage:redemptions");
+    needPartner();
+    const reward = ownReward(query.get("reward_id"));
+    const ids = query.getAll("id");
+    if (!ids.length || ids.length > 50) throw new Refused(400, "Between 1 and 50 ids");
+    const waiting = state.redemptions.filter(
+      (r) => ids.includes(r.id) && r.reward.id === reward.id && r.status === "UNFULFILLED",
+    );
+    if (!waiting.length) throw new Refused(404, "No such unfulfilled redemption");
+    for (const redemption of waiting) settle(redemption, body.status);
+    return page(waiting.map(({ id, status }) => ({ id, status })));
+  },
   "POST /eventsub/subscriptions": (_, body) => {
     const socket = [...sockets].find((s) => s.id === body.transport?.session_id);
     if (!socket) throw new Refused(400, "Unknown session");
@@ -661,6 +909,10 @@ const helix = {
       throw new Refused(400, "Specify either from_broadcaster_user_id or to_broadcaster_user_id");
     }
     if (outgoing && !state.raidEvents) throw new Refused(403, "No outgoing raids");
+    if (body.type?.startsWith("channel.channel_points")) {
+      needScope("channel:manage:redemptions");
+      needPartner();
+    }
     socket.kinds.add(outgoing ? RAIDS_OUT : body.type);
     return [202, page([{ id: randomUUID(), status: "enabled", type: body.type }])];
   },
@@ -776,6 +1028,11 @@ function answer(method, url, headers, text) {
   const path = url.pathname;
   if (path === "/mock/set") return set(url.searchParams);
   if (path === "/mock/raid") return visit(url.searchParams);
+  if (path === "/mock/redeem") return redeem(url.searchParams);
+  if (path === "/mock/reward") return onTheSite(url.searchParams);
+  if (path === "/mock/redemptions") {
+    return state.redemptions.map(({ id, reward, status, user_input }) => ({ id, reward: reward.title, status, user_input }));
+  }
   if (path === "/mock/log") return log;
   if (path.startsWith("/oauth2/")) return login(path, new URLSearchParams(text));
   if (!path.startsWith("/helix/")) throw new Refused(404, "Not found");

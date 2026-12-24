@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::actions::{self, PollStatus, RaidTarget, TwitchAction, TwitchUpdate};
 use super::api::{ApiError, Session, User};
 use super::catalog::{Catalog, SharedCatalog};
+use super::rewards;
 use crate::net::{self, Backoff, Read, StopFlag};
 use crate::{Activity, ActivityKind, ChatMessage, Connection, EventSink, Service, ServiceEvent};
 
@@ -143,6 +144,10 @@ fn connection(
                 if kind == RAID && !raids.is_new(id.unwrap_or_default()) {
                     continue;
                 }
+                // Nor does a redemption do its actions twice.
+                if kind == rewards::REDEEMED && !raids.is_new_redemption(id.unwrap_or_default()) {
+                    continue;
+                }
                 if is_outgoing_raid(kind, &payload["event"], user) {
                     if let Some(target) = raid_channel(&payload["event"], "to") {
                         log::info!("Twitch: raided a channel");
@@ -196,23 +201,35 @@ struct Raids {
     /// The latest messages' ids: Twitch delivers at least once, and a
     /// message sent again keeps its id.
     seen: VecDeque<String>,
+    /// The same for redemptions, which can come in floods.
+    redeemed: VecDeque<String>,
 }
 
 impl Raids {
     const KEPT: usize = 32;
+    const KEPT_REDEMPTIONS: usize = 512;
 
     fn is_new(&mut self, message: &str) -> bool {
-        if self.seen.iter().any(|id| id == message) {
-            return false;
-        }
-        if !message.is_empty() {
-            self.seen.push_back(message.to_owned());
-            if self.seen.len() > Self::KEPT {
-                self.seen.pop_front();
-            }
-        }
-        true
+        is_new(&mut self.seen, message, Self::KEPT)
     }
+
+    fn is_new_redemption(&mut self, message: &str) -> bool {
+        is_new(&mut self.redeemed, message, Self::KEPT_REDEMPTIONS)
+    }
+}
+
+/// Whether `message` isn't among the `seen` ones, of which `kept` are kept.
+fn is_new(seen: &mut VecDeque<String>, message: &str, kept: usize) -> bool {
+    if seen.iter().any(|id| id == message) {
+        return false;
+    }
+    if !message.is_empty() {
+        seen.push_back(message.to_owned());
+        if seen.len() > kept {
+            seen.pop_front();
+        }
+    }
+    true
 }
 
 /// Raids from this channel, wherever they were asked for; needs no scope.
@@ -322,6 +339,7 @@ fn action_events(access: &actions::TwitchAccess) -> Vec<&'static str> {
     if access.allows(TwitchAction::Shoutout) {
         kinds.push(SHOUTOUT);
     }
+    kinds.extend(rewards::reward_events(access));
     kinds
 }
 
@@ -401,6 +419,19 @@ fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
             name("from_broadcaster_user_name"),
             String::new(),
         ),
+        rewards::REDEEMED => activity(
+            ActivityKind::Redemption {
+                id: text(&e["id"]),
+                reward_id: text(&e["reward"]["id"]),
+                reward: rewards::title(&e["reward"]["title"]),
+                cost: count(&e["reward"]["cost"]),
+            },
+            name("user_name"),
+            rewards::typed(e),
+        ),
+        rewards::ADDED | rewards::CHANGED | rewards::REMOVED | rewards::SETTLED => {
+            rewards::news(kind, e).map(|news| Parsed::Update(TwitchUpdate::Rewards(news)))
+        }
         "stream.online" => Some(Parsed::Update(TwitchUpdate::Live(e["type"] == "live"))),
         "stream.offline" => Some(Parsed::Update(TwitchUpdate::Live(false))),
         "channel.ad_break.begin" => Some(Parsed::Update(TwitchUpdate::AdBreak {
@@ -705,6 +736,34 @@ mod tests {
             assert!(raids.is_new(&n.to_string()));
         }
         assert_eq!(raids.seen.len(), Raids::KEPT);
+        // A flood of raids doesn't push a redemption out.
+        assert!(raids.is_new_redemption("r"));
+        for n in 0..100 {
+            raids.is_new(&n.to_string());
+        }
+        assert!(!raids.is_new_redemption("r"));
+    }
+
+    #[test]
+    fn parses_redemptions() {
+        let event = json!({
+            "id": "x1", "user_id": "7", "user_login": "ada", "user_name": "Ada",
+            "user_input": "a\nb", "status": "unfulfilled",
+            "reward": { "id": "r1", "title": "Dance", "cost": 500, "prompt": "" },
+            "redeemed_at": "2019-11-16T10:11:12Z"
+        });
+        let redeemed = activity(rewards::REDEEMED, event);
+        assert_eq!(redeemed.user.as_deref(), Some("Ada"));
+        assert_eq!(redeemed.message, "a b");
+        assert_eq!(
+            redeemed.kind,
+            ActivityKind::Redemption {
+                id: "x1".into(),
+                reward_id: "r1".into(),
+                reward: "Dance".into(),
+                cost: 500,
+            }
+        );
     }
 
     /// A login from before the quick actions asks for nothing it can't have.

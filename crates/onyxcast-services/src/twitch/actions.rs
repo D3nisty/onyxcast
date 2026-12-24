@@ -11,6 +11,7 @@ use onyxcast_i18n::tr;
 use serde_json::{Value, json};
 
 use super::api::{ApiError, Session};
+use super::rewards::RewardNews;
 use crate::net::encode;
 
 /// The ad lengths offered, in seconds.
@@ -28,6 +29,8 @@ const READ_ADS: &str = "channel:read:ads";
 const SHOUTOUTS: &str = "moderator:manage:shoutouts";
 const POLLS: &str = "channel:manage:polls";
 const PREDICTIONS: &str = "channel:manage:predictions";
+/// Channel points: the rewards, and what viewers redeem.
+const REDEMPTIONS: &str = "channel:manage:redemptions";
 
 /// How a new clip is waited for. Twitch: ask for the clip; if it isn't
 /// there after 60 seconds, it failed.
@@ -51,6 +54,8 @@ pub enum TwitchAction {
     Shoutout,
     Poll,
     Prediction,
+    /// Channel points (`rewards.rs`).
+    Rewards,
 }
 
 impl TwitchAction {
@@ -67,6 +72,7 @@ impl TwitchAction {
             Self::Shoutout => SHOUTOUTS,
             Self::Poll => POLLS,
             Self::Prediction => PREDICTIONS,
+            Self::Rewards => REDEMPTIONS,
         })
     }
 
@@ -74,7 +80,7 @@ impl TwitchAction {
     pub fn needs_partner(self) -> bool {
         matches!(
             self,
-            Self::AdBreak | Self::Snooze | Self::Poll | Self::Prediction
+            Self::AdBreak | Self::Snooze | Self::Poll | Self::Prediction | Self::Rewards
         )
     }
 
@@ -99,6 +105,7 @@ impl TwitchAction {
             Self::Shoutout => "shoutout",
             Self::Poll => "poll",
             Self::Prediction => "prediction",
+            Self::Rewards => "channel points",
         }
     }
 }
@@ -422,6 +429,8 @@ pub enum TwitchUpdate {
     },
     /// An action the user asked for is through.
     Done(TwitchAction, Result<TwitchDone, ActionError>),
+    /// Channel points.
+    Rewards(RewardNews),
 }
 
 /// What an action brought.
@@ -514,7 +523,7 @@ impl From<ApiError> for ActionError {
 }
 
 /// What an error answer to `action` means.
-fn failure(action: TwitchAction, status: u16, body: &Value) -> ActionError {
+pub(super) fn failure(action: TwitchAction, status: u16, body: &Value) -> ActionError {
     use TwitchAction::{
         AdBreak, CancelRaid, Clip, Marker, Poll, Prediction, Raid, Shoutout, Snooze,
     };
@@ -597,7 +606,7 @@ impl Session {
     }
 
     /// The logged-in user's id, ready for a URL.
-    fn me(&self) -> Result<String, ActionError> {
+    pub(super) fn me(&self) -> Result<String, ActionError> {
         self.user()
             .map(|u| encode(&u.id))
             .ok_or(ActionError::NotConnected)
@@ -1133,7 +1142,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    const ALL: [TwitchAction; 10] = [
+    const ALL: [TwitchAction; 11] = [
         TwitchAction::Marker,
         TwitchAction::Clip,
         TwitchAction::AdBreak,
@@ -1144,6 +1153,7 @@ mod tests {
         TwitchAction::Shoutout,
         TwitchAction::Poll,
         TwitchAction::Prediction,
+        TwitchAction::Rewards,
     ];
 
     /// A local server that gives these answers in order and keeps what it
