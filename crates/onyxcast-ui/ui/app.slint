@@ -603,6 +603,12 @@ export global App {
     // the preview).
     in-out property <int> selected-source: -1;
 
+    // What Ctrl+Z and Ctrl+Y would undo and redo, in words; empty: nothing.
+    in property <string> undo-what;
+    in property <string> redo-what;
+    callback undo();
+    callback redo();
+
     // --- Engine commands ---------------------------------------------------------
     callback add-scene();
     callback remove-scene(int);

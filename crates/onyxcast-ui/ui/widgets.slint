@@ -66,6 +66,8 @@ export global Icons {
     out property <string> shoutout: "\u{E8E1}";
     // Studio mode, and sending its preview live.
     out property <string> studio: "\u{E7C4}";
+    out property <string> undo: "\u{E7A7}";
+    out property <string> redo: "\u{E7A6}";
     out property <string> transition: "\u{E72A}";
     // The safe-area guides over the preview.
     out property <string> safe-areas: "\u{E799}";
@@ -775,6 +777,10 @@ export component TextField inherits Rectangle {
         selection-foreground-color: Theme.fg-primary;
         font-size: Theme.size-md;
         vertical-alignment: center;
+        // Fields redo with Ctrl+Y; this one mustn't reach the scenes' redo.
+        key-pressed(event) => {
+            event.modifiers.control && event.modifiers.shift && (event.text == "z" || event.text == "Z") ? accept : reject
+        }
         edited => {
             root.edited(self.text);
         }

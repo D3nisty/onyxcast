@@ -39,6 +39,7 @@ mod settings;
 mod sources;
 mod stream_services;
 mod switcher;
+mod undo;
 mod vertical;
 
 use std::fmt;
@@ -700,6 +701,14 @@ pub enum Command {
         from: ItemId,
         to: ItemId,
     },
+    /// Undoes the user's last change to the scenes and sources, see
+    /// [`Event::History`].
+    Undo,
+    /// Does again what was undone last.
+    Redo,
+    /// Runs a command that isn't the user's (a plugin's): it can't be
+    /// undone, and stays when the user undoes something.
+    Unrecorded(Box<Command>),
 }
 
 /// What the mouse did in the preview.
@@ -1111,6 +1120,7 @@ impl Command {
                 "SetItemTransitionProperty {{ item: {item}, turn: {turn:?}, name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
             ),
+            Self::Unrecorded(command) => format!("Unrecorded({})", command.for_log()),
             // What somebody doesn't want to be read isn't logged either.
             Self::SetCaptions(settings) => format!("SetCaptions {{ {} }}", settings.for_log()),
             // A rule can name what the user has open.
@@ -1280,6 +1290,12 @@ pub enum Event {
     /// The automatic scene switching, whenever something about it changes:
     /// its rules, the names they can use, or which one acted last.
     Switcher(Box<SwitcherState>),
+    /// What [`Command::Undo`] and [`Command::Redo`] would undo and redo, in
+    /// the UI's language ("Move “Camera”"); `None` if there is nothing.
+    History {
+        undo: Option<String>,
+        redo: Option<String>,
+    },
     /// The canvas size in pixels, at start and when it changes.
     Canvas {
         width: u32,

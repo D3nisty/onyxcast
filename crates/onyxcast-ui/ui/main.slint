@@ -514,6 +514,26 @@ component DockKeys inherits FocusScope {
         }
         reject
     }
+    // Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z), when nothing in the window took
+    // them: in a text field they are the field's. Not with Alt, which AltGr
+    // is a part of.
+    public function undo-key(event: KeyEvent) -> bool {
+        if !event.modifiers.control || event.modifiers.alt {
+            return false;
+        }
+        if event.text == "y" || event.text == "Y" || ((event.text == "z" || event.text == "Z") && event.modifiers.shift) {
+            App.redo();
+            return true;
+        }
+        if event.text == "z" || event.text == "Z" {
+            App.undo();
+            return true;
+        }
+        return false;
+    }
+    key-pressed(event) => {
+        root.undo-key(event) ? accept : reject
+    }
 }
 
 export component MainWindow inherits Window {
@@ -665,6 +685,9 @@ export component MainWindow inherits Window {
                 if event.text == Key.DownArrow && root.layout-arrow(0, 1, event.modifiers.shift, event.modifiers.alt) {
                     return accept;
                 }
+            }
+            if keys.undo-key(event) {
+                return accept;
             }
             if event.modifiers.control {
                 if event.text == "m" || event.text == "M" {

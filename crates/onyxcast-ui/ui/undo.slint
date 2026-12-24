@@ -1,0 +1,50 @@
+// The buttons that undo and redo what the user changed in the scenes and
+// sources (`docs/concept.md` §5.1).
+
+import { Button } from "widgets.slint";
+
+// `what` it would undo, in words; empty if there is nothing. The tooltip
+// names it. An open tooltip keeps its size, so its text only follows once
+// the pointer has left; this area feels the pointer over a disabled button
+// too.
+export component HistoryButton inherits TouchArea {
+    in property <string> icon;
+    // What the button does ("Undo"), and with `what` in it.
+    in property <string> action;
+    in property <string> named;
+    in property <string> what;
+
+    property <string> now: root.what == "" ? root.action : root.named;
+    property <string> shown;
+
+    min-width: button.min-width;
+    preferred-width: button.preferred-width;
+    height: button.height;
+    init => {
+        root.shown = root.now;
+    }
+    changed now => {
+        if !self.has-hover {
+            root.shown = root.now;
+        }
+    }
+    changed has-hover => {
+        if !self.has-hover {
+            root.shown = root.now;
+        }
+    }
+
+    callback done();
+    button := Button {
+        width: parent.width;
+        flat: true;
+        enabled: root.what != "";
+        icon: root.icon;
+        text: root.action;
+        full-text: root.now;
+        tooltip: root.shown;
+        clicked => {
+            root.done();
+        }
+    }
+}

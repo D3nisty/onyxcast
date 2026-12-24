@@ -4,9 +4,37 @@
 
 use std::collections::BTreeMap;
 
-use super::Engine;
+use serde_json::{Map, Value, json};
+
+use super::{Engine, SceneEntry};
 use crate::item_hotkeys::ItemHotkeys;
 use crate::{Event, ItemHotkeyInfo, ItemId, SceneItemHotkeys};
+
+/// The scene's item hotkeys for undo, by the items' numbers: a source that is
+/// put back has them again.
+pub(super) fn hotkeys_json(scene: &SceneEntry) -> Value {
+    let items = (scene.items.iter()).filter(|i| !i.hotkeys.is_empty());
+    let items = items.map(|i| {
+        let ItemHotkeys { show, hide } = &i.hotkeys;
+        (
+            i.item.number().to_string(),
+            json!({ "show": show, "hide": hide }),
+        )
+    });
+    items.collect::<Map<_, _>>().into()
+}
+
+/// Gives the scene's items the hotkeys that [`hotkeys_json`] wrote down.
+pub(super) fn set_hotkeys(scene: &mut SceneEntry, saved: &Value) {
+    for entry in &mut scene.items {
+        let of = &saved[entry.item.number().to_string()];
+        let key = |which: &str| of[which].as_str().map(str::to_owned);
+        entry.hotkeys = ItemHotkeys {
+            show: key("show"),
+            hide: key("hide"),
+        };
+    }
+}
 
 impl Engine<'_> {
     /// [`crate::Command::SetItemHotkeys`].

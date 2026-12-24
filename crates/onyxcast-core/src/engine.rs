@@ -125,7 +125,7 @@ pub(crate) fn run(
         match msg {
             Some(Message::Command(command)) => {
                 log::debug!("command: {}", command.for_log());
-                engine.handle(command);
+                engine.run_command(command);
                 engine.sync_selective();
                 engine.sync_vertical();
                 engine.sync_projectors();
@@ -134,7 +134,7 @@ pub(crate) fn run(
             }
             Some(Message::AudioActivity) => engine.sync_scene_audio(),
             Some(Message::Remote(call)) => {
-                engine.remote_call(call);
+                engine.run_remote(call);
                 engine.sync_selective();
                 engine.sync_vertical();
                 engine.sync_projectors();
@@ -154,6 +154,7 @@ pub(crate) fn run(
         engine.show_remote(false);
         engine.sync_captions();
         engine.tell_picture_problems();
+        engine.look_after_history();
     }
     drop(audio_watch);
     engine.ctx.on_picture_problem(None);
@@ -378,6 +379,7 @@ struct Engine<'a> {
     remote: remote::Remote,
     /// The collection's automatic scene switching.
     switching: switching::Switching,
+    history: undo::History,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
     overlay: Option<Overlay>,
@@ -534,6 +536,7 @@ impl<'a> Engine<'a> {
             cpu: CpuUsage::start(),
             remote: remote::Remote::default(),
             switching: Default::default(),
+            history: Default::default(),
             overlay,
             ctx,
         };
@@ -753,6 +756,8 @@ impl<'a> Engine<'a> {
                 self.preview_locked = locked;
                 self.drag = None;
             }
+            C::Undo | C::Redo => self.run_command(command),
+            C::Unrecorded(command) => self.handle(*command),
             C::AddScene => self.add_scene(),
             C::RemoveScene(id) => self.remove_scene(id),
             C::DuplicateScene(id) => self.duplicate_scene(id),
@@ -989,6 +994,7 @@ impl<'a> Engine<'a> {
         };
         (own.into_iter().chain(self.remote.look_in()))
             .chain(self.switching.look_in())
+            .chain(self.history_look_in())
             .min()
     }
 
@@ -1936,6 +1942,7 @@ impl<'a> Engine<'a> {
             self.notice(err);
             return;
         }
+        self.clear_history();
         if self.stop_listening() {
             self.publish_mixer();
         }
@@ -2225,9 +2232,10 @@ impl<'a> Engine<'a> {
             return;
         }
         entry.source.set_muted(entry.state.muted);
-        entry
-            .source
-            .set_volume(fader_to_multiplier(entry.state.fader));
+        // Not for other changes: the way through the fader rounds it.
+        if entry.state.fader != before.fader {
+            (entry.source).set_volume(fader_to_multiplier(entry.state.fader));
+        }
         if entry.state.gate != before.gate
             && let Some(gate) = &entry.gate
         {
@@ -2763,6 +2771,7 @@ mod studio;
 mod switching;
 mod transitions;
 mod turning;
+mod undo;
 mod vertical;
 mod virtualcam;
 

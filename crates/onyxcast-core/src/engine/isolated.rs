@@ -183,7 +183,21 @@ impl Engine<'_> {
         }
         entry.source.set_private_flag(FLAG, on);
         let name = entry.name.clone();
-        let source = entry.source.new_ref();
+        if let Some(source) = entry.source.new_ref() {
+            self.follow_separate_mark(&name, &source, on);
+        }
+        self.publish_sources();
+        self.save_collection();
+    }
+
+    /// While recording, starts or stops the file of the source `name`, whose
+    /// mark changed.
+    pub(super) fn follow_separate_mark(
+        &mut self,
+        name: &str,
+        source: &onyxcast_obs::Source,
+        on: bool,
+    ) {
         if let Some(recording) = &self.recording
             && recording.stop_requested.is_none()
         {
@@ -191,10 +205,10 @@ impl Engine<'_> {
                 .isolated
                 .iter()
                 .position(|i| i.name == name && !i.stopped);
-            match (on, running, source) {
-                (true, None, Some(source)) => {
+            match (on, running) {
+                (true, None) => {
                     let main = recording.path.clone();
-                    match self.start_one(&source, &main, &recording.audio) {
+                    match self.start_one(source, &main, &recording.audio) {
                         Ok(iso) => {
                             if let Some(recording) = &mut self.recording {
                                 recording.isolated.push(iso);
@@ -205,7 +219,7 @@ impl Engine<'_> {
                         }
                     }
                 }
-                (false, Some(index), _) => {
+                (false, Some(index)) => {
                     if let Some(recording) = &mut self.recording {
                         let iso = &mut recording.isolated[index];
                         iso.recording.output().stop();
@@ -216,8 +230,6 @@ impl Engine<'_> {
                 _ => {}
             }
         }
-        self.publish_sources();
-        self.save_collection();
     }
 }
 

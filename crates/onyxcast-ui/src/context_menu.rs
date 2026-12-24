@@ -60,6 +60,8 @@ mod icon {
     /// "Switch", for what happens when a source is shown or hidden.
     pub(super) const TURN: &str = "\u{E8AB}";
     pub(super) const STUDIO: &str = "\u{E7C4}";
+    pub(super) const UNDO: &str = "\u{E7A7}";
+    pub(super) const REDO: &str = "\u{E7A6}";
     pub(super) const SAFE_AREAS: &str = "\u{E799}";
     pub(super) const VOLUME: &str = "\u{E767}";
     pub(super) const LOCK: &str = "\u{E72E}";
@@ -99,6 +101,8 @@ pub(crate) enum ProjectorFor {
 /// What picking a menu entry does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
+    Undo,
+    Redo,
     SourceProperties(ItemId),
     SourceFilters(ItemId),
     Interact(ItemId),
@@ -1243,6 +1247,21 @@ fn with_projectors(mut entries: Vec<Entry>, more: Vec<Entry>) -> Vec<Entry> {
     entries
 }
 
+/// `entries`, then undo and redo.
+fn with_history(shell: &Shell, mut entries: Vec<Entry>) -> Vec<Entry> {
+    let [(undo, can_undo), (redo, can_redo)] = crate::undo::labels(shell);
+    entries.extend([
+        Entry::separator(),
+        Entry::new(&undo, icon::UNDO, Action::Undo)
+            .enabled(can_undo)
+            .shortcut(tr!("Ctrl+Z")),
+        Entry::new(&redo, icon::REDO, Action::Redo)
+            .enabled(can_redo)
+            .shortcut(tr!("Ctrl+Y")),
+    ]);
+    entries
+}
+
 /// The entries for `subject` now, or none if it is gone.
 fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
     let entries = match subject {
@@ -1325,6 +1344,12 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                 .collect();
             transition_menu(&names, app.get_transition_current())
         }
+    };
+    let entries = match subject {
+        Subject::Preview | Subject::Vertical | Subject::Source(_) | Subject::Scene(_) => {
+            with_history(shell, entries)
+        }
+        _ => entries,
     };
     Some(if shell.engine_ready.get() {
         entries
@@ -1926,6 +1951,8 @@ fn on_key(shell: &Shell, key: &str) {
 fn run(shell: &Shell, action: Action) {
     let send = |command| shell.commands.send(command);
     match action {
+        Action::Undo => send(Command::Undo),
+        Action::Redo => send(Command::Redo),
         Action::SourceProperties(id) => {
             send(Command::SelectSource(Some(id)));
             crate::properties::open_window(shell);

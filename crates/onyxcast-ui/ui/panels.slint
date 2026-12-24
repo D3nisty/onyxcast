@@ -7,6 +7,7 @@ import { Theme } from "theme.slint";
 import { Button, Chip, GateRow, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
 import { PreviewArea } from "preview_area.slint";
+import { HistoryButton } from "undo.slint";
 import { TwitchActionsPanel } from "twitch.slint";
 import { VerticalPanel } from "vertical.slint";
 import { CameraPanel } from "camera.slint";
@@ -22,6 +23,11 @@ import { ChatFilter, ChatTarget, PlatformBadge } from "platforms.slint";
 // renders into it (§3.3). Nothing may overlap the area: the native window
 // always draws on top.
 export component PreviewPanel inherits Rectangle {
+    // What can be undone and redone (HistoryButton.what).
+    in property <string> undo-what;
+    in property <string> redo-what;
+    callback undo();
+    callback redo();
     in property <bool> engine-ready;
     in property <string> engine-error;
 
@@ -109,7 +115,7 @@ export component PreviewPanel inherits Rectangle {
                 checked: root.studio;
                 icon: Icons.studio;
                 text: @tr("Studio mode");
-                show-text: root.width > 560px;
+                show-text: root.width > 640px;
                 accessible-description: @tr("Edit a scene in the preview while another stays live");
                 clicked => {
                     root.set-studio(!root.studio);
@@ -149,6 +155,24 @@ export component PreviewPanel inherits Rectangle {
                 accessible-description: @tr("Sources can be selected but not moved or resized in the preview");
                 clicked => {
                     root.set-lock-preview(!root.lock-preview);
+                }
+            }
+            HistoryButton {
+                icon: Icons.undo;
+                action: @tr("Undo");
+                named: @tr("Undo: {}", root.undo-what);
+                what: root.undo-what;
+                done => {
+                    root.undo();
+                }
+            }
+            HistoryButton {
+                icon: Icons.redo;
+                action: @tr("Redo");
+                named: @tr("Redo: {}", root.redo-what);
+                what: root.redo-what;
+                done => {
+                    root.redo();
                 }
             }
             // What dragging a handle does, as one switch.
@@ -2629,6 +2653,14 @@ export component PanelContent inherits Rectangle {
         lock-preview: App.lock-preview;
         set-lock-preview(on) => {
             App.set-lock-preview(on);
+        }
+        undo-what: App.undo-what;
+        redo-what: App.redo-what;
+        undo => {
+            App.undo();
+        }
+        redo => {
+            App.redo();
         }
         transition => {
             App.studio-transition();

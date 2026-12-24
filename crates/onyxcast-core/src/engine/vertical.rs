@@ -12,6 +12,7 @@
 
 use onyxcast_i18n::tr;
 use onyxcast_obs::{AsSource, IMAGE_TRANSITION, ItemBox, NativeWindow, SceneItem};
+use serde_json::{Value, json};
 
 use super::second::{End, SecondPicture, Through, Wanted};
 use super::transitions::{self, CUT, FADE};
@@ -488,19 +489,7 @@ impl Engine<'_> {
     /// for everybody who never turned the picture on.
     pub(super) fn saved_layouts(&self) -> Option<SavedLayouts> {
         let scenes: Vec<SavedScene> = (self.scenes.iter())
-            .map(|s| SavedScene {
-                name: s.name.clone(),
-                automatic: !s.vertical.manual,
-                items: (s.items.iter())
-                    .filter_map(|i| {
-                        Some(SavedItem {
-                            number: i.item.number(),
-                            source: i.name.clone(),
-                            placement: i.vertical?,
-                        })
-                    })
-                    .collect(),
-            })
+            .map(saved_scene)
             .filter(|s| !s.items.is_empty())
             .collect();
         (!scenes.is_empty()).then_some(SavedLayouts {
@@ -547,6 +536,69 @@ impl Engine<'_> {
             };
         }
     }
+}
+
+fn saved_scene(scene: &SceneEntry) -> SavedScene {
+    SavedScene {
+        name: scene.name.clone(),
+        automatic: !scene.vertical.manual,
+        items: (scene.items.iter())
+            .filter_map(|i| {
+                Some(SavedItem {
+                    number: i.item.number(),
+                    source: i.name.clone(),
+                    placement: i.vertical?,
+                })
+            })
+            .collect(),
+    }
+}
+
+/// The scene's vertical layout for undo: its places by the items' numbers,
+/// as the collection's file has them but without names, which can change.
+pub(super) fn layout_json(scene: &SceneEntry) -> Value {
+    let layouts = SavedLayouts {
+        size: (1, 1),
+        scenes: vec![saved_scene(scene)],
+    };
+    let mut saved = layouts.to_json()["scenes"][0].take();
+    let items = saved["items"].as_array_mut().map(std::mem::take);
+    let places: serde_json::Map<String, Value> = (items.into_iter().flatten())
+        .map(|mut place| {
+            let number = place["id"].to_string();
+            place["name"] = "".into();
+            (number, place)
+        })
+        .collect();
+    json!({ "automatic": saved["automatic"], "items": places })
+}
+
+/// Gives the scene the layout that [`layout_json`] made, as laid out: it
+/// isn't made anew.
+pub(super) fn set_layout(scene: &mut SceneEntry, saved: &Value) {
+    let places: Vec<&Value> = (saved["items"].as_object())
+        .map(|items| items.values().collect())
+        .unwrap_or_default();
+    let saved = json!({ "width": 1, "height": 1, "scenes": [
+        { "name": "", "automatic": saved["automatic"], "items": places }
+    ] });
+    let Some(saved) = SavedLayouts::from_json(&saved).and_then(|mut s| s.scenes.pop()) else {
+        return;
+    };
+    for entry in &mut scene.items {
+        let number = entry.item.number();
+        let place = saved.items.iter().find(|i| i.number == number);
+        entry.vertical = place.map(|i| i.placement);
+    }
+    let mut laid: Vec<(ItemId, bool)> = (scene.items.iter())
+        .filter(|i| i.vertical.is_some())
+        .map(|i| (i.id, true))
+        .collect();
+    laid.sort_unstable();
+    scene.vertical = Layout {
+        manual: !saved.automatic,
+        laid,
+    };
 }
 
 /// The vertical preview's display and what it was last told to show.

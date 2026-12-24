@@ -296,7 +296,8 @@ fn key_command(item: ItemId, key: &str, shift: bool) -> Option<Command> {
     })
 }
 
-/// Asks before a layout made by hand is lost: there is no undo.
+/// Asks before a layout made by hand is lost: a click beside another entry
+/// would do it, and undo may not be thought of.
 pub(crate) fn ask_reset(shell: &Shell) {
     let current = shell.main.global::<App>().get_current_scene();
     let Some(scene) = shell.scenes.iter().find(|s| s.id == current) else {

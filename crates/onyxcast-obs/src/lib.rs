@@ -59,6 +59,7 @@ mod process;
 mod projector;
 mod properties;
 mod remote;
+mod restore;
 mod runtime;
 mod safe_areas;
 mod screenshot;
@@ -120,6 +121,7 @@ pub use process::{is_process_out_of_reach, is_process_running, running_programs}
 pub use projector::{ProjectorEvent, ProjectorWindow};
 pub use properties::{ListFormat, Property, PropertyKind, PropertyValue};
 pub use remote::{MediaCommand, MediaState, free_disk_space, memory_used, source_uuid};
+pub use restore::ItemsChange;
 pub use runtime::RuntimePaths;
 pub use screenshot::Screenshot;
 pub use selective::WITHHELD_FILTER;

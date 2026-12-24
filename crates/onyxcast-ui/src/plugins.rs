@@ -453,7 +453,8 @@ fn perform(shell: &Shell, title: &str, action: Action) {
         }
     };
     if let Some(command) = command {
-        shell.commands.send(command);
+        // The user's undo leaves it alone.
+        shell.commands.send(Command::Unrecorded(Box::new(command)));
     }
 }
 

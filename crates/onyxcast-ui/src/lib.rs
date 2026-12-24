@@ -62,6 +62,7 @@ mod sync_offset;
 mod theming;
 mod transition;
 mod twitch_actions;
+mod undo;
 mod updates;
 mod vertical_preview;
 mod window_places;
@@ -726,6 +727,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_switcher_on(main.get_switcher_on());
     app.set_switcher_status(main.get_switcher_status());
     captions::init_app(&main, &app);
+    undo::init_app(&main, &app);
     app.set_hidden_audio(main.get_hidden_audio());
     app.set_chat_text_size(main.get_chat_text_size());
     app.set_program_scene(main.get_program_scene());
@@ -802,6 +804,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     multiview::bind_app(app, host);
     guests::bind_app(shell, app);
     captions::bind_app(app);
+    undo::bind_app(shell, app);
     properties::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
@@ -1270,6 +1273,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::VerticalSelectionRect(rect) => vertical_preview::selection_rect(shell, rect),
         Event::Captions(state) => captions::state_changed(shell, state),
         Event::CaptionsChanged => captions::text_changed(shell),
+        Event::History { undo, redo } => undo::changed(shell, undo, redo),
         Event::ProjectorClosed(id) => projectors::closed(shell, id),
         Event::ProjectorRenamed { id, target } => projectors::renamed(shell, id, target),
     }

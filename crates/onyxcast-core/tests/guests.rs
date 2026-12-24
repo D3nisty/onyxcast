@@ -306,6 +306,20 @@ fn guests() {
     app.until("Bob is gone", |a| a.guests.is_empty());
     assert_eq!(stored(&bob.id), None);
 
+    // Undone, they are back with their links, and so are the secrets.
+    app.core.send(Command::Undo);
+    app.until("Bob is back", |a| a.guests.len() == 1);
+    assert_eq!(app.link("Bob"), bob_link);
+    assert!(stored(&bob.id).is_some());
+    app.core.send(Command::Undo);
+    app.until("Ada is back", |a| a.guests.len() == 2);
+    assert_eq!(app.link("Ada"), ada_link);
+    assert!(stored(&ada.id).is_some());
+    app.core.send(Command::Redo);
+    app.core.send(Command::Redo);
+    app.until("both are gone again", |a| a.guests.is_empty());
+    assert_eq!((stored(&ada.id), stored(&bob.id)), (None, None));
+
     // Deleting a collection deletes its guests' links.
     app.core.send(Command::AddGuests {
         names: vec!["Cleo".into()],

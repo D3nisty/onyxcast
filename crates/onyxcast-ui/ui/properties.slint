@@ -103,6 +103,10 @@ component MultiLineField inherits Rectangle {
         selection-background-color: Theme.accent.with-alpha(0.5);
         selection-foreground-color: Theme.fg-primary;
         font-size: Theme.size-md;
+        // Fields redo with Ctrl+Y; this one mustn't reach the scenes' redo.
+        key-pressed(event) => {
+            event.modifiers.control && event.modifiers.shift && (event.text == "z" || event.text == "Z") ? accept : reject
+        }
         edited => {
             root.edited(self.text);
         }

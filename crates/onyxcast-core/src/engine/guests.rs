@@ -28,6 +28,8 @@ const HIDDEN_PROPERTIES: [&str; 6] = [
 pub(super) struct Guests {
     /// By guest id, for the open collection.
     secrets: HashMap<String, GuestSecret>,
+    /// Of guests who were removed, for undoing that. In memory only.
+    removed: HashMap<String, GuestSecret>,
     /// As last sent to the UI.
     sent: Vec<GuestInfo>,
 }
@@ -266,7 +268,9 @@ impl Engine<'_> {
             return;
         }
         for gone in (self.guests.sent.iter()).filter(|old| !now.iter().any(|g| g.id == old.id)) {
-            self.guests.secrets.remove(&gone.id);
+            if let Some(secret) = self.guests.secrets.remove(&gone.id) {
+                self.guests.removed.insert(gone.id.clone(), secret);
+            }
             forget(&gone.id);
         }
         self.guests.sent.clone_from(&now);
@@ -300,12 +304,30 @@ impl Engine<'_> {
             secret
         });
         self.guests.secrets = secrets;
+        self.guests.removed.clear();
         if missing {
             self.notice(tr!(
                 "This PC doesn't have the links of some guests; make new ones in the Guests panel"
             ));
         }
         sources
+    }
+
+    /// Sources that undo puts back, with the guests' pages in them. The
+    /// secret of a guest who was removed is stored again.
+    pub(super) fn with_known_guests(&mut self, sources: &str) -> String {
+        let Guests {
+            secrets, removed, ..
+        } = &mut self.guests;
+        guests::with_links(sources, |id| {
+            if let Some(secret) = removed.remove(id) {
+                if let Err(err) = secret.store(id) {
+                    log::warn!("a guest's link could not be saved again: {err}");
+                }
+                secrets.insert(id.to_owned(), secret);
+            }
+            secrets.get(id).cloned()
+        })
     }
 
     /// Deletes the secrets of the guests in a collection that is being
