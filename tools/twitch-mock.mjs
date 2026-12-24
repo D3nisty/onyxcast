@@ -34,6 +34,12 @@
 // GET or POST /mock/raid?from=LOGIN&viewers=N plays a raid to your channel,
 // from one of the channels below. With &twice=1 the event comes twice, as the
 // same message; with &late=SECONDS it was sent that long ago.
+// GET or POST /mock/event?kind=KIND plays what a viewer does, for alerts
+// (docs/concept.md §5.7): follow, sub, resub, gift or cheer. &name=NAME (Grace
+// at first), &amount=N for the months, gifted subs or bits, &message=TEXT for
+// sub messages and cheers, and &times=N for a burst, each name numbered. A
+// raid comes with /mock/raid. For instance
+//   /mock/event?kind=cheer&amount=100&message=Cheer100
 // GET /mock/log lists the requests that came in.
 //
 // A raid's countdown ends with the EventSub event channel.raid, for whoever
@@ -400,6 +406,33 @@ function visit(query) {
   const sentAt = Date.now() - Number(query.get("late") ?? 0) * 1000;
   notify("channel.raid", event, "channel.raid", query.get("twice") === "1" ? 2 : 1, sentAt);
   return { from: channel.login, viewers: event.viewers };
+}
+
+// --- What viewers do --------------------------------------------------------------
+
+function viewerDid(query) {
+  const kind = query.get("kind");
+  const amount = Number(query.get("amount") ?? 1);
+  const message = query.get("message") ?? "";
+  const times = Math.min(Number(query.get("times") ?? 1), 100);
+  const played = {
+    follow: () => ["channel.follow", {}],
+    sub: () => ["channel.subscribe", { tier: "1000", is_gift: false }],
+    resub: () => [
+      "channel.subscription.message",
+      { tier: "1000", cumulative_months: amount, message: { text: message, emotes: null } },
+    ],
+    gift: () => ["channel.subscription.gift", { tier: "1000", total: amount, is_anonymous: false }],
+    cheer: () => ["channel.cheer", { bits: amount, message, is_anonymous: false }],
+  }[kind];
+  if (!played) throw new Refused(400, "kind is follow, sub, resub, gift or cheer");
+  for (let i = 1; i <= times; i++) {
+    const name = (query.get("name") ?? "Grace") + (times > 1 ? ` ${i}` : "");
+    const [type, event] = played();
+    const who = { user_id: "9001", user_login: "viewer", user_name: name };
+    notify(type, { broadcaster_user_id: ME.id, ...who, ...event });
+  }
+  return { kind, amount, times };
 }
 
 function startRaid(channel) {
@@ -776,6 +809,7 @@ function answer(method, url, headers, text) {
   const path = url.pathname;
   if (path === "/mock/set") return set(url.searchParams);
   if (path === "/mock/raid") return visit(url.searchParams);
+  if (path === "/mock/event") return viewerDid(url.searchParams);
   if (path === "/mock/log") return log;
   if (path.startsWith("/oauth2/")) return login(path, new URLSearchParams(text));
   if (!path.startsWith("/helix/")) throw new Refused(404, "Not found");
