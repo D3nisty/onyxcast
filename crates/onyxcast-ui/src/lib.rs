@@ -85,6 +85,7 @@ mod undo;
 mod updates;
 mod vertical_preview;
 mod viewers;
+mod watch;
 mod widgets;
 mod window_places;
 mod wizard;
@@ -463,6 +464,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     chat_bot::update(&shell);
     lol_auto::start(&shell);
     highlights::start(&shell);
+    watch::start(&shell);
     services::start(&shell);
     remote::update(&shell);
     camera::update(&shell);
@@ -576,6 +578,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         chat_bot::stop(shell);
         lol_auto::stop(shell);
         moderation::stop(shell);
+        watch::stop(shell);
         camera::stop(shell);
         context_menu::hide_all(shell);
         confirm::close(shell);

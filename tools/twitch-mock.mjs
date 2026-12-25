@@ -76,6 +76,15 @@
 //   /mock/set?shield=0|1  another moderator switches Shield Mode
 // Messages the app sends count as yours, the streamer's.
 //
+// Other people's channels (docs/concept.md §5.43): you moderate grace and
+// linus, follow grace, ada, hopper_jp, a_very_long_channel_name1 and dennis,
+// can't read barbara's chat (banned there) nor write in dennis's.
+// The chat commands above take &in=LOGIN for another channel's chat:
+//   /mock/chat?in=grace&from=ada&text=hi, /mock/set?in=grace&slow=30, …
+//   /mock/set?moderates=LOGIN,LOGIN  and ?follows=LOGIN,… change the lists
+//   /mock/set?before_watching=0|1    a login from before all this (next login)
+//   /mock/subscriptions              what is subscribed to, by connection
+//
 // A raid's countdown ends with the EventSub event channel.raid, for whoever
 // subscribed to it with from_broadcaster_user_id; a cancelled one sends
 // nothing. Without the event (raid_events=0) Onyxcast counts a raid itself,
@@ -133,6 +142,9 @@ const NEWEST_SCOPES = [
   "channel:manage:redemptions",
 ];
 
+// Watching other channels.
+const WATCH_SCOPES = ["user:read:follows", "user:read:moderated_channels"];
+
 const ME = { id: "1000", login: "mock_streamer", display_name: "Mock_Streamer" };
 // By login, with the viewers of those that are live.
 const CHANNELS = {
@@ -189,25 +201,15 @@ const state = {
   redemptions: [],
   fail: null,
   approveAt: 0,
-  modes: {
-    emote_mode: false,
-    follower_mode: false,
-    follower_mode_duration: null,
-    slow_mode: false,
-    slow_mode_wait_time: null,
-    subscriber_mode: false,
-    unique_chat_mode: false,
-  },
-  shield: false,
-  // The chat's messages by id, oldest first: who wrote them.
-  messages: new Map(),
-  // By user id: true for a ban, or when the time-out ends.
-  bans: new Map(),
-  // What AutoMod holds, by message id: { who, text, expired }.
-  held: new Map(),
+  before_watching: false,
+  // By login: who lets you moderate, and whom you follow.
+  moderates: ["grace", "linus"],
+  follows: ["grace", "ada", "hopper_jp", "a_very_long_channel_name1", "dennis"],
 };
 const log = [];
 const sockets = new Set();
+// By id: { socket, kind }.
+const subscriptions = new Map();
 
 function seconds() {
   return Math.floor(Date.now() / 1000);
@@ -225,7 +227,12 @@ class Refused extends Error {
 const scopes = () =>
   state.old
     ? OLD_SCOPES
-    : [...OLD_SCOPES, ...NEW_SCOPES, ...(state.before_moderation ? [] : NEWEST_SCOPES)];
+    : [
+        ...OLD_SCOPES,
+        ...NEW_SCOPES,
+        ...(state.before_moderation ? [] : NEWEST_SCOPES),
+        ...(state.before_moderation || state.before_watching ? [] : WATCH_SCOPES),
+      ];
 function needScope(scope) {
   if (!scopes().includes(scope)) throw new Refused(401, `Missing scope: ${scope}`);
 }
@@ -727,28 +734,70 @@ for (const [title, cost] of Object.entries({ "Say hi": 100, "Hydrate!": 300 })) 
 
 // --- Moderating the chat ------------------------------------------------------------
 
+// The chats by channel id: the own one and the others that can be watched.
+const rooms = new Map();
+function room(id) {
+  const channel = [ME, ...Object.values(CHANNELS)].find((c) => c.id === id);
+  if (!channel) throw new Refused(400, "Invalid broadcaster_id");
+  if (!rooms.has(id)) {
+    rooms.set(id, {
+      channel,
+      modes: {
+        emote_mode: false,
+        follower_mode: false,
+        follower_mode_duration: null,
+        slow_mode: false,
+        slow_mode_wait_time: null,
+        subscriber_mode: false,
+        unique_chat_mode: false,
+      },
+      shield: false,
+      // The messages by id, oldest first: who wrote them.
+      messages: new Map(),
+      // By user id: true for a ban, or when the time-out ends.
+      bans: new Map(),
+      // What AutoMod holds, by message id: { who, text, expired }.
+      held: new Map(),
+    });
+  }
+  return rooms.get(id);
+}
+const moderates = (id) => id === ME.id || state.moderates.some((login) => CHANNELS[login]?.id === id);
+
+// An event of a room, for whoever subscribed to that room.
+const inRoom = (kind, id) => (id === ME.id ? kind : `${kind} in ${id}`);
+function notifyIn(room, kind, event, times = 1) {
+  notify(kind, event, inRoom(kind, room.channel.id), times);
+}
+
 const viewers = () => [ME, ...Object.values(CHANNELS), MODERATOR, STAFF];
 function viewer(login) {
   const found = viewers().find((v) => v.login === (login ?? "ada"));
   if (!found) throw new Refused(404, "Unknown viewer");
   return found;
 }
-const target = (who) => ({
-  broadcaster_user_id: ME.id,
-  broadcaster_user_login: ME.login,
-  broadcaster_user_name: ME.display_name,
+const target = (room, who) => ({
+  broadcaster_user_id: room.channel.id,
+  broadcaster_user_login: room.channel.login,
+  broadcaster_user_name: room.channel.display_name,
   target_user_id: who.id,
   target_user_login: who.login,
   target_user_name: who.display_name,
 });
 const times = (query) => Math.min(Math.max(Number(query.get("n") ?? 1), 1), 1000);
 
+// The room a query is about: a login in "in", else the own one.
+function roomOf(query) {
+  return room(viewer(query.get("in") ?? ME.login).id);
+}
+
 // Someone's message arrives in the chat.
-function say(who, text, { id = randomUUID(), twice = false } = {}) {
-  state.messages.set(id, who);
-  const badge = { [ME.id]: "broadcaster", [MODERATOR.id]: "moderator", [STAFF.id]: "staff" }[who.id];
+function say(room, who, text, { id = randomUUID(), twice = false } = {}) {
+  room.messages.set(id, who);
+  const badge =
+    who.id === room.channel.id ? "broadcaster" : { [ME.id]: "moderator", [MODERATOR.id]: "moderator", [STAFF.id]: "staff" }[who.id];
   const event = {
-    broadcaster_user_id: ME.id,
+    broadcaster_user_id: room.channel.id,
     chatter_user_id: who.id,
     chatter_user_login: who.login,
     chatter_user_name: who.display_name,
@@ -757,27 +806,28 @@ function say(who, text, { id = randomUUID(), twice = false } = {}) {
     color: who === ME ? "#9146FF" : "",
     badges: badge ? [{ set_id: badge, id: "1", info: "" }] : [],
   };
-  notify("channel.chat.message", event, undefined, twice ? 2 : 1);
+  notifyIn(room, "channel.chat.message", event, twice ? 2 : 1);
   return id;
 }
 
-function unsay(id) {
-  const who = state.messages.get(id);
-  state.messages.delete(id);
-  notify("channel.chat.message_delete", { ...target(who), message_id: id });
+function unsay(room, id) {
+  const who = room.messages.get(id);
+  room.messages.delete(id);
+  notifyIn(room, "channel.chat.message_delete", { ...target(room, who), message_id: id });
 }
 
-function unsayAllOf(who) {
-  for (const [id, by] of state.messages) if (by.id === who.id) state.messages.delete(id);
-  notify("channel.chat.clear_user_messages", target(who));
+function unsayAllOf(room, who) {
+  for (const [id, by] of room.messages) if (by.id === who.id) room.messages.delete(id);
+  notifyIn(room, "channel.chat.clear_user_messages", target(room, who));
 }
 
-function clearChat() {
-  state.messages.clear();
-  notify("channel.chat.clear", { broadcaster_user_id: ME.id });
+function clearChat(room) {
+  room.messages.clear();
+  notifyIn(room, "channel.chat.clear", { broadcaster_user_id: room.channel.id });
 }
 
 function chat(query) {
+  const room = roomOf(query);
   const who = viewer(query.get("from"));
   const text = query.get("text") ?? "Hello chat";
   const count = times(query);
@@ -785,25 +835,26 @@ function chat(query) {
   for (let n = 1; n <= count; n++) {
     const id = randomUUID();
     if (query.get("removed_first") === "1") {
-      notify("channel.chat.message_delete", { ...target(who), message_id: id });
+      notifyIn(room, "channel.chat.message_delete", { ...target(room, who), message_id: id });
     }
-    say(who, count > 1 ? `${text} ${n}` : text, { id, twice: query.get("twice") === "1" });
+    say(room, who, count > 1 ? `${text} ${n}` : text, { id, twice: query.get("twice") === "1" });
     ids.push(id);
   }
   return { from: who.login, ids };
 }
 
 function deleteLatest(query) {
+  const room = roomOf(query);
   const from = query.get("from");
-  const found = [...state.messages].filter(([, who]) => !from || who.login === from).pop();
+  const found = [...room.messages].filter(([, who]) => !from || who.login === from).pop();
   if (!found) throw new Refused(404, "No such message");
-  unsay(found[0]);
+  unsay(room, found[0]);
   return { id: found[0] };
 }
 
-function held(id, { who, text, reason }) {
+function held(room, id, { who, text, reason }) {
   return {
-    broadcaster_user_id: ME.id,
+    broadcaster_user_id: room.channel.id,
     user_id: who.id,
     user_login: who.login,
     user_name: who.display_name,
@@ -817,6 +868,7 @@ function held(id, { who, text, reason }) {
 }
 
 function hold(query) {
+  const room = roomOf(query);
   const who = viewer(query.get("from"));
   const text = query.get("text") ?? "Something rude";
   const reason = query.get("reason") ?? "automod";
@@ -825,36 +877,37 @@ function hold(query) {
   for (let n = 1; n <= count; n++) {
     const id = randomUUID();
     const message = { who, text: count > 1 ? `${text} ${n}` : text, reason, expired: false };
-    state.held.set(id, message);
-    notify("automod.message.hold", held(id, message));
+    room.held.set(id, message);
+    notifyIn(room, "automod.message.hold", held(room, id, message));
     ids.push(id);
   }
   return { from: who.login, ids };
 }
 
 function decide(id, allow) {
-  const message = state.held.get(id);
+  const room = [...rooms.values()].find((r) => r.held.has(id));
+  const message = room?.held.get(id);
   if (!message) throw new Refused(404, "The message was not found.");
   if (message.expired) throw new Refused(400, "The message has already been processed or has expired.");
   // Kept: a second answer is refused.
   message.expired = true;
   const status = allow ? "approved" : "denied";
-  notify("automod.message.update", { ...held(id, message), moderator_user_id: ME.id, status });
+  notifyIn(room, "automod.message.update", { ...held(room, id, message), moderator_user_id: ME.id, status });
   // An allowed one arrives like any other.
-  if (allow) setTimeout(() => say(message.who, message.text, { id }), 200);
+  if (allow) setTimeout(() => say(room, message.who, message.text, { id }), 200);
 }
 
 function decideOldest(query) {
-  const found = [...state.held].find(([, message]) => !message.expired);
+  const found = [...roomOf(query).held].find(([, message]) => !message.expired);
   if (!found) throw new Refused(404, "Nothing is held");
   decide(found[0], query.get("allow") === "1");
   return { id: found[0] };
 }
 
 // One event for each mode that changed, as Twitch does.
-function changeModes(change) {
+function changeModes(room, change) {
   for (const [key, value] of Object.entries(change)) {
-    if (!(key in state.modes)) throw new Refused(400, `Unknown setting ${key}`);
+    if (!(key in room.modes)) throw new Refused(400, `Unknown setting ${key}`);
     if (key.endsWith("_mode") && typeof value !== "boolean") throw new Refused(400, `Invalid ${key}`);
   }
   const wait = change.slow_mode_wait_time ?? 30;
@@ -867,16 +920,16 @@ function changeModes(change) {
   }
   if (wait < 3 || wait > 120) throw new Refused(400, "slow_mode_wait_time must be between 3 and 120");
   if (duration < 0 || duration > 129600) throw new Refused(400, "Invalid follower_mode_duration");
-  const modes = { ...state.modes, ...change };
-  modes.slow_mode_wait_time = modes.slow_mode ? (change.slow_mode ? wait : state.modes.slow_mode_wait_time) : null;
+  const modes = { ...room.modes, ...change };
+  modes.slow_mode_wait_time = modes.slow_mode ? (change.slow_mode ? wait : room.modes.slow_mode_wait_time) : null;
   modes.follower_mode_duration = modes.follower_mode
     ? change.follower_mode
       ? duration
-      : state.modes.follower_mode_duration
+      : room.modes.follower_mode_duration
     : null;
-  state.modes = modes;
-  notify("channel.chat_settings.update", {
-    broadcaster_user_id: ME.id,
+  room.modes = modes;
+  notifyIn(room, "channel.chat_settings.update", {
+    broadcaster_user_id: room.channel.id,
     emote_mode: modes.emote_mode,
     follower_mode: modes.follower_mode,
     // Named differently than in Helix.
@@ -888,77 +941,86 @@ function changeModes(change) {
   });
 }
 
-function switchShield(on) {
-  if (state.shield === on) return;
-  state.shield = on;
-  notify(`channel.shield_mode.${on ? "begin" : "end"}`, { broadcaster_user_id: ME.id, moderator_user_id: ME.id });
+function switchShield(room, on) {
+  if (room.shield === on) return;
+  room.shield = on;
+  const who = { broadcaster_user_id: room.channel.id, moderator_user_id: ME.id };
+  notifyIn(room, `channel.shield_mode.${on ? "begin" : "end"}`, who);
 }
 
+// The room, if the user may moderate it.
 function needModerator(query) {
-  if (query.get("broadcaster_id") !== ME.id) throw new Refused(400, "Invalid broadcaster_id");
+  const id = query.get("broadcaster_id");
+  const found = [ME, ...Object.values(CHANNELS)].some((c) => c.id === id);
+  if (!found) throw new Refused(400, "Invalid broadcaster_id");
   if (query.get("moderator_id") !== ME.id) {
     throw new Refused(401, "The ID in moderator_id must match the user ID in the access token.");
   }
+  if (!moderates(id)) {
+    throw new Refused(403, "The user in moderator_id is not one of the broadcaster's moderators.");
+  }
+  return room(id);
 }
 
-const shieldNow = () => page([{ is_active: state.shield, moderator_id: ME.id }]);
-const modesNow = () => page([{ broadcaster_id: ME.id, moderator_id: ME.id, ...state.modes }]);
-const banned = (id) => {
-  const until = state.bans.get(id);
+const shieldNow = (room) => page([{ is_active: room.shield, moderator_id: ME.id }]);
+const modesNow = (room) => page([{ broadcaster_id: room.channel.id, ...room.modes }]);
+const banned = (room, id) => {
+  const until = room.bans.get(id);
   return until === true || until > Date.now();
 };
 
 const moderation = {
   "DELETE /moderation/chat": (query) => {
     needScope("moderator:manage:chat_messages");
-    needModerator(query);
-    if (!query.has("message_id")) return clearChat();
-    const who = state.messages.get(query.get("message_id"));
+    const room = needModerator(query);
+    if (!query.has("message_id")) return clearChat(room);
+    const who = room.messages.get(query.get("message_id"));
     if (!who) throw new Refused(404, "The ID in message_id was not found.");
-    if (who === ME) throw new Refused(400, "You may not delete the broadcaster's messages.");
+    if (who.id === room.channel.id) throw new Refused(400, "You may not delete the broadcaster's messages.");
     if (who === MODERATOR) throw new Refused(400, "You may not delete another moderator's messages.");
-    unsay(query.get("message_id"));
+    unsay(room, query.get("message_id"));
   },
   "POST /moderation/bans": (query, body) => {
     needScope("moderator:manage:banned_users");
-    needModerator(query);
+    const room = needModerator(query);
     const { user_id, duration } = body.data ?? {};
     const who = viewers().find((v) => v.id === user_id);
     const field = "The user specified in the user_id field";
     if (!who) throw new Refused(400, `${field} was not found.`);
     if (who === STAFF) throw new Refused(400, `${field} may not be ${duration ? "put in a timeout" : "banned"}.`);
     if (duration !== undefined && !(duration >= 1 && duration <= 1209600)) throw new Refused(400, "Invalid duration");
-    if (state.bans.get(user_id) === true) throw new Refused(400, `${field} is already banned.`);
+    if (room.bans.get(user_id) === true) throw new Refused(400, `${field} is already banned.`);
     const end = duration ? Date.now() + duration * 1000 : null;
-    state.bans.set(user_id, end ?? true);
-    unsayAllOf(who);
-    return page([{ broadcaster_id: ME.id, moderator_id: ME.id, user_id, created_at: iso(Date.now()), end_time: end && iso(end) }]);
+    room.bans.set(user_id, end ?? true);
+    unsayAllOf(room, who);
+    return page([{ broadcaster_id: room.channel.id, moderator_id: ME.id, user_id, created_at: iso(Date.now()), end_time: end && iso(end) }]);
   },
   "DELETE /moderation/bans": (query) => {
     needScope("moderator:manage:banned_users");
-    needModerator(query);
+    const room = needModerator(query);
     const id = query.get("user_id");
-    if (!banned(id)) throw new Refused(400, "The user specified in the user_id query parameter is not banned.");
-    state.bans.delete(id);
+    if (!banned(room, id)) throw new Refused(400, "The user specified in the user_id query parameter is not banned.");
+    room.bans.delete(id);
   },
-  "GET /chat/settings": () => modesNow(),
+  // Anyone may read them; naming a moderator who is none is refused.
+  "GET /chat/settings": (query) =>
+    modesNow(query.has("moderator_id") ? needModerator(query) : room(query.get("broadcaster_id"))),
   "PATCH /chat/settings": (query, body) => {
     needScope("moderator:manage:chat_settings");
-    needModerator(query);
-    changeModes(body);
-    return modesNow();
+    const room = needModerator(query);
+    changeModes(room, body);
+    return modesNow(room);
   },
   "GET /moderation/shield_mode": (query) => {
     needScope("moderator:manage:shield_mode");
-    needModerator(query);
-    return shieldNow();
+    return shieldNow(needModerator(query));
   },
   "PUT /moderation/shield_mode": (query, body) => {
     needScope("moderator:manage:shield_mode");
-    needModerator(query);
+    const room = needModerator(query);
     if (typeof body.is_active !== "boolean") throw new Refused(400, "is_active is required");
-    switchShield(body.is_active);
-    return shieldNow();
+    switchShield(room, body.is_active);
+    return shieldNow(room);
   },
   "POST /moderation/automod/message": (_, body) => {
     needScope("moderator:manage:automod");
@@ -1035,8 +1097,24 @@ const helix = {
   },
   "POST /chat/messages": (_, body) => {
     const id = randomUUID();
-    setTimeout(() => say(ME, body.message, { id }), 100);
+    const to = room(body.broadcaster_id);
+    if (to.channel.login === "dennis") {
+      throw new Refused(403, "The sender is not permitted to send chat messages to the broadcaster's chat room.");
+    }
+    setTimeout(() => say(to, ME, body.message, { id }), 100);
     return page([{ message_id: id, is_sent: true }]);
+  },
+  "GET /streams/followed": (query) => {
+    needScope("user:read:follows");
+    if (query.get("user_id") !== ME.id) throw new Refused(401, "The user_id must match the token's");
+    const live = state.follows.map((login) => CHANNELS[login]).filter((c) => c?.viewers);
+    return page(live.map((c) => stream(c, `${c.display_name} builds a compiler`, CATEGORIES[1], c.viewers)));
+  },
+  "GET /moderation/channels": (query) => {
+    needScope("user:read:moderated_channels");
+    if (query.get("user_id") !== ME.id) throw new Refused(401, "The user_id must match the token's");
+    const list = state.moderates.map((login) => CHANNELS[login]).filter(Boolean);
+    return page(list.map((c) => ({ broadcaster_id: c.id, broadcaster_login: c.login, broadcaster_name: c.display_name })));
   },
   "GET /streams": (query) => {
     const ids = query.getAll("user_id");
@@ -1235,8 +1313,26 @@ const helix = {
     if (/^channel\.chat(_settings)?\./.test(body.type) && body.condition?.user_id !== ME.id) {
       throw new Refused(400, "user_id is required");
     }
-    socket.kinds.add(outgoing ? RAIDS_OUT : body.type);
-    return [202, page([{ id: randomUUID(), status: "enabled", type: body.type }])];
+    const of = body.condition?.broadcaster_user_id;
+    const inChat = /^(channel\.chat|automod|channel\.shield_mode)/.test(body.type);
+    if (inChat && /^(automod|channel\.shield_mode)/.test(body.type) && !moderates(of)) {
+      throw new Refused(403, "subscription missing proper authorization");
+    }
+    // Banned there.
+    if (inChat && room(of).channel.login === "barbara") {
+      throw new Refused(403, "subscription missing proper authorization");
+    }
+    const kind = outgoing ? RAIDS_OUT : inChat ? inRoom(body.type, of) : body.type;
+    socket.kinds.add(kind);
+    const id = randomUUID();
+    subscriptions.set(id, { socket, kind });
+    return [202, page([{ id, status: "enabled", type: body.type }])];
+  },
+  "DELETE /eventsub/subscriptions": (query) => {
+    const found = subscriptions.get(query.get("id"));
+    if (!found) throw new Refused(404, "The subscription was not found");
+    found.socket.kinds.delete(found.kind);
+    subscriptions.delete(query.get("id"));
   },
 };
 
@@ -1277,6 +1373,7 @@ function login(path, form) {
       if (Date.now() < state.approveAt) throw new Refused(400, "authorization_pending");
       state.old = false;
       state.before_moderation = false;
+      state.before_watching = false;
       return tokens();
     case "/oauth2/revoke":
       return {};
@@ -1295,6 +1392,10 @@ function set(query) {
   if (query.has("partner")) state.partner = on("partner");
   if (query.has("old")) state.old = on("old");
   if (query.has("before_moderation")) state.before_moderation = on("before_moderation");
+  if (query.has("before_watching")) state.before_watching = on("before_watching");
+  if (query.has("moderates")) state.moderates = query.get("moderates").split(",").filter(Boolean);
+  if (query.has("follows")) state.follows = query.get("follows").split(",").filter(Boolean);
+  if (query.has("title")) state.title = query.get("title");
   if (query.has("next_ad")) {
     const wait = Number(query.get("next_ad"));
     state.nextAd = wait > 0 ? seconds() + wait : 0;
@@ -1331,26 +1432,27 @@ function set(query) {
     CHANNELS[to.toLowerCase()] = { ...channel, login: to.toLowerCase(), display_name: to };
   }
   // As from another moderator.
+  const chatRoom = roomOf(query);
   const time = (key) => (query.get(key) === "off" ? null : Number(query.get(key)));
   if (query.has("slow")) {
     const wait = time("slow");
-    changeModes(wait === null ? { slow_mode: false } : { slow_mode: true, slow_mode_wait_time: wait });
+    changeModes(chatRoom, wait === null ? { slow_mode: false } : { slow_mode: true, slow_mode_wait_time: wait });
   }
   if (query.has("followers")) {
     const minutes = time("followers");
-    changeModes(minutes === null ? { follower_mode: false } : { follower_mode: true, follower_mode_duration: minutes });
+    changeModes(chatRoom, minutes === null ? { follower_mode: false } : { follower_mode: true, follower_mode_duration: minutes });
   }
-  if (query.has("subscribers")) changeModes({ subscriber_mode: on("subscribers") });
-  if (query.has("emotes")) changeModes({ emote_mode: on("emotes") });
-  if (query.has("unique")) changeModes({ unique_chat_mode: on("unique") });
-  if (query.has("shield")) switchShield(on("shield"));
-  if (query.has("expire")) for (const message of state.held.values()) message.expired = true;
+  if (query.has("subscribers")) changeModes(chatRoom, { subscriber_mode: on("subscribers") });
+  if (query.has("emotes")) changeModes(chatRoom, { emote_mode: on("emotes") });
+  if (query.has("unique")) changeModes(chatRoom, { unique_chat_mode: on("unique") });
+  if (query.has("shield")) switchShield(chatRoom, on("shield"));
+  if (query.has("expire")) for (const message of chatRoom.held.values()) message.expired = true;
   if (query.has("drop")) for (const socket of sockets) socket.destroy();
   const { live, partner, old, nextAd, snoozes, clip, fail, raidAfter, raidTwice, raidEvents } = state;
   const { viewers, shoutoutEvery, shoutoutSame } = state;
   const raids = { raidAfter, raidTwice, raidEvents };
   const shoutouts = { viewers, shoutoutEvery, shoutoutSame };
-  const chatNow = { modes: state.modes, shield: state.shield };
+  const chatNow = { modes: chatRoom.modes, shield: chatRoom.shield };
   return { live, partner, old, nextAd, snoozes, clip, fail, ...raids, ...shoutouts, ...chatNow };
 }
 
@@ -1373,14 +1475,15 @@ function answer(method, url, headers, text) {
   }
   if (path === "/mock/event") return viewerDid(url.searchParams);
   if (path === "/mock/log") return log;
+  if (path === "/mock/subscriptions") return [...sockets].map((s) => [...s.kinds]);
   if (path === "/mock/chat") return chat(url.searchParams);
   if (path === "/mock/delete") return deleteLatest(url.searchParams);
   if (path === "/mock/timeout") {
-    unsayAllOf(viewer(url.searchParams.get("user")));
+    unsayAllOf(roomOf(url.searchParams), viewer(url.searchParams.get("user")));
     return {};
   }
   if (path === "/mock/clear") {
-    clearChat();
+    clearChat(roomOf(url.searchParams));
     return {};
   }
   if (path === "/mock/hold") return hold(url.searchParams);

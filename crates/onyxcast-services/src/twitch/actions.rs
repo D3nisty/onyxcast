@@ -964,7 +964,7 @@ fn clip_page(clip: &Value, id: &str) -> String {
 
 /// The login name in what the user typed: `Ada`, `@ada` or
 /// `https://www.twitch.tv/ada`. `None` if it can't be one.
-fn channel_login(text: &str) -> Option<String> {
+pub(super) fn channel_login(text: &str) -> Option<String> {
     let text = text.trim().trim_end_matches('/');
     let name = match text.rsplit_once('/') {
         Some((before, name)) if before.to_lowercase().ends_with("twitch.tv") => name,

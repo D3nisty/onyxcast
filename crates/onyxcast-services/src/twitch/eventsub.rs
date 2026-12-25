@@ -141,7 +141,7 @@ fn connection(
                 // lost connection they may have changed meanwhile.
                 if !resumed {
                     let news = |update| events(ServiceEvent::Moderation(update));
-                    if let Err(e) = session.read_modes(&news) {
+                    if let Err(e) = session.read_modes(&user.id, true, &news) {
                         log::warn!("Twitch: cannot read the chat's modes ({})", e.name());
                     }
                     last_seen = Instant::now();
@@ -230,14 +230,14 @@ struct Kept {
 /// least once, and one sent again keeps its id. By kind, so a busy chat
 /// doesn't push a raid out.
 #[derive(Default)]
-struct Seen(HashMap<String, VecDeque<String>>);
+pub(super) struct Seen(HashMap<String, VecDeque<String>>);
 
 impl Seen {
     /// Of each kind.
     const KEPT: usize = 512;
 
     /// Whether `message`, an event of `kind`, comes for the first time.
-    fn is_new(&mut self, kind: &str, message: &str) -> bool {
+    pub(super) fn is_new(&mut self, kind: &str, message: &str) -> bool {
         // Without an id nothing can be told apart.
         if message.is_empty() {
             return true;
@@ -259,7 +259,7 @@ impl Seen {
 fn subscribe_outgoing_raids(session: &Session, user: &User, session_id: &str) -> bool {
     let condition = json!({ "from_broadcaster_user_id": user.id });
     match session.subscribe(session_id, RAID, "1", condition) {
-        Ok(()) => true,
+        Ok(_) => true,
         Err(e) => {
             log::warn!("Twitch: no events for raids from this channel: {e}");
             false
@@ -343,7 +343,7 @@ fn subscribe_all(session: &Session, user: &User, session_id: &str) -> Result<(),
     ];
     for (kind, version, condition) in subscriptions {
         match session.subscribe(session_id, kind, version, condition) {
-            Ok(()) => {}
+            Ok(_) => {}
             Err(ApiError::Unauthorized) => return Err(ApiError::Unauthorized),
             Err(ApiError::Other(e)) => log::warn!("Twitch: no {kind} events: {e}"),
         }
@@ -403,14 +403,14 @@ fn action_events(access: &actions::TwitchAccess) -> Vec<&'static str> {
     kinds
 }
 
-enum Parsed {
+pub(super) enum Parsed {
     Chat(ChatMessage),
     Activity(Activity),
     Update(TwitchUpdate),
     Moderation(ModUpdate),
 }
 
-fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
+pub(super) fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let name = |key: &str| e[key].as_str().map(str::to_owned);
     let anonymous = e["is_anonymous"] == true;

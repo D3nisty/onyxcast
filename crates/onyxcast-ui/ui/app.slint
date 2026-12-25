@@ -133,7 +133,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -277,6 +277,39 @@ export struct HeldRow {
     text: string,
     reason: string,
     waiting: bool,
+}
+
+// A line of the Channels panel (docs/concept.md §5.43): a heading, or a
+// channel. `detail`: what is on, or that it is offline. `chat`: its chat
+// is open; `playing`: the player shows it.
+export struct WatchRow {
+    heading: bool,
+    id: string,
+    name: string,
+    detail: string,
+    viewers: string,
+    live: bool,
+    moderator: bool,
+    chat: bool,
+    playing: bool,
+}
+
+// Another channel's open chat. `held`: messages waiting for an answer.
+export struct WatchTab {
+    id: string,
+    name: string,
+    active: bool,
+    unread: bool,
+    held: int,
+}
+
+// What the player shows; no `id`: nothing. `login-page`: Twitch's login
+// stands in its place.
+export struct WatchPlaying {
+    id: string,
+    name: string,
+    title: string,
+    login-page: bool,
 }
 
 // A chat platform that is set up. `shown`: its messages are in the Chat
@@ -638,6 +671,27 @@ export global App {
     in property <[string]> chat-follow-times;
     // Oldest first.
     in property <[HeldRow]> chat-held;
+    // Other people's channels (docs/concept.md §5.43): the list, and why it
+    // is empty; the login is from before it needed a permission; a typed
+    // channel is being looked up.
+    in property <[WatchRow]> watch-rows;
+    in property <string> watch-note;
+    in property <bool> watch-needs-login;
+    in property <bool> watch-finding;
+    // Their open chats, and the one that shows: its messages, how it is
+    // doing (empty: fine), what restricts it, what AutoMod holds back.
+    in property <[WatchTab]> watch-tabs;
+    in property <string> watch-chat-id;
+    in property <string> watch-chat-name;
+    in property <[ChatLine]> watch-chat;
+    in property <string> watch-chat-note;
+    in property <bool> watch-can-send;
+    in property <bool> watch-moderates;
+    in property <string> watch-sign;
+    in property <[HeldRow]> watch-held;
+    in property <WatchPlaying> watch-playing;
+    // The player's slot for the `browser-…` callbacks.
+    in property <int> watch-player-slot;
     in property <string> activity-status;
     in property <ChatAccount> youtube-account;
     in property <ChatAccount> kick-account;
@@ -917,6 +971,23 @@ export global App {
     callback chat-set-mode(string, bool);
     // Asks first.
     callback chat-clear();
+    // Other people's channels, by id. Looks up a name or an address and
+    // opens it; opens a channel of the list, or only its chat; plays one;
+    // stops the player; Twitch's login in the player, or back.
+    callback watch-find(string);
+    callback watch-open(string, /* only the chat */ bool);
+    callback watch-play(string);
+    callback watch-stop();
+    callback watch-login-page(bool);
+    callback watch-show-chat(string);
+    callback watch-close-chat(string);
+    // Sends to a channel's chat; false: the text stays in the input.
+    callback watch-send(string, /* text */ string) -> bool;
+    // Another chat shows: keeps what was typed for the one, returns what
+    // was typed for the other.
+    callback watch-draft(/* from */ string, /* text */ string, /* to */ string) -> string;
+    callback watch-settings();
+    callback watch-decide(int, /* allow */ bool);
     // Opens YouTube's chat without a stream, or closes it.
     callback youtube-chat(bool);
     // The YouTube and Kick accounts, by platform: log in, open the login's

@@ -208,6 +208,11 @@ pub enum PanelId {
     Captions,
     /// Saved replays (`crate::highlights`).
     Highlights,
+    /// Other people's channels (`crate::watch`): the list, the player and
+    /// their chats.
+    WatchChannels,
+    WatchPlayer,
+    WatchChat,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -288,7 +293,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -306,9 +311,12 @@ impl PanelId {
         Self::Guests,
         Self::Captions,
         Self::Highlights,
+        Self::WatchChannels,
+        Self::WatchPlayer,
+        Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 17] = [
+    const NAMES: [&'static str; 20] = [
         "preview",
         "scenes",
         "sources",
@@ -326,6 +334,9 @@ impl PanelId {
         "guests",
         "captions",
         "highlights",
+        "watch-channels",
+        "watch-player",
+        "watch-chat",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -427,6 +438,9 @@ impl PanelId {
             Self::Guests => tr!("Guests").into(),
             Self::Captions => tr!("Captions").into(),
             Self::Highlights => tr!("Highlights").into(),
+            Self::WatchChannels => tr!("Channels").into(),
+            Self::WatchPlayer => tr!("Player").into(),
+            Self::WatchChat => tr!("Channel Chat").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -473,7 +487,13 @@ impl PanelId {
             | Self::Guests => "Production",
             Self::Mixer => "Audio",
             Self::Controls | Self::Stats | Self::Captions | Self::Highlights => "Live",
-            Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",
+            Self::Chat
+            | Self::Activity
+            | Self::StreamInfo
+            | Self::TwitchActions
+            | Self::WatchChannels
+            | Self::WatchPlayer
+            | Self::WatchChat => "Community",
             Self::Plugin(_) => "Plugins",
             Self::Browser(_) => "Browser docks",
         }
@@ -488,6 +508,8 @@ impl PanelId {
             Self::Preview => (320.0, 200.0),
             // Below that the names in the pictures can't be read.
             Self::Multiview => (240.0, 160.0),
+            // Twitch's player starts by itself from 400 × 300 on.
+            Self::WatchPlayer => (400.0, 370.0),
             // Go live, Record, the replay buffer, the virtual camera, the
             // status and the output line.
             Self::Controls => (220.0, 280.0),

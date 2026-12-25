@@ -91,18 +91,26 @@ export component RemovedNote inherits Rectangle {
 
 // Shows while something restricts the chat; a click opens the settings.
 export component ModeSign inherits Rectangle {
+    in property <string> sign;
+    // Off: the settings are for moderators.
+    in property <bool> enabled: true;
+    callback clicked();
     height: content.preferred-height;
     border-radius: Theme.radius-sm;
     background: touch.has-hover ? Theme.bg-raised : transparent;
     accessible-role: button;
-    accessible-label: @tr("The chat is restricted: {}", App.chat-modes.sign);
+    accessible-label: @tr("The chat is restricted: {}", root.sign);
+    accessible-enabled: root.enabled;
     accessible-action-default => {
-        App.chat-settings();
+        if root.enabled {
+            root.clicked();
+        }
     }
     touch := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
-            App.chat-settings();
+            root.clicked();
         }
     }
     content := HorizontalLayout {
@@ -122,7 +130,7 @@ export component ModeSign inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             min-width: 0px;
-            text: App.chat-modes.sign;
+            text: root.sign;
             font-size: Theme.size-sm;
             color: Theme.fg-muted;
             vertical-alignment: center;
@@ -134,6 +142,7 @@ export component ModeSign inherits Rectangle {
 
 component HeldMessage inherits HorizontalLayout {
     in property <HeldRow> held;
+    callback decide(/* allow */ bool);
     spacing: Theme.space-xs;
     accessible-role: list-item;
     accessible-label: root.held.reason + ". " + root.held.user + ": " + root.held.text;
@@ -164,7 +173,7 @@ component HeldMessage inherits HorizontalLayout {
                 tooltip: @tr("Allow");
                 enabled: !root.held.waiting;
                 clicked => {
-                    App.chat-decide(root.held.key, true);
+                    root.decide(true);
                 }
             }
             Button {
@@ -173,16 +182,18 @@ component HeldMessage inherits HorizontalLayout {
                 tooltip: @tr("Deny");
                 enabled: !root.held.waiting;
                 clicked => {
-                    App.chat-decide(root.held.key, false);
+                    root.decide(false);
                 }
             }
         }
     }
 }
 
-// What AutoMod holds back, the oldest first. Only the streamer sees them.
+// What AutoMod holds back, the oldest first. Only who may moderate sees them.
 // Many of them scroll, and in a low panel they leave the chat its room.
 export component HeldMessages inherits Rectangle {
+    in property <[HeldRow]> messages;
+    callback decide(int, /* allow */ bool);
     property <length> whole: heading.preferred-height + rows.preferred-height + 2 * Theme.space-xs + 2px;
 
     preferred-height: self.max-height;
@@ -198,7 +209,7 @@ export component HeldMessages inherits Rectangle {
         padding-left: Theme.space-sm;
         spacing: 2px;
         heading := Text {
-            text: @tr("Held back, only you see this ({})", App.chat-held.length);
+            text: @tr("Held back, only you see this ({})", root.messages.length);
             color: Theme.fg-muted;
             font-size: Theme.size-sm;
             font-weight: 600;
@@ -214,8 +225,11 @@ export component HeldMessages inherits Rectangle {
                 padding-right: 12px;
                 spacing: Theme.space-xs;
                 alignment: start;
-                for held in App.chat-held: HeldMessage {
+                for held in root.messages: HeldMessage {
                     held: held;
+                    decide(allow) => {
+                        root.decide(held.key, allow);
+                    }
                 }
             }
         }
@@ -245,12 +259,14 @@ component ModeToggle inherits Toggle {
 export component ChatSettingsWindow inherits Window {
     // Why something did not work.
     in property <string> problem;
+    // Whose chat it is; empty for the streamer's own.
+    in property <string> channel;
     callback close-window();
 
     property <bool> usable: App.chat-modes.known && !App.chat-modes.needs-login;
     property <bool> narrow: root.width < 340px;
 
-    title: @tr("Chat Settings");
+    title: root.channel == "" ? @tr("Chat Settings") : @tr("Chat Settings of {}", root.channel);
     preferred-width: 380px;
     preferred-height: 430px;
     min-width: 240px;

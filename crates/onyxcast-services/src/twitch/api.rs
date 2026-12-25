@@ -41,7 +41,8 @@ impl Endpoints {
 /// changing the title and category (and stream markers), listing the emotes
 /// the user may send (the emote picker), and the quick actions
 /// (`actions.rs`): clips, ads, raids, shoutouts, polls and predictions. The
-/// last ones moderate the chat and look after the channel-point rewards.
+/// next ones moderate the chat and look after the channel-point rewards, and
+/// the last two list the channels to watch and to moderate (`watch.rs`).
 pub(crate) const SCOPES: &str = "user:read:chat user:write:chat moderator:read:followers \
      channel:read:subscriptions bits:read channel:manage:broadcast user:read:emotes \
      clips:edit channel:edit:commercial channel:read:ads channel:manage:ads \
@@ -49,7 +50,8 @@ pub(crate) const SCOPES: &str = "user:read:chat user:write:chat moderator:read:f
      moderator:manage:shoutouts \
      moderator:manage:banned_users moderator:manage:chat_messages \
      moderator:manage:chat_settings moderator:manage:automod \
-     moderator:manage:shield_mode channel:manage:redemptions";
+     moderator:manage:shield_mode channel:manage:redemptions \
+     user:read:follows user:read:moderated_channels";
 
 /// Listing every emote the user may use ("Get User Emotes"). Logins from
 /// before the emote picker lack it.
@@ -393,9 +395,16 @@ impl Session {
         }
     }
 
+    /// Writes into the user's own chat.
     pub(crate) fn send_chat(&self, text: &str) -> Result<(), ApiError> {
         let user = self.user().ok_or(ApiError::Unauthorized)?;
-        let body = json!({ "broadcaster_id": user.id, "sender_id": user.id, "message": text });
+        self.send_chat_to(&user.id, text)
+    }
+
+    /// Writes into the chat of the channel with this id.
+    pub(crate) fn send_chat_to(&self, channel: &str, text: &str) -> Result<(), ApiError> {
+        let user = self.user().ok_or(ApiError::Unauthorized)?;
+        let body = json!({ "broadcaster_id": channel, "sender_id": user.id, "message": text });
         let reply = self.helix("POST", "/chat/messages", Some(&body))?;
         let sent = &reply["data"][0];
         if sent["is_sent"] == false {
@@ -457,22 +466,32 @@ impl Session {
             .unwrap_or_default())
     }
 
-    /// Subscribes the EventSub WebSocket session to an event.
+    /// Subscribes the EventSub WebSocket session to an event. Returns the
+    /// subscription's id.
     pub(crate) fn subscribe(
         &self,
         session_id: &str,
         kind: &str,
         version: &str,
         condition: Value,
-    ) -> Result<(), ApiError> {
+    ) -> Result<String, ApiError> {
         let body = json!({
             "type": kind,
             "version": version,
             "condition": condition,
             "transport": { "method": "websocket", "session_id": session_id },
         });
-        self.helix("POST", "/eventsub/subscriptions", Some(&body))
-            .map(drop)
+        let reply = self.helix("POST", "/eventsub/subscriptions", Some(&body))?;
+        Ok(reply["data"][0]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    /// Ends the subscription with this id.
+    pub(crate) fn unsubscribe(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/eventsub/subscriptions?id={}", encode(id));
+        self.helix("DELETE", &path, None).map(drop)
     }
 }
 
@@ -520,10 +539,10 @@ mod tests {
     #[test]
     fn asks_each_scope_once() {
         let mut scopes: Vec<&str> = SCOPES.split_whitespace().collect();
-        assert_eq!(scopes.len(), 21);
+        assert_eq!(scopes.len(), 23);
         scopes.sort_unstable();
         scopes.dedup();
-        assert_eq!(scopes.len(), 21);
+        assert_eq!(scopes.len(), 23);
     }
 
     #[test]

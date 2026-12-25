@@ -1,6 +1,6 @@
 //! Layout presets (`docs/concept.md` §5.3).
 //!
-//! Three presets are built in (Streaming, Recording, Minimal). Each preset
+//! Four presets are built in (Streaming, Recording, Minimal, Watch). Each preset
 //! remembers how the user left it: changes are saved to
 //! `%APPDATA%\Onyxcast\layouts\<id>.toml`, and resetting the layout deletes
 //! that file to restore the built-in version. Any other `.toml` file in the
@@ -21,15 +21,17 @@ pub(crate) fn display_name(id: &str, name: &str) -> String {
         ("streaming", "Streaming") => tr!("Streaming"),
         ("recording", "Recording") => tr!("Recording"),
         ("minimal", "Minimal") => tr!("Minimal"),
+        ("watch", "Watch") => tr!("Watch"),
         _ => name,
     };
     shown.to_owned()
 }
 
-const BUILT_IN: [(&str, &str); 3] = [
+const BUILT_IN: [(&str, &str); 4] = [
     ("streaming", include_str!("../layouts/streaming.toml")),
     ("recording", include_str!("../layouts/recording.toml")),
     ("minimal", include_str!("../layouts/minimal.toml")),
+    ("watch", include_str!("../layouts/watch.toml")),
 ];
 
 /// A preset to choose from.
@@ -172,8 +174,10 @@ mod tests {
     fn built_ins_are_complete() {
         for (id, _) in BUILT_IN {
             let layout = Presets::built_in(id).unwrap();
-            assert!(layout.is_shown(PanelId::Preview), "{id}");
-            assert!(layout.is_open(PanelId::Controls), "{id}");
+            // Watch is about other people's streams (§5.43).
+            let streams = id != "watch";
+            assert_eq!(layout.is_shown(PanelId::Preview), streams, "{id}");
+            assert_eq!(layout.is_open(PanelId::Controls), streams, "{id}");
             assert!(layout.floating.is_empty(), "{id}");
         }
         let streaming = Presets::built_in("streaming").unwrap();
@@ -189,6 +193,9 @@ mod tests {
                     | PanelId::Guests
                     | PanelId::Captions
                     | PanelId::Highlights
+                    | PanelId::WatchChannels
+                    | PanelId::WatchPlayer
+                    | PanelId::WatchChat
             );
             assert_eq!(streaming.is_open(panel), open, "{panel:?}");
         }
@@ -227,7 +234,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("onyxcast-layouts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let presets = Presets::new(Some(dir.clone()));
-        assert_eq!(presets.list().len(), 3);
+        assert_eq!(presets.list().len(), 4);
 
         // A changed preset loads back as changed.
         let (id, mut layout, problem) = presets.load("recording");

@@ -1,0 +1,110 @@
+import { Theme } from "theme.slint";
+import { Icons } from "widgets.slint";
+
+// A browser dock (§5.15): a web page as a panel. The app places a native
+// window over `area` and libobs renders the page into it; it lets the mouse
+// through to the TouchArea below, which passes it on, as in the Interact
+// window. While the page is hidden (edit mode, a drag) the panel says what
+// it shows.
+export component BrowserDockPanel inherits Rectangle {
+    in property <string> title;
+    // Only the host of its address, never the full address (§5.15).
+    in property <string> host;
+    out property <int> px-x: round(area.absolute-position.x / 1phx);
+    out property <int> px-y: round(area.absolute-position.y / 1phx);
+    out property <int> px-width: round(area.width / 1phx);
+    out property <int> px-height: round(area.height / 1phx);
+    callback geometry-changed();
+    changed px-x => { root.geometry-changed(); }
+    changed px-y => { root.geometry-changed(); }
+    changed px-width => { root.geometry-changed(); }
+    changed px-height => { root.geometry-changed(); }
+    init => {
+        root.geometry-changed();
+    }
+    // As InteractWindow's: kind, button, x, y, shift, control, alt.
+    callback mouse(string, string, int, int, bool, bool, bool);
+    callback wheel(int, int, float, float, bool, bool, bool);
+    callback key(string, bool, bool, bool, bool);
+    callback focus-changed(bool);
+
+    background: Theme.preview-background;
+
+    area := Rectangle {
+        function button(b: PointerEventButton) -> string {
+            if b == PointerEventButton.left {
+                return "left";
+            }
+            if b == PointerEventButton.middle {
+                return "middle";
+            }
+            if b == PointerEventButton.right {
+                return "right";
+            }
+            ""
+        }
+
+        VerticalLayout {
+            alignment: center;
+            padding: Theme.space-md;
+            spacing: Theme.space-xs;
+            Text {
+                text: Icons.globe;
+                font-family: Theme.family-icon;
+                font-size: Theme.size-lg + 8px;
+                color: Theme.fg-muted;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.title;
+                color: Theme.fg-primary;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.host != "" ? root.host : @tr("No address yet");
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.default;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    keys.focus();
+                    root.mouse("down", area.button(event.button), round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                } else if event.kind == PointerEventKind.up {
+                    root.mouse("up", area.button(event.button), round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                } else if event.kind == PointerEventKind.move {
+                    root.mouse("move", "", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                }
+            }
+            scroll-event(event) => {
+                root.wheel(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), event.delta-x / 1px, event.delta-y / 1px, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                accept
+            }
+            changed has-hover => {
+                if !self.has-hover {
+                    root.mouse("leave", "", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx), false, false, false);
+                }
+            }
+        }
+        keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                root.key(event.text, true, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                accept
+            }
+            key-released(event) => {
+                root.key(event.text, false, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                accept
+            }
+            changed has-focus => {
+                root.focus-changed(self.has-focus);
+            }
+        }
+    }
+}

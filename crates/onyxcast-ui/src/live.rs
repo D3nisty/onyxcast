@@ -293,6 +293,7 @@ pub(crate) fn panels_changed(shell: &Shell) {
     }
     crate::services::update_animation(shell);
     crate::twitch_actions::panels_changed(shell);
+    crate::watch::panels_changed(shell);
     crate::camera::panels_changed(shell);
     // "Hear yourself" stops with the mixer it was switched on in: closed
     // or in mini mode, its row and the way to stop are gone (§5.20).

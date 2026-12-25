@@ -1,0 +1,654 @@
+// The pieces of a chat (docs/concept.md §5.6): its messages and the emote
+// picker, for the Chat panel and for other channels' chats (§5.43).
+
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, TextField } from "widgets.slint";
+import { App, ChatLine, ChatToken, EmoteCell, EmoteGroupCell } from "app.slint";
+import { RemovedNote } from "moderation.slint";
+import { PlatformBadge } from "platforms.slint";
+
+// A line saying why a service panel is empty, e.g. "Twitch is not connected".
+export component StatusLine inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// A word, emote or badge of a chat line. Animated emotes step through
+// their frames with `App.chat-ms`.
+component ChatPiece inherits HorizontalLayout {
+    in property <ChatToken> token;
+    in property <length> picture-height;
+    in property <length> text-size: Theme.size-md;
+
+    if root.token.frames.length > 0: Image {
+        height: root.picture-height;
+        width: root.picture-height * root.token.aspect;
+        image-rendering: smooth;
+        source: root.token.frame-ms > 0
+            ? root.token.frames[Math.mod(Math.floor(App.chat-ms / root.token.frame-ms), root.token.frames.length)]
+            : root.token.frames[0];
+    }
+    if root.token.frames.length == 0: Text {
+        text: root.token.text;
+        color: root.token.badge ? Theme.accent : Theme.fg-primary;
+        font-size: root.token.badge ? root.text-size * 0.85 : root.text-size;
+        font-weight: root.token.badge ? 600 : 400;
+        overflow: elide;
+    }
+}
+
+// An emote in the picker. Its code is its name for screen readers and
+// shows as a tooltip; until the picture loads, the code shows instead.
+component EmoteButton inherits Rectangle {
+    in property <EmoteCell> cell;
+    in property <bool> selected;
+    callback picked();
+
+    border-radius: Theme.radius-sm;
+    border-width: root.selected ? 2px : 0px;
+    border-color: Theme.focus;
+    background: touch.pressed ? Theme.bg-panel : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.selected ? Theme.accent.with-alpha(0.2) : transparent;
+    accessible-role: button;
+    accessible-label: root.cell.name;
+    accessible-action-default => {
+        root.picked();
+    }
+
+    if root.cell.loaded: Image {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        source: root.cell.frame-ms > 0
+            ? root.cell.frames[Math.mod(Math.floor(App.chat-ms / root.cell.frame-ms), root.cell.frames.length)]
+            : root.cell.frames[0];
+        image-fit: contain;
+        image-rendering: smooth;
+        accessible-role: none;
+    }
+    if !root.cell.loaded: Text {
+        x: 2px;
+        width: parent.width - 4px;
+        height: parent.height;
+        text: root.cell.name;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm - 2px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.picked();
+        }
+    }
+    if touch.has-hover: Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.cell.name;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-sm;
+                }
+            }
+        }
+    }
+}
+
+// A channel in the emote picker's filter: its picture (until it loads, a
+// people glyph),
+// the globe for the global emotes, or the "all" glyph (`all`). Its name
+// shows as a tooltip.
+component EmoteGroupButton inherits Rectangle {
+    in property <EmoteGroupCell> group;
+    in property <bool> all;
+    in property <bool> selected;
+    property <string> label: root.all ? @tr("All channels") : root.group.global ? @tr("Global emotes") : root.group.name;
+    callback picked();
+
+    width: 40px;
+    height: 40px;
+    border-radius: Theme.radius-sm;
+    border-width: root.selected ? 2px : 0px;
+    border-color: Theme.accent;
+    background: touch.pressed ? Theme.bg-panel : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.selected ? Theme.accent.with-alpha(0.2) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checked: root.selected;
+    accessible-checkable: true;
+    accessible-action-default => {
+        root.picked();
+    }
+
+    if !root.all && !root.group.global && root.group.loaded: Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: self.width / 2;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.group.picture;
+            image-fit: cover;
+            image-rendering: smooth;
+            accessible-role: none;
+        }
+    }
+    if root.all || root.group.global || !root.group.loaded: Text {
+        text: root.all ? Icons.all : root.group.global ? Icons.globe : Icons.people;
+        font-family: Theme.family-icon;
+        color: root.selected ? Theme.fg-primary : Theme.fg-muted;
+        font-size: Theme.size-lg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: clip;
+        width: parent.width - 8px;
+        x: 4px;
+        height: parent.height;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.picked();
+        }
+    }
+    if touch.has-hover: Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.label;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-sm;
+                }
+            }
+        }
+    }
+}
+
+// Twitch and 7TV emotes to put into the chat input (docs/concept.md §5.6).
+// It takes the message list's place while open, so it fits small panels
+// and floating windows. Keys: in the search, Enter puts in the selected
+// emote and the down arrow goes to the grid; in the grid the arrows,
+// Home and End move, Enter or Space put one in; Esc closes.
+export component EmotePicker inherits FocusScope {
+    // 0 Twitch, 1 7TV, 2 Recent.
+    in-out property <int> tab;
+    // The channel shown: an index into `App.emote-groups`; -1 all.
+    in-out property <int> group: -1;
+    in-out property <string> query;
+    callback pick(string);
+    callback close();
+    // The focus went somewhere outside the picker (a click elsewhere in
+    // the window, or on its empty space): it closes, leaving the focus
+    // where the click put it.
+    callback dismissed();
+    property <bool> focus-inside: search.has-focus || cells.has-focus;
+    changed focus-inside => {
+        if !self.focus-inside && self.visible {
+            root.dismissed();
+        }
+    }
+
+    property <length> cell: 48px;
+    // The columns share the width, so no gap is left on the right.
+    property <length> cell-width: grid.visible-width / root.cols;
+    property <int> count: App.emote-cells.length;
+    property <int> cols: max(1, Math.floor(grid.visible-width / root.cell));
+    property <int> rows: Math.ceil(root.count / root.cols);
+    property <int> selected: 0;
+    property <string> selected-name: root.selected < root.count ? App.emote-cells[root.selected].name : "";
+
+    // Asks Rust for the tab's emotes matching the search, from the top.
+    public function refilter() {
+        App.emote-filter(root.tab, root.group, root.query);
+        root.selected = 0;
+        grid.content-y = 0;
+    }
+
+    public function focus-search() {
+        search.focus-keep();
+    }
+
+    function pick-selected() {
+        if root.selected < root.count {
+            root.pick(App.emote-cells[root.selected].name);
+        }
+    }
+
+    function show-tab(tab: int) {
+        root.tab = tab;
+        root.group = -1;
+        root.refilter();
+    }
+
+    function show-group(group: int) {
+        root.group = group;
+        root.refilter();
+    }
+
+    // Moves the selection and scrolls it into view.
+    function select(index: int) {
+        if root.count == 0 {
+            return;
+        }
+        root.selected = max(0, min(root.count - 1, index));
+        let top = Math.floor(root.selected / root.cols) * root.cell;
+        if top < -grid.content-y {
+            grid.content-y = -top;
+        } else if top + root.cell > -grid.content-y + grid.visible-height {
+            grid.content-y = -(top + root.cell - grid.visible-height);
+        }
+    }
+
+    focus-on-click: false;
+    capture-key-pressed(event) => {
+        if event.text == Key.Escape {
+            root.close();
+            return accept;
+        }
+        if search.has-focus && event.text == Key.DownArrow {
+            cells.focus();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        background: Theme.bg-app;
+        border-radius: Theme.radius-sm;
+    }
+    // Clicks on the picker's own gaps stay here, so they don't count as
+    // clicks outside it.
+    TouchArea { }
+    VerticalLayout {
+        padding: Theme.space-xs;
+        spacing: Theme.space-xs;
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Button {
+                text: "Twitch";
+                flat: true;
+                takes-focus: false;
+                toggle: true;
+                checked: root.tab == 0;
+                clicked => {
+                    root.show-tab(0);
+                }
+            }
+            Button {
+                text: "7TV";
+                flat: true;
+                takes-focus: false;
+                toggle: true;
+                checked: root.tab == 1;
+                clicked => {
+                    root.show-tab(1);
+                }
+            }
+            Button {
+                text: @tr("Recent");
+                flat: true;
+                takes-focus: false;
+                toggle: true;
+                checked: root.tab == 2;
+                clicked => {
+                    root.show-tab(2);
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                icon: Icons.close;
+                text: @tr("Close emotes");
+                tooltip: @tr("Close emotes (Esc)");
+                flat: true;
+                takes-focus: false;
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+        search := TextField {
+            placeholder: @tr("Search emotes");
+            text <=> root.query;
+            edited(text) => {
+                root.refilter();
+            }
+            accepted(text) => {
+                root.pick-selected();
+            }
+        }
+        // While Twitch waits for the login to be approved.
+        if root.tab == 0 && App.twitch-code != "": HorizontalLayout {
+            spacing: Theme.space-xs;
+            StatusLine {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: App.twitch-status;
+            }
+            Button {
+                text: @tr("Open twitch.tv/activate");
+                primary: true;
+                takes-focus: false;
+                clicked => {
+                    App.open-twitch-activation();
+                }
+            }
+        }
+        if root.tab == 0 && App.twitch-code == "" && App.twitch-connected && App.emotes-need-login: HorizontalLayout {
+            spacing: Theme.space-xs;
+            StatusLine {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: @tr("Log in to Twitch again to use your subscription emotes");
+            }
+            Button {
+                text: @tr("Log in again");
+                takes-focus: false;
+                clicked => {
+                    App.twitch-login();
+                }
+            }
+        }
+        HorizontalLayout {
+          vertical-stretch: 1;
+          spacing: Theme.space-sm;
+          // The channel filter, like Twitch's: all, each channel, global.
+          if App.emote-groups.length > 1: Flickable {
+            width: 40px;
+            min-height: root.cell;
+            VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                EmoteGroupButton {
+                    all: true;
+                    selected: root.group == -1;
+                    picked => {
+                        root.show-group(-1);
+                    }
+                }
+                for g[i] in App.emote-groups: EmoteGroupButton {
+                    group: g;
+                    selected: root.group == i;
+                    picked => {
+                        root.show-group(i);
+                    }
+                }
+            }
+          }
+          // Sets the channels apart from the emotes.
+          if App.emote-groups.length > 1: Rectangle {
+            width: Theme.hairline;
+            background: Theme.border;
+          }
+          Rectangle {
+            horizontal-stretch: 1;
+            min-height: root.cell;
+            cells := FocusScope {
+                accessible-role: list;
+                accessible-label: @tr("Emotes");
+                accessible-value: root.selected-name;
+                key-pressed(event) => {
+                    if event.text == Key.LeftArrow {
+                        root.select(root.selected - 1);
+                        return accept;
+                    }
+                    if event.text == Key.RightArrow {
+                        root.select(root.selected + 1);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow {
+                        if root.selected < root.cols {
+                            search.focus-keep();
+                        } else {
+                            root.select(root.selected - root.cols);
+                        }
+                        return accept;
+                    }
+                    if event.text == Key.DownArrow {
+                        root.select(root.selected + root.cols);
+                        return accept;
+                    }
+                    if event.text == Key.Home {
+                        root.select(0);
+                        return accept;
+                    }
+                    if event.text == Key.End {
+                        root.select(root.count - 1);
+                        return accept;
+                    }
+                    if event.text == Key.Return || event.text == " " {
+                        root.pick-selected();
+                        return accept;
+                    }
+                    reject
+                }
+                grid := ListView {
+                    for r in root.rows: HorizontalLayout {
+                        height: root.cell;
+                        alignment: start;
+                        for c in root.cols: Rectangle {
+                            width: root.cell-width;
+                            height: root.cell;
+                            property <int> index: r * root.cols + c;
+                            if self.index < root.count: EmoteButton {
+                                property <string> code: App.emote-cells[parent.index].name;
+                                // The picture loads once the cell is seen.
+                                init => {
+                                    App.emote-shown(parent.index, self.code);
+                                }
+                                changed code => {
+                                    App.emote-shown(parent.index, self.code);
+                                }
+                                cell: App.emote-cells[parent.index];
+                                selected: cells.has-focus && root.selected == parent.index;
+                                picked => {
+                                    root.selected = parent.index;
+                                    root.pick(self.cell.name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.count == 0: StatusLine {
+                x: Theme.space-sm;
+                width: parent.width - 2 * Theme.space-sm;
+                height: parent.height;
+                text: App.emote-status;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+          }
+        }
+        Text {
+            text: root.selected-name;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+// A chat message. Badges, the name and the words wrap like text; emotes
+// sit between the words. A right-click, or the button that shows under the
+// mouse, opens the menu to moderate it (docs/concept.md §5.34).
+component ChatMessage inherits Rectangle {
+    in property <ChatLine> line;
+    in property <length> text-size;
+    in property <bool> platform;
+
+    height: flow.preferred-height;
+    background: self.pointed ? Theme.bg-raised.with-alpha(0.5) : transparent;
+    property <bool> pointed: root.line.acts && (touch.has-hover || more.has-hover);
+
+    touch := TouchArea {
+        enabled: root.line.acts;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                App.chat-menu(root.line.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    flow := FlexboxLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing-horizontal: 4px;
+        spacing-vertical: 1px;
+        alignment: start;
+        cross-axis-alignment: center;
+        if root.platform || root.line.platform != "twitch": PlatformBadge {
+            platform: root.line.platform;
+            text-size: root.text-size;
+        }
+        for token in root.line.badges: ChatPiece {
+            token: token;
+            text-size: root.text-size;
+            picture-height: root.text-size + 5px;
+        }
+        Text {
+            text: root.line.user + ":";
+            color: root.line.removed ? Theme.fg-muted : root.line.has-color ? root.line.color : Theme.fg-primary;
+            font-size: root.text-size;
+            font-weight: 600;
+            // A long name must not make the list wider than a narrow panel.
+            overflow: elide;
+        }
+        if root.line.removed: RemovedNote {
+            revealed: root.line.revealed;
+            text-size: root.text-size;
+            clicked => {
+                App.chat-reveal(root.line.key);
+            }
+            menu(x, y) => {
+                if root.line.acts {
+                    App.chat-menu(root.line.key, x, y);
+                }
+            }
+        }
+        for token in root.line.words: ChatPiece {
+            token: token;
+            text-size: root.text-size;
+            picture-height: root.text-size * 2;
+            opacity: root.line.removed ? 0.55 : 1;
+        }
+    }
+    more := Button {
+        x: parent.width - self.width - 2px;
+        y: 0px;
+        width: 26px;
+        height: min(24px, parent.height);
+        visible: root.pointed;
+        icon: Icons.more;
+        text: @tr("Moderate the message from {}", root.line.user);
+        tooltip: @tr("Moderate");
+        takes-focus: false;
+        clicked => {
+            App.chat-menu(root.line.key, self.absolute-position.x, self.absolute-position.y + self.height);
+        }
+    }
+}
+
+// The messages of a chat, newest at the bottom. New ones scroll into view
+// unless the user scrolled up to read.
+export component ChatList inherits Rectangle {
+    in property <[ChatLine]> lines;
+    in property <length> text-size;
+    in property <bool> platform;
+
+    // Stuck to the bottom.
+    property <bool> follow: true;
+
+    function to-end() {
+        list.content-y = min(0px, list.visible-height - list.content-height);
+    }
+
+    // To the newest message, and along with those to come.
+    public function follow-on() {
+        moving.running = false;
+        root.follow = true;
+        root.to-end();
+    }
+
+    function keep-up() {
+        if root.follow && !moving.running {
+            root.to-end();
+        }
+    }
+
+    // The newest message. A full list loses a row for each new one, so its
+    // height stays, and it holds on to the rows it shows: it goes to the end
+    // once it has laid out the new ones.
+    property <int> newest: root.lines.length > 0 ? root.lines[root.lines.length - 1].key : 0;
+    changed newest => {
+        settle.running = true;
+    }
+    settle := Timer {
+        interval: 10ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.keep-up();
+        }
+    }
+
+    // Something above or below the list opened or closed.
+    property <length> room: list.visible-height;
+    changed room => {
+        settle.running = true;
+    }
+
+    // The wheel scrolls smoothly: where the user wanted to is only known
+    // once the list stands still.
+    property <length> seen-y;
+    moving := Timer {
+        interval: 120ms;
+        running: false;
+        triggered => {
+            if list.content-y == root.seen-y {
+                self.running = false;
+                root.follow = list.content-y <= list.visible-height - list.content-height + 8px;
+                root.keep-up();
+            } else {
+                root.seen-y = list.content-y;
+            }
+        }
+    }
+
+    list := ListView {
+        scrolled => {
+            // No place in the list: it is looked at twice at least.
+            root.seen-y = 1px;
+            moving.running = true;
+        }
+        changed content-height => {
+            root.keep-up();
+        }
+        for line in root.lines: ChatMessage {
+            line: line;
+            text-size: root.text-size;
+            platform: root.platform;
+        }
+    }
+}

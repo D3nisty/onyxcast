@@ -87,6 +87,8 @@ pub struct Settings {
     pub youtube: YouTubeSettings,
     pub kick: KickSettings,
     pub chat: ChatSettings,
+    /// Other people's channels (`docs/concept.md` §5.43).
+    pub watch: WatchSettings,
     pub alerts: AlertSettings,
     pub goal: GoalSettings,
     /// Remote control (`docs/concept.md` §5.25). Its password is in the
@@ -671,6 +673,24 @@ pub struct TwitchSettings {
     pub reward_actions_off: bool,
 }
 
+/// The chats of other Twitch channels that are open.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WatchSettings {
+    /// The id of the channel whose chat shows.
+    pub chat: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<WatchedChannel>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WatchedChannel {
+    pub id: String,
+    pub login: String,
+    pub name: String,
+}
+
 /// YouTube settings that are not secret.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1064,6 +1084,7 @@ impl Default for Settings {
             projectors: Vec::new(),
             multiview: MultiviewSettings::default(),
             guests: GuestSettings::default(),
+            watch: WatchSettings::default(),
             main_window: None,
             mini_window: None,
         }

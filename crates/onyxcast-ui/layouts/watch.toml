@@ -1,0 +1,18 @@
+# Built-in layout preset (docs/concept.md §5.3, §5.43). Your changes are saved
+# to %APPDATA%\Onyxcast\layouts\watch.toml; "Reset layout" restores this.
+# For looking at other people's channels: nothing here is about your stream.
+schema = 1
+name = "Watch"
+
+[root]
+split = "row"
+sizes = [0.2, 0.55, 0.25]
+
+[[root.children]]
+tabs = ["watch-channels"]
+
+[[root.children]]
+tabs = ["watch-player"]
+
+[[root.children]]
+tabs = ["watch-chat"]

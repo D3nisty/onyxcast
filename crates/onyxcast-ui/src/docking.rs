@@ -1487,6 +1487,11 @@ fn attach_preview(shell: &Shell, attempt: u32) {
     update_preview(shell);
 }
 
+/// Whether `panel` has a place in the layout, shown or behind another tab.
+pub(crate) fn panel_open(shell: &Shell, panel: PanelId) -> bool {
+    shell.dock.layout.borrow().is_open(panel)
+}
+
 /// Whether `panel` is open and its group shows it (it may still be hidden by
 /// mini mode or a minimised window).
 pub(crate) fn panel_shown(shell: &Shell, panel: PanelId) -> bool {
@@ -1732,6 +1737,9 @@ fn panel_kind(panel: PanelId) -> PanelRef {
         PanelId::Guests => PanelKind::Guests,
         PanelId::Captions => PanelKind::Captions,
         PanelId::Highlights => PanelKind::Highlights,
+        PanelId::WatchChannels => PanelKind::WatchChannels,
+        PanelId::WatchPlayer => PanelKind::WatchPlayer,
+        PanelId::WatchChat => PanelKind::WatchChat,
         PanelId::Plugin(_) => PanelKind::Plugin,
         PanelId::Browser(_) => PanelKind::Browser,
     };
@@ -1758,6 +1766,9 @@ fn panel_id(panel: PanelRef) -> PanelId {
         PanelKind::Guests => PanelId::Guests,
         PanelKind::Captions => PanelId::Captions,
         PanelKind::Highlights => PanelId::Highlights,
+        PanelKind::WatchChannels => PanelId::WatchChannels,
+        PanelKind::WatchPlayer => PanelId::WatchPlayer,
+        PanelKind::WatchChat => PanelId::WatchChat,
         PanelKind::Plugin => usize::try_from(panel.plugin)
             .ok()
             .and_then(PanelId::from_plugin_slot)

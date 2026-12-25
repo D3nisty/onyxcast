@@ -14,6 +14,7 @@ pub(crate) mod ingests;
 pub(crate) mod mock;
 pub(crate) mod moderation;
 pub(crate) mod rewards;
+pub(crate) mod watch;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,6 +28,7 @@ use catalog::{Catalog, SharedCatalog};
 use moderation::{ModRequest, ModUpdate};
 use onyxcast_i18n::tr;
 use rewards::RewardRequest;
+use watch::{Chats, WatchRequest};
 
 use crate::net::StopFlag;
 use crate::{Connection, EventSink, SecretStore, Service, ServiceEvent};
@@ -45,6 +47,7 @@ enum Command {
     Act(TwitchRequest),
     Rewards(RewardRequest),
     Moderate(ModRequest),
+    Watch(WatchRequest),
     Quit,
 }
 
@@ -139,6 +142,12 @@ impl Twitch {
     pub fn moderate(&self, request: ModRequest) {
         let _ = self.commands.send(Command::Moderate(request));
     }
+
+    /// Other people's channels (`watch.rs`); news come as
+    /// [`ServiceEvent::Watch`].
+    pub fn watch(&self, request: WatchRequest) {
+        let _ = self.commands.send(Command::Watch(request));
+    }
 }
 
 /// The manager for the mock server, if one is asked for. A refused address
@@ -186,6 +195,8 @@ struct Manager {
     /// Talks to the mock server: 7TV and the emote pictures stay out.
     mock: bool,
     listener: Option<Listener>,
+    /// Other people's chats.
+    chats: Chats,
     /// Badge pictures and 7TV emotes for chat, loaded after login.
     catalog: SharedCatalog,
     /// When the catalog and emote lists were last asked for.
@@ -207,6 +218,7 @@ impl Manager {
             session: Arc::new(session),
             events,
             listener: None,
+            chats: Chats::default(),
             catalog: SharedCatalog::default(),
             catalog_loaded: None,
             generation: Arc::default(),
@@ -270,6 +282,10 @@ impl Manager {
             self.moderate(request);
             return true;
         }
+        if let Command::Watch(request) = command {
+            self.watch(request);
+            return true;
+        }
         let needs_login = !matches!(command, Command::Login | Command::Logout | Command::Quit);
         if needs_login && self.session.user().is_none() {
             (self.events)(ServiceEvent::Problem(
@@ -283,7 +299,8 @@ impl Manager {
             Command::RefreshEmotes
             | Command::Act(_)
             | Command::Rewards(_)
-            | Command::Moderate(_) => {}
+            | Command::Moderate(_)
+            | Command::Watch(_) => {}
             Command::Login if !self.enabled => self.state(Connection::Failed {
                 reason: tr!("set a Client ID first").into(),
             }),
@@ -358,10 +375,9 @@ impl Manager {
     /// Runs one of the streamer's moderation requests.
     fn moderate(&mut self, request: ModRequest) {
         let news = |update| (self.events)(ServiceEvent::Moderation(update));
-        let result = if self.session.user().is_none() {
-            Err(ActionError::NotConnected)
-        } else {
-            self.session.moderate(&request, &news)
+        let result = match self.session.user() {
+            None => Err(ActionError::NotConnected),
+            Some(me) => self.session.moderate(&me.id, &request, &news),
         };
         match &result {
             Ok(()) => log::info!("Twitch: {} done", request.name()),
@@ -372,6 +388,25 @@ impl Manager {
         if expired {
             self.problem(&ApiError::Unauthorized);
         }
+    }
+
+    /// Runs a request about other people's channels.
+    fn watch(&mut self, request: WatchRequest) {
+        if let WatchRequest::Chats(chats) = request {
+            self.chats.set(chats);
+            if self.listener.is_some() {
+                self.read_chats();
+            }
+            return;
+        }
+        let news = |news| (self.events)(ServiceEvent::Watch(news));
+        if self.session.watch(&request, &news) {
+            self.problem(&ApiError::Unauthorized);
+        }
+    }
+
+    fn read_chats(&mut self) {
+        self.chats.start(&self.session, &self.events, !self.mock);
     }
 
     /// Waits for a clip on its own thread, so chat and the other actions go
@@ -444,6 +479,7 @@ impl Manager {
                     let update = ModUpdate::Done(request, Err(ActionError::NotConnected));
                     (self.events)(ServiceEvent::Moderation(update));
                 }
+                Ok(Command::Watch(request)) => self.watch(request),
                 Ok(_) => (self.events)(ServiceEvent::Problem(
                     Service::Twitch,
                     tr!("Finish connecting Twitch first").into(),
@@ -498,6 +534,7 @@ impl Manager {
         if let Ok(thread) = thread {
             self.listener = Some(Listener { stop, thread });
         }
+        self.read_chats();
         // Chat works at once; badges and emotes show once loaded.
         self.load_catalog();
     }
@@ -533,6 +570,7 @@ impl Manager {
     fn disconnect(&mut self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.catalog_loaded = None;
+        self.chats.stop();
         if let Some(listener) = self.listener.take() {
             listener.stop.stop();
             let _ = listener.thread.join();

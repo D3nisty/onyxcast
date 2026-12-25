@@ -32,13 +32,30 @@ pub(crate) struct Catalog {
 pub(crate) type SharedCatalog = Arc<RwLock<Catalog>>;
 
 impl Catalog {
+    /// The badges and 7TV emotes for another channel's chat, without the
+    /// lists for the picker.
+    pub(crate) fn of_channel(session: &Session, id: &str) -> Self {
+        let (badges, (global, channel)) = std::thread::scope(|scope| {
+            let badges = scope.spawn(|| load_badges(session, id));
+            let seventv = load_seventv(id);
+            (badges.join().unwrap_or_default(), seventv)
+        });
+        let mut catalog = Self::default();
+        for body in &badges {
+            catalog.add_badges(body);
+        }
+        catalog.add_seventv(&global);
+        catalog.add_seventv(&channel);
+        catalog
+    }
+
     /// Loads the badges and 7TV emotes for `user`'s channel, and the
     /// emotes for the picker. Parts that fail (e.g. a channel without 7TV)
     /// are left out. Badges, 7TV and Twitch's emotes load at the same time.
     pub(crate) fn load(session: &Session, user: &User) -> (Self, EmoteLists) {
         let (badges, (global, channel), (twitch, needs_login)) = std::thread::scope(|scope| {
-            let badges = scope.spawn(|| load_badges(session, user));
-            let seventv = scope.spawn(|| load_seventv(user));
+            let badges = scope.spawn(|| load_badges(session, &user.id));
+            let seventv = scope.spawn(|| load_seventv(&user.id));
             let twitch = emotes::load_twitch(session, user);
             (
                 badges.join().unwrap_or_default(),
@@ -84,11 +101,14 @@ impl Catalog {
 }
 
 /// The global badges and the channel's (Helix replies).
-fn load_badges(session: &Session, user: &User) -> Vec<Value> {
+fn load_badges(session: &Session, channel: &str) -> Vec<Value> {
     let mut bodies = Vec::new();
     for path in [
         "/chat/badges/global".to_owned(),
-        format!("/chat/badges?broadcaster_id={}", user.id),
+        format!(
+            "/chat/badges?broadcaster_id={}",
+            crate::net::encode(channel)
+        ),
     ] {
         match session.helix("GET", &path, None) {
             Ok(body) => bodies.push(body),
@@ -99,7 +119,7 @@ fn load_badges(session: &Session, user: &User) -> Vec<Value> {
 }
 
 /// 7TV's global set and the channel's (empty where there is none).
-fn load_seventv(user: &User) -> (Vec<SevenTvEmote>, Vec<SevenTvEmote>) {
+fn load_seventv(channel: &str) -> (Vec<SevenTvEmote>, Vec<SevenTvEmote>) {
     let agent = crate::net::agent();
     let get = |url: &str| -> Fetched {
         let Ok(mut response) = agent.get(url).call() else {
@@ -123,7 +143,7 @@ fn load_seventv(user: &User) -> (Vec<SevenTvEmote>, Vec<SevenTvEmote>) {
     // Only the channel's Twitch user id goes to 7TV.
     let channel = match get(&format!(
         "{SEVENTV}/users/twitch/{}",
-        crate::net::encode(&user.id)
+        crate::net::encode(channel)
     )) {
         Fetched::Body(account) => emotes::parse_seventv(&account["emote_set"]),
         Fetched::NotFound => {

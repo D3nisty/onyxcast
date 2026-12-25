@@ -25,8 +25,13 @@ use slint::{
 };
 
 use crate::chat_overlay::{ChatFeed, OverlayMessage, Piece};
+use crate::dock::PanelId;
+use crate::moderation::Chat;
 use crate::raid_history::now;
 use crate::{ActivityLine, App, CategoryRow, ChatLine, ChatToken, Shell, current_shell};
+
+/// The panels with a chat in them.
+const CHATS: [PanelId; 2] = [PanelId::Chat, PanelId::WatchChat];
 
 /// How often animated emotes in the chat panel step.
 const ANIMATION_TICK: Duration = Duration::from_millis(50);
@@ -109,29 +114,31 @@ pub(crate) struct Services {
     pub viewers: crate::viewers::State,
     /// Moderating the Twitch chat.
     pub moderation: crate::moderation::State,
+    /// Other people's channels.
+    pub watch: crate::watch::State,
     refresh_timer: Timer,
     animation_timer: Timer,
     started: Instant,
 }
 
 /// A chat row's message.
-struct ChatSource {
-    service: Service,
-    message: Arc<OverlayMessage>,
-    /// It has a row in `chat`.
-    shown: bool,
+pub(crate) struct ChatSource {
+    pub service: Service,
+    pub message: Arc<OverlayMessage>,
+    /// It has a row in the panel's list.
+    pub shown: bool,
     /// Badges without a picture, as text.
     labels: Vec<&'static str>,
     /// A picture was still loading when the row was made.
-    waiting: bool,
+    pub waiting: bool,
     /// Which message it is, for the row and its menu.
-    key: u64,
-    /// The streamer can moderate it: someone else's, on Twitch.
-    acts: bool,
+    pub key: u64,
+    /// The user can moderate it: someone else's, on Twitch.
+    pub acts: bool,
     /// Removed on the platform (`docs/concept.md` §5.34); `revealed`: the
     /// streamer looks at it all the same.
-    removed: bool,
-    revealed: bool,
+    pub removed: bool,
+    pub revealed: bool,
 }
 
 /// What is removed from the Twitch chat.
@@ -144,7 +151,7 @@ pub(crate) enum Removal<'a> {
 }
 
 impl Removal<'_> {
-    fn covers(self, message: &OverlayMessage) -> bool {
+    pub(crate) fn covers(self, message: &OverlayMessage) -> bool {
         match self {
             Self::Message(id) => message.id == id,
             Self::User(id) => message.user_id == id,
@@ -199,6 +206,7 @@ impl Services {
             actions: crate::twitch_actions::State::default(),
             viewers: crate::viewers::State::default(),
             moderation: crate::moderation::State::default(),
+            watch: crate::watch::State::default(),
             refresh_timer: Timer::default(),
             animation_timer: Timer::default(),
             started: Instant::now(),
@@ -295,6 +303,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     crate::channel_points::refresh_texts(shell);
     crate::chat_bot::refresh_texts(shell);
     crate::moderation::refresh_texts(shell);
+    crate::watch::refresh_texts(shell);
 }
 
 /// Gives a window's `App` global the service models and current state.
@@ -316,6 +325,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     crate::chat_bot::bind_app(shell, app);
     crate::lol_auto::bind_app(shell, app);
     crate::moderation::bind_app(shell, app);
+    crate::watch::bind_app(shell, app);
     crate::platforms::bind_app(shell, app);
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));
     app.on_load_channel(|| crate::defer(|shell| shell.services.with_twitch(Twitch::load_channel)));
@@ -481,6 +491,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                     crate::viewers::connection_changed(shell, &state.twitch);
                     crate::channel_points::connection_changed(shell, &state.twitch);
                     crate::moderation::connection_changed(shell, &state.twitch);
+                    crate::watch::connection_changed(shell, &state.twitch);
                 }
                 Service::Streamlabs => state.streamlabs = connection,
                 Service::StreamElements => state.streamelements = connection,
@@ -509,7 +520,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 services.feed.push(overlay.clone());
             }
             if message.service == Service::Twitch {
-                crate::moderation::arrived(shell, &message);
+                crate::moderation::arrived(shell, &Chat::Own, &message);
             }
             add_message(shell, &message, overlay, false);
             if message.service == Service::Twitch {
@@ -565,12 +576,14 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             if let TwitchUpdate::Access(access) = &update {
                 crate::channel_points::logged_in(shell, access);
                 crate::moderation::logged_in(shell, access);
+                crate::watch::logged_in(shell);
                 shell.widgets.names.logged_in(&access.user_id);
                 crate::chat_bot::logged_in(shell, &access.user_id);
             }
             crate::twitch_actions::apply(shell, update);
         }
-        ServiceEvent::Moderation(update) => crate::moderation::apply(shell, update),
+        ServiceEvent::Moderation(update) => crate::moderation::apply(shell, &Chat::Own, update),
+        ServiceEvent::Watch(news) => crate::watch::apply(shell, news),
         ServiceEvent::ChatLink(service, link) => {
             crate::platforms::link_changed(shell, service, link);
         }
@@ -665,7 +678,7 @@ fn fill_channel(app: &App, state: &State) {
 }
 
 /// A chat message for the chat on stream; starts loading its pictures.
-fn overlay_message(images: &ImageStore, message: &ChatMessage) -> OverlayMessage {
+pub(crate) fn overlay_message(images: &ImageStore, message: &ChatMessage) -> OverlayMessage {
     OverlayMessage {
         id: message.id.clone(),
         user_id: message.user_id.clone(),
@@ -688,23 +701,13 @@ fn overlay_message(images: &ImageStore, message: &ChatMessage) -> OverlayMessage
 /// Adds a message to the panel's list, and its row unless a filter hides it.
 fn add_message(shell: &Shell, message: &ChatMessage, overlay: Arc<OverlayMessage>, removed: bool) {
     let services = &shell.services;
-    let key = services.chat_key.get() + 1;
-    services.chat_key.set(key);
     let mut source = ChatSource {
-        service: message.service,
-        message: overlay,
         shown: services.platforms.shows(message.service),
-        labels: (message.badges.iter())
-            .filter(|b| b.image.is_none())
-            .filter_map(|b| badge_label(&b.name))
-            .collect(),
-        waiting: false,
-        key,
         acts: message.service == Service::Twitch
             && !message.user_id.is_empty()
             && !crate::moderation::is_own(shell, message),
         removed,
-        revealed: false,
+        ..source(shell, message, overlay)
     };
     if source.shown {
         services.chat.push(chat_line(shell, &mut source));
@@ -716,9 +719,33 @@ fn add_message(shell: &Shell, message: &ChatMessage, overlay: Arc<OverlayMessage
     }
 }
 
+/// A message for a panel's list, with a key of its own among all of them.
+pub(crate) fn source(
+    shell: &Shell,
+    message: &ChatMessage,
+    overlay: Arc<OverlayMessage>,
+) -> ChatSource {
+    let key = shell.services.chat_key.get() + 1;
+    shell.services.chat_key.set(key);
+    ChatSource {
+        service: message.service,
+        message: overlay,
+        shown: false,
+        labels: (message.badges.iter())
+            .filter(|b| b.image.is_none())
+            .filter_map(|b| badge_label(&b.name))
+            .collect(),
+        waiting: false,
+        key,
+        acts: false,
+        removed: false,
+        revealed: false,
+    }
+}
+
 /// A chat row. Pictures still loading show as text (emotes) or not at all
 /// (badges) and set `source.waiting`.
-fn chat_line(shell: &Shell, source: &mut ChatSource) -> ChatLine {
+pub(crate) fn chat_line(shell: &Shell, source: &mut ChatSource) -> ChatLine {
     let message = &source.message;
     let mut waiting = false;
     let mut load = |image: &Arc<RemoteImage>| {
@@ -826,7 +853,7 @@ fn animates(chat_shown: bool, any_animated: bool) -> bool {
 pub(crate) fn update_animation(shell: &Shell) {
     let services = &shell.services;
     let any_animated = services.pictures.borrow().values().any(|p| p.frame_ms > 0);
-    let shown = crate::docking::panel_shown(shell, crate::dock::PanelId::Chat);
+    let shown = CHATS.iter().any(|&p| crate::docking::panel_shown(shell, p));
     if !animates(shown, any_animated) {
         services.animation_timer.stop();
         return;
@@ -842,7 +869,7 @@ pub(crate) fn update_animation(shell: &Shell) {
             };
             // Shown but out of sight (mini mode, a minimised window): no
             // change, so nothing redraws.
-            if !crate::docking::panel_visible(&shell, crate::dock::PanelId::Chat) {
+            if !(CHATS.iter()).any(|&p| crate::docking::panel_visible(&shell, p)) {
                 return;
             }
             let ms = shell.services.started.elapsed().as_millis();
@@ -875,6 +902,7 @@ fn refresh_chat(shell: &Shell) {
         }
     }
     drop(sources);
+    crate::watch::refresh_pictures(shell);
     crate::emotes::refresh(shell);
 }
 
@@ -950,6 +978,7 @@ pub(crate) fn message_facts(shell: &Shell, key: u64) -> Option<crate::moderation
     let sources = shell.services.chat_sources.borrow();
     let source = sources.iter().find(|s| s.key == key && s.acts)?;
     Some(crate::moderation::Facts {
+        chat: Chat::Own,
         key,
         id: source.message.id.clone(),
         user: source.message.user.clone(),

@@ -26,6 +26,13 @@ use crate::{
     native_handle,
 };
 
+/// The slot of the player for other people's channels (§5.43): a page in a
+/// view as the docks have it, but in a panel of its own. No dock gets that
+/// far.
+pub(crate) const PLAYER: usize = 1_000_000;
+/// The core's name for it; docks' ids have no spaces.
+const PLAYER_ID: &str = "twitch player";
+
 /// A rect in a window's client area, in physical pixels.
 type PixelRect = (i32, i32, i32, i32);
 
@@ -36,6 +43,8 @@ struct View {
     size: (i32, i32),
     /// Whether the core renders it, as last sent.
     enabled: bool,
+    /// The address it was last given.
+    url: String,
 }
 
 #[derive(Default)]
@@ -177,6 +186,24 @@ fn settings_of(shell: &Shell, slot: usize) -> Option<BrowserDockSettings> {
         .cloned()
 }
 
+/// The core's id of the page in a slot.
+fn id_of(slot: usize) -> Option<String> {
+    if slot == PLAYER {
+        return Some(PLAYER_ID.to_owned());
+    }
+    PanelId::from_browser_slot(slot)?.extra_id()
+}
+
+/// What the core shows in a slot; `None`: nothing (any more).
+fn page_of(shell: &Shell, slot: usize) -> Option<BrowserPage> {
+    if slot == PLAYER {
+        let page = crate::watch::player_page(shell)?;
+        let zoom = zoom(shell, onyxcast_core::DEFAULT_DOCK_ZOOM);
+        return Some(BrowserPage { zoom, ..page });
+    }
+    settings_of(shell, slot).map(|dock| page(shell, &dock))
+}
+
 /// The page's CSS zoom: the UI's scale in quarter steps (so at 100 % pages
 /// are as big as the rest of the app), times the dock's own zoom.
 fn zoom(shell: &Shell, percent: u32) -> f64 {
@@ -309,14 +336,14 @@ pub(crate) fn update(shell: &Shell) {
         defer(update);
         return;
     };
+    update_player(shell, &mut views);
     let mut waiting = false;
-    for panel in PanelId::all() {
-        let PanelId::Browser(_) = panel else {
-            continue;
-        };
-        let Some(slot) = panel.extra_slot() else {
-            continue;
-        };
+    let slots = (PanelId::all().into_iter()).filter_map(|panel| match panel {
+        PanelId::WatchPlayer => Some((panel, PLAYER)),
+        PanelId::Browser(_) => Some((panel, panel.extra_slot()?)),
+        _ => None,
+    });
+    for (panel, slot) in slots {
         let rect = docking::native_view_host(shell, panel).and_then(|host| {
             let (at, rect) = docks.rects.borrow().get(&slot).copied()?;
             (at == host && rect.2 > 0 && rect.3 > 0).then_some((host, rect))
@@ -332,7 +359,7 @@ pub(crate) fn update(shell: &Shell) {
             continue;
         };
         if let std::collections::hash_map::Entry::Vacant(entry) = views.entry(slot) {
-            let Some(dock) = settings_of(shell, slot) else {
+            let (Some(id), Some(page)) = (id_of(slot), page_of(shell, slot)) else {
                 continue;
             };
             let view = match NativeView::new(handle) {
@@ -342,9 +369,10 @@ pub(crate) fn update(shell: &Shell) {
                     continue;
                 }
             };
+            let url = page.url.clone();
             shell.commands.send(Command::AttachBrowserDock {
-                page: page(shell, &dock),
-                id: dock.id,
+                page,
+                id,
                 window: view.handle(),
                 width: width as u32,
                 height: height as u32,
@@ -354,6 +382,7 @@ pub(crate) fn update(shell: &Shell) {
                 host,
                 size: (width, height),
                 enabled: true,
+                url,
             });
         }
         let Some(view) = views.get_mut(&slot) else {
@@ -392,6 +421,28 @@ pub(crate) fn update(shell: &Shell) {
     }
 }
 
+/// The player's page changes with the channel, and ends (its sound too) when
+/// nothing plays or its panel is closed. Hidden behind a tab it plays on.
+fn update_player(shell: &Shell, views: &mut HashMap<usize, View>) {
+    let Some(view) = views.get_mut(&PLAYER) else {
+        return;
+    };
+    match page_of(shell, PLAYER) {
+        Some(page) if page.url == view.url => {}
+        Some(page) => {
+            view.url.clone_from(&page.url);
+            send_to(shell, PLAYER, |id| Command::SetBrowserDockPage { id, page });
+        }
+        None => {
+            send_to(shell, PLAYER, Command::CloseBrowserDock);
+            if let Some(view) = views.remove(&PLAYER) {
+                view.view.set_visible(false);
+                shell.browser_docks.retired.borrow_mut().push(view.view);
+            }
+        }
+    }
+}
+
 fn hide(shell: &Shell, slot: usize, view: &mut View) {
     view.view.set_visible(false);
     set_enabled(shell, slot, view, false);
@@ -407,9 +458,9 @@ fn set_enabled(shell: &Shell, slot: usize, view: &mut View, enabled: bool) {
     }
 }
 
-/// Sends a command about the dock in `slot`, if it exists.
+/// Sends a command about the page in `slot`, if it exists.
 fn send_to(shell: &Shell, slot: usize, command: impl FnOnce(String) -> Command) {
-    if let Some(id) = PanelId::from_browser_slot(slot).and_then(PanelId::extra_id) {
+    if let Some(id) = id_of(slot) {
         shell.commands.send(command(id));
     }
 }

@@ -355,6 +355,9 @@ fn failure(request: &ModRequest, status: u16, body: &Value) -> ActionError {
     let other = |text: &str| ActionError::Other(text.to_owned());
     match (status, request) {
         (401 | 403, _) if says(&["scope"]) => ActionError::MissingScope,
+        (401 | 403, _) if says(&["broadcaster's moderators", "not a moderator"]) => {
+            other(tr!("You are not a moderator of this channel"))
+        }
         (401, _) => ActionError::LoginExpired,
         (429, _) => ActionError::Wait(None),
         (400 | 403, R::DeleteMessage(_)) if says(&["moderator"]) => other(tr!(
@@ -386,9 +389,11 @@ fn failure(request: &ModRequest, status: u16, body: &Value) -> ActionError {
 }
 
 impl Session {
-    /// Runs one of the streamer's requests. `news` gets what changed.
+    /// Runs one of the user's requests in the chat of `channel` (its id):
+    /// their own, or one they moderate. `news` gets what changed.
     pub(crate) fn moderate(
         &self,
+        channel: &str,
         request: &ModRequest,
         news: &dyn Fn(ModUpdate),
     ) -> Result<(), ActionError> {
@@ -397,8 +402,11 @@ impl Session {
             return Err(ActionError::MissingScope);
         }
         let me = self.user().ok_or(ActionError::NotConnected)?.id;
-        let me = encode(&me);
-        let who = format!("broadcaster_id={me}&moderator_id={me}");
+        let who = format!(
+            "broadcaster_id={}&moderator_id={}",
+            encode(channel),
+            encode(&me)
+        );
         match request {
             R::DeleteMessage(id) => {
                 // Without an id Twitch clears the whole chat.
@@ -431,7 +439,7 @@ impl Session {
                     return Err(failure(request, reply.0, &reply.1));
                 }
             }
-            R::ReadModes => self.read_modes(news)?,
+            R::ReadModes => self.read_modes(channel, true, news)?,
             R::SetMode(change) => {
                 let path = format!("/chat/settings?{who}");
                 let body = change.body();
@@ -467,17 +475,25 @@ impl Session {
         Ok(())
     }
 
-    /// Reads the chat's modes and, where the login may, Shield Mode.
-    pub(crate) fn read_modes(&self, news: &dyn Fn(ModUpdate)) -> Result<(), ActionError> {
+    /// Reads a chat's modes and, for a `moderator` whose login may, Shield
+    /// Mode.
+    pub(crate) fn read_modes(
+        &self,
+        channel: &str,
+        moderator: bool,
+        news: &dyn Fn(ModUpdate),
+    ) -> Result<(), ActionError> {
         let me = self.user().ok_or(ActionError::NotConnected)?.id;
-        let me = encode(&me);
-        let who = format!("broadcaster_id={me}&moderator_id={me}");
+        let mut who = format!("broadcaster_id={}", encode(channel));
+        if moderator {
+            who = format!("{who}&moderator_id={}", encode(&me));
+        }
         let read = ModRequest::ReadModes;
         let reply = self.mod_call(&read, "GET", &format!("/chat/settings?{who}"), None)?;
         if let Some(modes) = ChatModes::read(&reply["data"][0]) {
             news(ModUpdate::Modes(modes));
         }
-        if self.has_scope(SHIELD) {
+        if moderator && self.has_scope(SHIELD) {
             let path = format!("/moderation/shield_mode?{who}");
             let reply = self.mod_call(&read, "GET", &path, None)?;
             if let Some(on) = reply["data"][0]["is_active"].as_bool() {
@@ -755,6 +771,9 @@ mod tests {
             ActionError::LoginExpired
         );
         assert_eq!(failure(&ban, 429, &Value::Null), ActionError::Wait(None));
+        // No longer a moderator there: no reason to log in again.
+        let not_one = "The user in moderator_id is not one of the broadcaster's moderators.";
+        assert!(why(&delete, 401, not_one).contains("not a moderator"));
     }
 
     /// A login from before moderation keeps its chat and what it can see.
@@ -769,7 +788,7 @@ mod tests {
         // Nothing is sent without the scope (there is no server here).
         let session = Session::new("id".into(), Arc::new(NoSecrets));
         assert_eq!(
-            session.moderate(&ModRequest::ClearChat, &|_| {}),
+            session.moderate("7", &ModRequest::ClearChat, &|_| {}),
             Err(ActionError::MissingScope)
         );
     }

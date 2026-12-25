@@ -1,0 +1,523 @@
+// Watching other people's channels and moderating their chats
+// (docs/concept.md §5.43): the Channels, Player and Channel Chat panels.
+// Rust (src/watch.rs) has the lists, the chats and the player.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, TextField } from "widgets.slint";
+import { Hint } from "acts.slint";
+import { App, WatchRow, WatchTab } from "app.slint";
+import { ChatList, EmotePicker, StatusLine } from "chat.slint";
+import { HeldMessages, ModeSign } from "moderation.slint";
+import { BrowserDockPanel } from "browser_panel.slint";
+
+// The field to open a channel that is in no list.
+component FindChannel inherits HorizontalLayout {
+    callback asked();
+    spacing: Theme.space-xs;
+
+    function ask() {
+        if name.text != "" {
+            App.watch-find(name.text);
+            name.text = "";
+            root.asked();
+        }
+    }
+    public function focus-field() {
+        name.focus-input();
+    }
+
+    name := TextField {
+        label: @tr("Open a channel by its name");
+        placeholder: @tr("Channel name");
+        accepted => {
+            root.ask();
+        }
+    }
+    Button {
+        icon: Icons.search;
+        text: @tr("Open the channel");
+        tooltip: self.text;
+        enabled: !App.watch-finding && name.text != "";
+        clicked => {
+            root.ask();
+        }
+    }
+}
+
+component ChannelLine inherits Rectangle {
+    in property <WatchRow> item;
+
+    height: root.item.heading ? Theme.size-sm + 16px : lines.preferred-height;
+    border-radius: Theme.radius-sm;
+    background: root.item.heading ? transparent : root.item.playing ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover || chat.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: list-item;
+    accessible-label: root.item.heading ? root.item.name
+        : root.item.live ? @tr("Watch {}: {}, {} viewers", root.item.name, root.item.detail, root.item.viewers)
+        : @tr("Open {}, offline", root.item.name);
+    accessible-action-default => {
+        if !root.item.heading {
+            App.watch-open(root.item.id, false);
+        }
+    }
+
+    if root.item.heading: Text {
+        x: Theme.space-xs;
+        width: parent.width - 2 * Theme.space-xs;
+        text: root.item.name;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        enabled: !root.item.heading;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            App.watch-open(root.item.id, false);
+        }
+    }
+    lines := HorizontalLayout {
+        visible: !root.item.heading;
+        padding: Theme.space-xs;
+        padding-right: 2px;
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.item.name;
+                    color: root.item.live ? Theme.fg-primary : Theme.fg-muted;
+                    font-size: Theme.size-md;
+                    font-weight: 600;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                if root.item.live: Rectangle {
+                    width: 7px;
+                    Rectangle {
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: Theme.live;
+                    }
+                }
+                if root.item.live: Text {
+                    text: root.item.viewers;
+                    color: Theme.fg-muted;
+                    font-size: Theme.size-sm;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+            Text {
+                min-width: 0px;
+                text: root.item.detail;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            chat := Button {
+                icon: Icons.chat;
+                text: @tr("Only the chat of {}", root.item.name);
+                tooltip: self.text;
+                flat: true;
+                checked: root.item.chat;
+                enabled: !root.item.heading;
+                clicked => {
+                    App.watch-open(root.item.id, true);
+                }
+            }
+        }
+    }
+}
+
+// Who the user moderates, and who they follow that is live.
+export component WatchChannelsPanel inherits Panel {
+    title: @tr("CHANNELS");
+
+    FindChannel { }
+    if App.watch-needs-login && App.twitch-code == "": Hint {
+        text: @tr("To list the channels you follow and moderate, Onyxcast needs permissions your Twitch login doesn't have yet.");
+    }
+    if App.watch-needs-login && App.twitch-code == "": HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Log in again");
+            clicked => {
+                App.twitch-login();
+            }
+        }
+    }
+    if App.twitch-code != "": Hint {
+        text: App.twitch-status;
+    }
+    if App.twitch-code != "": HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Open twitch.tv/activate");
+            primary: true;
+            clicked => {
+                App.open-twitch-activation();
+            }
+        }
+    }
+    if App.watch-note != "" && App.twitch-code == "": StatusLine {
+        text: App.watch-note;
+    }
+    ListView {
+        vertical-stretch: 1;
+        min-height: 40px;
+        for row in App.watch-rows: ChannelLine {
+            item: row;
+        }
+    }
+}
+
+// An open chat. A dot: something new in it; a number: messages that wait
+// for a moderator.
+component TabChip inherits Rectangle {
+    in property <WatchTab> tab;
+
+    width: min(content.preferred-width, 190px);
+    height: Theme.control-height - 4px;
+    border-radius: Theme.radius-sm;
+    background: root.tab.active ? Theme.accent.with-alpha(0.26) : touch.has-hover || close.has-hover ? Theme.bg-raised : Theme.bg-app;
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.tab.held > 0 ? @tr("Chat of {}, {} held back", root.tab.name, root.tab.held)
+        : root.tab.unread ? @tr("Chat of {}, new messages", root.tab.name)
+        : @tr("Chat of {}", root.tab.name);
+    accessible-item-selectable: true;
+    accessible-item-selected: root.tab.active;
+    accessible-action-default => {
+        App.watch-show-chat(root.tab.id);
+    }
+
+    touch := TouchArea {
+        clicked => {
+            App.watch-show-chat(root.tab.id);
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.middle && event.kind == PointerEventKind.up {
+                App.watch-close-chat(root.tab.id);
+            }
+        }
+    }
+    content := HorizontalLayout {
+        padding-left: Theme.space-sm;
+        spacing: Theme.space-xs;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.tab.name;
+            color: root.tab.active || root.tab.unread ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-sm + 1px;
+            font-weight: root.tab.active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.tab.held > 0: Text {
+            text: root.tab.held;
+            color: Theme.live;
+            font-size: Theme.size-sm;
+            font-weight: 700;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if root.tab.held == 0 && root.tab.unread: Rectangle {
+            width: 6px;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            close := Button {
+                width: 22px;
+                height: 22px;
+                icon: Icons.close;
+                icon-size: Theme.size-sm;
+                text: @tr("Close the chat of {}", root.tab.name);
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.watch-close-chat(root.tab.id);
+                }
+            }
+        }
+    }
+}
+
+// Other channels' chats, one at a time. Nothing of them gets on stream.
+export component WatchChatPanel inherits Panel {
+    property <bool> picking;
+    property <bool> finding;
+    property <length> text-size: App.chat-text-size > 0px ? App.chat-text-size : Theme.size-md;
+    // What is typed stays with the chat it was typed for.
+    property <string> channel: App.watch-chat-id;
+    property <string> typed-for;
+    init => {
+        root.typed-for = root.channel;
+        message.text = App.watch-draft("", "", root.channel);
+    }
+    changed channel => {
+        message.text = App.watch-draft(root.typed-for, message.text, root.channel);
+        root.typed-for = root.channel;
+        root.picking = false;
+        list.follow-on();
+    }
+
+    title: @tr("CHANNEL CHAT");
+
+    function open-picker() {
+        root.picking = true;
+        App.emote-picker-opened();
+        picker.refilter();
+        picker.focus-search();
+    }
+
+    function close-picker() {
+        root.picking = false;
+        message.focus-keep();
+    }
+
+    FlexboxLayout {
+        spacing: 3px;
+        alignment: start;
+        for tab in App.watch-tabs: TabChip {
+            tab: tab;
+        }
+        Button {
+            height: Theme.control-height - 4px;
+            width: Theme.control-height;
+            icon: Icons.add;
+            text: @tr("Open another chat");
+            tooltip: self.text;
+            flat: true;
+            toggle: true;
+            checked: root.finding;
+            clicked => {
+                root.finding = !root.finding;
+            }
+        }
+    }
+    if root.finding: FindChannel {
+        init => {
+            self.focus-field();
+        }
+        asked => {
+            root.finding = false;
+        }
+    }
+    if App.watch-chat-id == "": Hint {
+        text: @tr("Open a channel in Channels, or with the plus: its chat shows here, and nothing of it gets into your stream.");
+    }
+    if App.watch-chat-note != "": StatusLine {
+        text: App.watch-chat-note;
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: root.picking ? picker.min-height : 40px;
+        background: Theme.bg-app;
+        border-radius: Theme.radius-sm;
+        picker := EmotePicker {
+            visible: root.picking;
+            enabled: root.picking;
+            pick(code) => {
+                let from = min(message.cursor, message.anchor);
+                let to = max(message.cursor, message.anchor);
+                let done = App.emote-insert(message.text, from, to, code);
+                message.text = done.text;
+                message.set-cursor(done.cursor);
+                App.emote-used(code);
+            }
+            close => {
+                root.close-picker();
+            }
+            dismissed => {
+                root.picking = false;
+            }
+        }
+        list := ChatList {
+            visible: !root.picking;
+            lines: App.watch-chat;
+            text-size: root.text-size;
+            platform: false;
+        }
+    }
+    if App.watch-held.length > 0 && !root.picking: HeldMessages {
+        messages: App.watch-held;
+        decide(key, allow) => {
+            App.watch-decide(key, allow);
+        }
+    }
+    if App.watch-sign != "": ModeSign {
+        sign: App.watch-sign;
+        enabled: App.watch-moderates;
+        clicked => {
+            App.watch-settings();
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        message := TextField {
+            label: @tr("Message to {}", App.watch-chat-name);
+            placeholder: App.watch-chat-id == "" ? @tr("No chat is open") : @tr("Message to {}", App.watch-chat-name);
+            enabled: App.watch-can-send;
+            accepted(text) => {
+                if text != "" && App.watch-send(App.watch-chat-id, text) {
+                    self.text = "";
+                    list.follow-on();
+                }
+            }
+        }
+        Button {
+            icon: Icons.emoji;
+            icon-size: Theme.size-lg + 6px;
+            width: Theme.control-height + 8px;
+            text: @tr("Emotes");
+            tooltip: root.picking ? @tr("Close emotes") : @tr("Emotes");
+            flat: true;
+            toggle: true;
+            checked: root.picking;
+            enabled: App.watch-can-send;
+            clicked => {
+                if root.picking {
+                    root.close-picker();
+                } else {
+                    root.open-picker();
+                }
+            }
+        }
+        if App.watch-chat-id != "" && App.watch-playing.id != App.watch-chat-id: Button {
+            icon: Icons.play;
+            text: @tr("Watch {}", App.watch-chat-name);
+            tooltip: self.text;
+            flat: true;
+            clicked => {
+                App.watch-play(App.watch-chat-id);
+            }
+        }
+        if App.watch-moderates: Button {
+            icon: Icons.settings;
+            text: @tr("Chat settings");
+            tooltip: self.text;
+            flat: true;
+            clicked => {
+                App.watch-settings();
+            }
+        }
+    }
+}
+
+// Twitch's own player as a web page, under a strip that says what plays.
+export component WatchPlayerPanel inherits Rectangle {
+    property <bool> shows: App.watch-playing.login-page || App.watch-playing.id != "";
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: Theme.space-xs;
+            padding-left: Theme.space-sm;
+            spacing: 2px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: App.watch-playing.login-page ? @tr("Log in here once: channels you subscribe to then play without ads.")
+                    : App.watch-playing.id == "" ? @tr("Nothing is playing")
+                    : App.watch-playing.title != "" ? App.watch-playing.name + " · " + App.watch-playing.title
+                    : App.watch-playing.name;
+                color: App.watch-playing.id != "" && !App.watch-playing.login-page ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-md;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if App.watch-playing.login-page: Button {
+                text: App.watch-playing.id != "" ? @tr("Back to the player") : @tr("Done");
+                primary: true;
+                clicked => {
+                    App.watch-login-page(false);
+                }
+            }
+            if !App.watch-playing.login-page: Button {
+                icon: Icons.people;
+                text: @tr("Log in to Twitch in the player");
+                tooltip: @tr("Log in to Twitch in the player: it doesn't know Onyxcast's login. Channels you subscribe to then play without ads.");
+                flat: true;
+                clicked => {
+                    App.watch-login-page(true);
+                }
+            }
+            if root.shows: Button {
+                icon: Icons.reload;
+                text: @tr("Reload");
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.reload-browser-dock(App.watch-player-slot);
+                }
+            }
+            if App.watch-playing.id != "" && !App.watch-playing.login-page: Button {
+                icon: Icons.stop;
+                text: @tr("Stop watching");
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.watch-stop();
+                }
+            }
+        }
+        if !root.shows: Rectangle {
+            vertical-stretch: 1;
+            background: Theme.preview-background;
+            VerticalLayout {
+                alignment: center;
+                padding: Theme.space-md;
+                spacing: Theme.space-sm;
+                Text {
+                    text: Icons.play;
+                    font-family: Theme.family-icon;
+                    font-size: Theme.size-lg + 14px;
+                    color: Theme.fg-muted;
+                    horizontal-alignment: center;
+                    accessible-role: none;
+                }
+                Hint {
+                    text: @tr("Pick a channel in Channels to watch it here.");
+                    horizontal-alignment: center;
+                }
+            }
+        }
+        if root.shows: BrowserDockPanel {
+            vertical-stretch: 1;
+            title: App.watch-playing.login-page ? @tr("Twitch login") : App.watch-playing.name;
+            host: App.watch-playing.login-page ? "twitch.tv" : "player.twitch.tv";
+            geometry-changed => {
+                App.browser-geometry(App.watch-player-slot, self.px-x, self.px-y, self.px-width, self.px-height);
+            }
+            mouse(kind, button, x, y, shift, control, alt) => {
+                App.browser-mouse(App.watch-player-slot, kind, button, x, y, shift, control, alt);
+            }
+            wheel(x, y, dx, dy, shift, control, alt) => {
+                App.browser-wheel(App.watch-player-slot, x, y, dx, dy, shift, control, alt);
+            }
+            key(text, down, shift, control, alt) => {
+                App.browser-key(App.watch-player-slot, text, down, shift, control, alt);
+            }
+            focus-changed(focus) => {
+                App.browser-focus(App.watch-player-slot, focus);
+            }
+        }
+    }
+}

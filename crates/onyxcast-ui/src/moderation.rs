@@ -3,6 +3,9 @@
 //! modes. Which messages are removed is kept with the messages
 //! (`services.rs`).
 //!
+//! The same goes for other people's chats the user moderates (§5.43): each
+//! has its own modes, held messages and bans ([`Chat`]).
+//!
 //! Nothing polls: Twitch's events say what changes, wherever it was done.
 //! What the streamer removes leaves the picture at the click, before Twitch
 //! has answered, and stays out of it even if Twitch refuses.
@@ -15,7 +18,7 @@ use std::time::{Duration, Instant};
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::{
     ActionError, Blocked, ChatMessage, ChatModes, Connection, HeldMessage, HeldReason, ModRequest,
-    ModUpdate, ModeChange, Service, TwitchAccess,
+    ModUpdate, ModeChange, Service, TwitchAccess, WatchRequest,
 };
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
@@ -52,9 +55,20 @@ pub(crate) enum ModAction {
     LogIn,
 }
 
+/// Whose chat it is about.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Chat {
+    /// The streamer's own, which can be on stream.
+    #[default]
+    Own,
+    /// Another channel's, by its id (`watch.rs`).
+    Other(String),
+}
+
 /// A chat message as its menu needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Facts {
+    pub chat: Chat,
     pub key: u64,
     /// Twitch's id of the message.
     pub id: String,
@@ -188,11 +202,9 @@ fn reason(reason: HeldReason) -> &'static str {
     }
 }
 
-/// What belongs to one Twitch login.
+/// What belongs to one chat.
 #[derive(Default)]
 struct Data {
-    /// `None` while logged out.
-    access: Option<TwitchAccess>,
     /// `None` until Twitch said.
     modes: Option<ChatModes>,
     shield: bool,
@@ -203,7 +215,13 @@ struct Data {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) window: RefCell<Option<ChatSettingsWindow>>,
+    /// The Twitch login's rights; `None` while logged out.
+    access: RefCell<Option<TwitchAccess>>,
     data: RefCell<Data>,
+    /// Other chats, by channel id.
+    others: RefCell<HashMap<String, Data>>,
+    /// The chat the dialog is about.
+    dialog: RefCell<Chat>,
     held: Rc<VecModel<HeldRow>>,
     /// Takes the next held message away whose time is over.
     held_timer: Timer,
@@ -211,6 +229,16 @@ pub(crate) struct State {
     stamp: Cell<i32>,
     /// The message the open menu is about: it may leave the list meanwhile.
     menu: RefCell<Option<Facts>>,
+}
+
+impl State {
+    /// A chat's data, made new for a chat that has none.
+    fn with<T>(&self, chat: &Chat, f: impl FnOnce(&mut Data) -> T) -> T {
+        match chat {
+            Chat::Own => f(&mut self.data.borrow_mut()),
+            Chat::Other(id) => f(self.others.borrow_mut().entry(id.clone()).or_default()),
+        }
+    }
 }
 
 // --- The menu on a message --------------------------------------------------------
@@ -295,19 +323,18 @@ fn entries(facts: &Facts, ban: Option<Ban>, blocked: Option<Blocked>) -> Vec<Ent
 /// The menu for the message with this key; `None` if it is gone, or there
 /// is nothing to do about it.
 pub(crate) fn menu(shell: &Shell, key: u64) -> Option<Vec<Entry>> {
-    let facts = crate::services::message_facts(shell, key)?;
+    let facts = crate::services::message_facts(shell, key)
+        .or_else(|| crate::watch::message_facts(shell, key))?;
     let state = &shell.services.moderation;
-    let data = state.data.borrow();
-    let blocked = match &data.access {
+    let blocked = match &*state.access.borrow() {
         None => Some(Blocked::NotConnected),
         Some(access) if !access.moderates() => Some(Blocked::MissingScope),
         Some(_) => None,
     };
-    let entries = entries(
-        &facts,
-        data.bans.get(&facts.user_id, Instant::now()),
-        blocked,
-    );
+    let ban = state.with(&facts.chat, |data| {
+        data.bans.get(&facts.user_id, Instant::now())
+    });
+    let entries = entries(&facts, ban, blocked);
     *state.menu.borrow_mut() = Some(facts);
     Some(entries)
 }
@@ -318,37 +345,51 @@ pub(crate) fn run(shell: &Shell, action: ModAction) {
         facts.as_ref().filter(|f| f.key == key).cloned()
     };
     match action {
-        ModAction::LogIn => open(shell),
+        ModAction::LogIn => open(shell, Chat::Own),
         ModAction::Delete(key) => {
             if let Some(f) = facts(key) {
-                crate::services::take_from_stream(shell, Removal::Message(&f.id));
-                send(shell, ModRequest::DeleteMessage(f.id));
+                take_from_stream(shell, &f.chat, Removal::Message(&f.id));
+                send(shell, &f.chat, ModRequest::DeleteMessage(f.id));
             }
         }
         ModAction::Timeout(key, seconds) => {
-            if let Some(Facts { user_id, .. }) = facts(key) {
-                crate::services::take_from_stream(shell, Removal::User(&user_id));
-                send(shell, ModRequest::Timeout { user_id, seconds });
+            if let Some(Facts { chat, user_id, .. }) = facts(key) {
+                take_from_stream(shell, &chat, Removal::User(&user_id));
+                send(shell, &chat, ModRequest::Timeout { user_id, seconds });
             }
         }
         ModAction::Lift(key) => {
-            if let Some(Facts { user_id, .. }) = facts(key) {
-                send(shell, ModRequest::Unban { user_id });
+            if let Some(Facts { chat, user_id, .. }) = facts(key) {
+                send(shell, &chat, ModRequest::Unban { user_id });
             }
         }
         ModAction::Ban(key) => {
-            if let Some(Facts { user, user_id, .. }) = facts(key) {
-                confirm::ask(
-                    shell,
-                    tr!("Ban a viewer"),
-                    &tr!(
+            if let Some(Facts {
+                chat,
+                user,
+                user_id,
+                ..
+            }) = facts(key)
+            {
+                let question = match name_of(shell, &chat) {
+                    None => tr!(
                         "Ban {0} from your chat for good? All their messages are removed.",
                         user
                     ),
+                    Some(channel) => tr!(
+                        "Ban {0} from the chat of {1} for good? All their messages are removed.",
+                        user,
+                        channel
+                    ),
+                };
+                confirm::ask(
+                    shell,
+                    tr!("Ban a viewer"),
+                    &question,
                     confirm::Kind::Acts(tr!("Ban")),
                     move |shell| {
-                        crate::services::take_from_stream(shell, Removal::User(&user_id));
-                        send(shell, ModRequest::Ban { user_id });
+                        take_from_stream(shell, &chat, Removal::User(&user_id));
+                        send(shell, &chat, ModRequest::Ban { user_id });
                     },
                 );
             }
@@ -356,38 +397,94 @@ pub(crate) fn run(shell: &Shell, action: ModAction) {
     }
 }
 
-fn send(shell: &Shell, request: ModRequest) {
-    shell.services.with_twitch(|t| t.moderate(request));
+fn send(shell: &Shell, chat: &Chat, request: ModRequest) {
+    shell.services.with_twitch(|t| match chat {
+        Chat::Own => t.moderate(request),
+        Chat::Other(channel) => t.watch(WatchRequest::Moderate {
+            channel: channel.clone(),
+            request,
+        }),
+    });
+}
+
+/// Only the own chat is ever on stream.
+fn take_from_stream(shell: &Shell, chat: &Chat, which: Removal) {
+    if *chat == Chat::Own {
+        crate::services::take_from_stream(shell, which);
+    }
+}
+
+fn remove_messages(shell: &Shell, chat: &Chat, which: Removal) {
+    match chat {
+        Chat::Own => crate::services::remove_messages(shell, which),
+        Chat::Other(channel) => crate::watch::remove_messages(shell, channel, which),
+    }
+}
+
+/// The name of another channel; `None` for the own chat.
+fn name_of(shell: &Shell, chat: &Chat) -> Option<String> {
+    match chat {
+        Chat::Own => None,
+        Chat::Other(channel) => Some(crate::watch::name(shell, channel)),
+    }
 }
 
 // --- News from Twitch ---------------------------------------------------------------
 
 /// Whether a message is from the streamer's own account.
 pub(crate) fn is_own(shell: &Shell, message: &ChatMessage) -> bool {
-    let data = shell.services.moderation.data.borrow();
-    (data.access.as_ref()).is_some_and(|a| a.user_id == message.user_id)
+    let access = shell.services.moderation.access.borrow();
+    (access.as_ref()).is_some_and(|a| a.user_id == message.user_id)
+}
+
+/// The Twitch login's rights; `None` while logged out.
+pub(crate) fn access(shell: &Shell) -> Option<TwitchAccess> {
+    shell.services.moderation.access.borrow().clone()
 }
 
 /// Someone's message arrived as usual: they can write, and it is not held
 /// (any more).
-pub(crate) fn arrived(shell: &Shell, message: &ChatMessage) {
-    let held = {
-        let mut data = shell.services.moderation.data.borrow_mut();
+pub(crate) fn arrived(shell: &Shell, chat: &Chat, message: &ChatMessage) {
+    let held = shell.services.moderation.with(chat, |data| {
         data.bans.lift(&message.user_id);
         let held = (data.held.list.iter()).any(|h| h.message.id == message.id);
         if held {
             data.held.decided(&message.id);
         }
         held
-    };
+    });
     if held {
         show_held(shell);
     }
 }
 
 pub(crate) fn logged_in(shell: &Shell, access: &TwitchAccess) {
-    shell.services.moderation.data.borrow_mut().access = Some(access.clone());
+    *shell.services.moderation.access.borrow_mut() = Some(access.clone());
     render(shell);
+}
+
+/// Another channel's chat is closed.
+pub(crate) fn forget(shell: &Shell, channel: &str) {
+    let state = &shell.services.moderation;
+    state.others.borrow_mut().remove(channel);
+    if *state.dialog.borrow() == Chat::Other(channel.to_owned()) {
+        close(shell);
+    }
+    show_held(shell);
+}
+
+/// How many messages wait for an answer in another channel's chat.
+pub(crate) fn held_in(shell: &Shell, channel: &str) -> usize {
+    let others = shell.services.moderation.others.borrow();
+    others.get(channel).map_or(0, |data| data.held.list.len())
+}
+
+/// What restricts another channel's chat, in one line.
+pub(crate) fn sign_of(shell: &Shell, channel: &str) -> String {
+    let others = shell.services.moderation.others.borrow();
+    others.get(channel).map_or_else(String::new, |data| {
+        sign(data.modes.unwrap_or_default(), data.shield)
+    })
 }
 
 /// The Twitch connection changed: what belongs to the login goes with it,
@@ -397,76 +494,87 @@ pub(crate) fn connection_changed(shell: &Shell, connection: &Connection) {
         connection,
         Connection::Off | Connection::Authorizing { .. } | Connection::Failed { .. }
     ) {
-        *shell.services.moderation.data.borrow_mut() = Data::default();
+        let state = &shell.services.moderation;
+        *state.access.borrow_mut() = None;
+        *state.data.borrow_mut() = Data::default();
+        state.others.borrow_mut().clear();
         show_held(shell);
         render(shell);
     }
 }
 
-pub(crate) fn apply(shell: &Shell, update: ModUpdate) {
+pub(crate) fn apply(shell: &Shell, chat: &Chat, update: ModUpdate) {
     let state = &shell.services.moderation;
     match update {
         ModUpdate::MessageDeleted { id } => {
-            crate::services::remove_messages(shell, Removal::Message(&id));
+            remove_messages(shell, chat, Removal::Message(&id));
         }
         ModUpdate::UserCleared { user_id } => {
-            crate::services::remove_messages(shell, Removal::User(&user_id));
-            (state.data.borrow_mut().bans).cleared(&user_id, Instant::now());
+            remove_messages(shell, chat, Removal::User(&user_id));
+            state.with(chat, |d| d.bans.cleared(&user_id, Instant::now()));
         }
-        ModUpdate::ChatCleared => crate::services::remove_messages(shell, Removal::All),
-        ModUpdate::RemovedMessage(message) => crate::services::add_removed(shell, &message),
+        ModUpdate::ChatCleared => remove_messages(shell, chat, Removal::All),
+        ModUpdate::RemovedMessage(message) => match chat {
+            Chat::Own => crate::services::add_removed(shell, &message),
+            Chat::Other(channel) => crate::watch::add_removed(shell, channel, &message),
+        },
         ModUpdate::Banned { user_id } => {
-            state.data.borrow_mut().bans.set(&user_id, Ban::Forever);
+            state.with(chat, |d| d.bans.set(&user_id, Ban::Forever));
         }
         ModUpdate::Modes(modes) => {
-            state.data.borrow_mut().modes = Some(modes);
+            state.with(chat, |d| d.modes = Some(modes));
             render(shell);
         }
         ModUpdate::Shield(on) => {
-            state.data.borrow_mut().shield = on;
+            state.with(chat, |d| d.shield = on);
             render(shell);
         }
         ModUpdate::Held(message) => {
-            (state.data.borrow_mut().held).add(message, Instant::now());
+            state.with(chat, |d| d.held.add(message, Instant::now()));
             show_held(shell);
         }
         ModUpdate::Decided { id } => {
-            state.data.borrow_mut().held.decided(&id);
+            state.with(chat, |d| d.held.decided(&id));
             show_held(shell);
         }
-        ModUpdate::Done(request, result) => done(shell, request, result),
+        ModUpdate::Done(request, result) => done(shell, chat, request, result),
     }
 }
 
 /// How a request went. The events tell what it changed; here is what they
 /// leave out, and why it failed.
-fn done(shell: &Shell, request: ModRequest, result: Result<(), ActionError>) {
+fn done(shell: &Shell, chat: &Chat, request: ModRequest, result: Result<(), ActionError>) {
     let state = &shell.services.moderation;
     if let Err(error) = &result {
-        tell(shell, &said(Service::Twitch, &error.to_string()));
+        tell(shell, chat, &said(Service::Twitch, &error.to_string()));
     }
     let ok = result.is_ok();
     match request {
         ModRequest::DeleteMessage(id) if ok => {
-            crate::services::remove_messages(shell, Removal::Message(&id));
+            remove_messages(shell, chat, Removal::Message(&id));
         }
         ModRequest::Timeout { user_id, seconds } if ok => {
-            crate::services::remove_messages(shell, Removal::User(&user_id));
+            remove_messages(shell, chat, Removal::User(&user_id));
             let end = Instant::now() + Duration::from_secs(seconds.into());
-            (state.data.borrow_mut().bans).set(&user_id, Ban::Until(end));
+            state.with(chat, |d| d.bans.set(&user_id, Ban::Until(end)));
         }
         ModRequest::Ban { user_id } if ok => {
-            crate::services::remove_messages(shell, Removal::User(&user_id));
-            state.data.borrow_mut().bans.set(&user_id, Ban::Forever);
+            remove_messages(shell, chat, Removal::User(&user_id));
+            state.with(chat, |d| d.bans.set(&user_id, Ban::Forever));
         }
         ModRequest::Unban { user_id } if ok => {
-            state.data.borrow_mut().bans.lift(&user_id);
+            state.with(chat, |d| d.bans.lift(&user_id));
             // Nothing else shows it.
-            shell.notice(tr!("They can write in your chat again"));
+            match name_of(shell, chat) {
+                None => shell.notice(tr!("They can write in your chat again")),
+                Some(channel) => {
+                    shell.notice(&tr!("They can write in the chat of {0} again", channel));
+                }
+            }
         }
         ModRequest::Decide { id, .. } => {
             if !ok {
-                state.data.borrow_mut().held.unanswered(&id);
+                state.with(chat, |d| d.held.unanswered(&id));
             }
             show_held(shell);
         }
@@ -483,9 +591,11 @@ fn done(shell: &Shell, request: ModRequest, result: Result<(), ActionError>) {
 
 /// Says why something failed: in the dialog while it is open, else as a
 /// notice.
-fn tell(shell: &Shell, text: &str) {
-    if let Some(window) = &*shell.services.moderation.window.borrow()
+fn tell(shell: &Shell, chat: &Chat, text: &str) {
+    let state = &shell.services.moderation;
+    if let Some(window) = &*state.window.borrow()
         && window.window().is_visible()
+        && *state.dialog.borrow() == *chat
     {
         window.set_problem(text.into());
     } else {
@@ -494,13 +604,22 @@ fn tell(shell: &Shell, text: &str) {
 }
 
 /// Shows the held messages, and waits for the next one's time to be over.
-fn show_held(shell: &Shell) {
+pub(crate) fn show_held(shell: &Shell) {
     let state = &shell.services.moderation;
     let now = Instant::now();
-    let mut data = state.data.borrow_mut();
-    data.held.expire(now);
-    set_rows(&state.held, data.held.rows());
-    let Some(next) = data.held.list.iter().map(|h| h.until).min() else {
+    let next = {
+        let (mut own, mut others) = (state.data.borrow_mut(), state.others.borrow_mut());
+        own.held.expire(now);
+        set_rows(&state.held, own.held.rows());
+        others.values_mut().for_each(|d| d.held.expire(now));
+        let shown = crate::watch::shown(shell);
+        let rows = (others.get(&shown)).map_or_else(Vec::new, |d| d.held.rows());
+        set_rows(crate::watch::held(shell), rows);
+        let all = std::iter::once(&*own).chain(others.values());
+        all.flat_map(|d| &d.held.list).map(|h| h.until).min()
+    };
+    crate::watch::show_tabs(shell);
+    let Some(next) = next else {
         state.held_timer.stop();
         return;
     };
@@ -577,12 +696,12 @@ fn texts(list: impl IntoIterator<Item = String>) -> ModelRc<slint::SharedString>
     ))
 }
 
-fn fill(app: &App, data: &Data, stamp: i32) {
+fn fill(app: &App, access: Option<&TwitchAccess>, data: &Data, stamp: i32) {
     let modes = data.modes.unwrap_or_default();
     let (slow, followers) = (slow_times(modes), follow_times(modes));
     app.set_chat_modes(ChatModeData {
-        logged_in: data.access.is_some(),
-        needs_login: data.access.as_ref().is_some_and(|a| !a.moderates()),
+        logged_in: access.is_some(),
+        needs_login: access.is_some_and(|a| !a.moderates()),
         known: data.modes.is_some(),
         slow: index_of(&slow, modes.slow),
         followers: index_of(&followers, modes.followers),
@@ -599,8 +718,20 @@ fn fill(app: &App, data: &Data, stamp: i32) {
 
 fn render(shell: &Shell) {
     let state = &shell.services.moderation;
-    let data = state.data.borrow();
-    shell.each_app(|app| fill(app, &data, state.stamp.get()));
+    let (access, stamp) = (state.access.borrow(), state.stamp.get());
+    {
+        let data = state.data.borrow();
+        shell.each_app(|app| fill(app, access.as_ref(), &data, stamp));
+    }
+    // The dialog's own window shows the chat it is about.
+    let dialog = state.dialog.borrow();
+    if *dialog != Chat::Own
+        && let Some(window) = &*state.window.borrow()
+    {
+        let app = window.global::<App>();
+        state.with(&dialog, |data| fill(&app, access.as_ref(), data, stamp));
+    }
+    crate::watch::show_sign(shell);
 }
 
 /// The texts again, after the language changed.
@@ -613,24 +744,22 @@ pub(crate) fn refresh_texts(shell: &Shell) {
 pub(crate) fn bind_app(shell: &Shell, app: &App) {
     let state = &shell.services.moderation;
     app.set_chat_held(ModelRc::from(state.held.clone()));
-    fill(app, &state.data.borrow(), state.stamp.get());
+    fill(
+        app,
+        state.access.borrow().as_ref(),
+        &state.data.borrow(),
+        state.stamp.get(),
+    );
     app.on_chat_reveal(|key| {
         defer(move |shell| {
             if let Ok(key) = u64::try_from(key) {
                 crate::services::reveal(shell, key);
+                crate::watch::reveal(shell, key);
             }
         });
     });
-    app.on_chat_decide(|key, allow| {
-        defer(move |shell| {
-            let id = (shell.services.moderation.data.borrow_mut().held).answer(key);
-            if let Some(id) = id {
-                show_held(shell);
-                send(shell, ModRequest::Decide { id, allow });
-            }
-        });
-    });
-    app.on_chat_settings(|| defer(open));
+    app.on_chat_decide(|key, allow| defer(move |shell| decide(shell, &Chat::Own, key, allow)));
+    app.on_chat_settings(|| defer(|shell| open(shell, Chat::Own)));
     app.on_chat_set_slow(|index| {
         defer(move |shell| set_time(shell, index, slow_times, ModeChange::Slow));
     });
@@ -654,6 +783,15 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.on_chat_clear(|| defer(ask_clear));
 }
 
+/// Lets a held message through, or not.
+pub(crate) fn decide(shell: &Shell, chat: &Chat, key: i32, allow: bool) {
+    let id = (shell.services.moderation).with(chat, |data| data.held.answer(key));
+    if let Some(id) = id {
+        show_held(shell);
+        send(shell, chat, ModRequest::Decide { id, allow });
+    }
+}
+
 /// Sets a mode to the time at `index` of its list, if that is another one.
 fn set_time(
     shell: &Shell,
@@ -661,8 +799,9 @@ fn set_time(
     list: fn(ChatModes) -> Vec<Option<u32>>,
     mode: fn(Option<u32>) -> ModeChange,
 ) {
-    let modes = shell.services.moderation.data.borrow().modes;
-    let Some(modes) = modes else {
+    let state = &shell.services.moderation;
+    let dialog = state.dialog.borrow().clone();
+    let Some(modes) = state.with(&dialog, |data| data.modes) else {
         return;
     };
     let list = list(modes);
@@ -678,46 +817,59 @@ fn set_time(
     }
 }
 
+/// Changes the chat the dialog is about.
 fn change(shell: &Shell, request: ModRequest) {
-    if let Some(window) = &*shell.services.moderation.window.borrow() {
+    let state = &shell.services.moderation;
+    if let Some(window) = &*state.window.borrow() {
         window.set_problem("".into());
     }
-    send(shell, request);
+    send(shell, &state.dialog.borrow(), request);
 }
 
 fn ask_clear(shell: &Shell) {
+    let chat = shell.services.moderation.dialog.borrow().clone();
+    let question = match name_of(shell, &chat) {
+        None => {
+            tr!("Remove all messages from your Twitch chat, for everyone? This can't be undone.")
+                .to_owned()
+        }
+        Some(channel) => tr!(
+            "Remove all messages from the chat of {0}, for everyone? This can't be undone.",
+            channel
+        ),
+    };
     confirm::ask(
         shell,
         tr!("Clear the chat"),
-        tr!("Remove all messages from your Twitch chat, for everyone? This can't be undone."),
+        &question,
         confirm::Kind::Deletes(tr!("Clear")),
-        |shell| {
-            crate::services::take_from_stream(shell, Removal::All);
-            change(shell, ModRequest::ClearChat);
+        move |shell| {
+            take_from_stream(shell, &chat, Removal::All);
+            send(shell, &chat, ModRequest::ClearChat);
         },
     );
 }
 
 // --- The dialog ----------------------------------------------------------------------
 
-/// Opens the dialog with the chat's modes.
-fn open(shell: &Shell) {
+/// Opens the dialog with a chat's modes.
+pub(crate) fn open(shell: &Shell, chat: Chat) {
     let state = &shell.services.moderation;
     if state.window.borrow().is_none() && !create(shell) {
         return;
     }
     // Reading them after the login did not work: once more.
-    let unknown = {
-        let data = state.data.borrow();
-        data.access.is_some() && data.modes.is_none()
-    };
+    let unknown = state.access.borrow().is_some() && state.with(&chat, |data| data.modes.is_none());
     if unknown {
-        send(shell, ModRequest::ReadModes);
+        send(shell, &chat, ModRequest::ReadModes);
     }
+    let channel = name_of(shell, &chat).unwrap_or_default();
+    *state.dialog.borrow_mut() = chat;
     state.stamp.set(state.stamp.get().wrapping_add(1));
     render(shell);
     if let Some(window) = &*state.window.borrow() {
         window.set_problem("".into());
+        window.set_channel(channel.into());
         crate::docking::show(shell, window);
         crate::zoom::rescale_others_soon();
         window.invoke_focus_first();
@@ -767,6 +919,7 @@ mod tests {
 
     fn facts() -> Facts {
         Facts {
+            chat: Chat::Own,
             key: 7,
             id: "m".into(),
             user: "Ada".into(),

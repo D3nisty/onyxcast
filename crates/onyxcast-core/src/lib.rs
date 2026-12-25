@@ -142,8 +142,8 @@ pub use settings::{
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GameSettings, GoalKind,
     GoalSettings, HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition,
     ProjectorKind, ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings,
-    TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WindowSettings, app_dir,
-    default_device,
+    TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WatchSettings, WatchedChannel,
+    WindowSettings, app_dir, default_device,
 };
 pub use sources::{
     CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, LABEL_SOURCE, LOL_SOURCE,

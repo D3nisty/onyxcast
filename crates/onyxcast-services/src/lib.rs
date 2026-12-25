@@ -55,6 +55,9 @@ pub use twitch::rewards::{
     MAX_REWARDS, REWARD_COOLDOWN, REWARD_COST, REWARD_PROMPT, REWARD_TITLE, Reward, RewardNews,
     RewardParts, RewardRequest,
 };
+pub use twitch::watch::{
+    WatchChannel, WatchChat, WatchNews, WatchRequest, WatchState, WatchStream,
+};
 pub use updates::{
     NewVersion, is_newer_version, may_look_for_versions, newer_version, release_page,
 };
@@ -443,6 +446,9 @@ pub enum ServiceEvent {
     Twitch(TwitchUpdate),
     /// News for moderating the Twitch chat (removed messages, modes, …).
     Moderation(ModUpdate),
+    /// News about other people's channels. Their messages come only here:
+    /// nothing that plays into the stream listens to it.
+    Watch(WatchNews),
     /// Something the user asked for failed (sending chat, changing the
     /// title, …). For a notice.
     Problem(Service, String),
