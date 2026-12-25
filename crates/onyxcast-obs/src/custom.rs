@@ -156,6 +156,11 @@ pub enum Setting {
         name: &'static str,
         label: &'static str,
     },
+    /// A text to read, nothing to set.
+    Info {
+        name: &'static str,
+        text: &'static str,
+    },
 }
 
 impl Setting {
@@ -170,7 +175,8 @@ impl Setting {
             | Self::Live { name, .. }
             | Self::Choice { name, .. }
             | Self::Text { name, .. }
-            | Self::Button { name, .. } => name,
+            | Self::Button { name, .. }
+            | Self::Info { name, .. } => name,
         }
     }
 }
@@ -295,7 +301,8 @@ pub(crate) fn set_texts(kind: &FrameSourceType) {
                 Setting::Bool { name, label, .. }
                 | Setting::Color { name, label, .. }
                 | Setting::Live { name, label, .. }
-                | Setting::Button { name, label } => (*name, *label, ""),
+                | Setting::Button { name, label }
+                | Setting::Info { name, text: label } => (*name, *label, ""),
                 // The filter goes where other settings keep their suffix.
                 Setting::Path {
                     name,
@@ -405,7 +412,7 @@ unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::ob
                 Setting::List { .. } | Setting::Choice { .. } | Setting::Text { .. } => {
                     sys::obs_data_set_default_string(settings, name.as_ptr(), suffix.as_ptr());
                 }
-                Setting::Button { .. } => {}
+                Setting::Button { .. } | Setting::Info { .. } => {}
             }
         }
     }
@@ -499,6 +506,14 @@ unsafe extern "C" fn get_properties(
                         sys::OBS_TEXT_DEFAULT
                     };
                     sys::obs_properties_add_text(props, name.as_ptr(), label.as_ptr(), kind);
+                }
+                Setting::Info { .. } => {
+                    sys::obs_properties_add_text(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        sys::OBS_TEXT_INFO,
+                    );
                 }
                 Setting::Button { .. } => {
                     sys::obs_properties_add_button(

@@ -20,6 +20,9 @@ pub const LABEL_SOURCE: &str = "onyxcast_label";
 pub const CREDITS_SOURCE: &str = "onyxcast_credits";
 /// The libobs type id of the win/loss counter (registered by the UI).
 pub const COUNTER_SOURCE: &str = "onyxcast_counter";
+/// The libobs type id of the League of Legends match history (registered by
+/// the UI).
+pub const LOL_SOURCE: &str = "onyxcast_lol_history";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -68,11 +71,13 @@ pub enum SourceKind {
     Credits,
     /// Won and lost games.
     Counter,
+    /// The user's last League of Legends games.
+    LolHistory,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 21] = [
+    pub const ALL: [SourceKind; 22] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -94,6 +99,7 @@ impl SourceKind {
         SourceKind::Label,
         SourceKind::Credits,
         SourceKind::Counter,
+        SourceKind::LolHistory,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -120,6 +126,7 @@ impl SourceKind {
             SourceKind::Label => tr!("Stream Label"),
             SourceKind::Credits => tr!("End Credits"),
             SourceKind::Counter => tr!("Win/Loss Counter"),
+            SourceKind::LolHistory => tr!("LoL Match History"),
         }
     }
 
@@ -147,6 +154,7 @@ impl SourceKind {
             SourceKind::Label => "label",
             SourceKind::Credits => "credits",
             SourceKind::Counter => "counter",
+            SourceKind::LolHistory => "lol_history",
         }
     }
 
@@ -179,6 +187,7 @@ impl SourceKind {
             SourceKind::Label => tr!("latest follower, sub or tip"),
             SourceKind::Credits => tr!("everyone who supported this stream"),
             SourceKind::Counter => tr!("games won and lost, and the win rate"),
+            SourceKind::LolHistory => tr!("your last League of Legends games"),
         }
     }
 
@@ -204,6 +213,7 @@ impl SourceKind {
                 | SourceKind::Label
                 | SourceKind::Credits
                 | SourceKind::Counter
+                | SourceKind::LolHistory
         )
     }
 
@@ -250,6 +260,7 @@ impl SourceKind {
             SourceKind::Label => LABEL_SOURCE,
             SourceKind::Credits => CREDITS_SOURCE,
             SourceKind::Counter => COUNTER_SOURCE,
+            SourceKind::LolHistory => LOL_SOURCE,
         }
     }
 
@@ -303,7 +314,8 @@ impl SourceKind {
             | SourceKind::VTubeStudio
             | SourceKind::Timer
             | SourceKind::Label
-            | SourceKind::Counter => Data::new(),
+            | SourceKind::Counter
+            | SourceKind::LolHistory => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

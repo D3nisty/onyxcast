@@ -328,6 +328,16 @@ fn guide(kind: SourceKind) -> Guide {
                 "The hotkeys for win, loss and reset are in the settings, under Hotkeys. All counters show the same numbers."
             ),
         ),
+        K::LolHistory => (
+            C::Stream,
+            tr!("Your last League of Legends games as a list on stream."),
+            [
+                tr!("Add it and allow it to read your games; before that nothing is read."),
+                tr!("Finished games appear by themselves, with your own numbers only."),
+                tr!("If it says “Unknown”, set the result with a button in the properties."),
+            ],
+            crate::lol_source::RIOT_NOTICE,
+        ),
         K::VTubeStudio => (
             C::Camera,
             tr!(

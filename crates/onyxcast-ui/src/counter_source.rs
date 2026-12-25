@@ -28,8 +28,8 @@ const MAX_WIDTH: f32 = 3840.0;
 /// The title's size, compared to the numbers'.
 const TITLE: f32 = 0.45;
 /// 0xAABBGGRR, like OBS.
-const GREEN: u32 = 0xFF7A_E06E;
-const RED: u32 = 0xFF7A_7AFF;
+pub(crate) const GREEN: u32 = 0xFF7A_E06E;
+pub(crate) const RED: u32 = 0xFF7A_7AFF;
 
 // --- The score ---------------------------------------------------------------------
 
@@ -60,14 +60,19 @@ pub(crate) enum Change {
     Reset,
     /// Takes the last change back, and the other way round.
     Undo,
+    /// A game was counted wrong (§5.40).
+    TakeWin,
+    TakeLoss,
 }
 
 impl Change {
-    const ALL: [Self; 5] = [Self::Win, Self::Loss, Self::Draw, Self::Reset, Self::Undo];
+    /// Those with a button.
+    const BUTTONS: [Self; 5] = [Self::Win, Self::Loss, Self::Draw, Self::Reset, Self::Undo];
 
     /// The name of its button.
     fn id(self) -> &'static str {
         match self {
+            Self::TakeWin | Self::TakeLoss => "",
             Self::Win => "win",
             Self::Loss => "loss",
             Self::Draw => "draw",
@@ -99,6 +104,8 @@ impl File {
             Change::Draw => new.draws = new.draws.saturating_add(1),
             Change::Reset => new = Count::default(),
             Change::Undo => new = self.before,
+            Change::TakeWin => new.wins = new.wins.saturating_sub(1),
+            Change::TakeLoss => new.losses = new.losses.saturating_sub(1),
         }
         if new != self.count {
             self.before = self.count;
@@ -175,6 +182,12 @@ impl Score {
                 inner.file.seen = now;
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> (u32, u32, u32) {
+        let count = self.inner.lock().unwrap().file.count;
+        (count.wins, count.losses, count.draws)
     }
 
     /// The same for a hotkey; without a counter it does nothing and says
@@ -385,7 +398,7 @@ impl FrameSource for CounterSource {
     }
 
     fn press(&mut self, name: &str) {
-        if let Some(change) = Change::ALL.into_iter().find(|c| c.id() == name) {
+        if let Some(change) = Change::BUTTONS.into_iter().find(|c| c.id() == name) {
             self.score.apply(change, now());
         }
     }
@@ -741,7 +754,7 @@ mod tests {
         assert!(hides(Layout::Short, true, "win_word"));
         assert!(!hides(Layout::Words, true, "draw_word"));
         assert!(hides(Layout::Column, false, "draw") && !hides(Layout::Column, true, "draw"));
-        for change in Change::ALL {
+        for change in Change::BUTTONS {
             assert!(!hides(Layout::Words, true, change.id()));
         }
     }

@@ -901,6 +901,30 @@ A source (`counter`, `counter_source.rs`) in the style of the widgets of §5.37:
 
 The files of the widgets are read and written by `saved.rs`.
 
+### 5.40 LoL match history
+
+A source (`lol_history`, `lol_source.rs`) in the style of the widgets of §5.37 that lists the user's last League of Legends games as text: result, champion, kills / deaths / assists, and if wanted mode, length and time (the day for older ones), 1 to 10 games in columns.
+
+**Riot's rules.** Onyxcast is registered in Riot's developer portal and was approved on 2026-12-25. **The feature has to stay within what was described there.** Anything more, for instance another address of the game, data about other players, statistics or ratings, needs a change of the registration and Riot's answer first. In particular:
+
+- **Only the documented Live Client Data API** that the running game offers on this PC, and only four of its addresses (`https://127.0.0.1:2999/liveclientdata/` + `gamestats`, `activeplayername`, `playerlist`, `eventdata`). No key, no Riot server, no League client (its API and its lockfile stay untouched), nothing read from the game's memory.
+- **Only the user's own line** of the player list is kept (`lol.rs` in `onyxcast-services`); the others never leave that module, aren't shown and aren't saved. A running game isn't shown either, only finished ones.
+- **Riot's legal notice** stands word for word, in English, in the add dialog and in the source's properties.
+- **Text only:** none of Riot's pictures, logos or fonts.
+- **Off at first:** nothing is asked before the user turns on "Read my games from League of Legends on this PC" in a source.
+
+**Watching** (`lol_history.rs`): one thread for all sources, and only while there is one with the setting on. It asks every 15 seconds while no game runs, and every 3 in one. The game signs its certificate itself; it is accepted by an HTTP client that asks this one address only, without a proxy and without following redirects.
+
+**The end of a game:** games tell their end with an event `GameEnd` and a `Result`, but Riot's documentation doesn't list it, so it is optional. If the game goes away without it (nobody answers three times in a row), the game is written down as "Unknown", and the user says with a button how it ended. If the same game goes on after a crash or a restart of Onyxcast (same champion and mode, and its clock fits), the line is replaced, not doubled. Games under a minute, the practice tool and watching others don't count.
+
+**Without a game yet** the list is empty. So that it can be placed and styled, made-up games show for 15 seconds in a new source (not while streaming) and for 4 after a setting was changed.
+
+**Win/loss counter:** if wanted, a game with a result is counted there (§5.39). A corrected or deleted game is taken back.
+
+**Saved** in `lol_matches.toml`, on this PC only, apart for each Riot ID, up to 30 games; the log never has any of it. "Delete all games" empties the file.
+
+**Testing:** `tools/lol-mock.mjs` stands in for the game, reached with `ONYXCAST_LOL_MOCK=http://127.0.0.1:8092` in debug builds only; with a certificate of its own it answers with https like the game. Not tested yet: a real game, and with it whether `GameEnd` comes.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

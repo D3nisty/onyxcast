@@ -51,7 +51,8 @@ fn role(kind: Option<SourceKind>) -> Role {
             | K::Timer
             | K::Label
             | K::Credits
-            | K::Counter,
+            | K::Counter
+            | K::LolHistory,
         ) => Role::Decoration,
         _ => Role::Content,
     }

@@ -884,6 +884,49 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "lol_history": Rectangle {
+        // The newest game comes in at the top.
+        property <float> came: clamp((root.t - 0.4) * 6, 0, 1);
+        clip: true;
+        for game[i] in [
+            { name: "Ahri", score: "8 / 2 / 11", won: true },
+            { name: "Lux", score: "3 / 6 / 14", won: false },
+            { name: "Garen", score: "12 / 9 / 21", won: true },
+            { name: "Jinx", score: "5 / 5 / 5", won: false },
+        ]: Rectangle {
+            x: root.w * 0.1;
+            y: root.h * (0.12 + 0.2 * (i - 1 + parent.came));
+            width: root.w * 0.8;
+            height: root.h * 0.17;
+            border-radius: Theme.radius-sm;
+            background: Theme.bg-panel.with-alpha(i == 0 ? parent.came : 1);
+            Rectangle {
+                x: 0px;
+                width: 4px;
+                background: game.won ? #6ee07a : #ff7a7a;
+            }
+            Text {
+                x: parent.width * 0.06;
+                height: parent.height;
+                text: game.name;
+                color: Theme.fg-primary;
+                font-size: root.h * 0.08;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                x: parent.width * 0.5;
+                width: parent.width * 0.46;
+                height: parent.height;
+                text: game.score;
+                color: Theme.fg-muted;
+                font-size: root.h * 0.08;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+
     if root.kind == "vtube_studio": Rectangle {
         // An avatar over the game, with a see-through background.
         for i in 48: Rectangle {

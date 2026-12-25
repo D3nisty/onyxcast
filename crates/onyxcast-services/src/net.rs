@@ -51,6 +51,27 @@ pub(crate) fn local_agent() -> ureq::Agent {
         .into()
 }
 
+/// The HTTP client for the League of Legends game on this PC, and nothing
+/// else ([`crate::lol`]): the game signs its certificate itself, so any is
+/// accepted. No proxy, and no redirect is followed.
+pub(crate) fn game_agent(timeout: Duration) -> ureq::Agent {
+    use ureq::tls::{TlsConfig, TlsProvider};
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .disable_verification(true)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .proxy(None)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .timeout_global(Some(timeout))
+        .max_idle_age(MAX_IDLE)
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
 /// Why a request got no answer, for the user. Never includes the URL.
 pub(crate) fn no_answer(error: &ureq::Error) -> String {
     use std::io::ErrorKind as K;

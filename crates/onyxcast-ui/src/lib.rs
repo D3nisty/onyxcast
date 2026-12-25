@@ -51,6 +51,8 @@ mod layouts;
 mod levels;
 mod library;
 mod live;
+mod lol_history;
+mod lol_source;
 mod look;
 mod moderation;
 mod multiview;
@@ -749,6 +751,7 @@ pub(crate) fn frame_sources(
         label_source::source_type(widgets.names.clone()),
         credits_source::source_type(widgets.names.clone()),
         counter_source::source_type(widgets.score.clone()),
+        lol_source::source_type(widgets.lol.clone()),
     ]
 }
 
