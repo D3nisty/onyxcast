@@ -1,0 +1,253 @@
+// The window for what a League of Legends game sets off in Onyxcast
+// (docs/concept.md §5.41): the moments of a game with their actions, and a
+// form for one of them. Opened from Settings → General. Rust
+// (src/lol_auto.rs) fills in the texts and says what is missing.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { App } from "app.slint";
+import { Button, Icons, ListFrame } from "widgets.slint";
+import { ActEditor, Acts, Heading, Hint, Problem } from "acts.slint";
+
+export struct MomentRow {
+    name: string,
+    // What it does, or empty.
+    acts: string,
+    // What keeps that from working, or empty.
+    problem: string,
+}
+
+component MomentLine inherits Rectangle {
+    in property <MomentRow> moment;
+    in property <bool> selected;
+    callback clicked();
+    callback opened();
+
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: list-item;
+    accessible-label: root.moment.name;
+    accessible-description: root.moment.problem != "" ? root.moment.problem : root.moment.acts;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.opened();
+        }
+    }
+
+    VerticalLayout {
+        padding: Theme.space-xs;
+        padding-left: Theme.space-sm;
+        spacing: 2px;
+        Text {
+            text: root.moment.name;
+            color: root.moment.acts != "" ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-md;
+            font-weight: root.moment.acts != "" ? 600 : 400;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+        if root.moment.acts != "": Text {
+            text: root.moment.acts;
+            color: Theme.fg-primary;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+        if root.moment.problem != "": Problem {
+            text: root.moment.problem;
+        }
+    }
+}
+
+export component LolAutoWindow inherits Window {
+    in property <[MomentRow]> moments;
+    in-out property <int> selected: -1;
+    // Riot's legal notice, word for word.
+    in property <string> notice;
+
+    // The form.
+    in property <bool> editing;
+    in property <string> moment-name;
+    in property <string> hint;
+    in property <string> missing;
+
+    property <bool> has-selected: root.selected >= 0 && root.selected < root.moments.length;
+
+    callback edit(int);
+    callback try(int);
+    callback save();
+    callback cancel();
+    callback close-window();
+
+    title: @tr("League of Legends automation");
+    preferred-width: 520px;
+    preferred-height: 620px;
+    min-width: 340px;
+    min-height: 340px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // --- The moments ---------------------------------------------------------------
+
+    if !root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Watch my game");
+                icon: Icons.switcher;
+                show-text: true;
+                toggle: true;
+                checked: App.lol-actions-on;
+                clicked => {
+                    App.set-lol-actions(!App.lol-actions-on);
+                }
+            }
+        }
+        Hint {
+            text: @tr("What happens in your own game can save the replay, show a source, go to a scene or play a sound. Double-click a moment to choose. The actions are saved with the scene collection.");
+        }
+
+        ListFrame {
+            vertical-stretch: 1;
+            for moment[i] in root.moments: MomentLine {
+                moment: moment;
+                selected: i == root.selected;
+                clicked => {
+                    root.selected = i;
+                }
+                opened => {
+                    root.edit(i);
+                }
+            }
+        }
+
+        Hint {
+            text: root.notice;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Edit actions");
+                tooltip: self.text;
+                icon: Icons.edit;
+                enabled: root.has-selected;
+                clicked => {
+                    root.edit(root.selected);
+                }
+            }
+            Button {
+                text: @tr("Try the actions now");
+                tooltip: self.text;
+                icon: Icons.play;
+                enabled: root.has-selected && root.moments[max(root.selected, 0)].acts != "";
+                clicked => {
+                    root.try(root.selected);
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Close");
+                primary: true;
+                clicked => {
+                    root.close-window();
+                }
+            }
+        }
+    }
+
+    // --- One moment ------------------------------------------------------------------
+
+    if root.editing: VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Text {
+            text: root.moment-name;
+            color: Theme.fg-primary;
+            font-size: Theme.size-lg;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        form := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: fields.preferred-height;
+
+            // Brings a list that opened (its top in the window and its
+            // height) into view.
+            function reveal(top: length, height: length) {
+                self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+            }
+
+            fields := VerticalLayout {
+                width: form.visible-width;
+                padding-right: Theme.space-md;
+                padding-bottom: Theme.space-sm;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                if root.hint != "": Hint {
+                    text: root.hint;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: self.text;
+                }
+                Heading {
+                    text: @tr("In Onyxcast");
+                }
+                if Acts.rows.length == 0: Hint {
+                    text: @tr("Nothing happens yet. Add an action below.");
+                }
+                ActEditor {
+                    opened(top, height) => {
+                        form.reveal(top, height);
+                    }
+                }
+            }
+        }
+
+        if root.missing != "": Hint {
+            text: root.missing;
+            accessible-role: AccessibleRole.text;
+            accessible-label: self.text;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Cancel");
+                clicked => {
+                    root.cancel();
+                }
+            }
+            Button {
+                text: @tr("Save");
+                primary: true;
+                enabled: root.missing == "";
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}

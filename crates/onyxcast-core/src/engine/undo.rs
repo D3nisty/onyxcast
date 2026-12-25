@@ -308,6 +308,7 @@ impl Engine<'_> {
             C::Unrecorded(_)
             | C::RewardActions(_)
             | C::Redeem(_)
+            | C::TryGameActions(_)
             | C::SetAudioMuted(..)
             | C::SetAudioFader(..)
             | C::SetAudioDevice(..)

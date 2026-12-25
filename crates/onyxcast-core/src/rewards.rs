@@ -2,6 +2,11 @@
 //! a scene collection saves for the channel's rewards, and when each runs.
 //! Everything here is plain logic: the engine is the [`Stage`] it acts on.
 //!
+//! Moments in the streamer's own game (§5.41) use the same actions and
+//! rules: each is a reward whose id begins with [`GAME_ACTIONS`]. They have
+//! a switch of their own, and the replay is saved at once, whatever else
+//! has to wait or can't be carried out: there are no points to give back.
+//!
 //! A redemption is carried out as a whole or not at all. The rules:
 //!
 //! - One that wants another scene waits while a viewer's scene is on, and
@@ -26,6 +31,8 @@ use serde_json::{Value, json};
 use crate::ItemId;
 use crate::switcher::Named;
 
+/// What the ids of moments in a game begin with; Twitch's are UUIDs.
+pub const GAME_ACTIONS: &str = "lol:";
 /// The longest a viewer can change the picture for, extended or not.
 pub const MAX_REWARD_SECS: u32 = 600;
 /// The most redemptions that wait.
@@ -75,6 +82,12 @@ pub enum RewardAct {
         heard: bool,
     },
     SaveReplay,
+    /// Starts the replay buffer, if it doesn't run.
+    StartReplay,
+}
+
+fn is_game(reward: &str) -> bool {
+    reward.starts_with(GAME_ACTIONS)
 }
 
 fn loud() -> f32 {
@@ -98,7 +111,7 @@ impl RewardAct {
                     loud()
                 };
             }
-            Self::Toggle { .. } | Self::SaveReplay => {}
+            Self::Toggle { .. } | Self::SaveReplay | Self::StartReplay => {}
         }
     }
 }
@@ -238,6 +251,8 @@ pub struct RewardsState {
 pub enum RewardsChange {
     /// The switch for all of them. It isn't the collection's.
     On(bool),
+    /// The same for the moments in a game, which are off at first.
+    GamesOn(bool),
     /// Replaces what a reward does; without an action it does nothing.
     Save(RewardActions),
     /// The reward is gone.
@@ -314,7 +329,7 @@ pub fn reward_problem(act: &RewardAct, names: &RewardNames) -> Option<RewardRefu
         RewardAct::Sound { file, .. } => {
             (file.as_os_str().is_empty()).then_some(RewardRefusal::Unfinished)
         }
-        RewardAct::SaveReplay => None,
+        RewardAct::SaveReplay | RewardAct::StartReplay => None,
     }
 }
 
@@ -353,6 +368,7 @@ pub(crate) trait Stage {
     fn silence(&mut self);
     fn replay_runs(&self) -> bool;
     fn save_replay(&mut self);
+    fn start_replay(&mut self);
 }
 
 /// A redemption of a reward.
@@ -381,6 +397,8 @@ struct Visit {
 pub(crate) struct Rewards {
     config: Rc<RewardsConfig>,
     off: bool,
+    /// Moments in a game set something off.
+    games: bool,
     waiting: VecDeque<Redemption>,
     /// The sources shown for a while.
     shows: Vec<(ItemId, Instant)>,
@@ -402,6 +420,7 @@ impl Rewards {
         *self = Self {
             config: Rc::new(config),
             off: self.off,
+            games: self.games,
             seen: std::mem::take(&mut self.seen),
             ..Self::default()
         };
@@ -451,14 +470,22 @@ impl Rewards {
         self.visit = None;
     }
 
-    /// Takes a redemption in. `None`: there is nothing to do for it.
+    /// Takes a redemption in; `tried`: the streamer wants to see what it
+    /// does, whether the actions are on or not. `None`: there is nothing to
+    /// do for it, or not yet.
     pub fn redeem(
         &mut self,
         redemption: Redemption,
+        tried: bool,
+        stage: &mut dyn Stage,
         now: Instant,
     ) -> Option<Result<(), RewardRefusal>> {
-        let has_acts = |r: &RewardActions| !r.acts.is_empty();
-        if self.off || !self.config.of(&redemption.reward).is_some_and(has_acts) {
+        let game = is_game(&redemption.reward);
+        let on = tried || if game { self.games } else { !self.off };
+        let acts = (self.config.of(&redemption.reward)).map_or(&[][..], |r| &r.acts);
+        let clip = game && acts.contains(&RewardAct::SaveReplay);
+        let only_clip = clip && acts.iter().all(|a| *a == RewardAct::SaveReplay);
+        if !on || acts.is_empty() {
             return None;
         }
         if self.seen.contains(&redemption.id) {
@@ -471,12 +498,34 @@ impl Rewards {
         if now.saturating_duration_since(redemption.at) > FRESH {
             return Some(Err(RewardRefusal::TooLate));
         }
+        let clipped = if !clip {
+            None
+        } else if stage.replay_runs() {
+            stage.save_replay();
+            only_clip.then_some(Ok(()))
+        } else {
+            Some(Err(RewardRefusal::ReplayOff))
+        };
+        if only_clip {
+            return clipped;
+        }
         if self.waiting.len() >= MAX_WAITING {
             return Some(Err(RewardRefusal::TooMany));
         }
         self.waiting.push_back(redemption);
         self.new = true;
-        None
+        clipped
+    }
+
+    /// Turns the moments in a game on or off. What they show for a while
+    /// ends by itself.
+    pub fn turn_games(&mut self, on: bool) -> Vec<Outcome> {
+        self.games = on;
+        if on {
+            Vec::new()
+        } else {
+            self.refuse(is_game, &RewardRefusal::Off)
+        }
     }
 
     /// Turns all actions on or off; off ends what viewers started.
@@ -490,13 +539,24 @@ impl Rewards {
         if self.sound.take().is_some() {
             stage.silence();
         }
-        self.refuse_all(&RewardRefusal::Off)
+        self.refuse(|reward| !is_game(reward), &RewardRefusal::Off)
     }
 
     /// Nothing that waits is carried out any more.
     pub fn refuse_all(&mut self, why: &RewardRefusal) -> Vec<Outcome> {
-        let refused = |r| (r, Err(why.clone()));
-        self.waiting.drain(..).map(refused).collect()
+        self.refuse(|_| true, why)
+    }
+
+    fn refuse(&mut self, which: fn(&str) -> bool, why: &RewardRefusal) -> Vec<Outcome> {
+        let mut out = Vec::new();
+        for redemption in std::mem::take(&mut self.waiting) {
+            if which(&redemption.reward) {
+                out.push((redemption, Err(why.clone())));
+            } else {
+                self.waiting.push_back(redemption);
+            }
+        }
+        out
     }
 
     /// Hides what is shown for a while.
@@ -583,7 +643,11 @@ impl Rewards {
                 out.push((redemption, Err(RewardRefusal::Off)));
                 continue;
             };
-            let acts = actions.acts.clone();
+            let mut acts = actions.acts.clone();
+            if is_game(&redemption.reward) {
+                // Saved when it came in.
+                acts.retain(|act| *act != RewardAct::SaveReplay);
+            }
             if now.saturating_duration_since(redemption.at) > MAX_WAIT {
                 out.push((redemption, Err(RewardRefusal::TooMany)));
                 continue;
@@ -664,6 +728,7 @@ impl Rewards {
                     return Err(RewardRefusal::ReplayOff);
                 }
                 RewardAct::SaveReplay => true,
+                RewardAct::StartReplay => !stage.replay_runs(),
             };
         }
         if !changes {
@@ -711,6 +776,8 @@ impl Rewards {
                     }
                 }
                 RewardAct::SaveReplay => stage.save_replay(),
+                RewardAct::StartReplay if !stage.replay_runs() => stage.start_replay(),
+                RewardAct::StartReplay => {}
                 RewardAct::Sound { .. } => {}
             }
         }
@@ -770,7 +837,7 @@ fn missing(act: &RewardAct, stage: &dyn Stage) -> Option<RewardRefusal> {
             let name = file.file_name().unwrap_or(file.as_os_str());
             RewardRefusal::FileGone(name.to_string_lossy().into_owned())
         }),
-        RewardAct::SaveReplay => None,
+        RewardAct::SaveReplay | RewardAct::StartReplay => None,
     }
 }
 

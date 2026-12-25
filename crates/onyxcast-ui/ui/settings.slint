@@ -463,6 +463,7 @@ export component SettingsWindow inherits Window {
     callback choose-auto-shoutout(string);
     callback open-channel-points();
     callback open-chat-bot();
+    callback open-lol-auto();
     callback twitch-connect();
     callback twitch-disconnect();
     callback open-activation();
@@ -711,6 +712,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "language" {
             return { top: language-heading.y, height: language-row.y + language-row.height - language-heading.y };
+        }
+        if anchor == "lol-auto" {
+            return { top: lol-auto-heading.y, height: lol-auto-hint.y + lol-auto-hint.height - lol-auto-heading.y };
         }
         if anchor == "updates" {
             return { top: updates-section.y, height: updates-section.height };
@@ -1190,6 +1194,34 @@ export component SettingsWindow inherits Window {
                                 column: root.width < 430px;
                             }
                         }
+                    }
+
+                    Gap { }
+                    lol-auto-heading := Section {
+                        text: @tr("GAMES");
+                    }
+                    StackingRow {
+                        stacked: root.language-stacked;
+                        label: "League of Legends";
+                        Button {
+                            text: @tr("Automation…");
+                            clicked => {
+                                root.open-lol-auto();
+                            }
+                        }
+                        Button {
+                            text: @tr("Watch my game");
+                            icon: Icons.switcher;
+                            show-text: true;
+                            toggle: true;
+                            checked: App.lol-actions-on;
+                            clicked => {
+                                App.set-lol-actions(!App.lol-actions-on);
+                            }
+                        }
+                    }
+                    lol-auto-hint := Hint {
+                        text: @tr("What happens in your own game can save the replay, show a source, go to a scene or play a sound, for example after a pentakill.");
                     }
 
                     Gap { }

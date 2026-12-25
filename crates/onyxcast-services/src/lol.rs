@@ -35,6 +35,33 @@ pub struct LolGame {
     pub ended: bool,
     /// Who won, if the game told: Riot's documentation doesn't list this.
     pub won: Option<bool>,
+    /// What the user did and what happened to them, in order.
+    pub events: Vec<LolEvent>,
+}
+
+/// Something in the game the user has a part in; nobody else is named.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LolEvent {
+    /// The game's number for it; later ones have higher numbers.
+    pub id: u64,
+    /// When it happened, in seconds of the game.
+    pub at: f64,
+    pub what: LolMoment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LolMoment {
+    Kill,
+    /// The first kill of the game was the user's.
+    FirstBlood,
+    /// So many kills in a row, from 2.
+    Multikill(u8),
+    /// The user killed the last one of the other team.
+    Ace,
+    /// With the last hit or an assist, as for Baron.
+    Dragon,
+    Baron,
+    Death,
 }
 
 /// What the game said.
@@ -147,16 +174,62 @@ struct Scores {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Events {
-    events: Vec<Event>,
+    /// Each is read on its own: one that isn't as expected is skipped.
+    events: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Event {
+    #[serde(default, rename = "EventID")]
+    event_id: u64,
     #[serde(default)]
     event_name: String,
     #[serde(default)]
+    event_time: f64,
+    #[serde(default)]
     result: Option<serde_json::Value>,
+    #[serde(default)]
+    killer_name: String,
+    #[serde(default)]
+    victim_name: String,
+    #[serde(default)]
+    assisters: Vec<String>,
+    #[serde(default)]
+    kill_streak: u8,
+    /// Who got first blood.
+    #[serde(default)]
+    recipient: String,
+    #[serde(default)]
+    acer: String,
+}
+
+impl Event {
+    /// What of it is the user's, who goes by `names`.
+    fn moment(&self, names: &[&str]) -> Option<LolMoment> {
+        let me = |name: &String| names.contains(&name.as_str());
+        let took = || me(&self.killer_name) || self.assisters.iter().any(me);
+        let (is_mine, moment) = match self.event_name.as_str() {
+            "ChampionKill" if me(&self.victim_name) => (true, LolMoment::Death),
+            "ChampionKill" => (me(&self.killer_name), LolMoment::Kill),
+            "FirstBlood" => (me(&self.recipient), LolMoment::FirstBlood),
+            "Multikill" => (
+                me(&self.killer_name) && self.kill_streak >= 2,
+                LolMoment::Multikill(self.kill_streak),
+            ),
+            "Ace" => (me(&self.acer), LolMoment::Ace),
+            "DragonKill" => (took(), LolMoment::Dragon),
+            "BaronKill" => (took(), LolMoment::Baron),
+            _ => return None,
+        };
+        is_mine.then_some(moment)
+    }
+}
+
+impl Player {
+    fn names(&self) -> [&str; 3] {
+        [&self.riot_id, &self.riot_id_game_name, &self.summoner_name]
+    }
 }
 
 /// The user's game from the four answers; `None` if one can't be read or
@@ -175,7 +248,10 @@ fn read(stats: &[u8], name: &[u8], players: &[u8], events: &[u8]) -> Option<LolG
         .or_else(|| by(|p| &p.riot_id_game_name))
         .or_else(|| by(|p| &p.summoner_name))?;
     let events: Events = serde_json::from_slice(events).ok()?;
-    let end = (events.events.iter()).rfind(|e| e.event_name == "GameEnd");
+    let events: Vec<Event> = (events.events.into_iter())
+        .filter_map(|event| serde_json::from_value(event).ok())
+        .collect();
+    let end = (events.iter()).rfind(|e| e.event_name == "GameEnd");
     let won = end
         .and_then(|e| e.result.as_ref()?.as_str())
         .and_then(|result| match result.to_ascii_lowercase().as_str() {
@@ -183,6 +259,22 @@ fn read(stats: &[u8], name: &[u8], players: &[u8], events: &[u8]) -> Option<LolG
             "lose" | "loss" => Some(false),
             _ => None,
         });
+    // Events may only have the name without the tag; one that somebody else
+    // in the game has too says nothing.
+    let others = || players.iter().filter(|p| !std::ptr::eq(*p, me));
+    let names: Vec<&str> = (me.names().into_iter())
+        .filter(|name| !name.is_empty() && !others().any(|p| p.names().contains(name)))
+        .collect();
+    let mut own: Vec<LolEvent> = (events.iter())
+        .filter_map(|e| {
+            Some(LolEvent {
+                id: e.event_id,
+                at: e.event_time,
+                what: e.moment(&names)?,
+            })
+        })
+        .collect();
+    own.sort_by_key(|e| e.id);
     let id = if me.riot_id.is_empty() {
         name
     } else {
@@ -198,6 +290,7 @@ fn read(stats: &[u8], name: &[u8], players: &[u8], events: &[u8]) -> Option<LolG
         seconds: stats.game_time.max(0.0),
         ended: end.is_some(),
         won,
+        events: own,
     })
 }
 
@@ -278,8 +371,49 @@ mod tests {
             seconds: 1512.7,
             ended: false,
             won: None,
+            events: Vec::new(),
         };
         assert_eq!(game, expected);
+    }
+
+    #[test]
+    fn only_the_own_events_are_read() {
+        let events = r#"{"Events":[
+            {"EventID":0,"EventName":"GameStart","EventTime":0.03},
+            {"EventID":2,"EventName":"ChampionKill","EventTime":90.5,"VictimName":"Bot","KillerName":"Riot Tuxedo","Assisters":[]},
+            {"EventID":1,"EventName":"ChampionKill","KillerName":7},
+            {"EventID":3,"EventName":"FirstBlood","EventTime":90.5,"Recipient":"Riot Tuxedo"},
+            {"EventID":4,"EventName":"ChampionKill","EventTime":95.0,"VictimName":"Bot","KillerName":"Ada","Assisters":["Riot Tuxedo"]},
+            {"EventID":5,"EventName":"Multikill","EventTime":99.0,"KillerName":"Riot Tuxedo","KillStreak":3},
+            {"EventID":6,"EventName":"Multikill","EventTime":99.0,"KillerName":"Ada","KillStreak":5},
+            {"EventID":7,"EventName":"DragonKill","EventTime":120.0,"DragonType":"Earth","Stolen":"False","KillerName":"Ada","Assisters":["Riot Tuxedo"]},
+            {"EventID":8,"EventName":"BaronKill","EventTime":130.0,"Stolen":"False","KillerName":"Ada","Assisters":[]},
+            {"EventID":9,"EventName":"ChampionKill","EventTime":140.0,"VictimName":"Riot Tuxedo","KillerName":"Minion_1","Assisters":[]},
+            {"EventID":10,"EventName":"Ace","EventTime":150.0,"Acer":"Riot Tuxedo#TXC1","AcingTeam":"ORDER"}
+        ]}"#;
+        let of = |players: &str| {
+            let game = game(STATS, NAME, players, events).unwrap();
+            game.events
+                .iter()
+                .map(|e| (e.id, e.what))
+                .collect::<Vec<_>>()
+        };
+        let alone = r#"[{"championName":"Annie","riotId":"Riot Tuxedo#TXC1","riotIdGameName":"Riot Tuxedo",
+            "summonerName":"Riot Tuxedo#TXC1","scores":{"kills":1,"deaths":2,"assists":3}}]"#;
+        use LolMoment as M;
+        assert_eq!(
+            of(alone),
+            [
+                (2, M::Kill),
+                (3, M::FirstBlood),
+                (5, M::Multikill(3)),
+                (7, M::Dragon),
+                (9, M::Death),
+                (10, M::Ace)
+            ]
+        );
+        // Another player has the same name with another tag.
+        assert_eq!(of(&players()), [(10, M::Ace)]);
     }
 
     #[test]

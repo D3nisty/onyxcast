@@ -1,0 +1,237 @@
+// The editor for what the app does by itself: the actions of a channel
+// point reward (docs/concept.md §5.35) or of a moment in a game (§5.41).
+// Rust (src/acts.rs) fills in the texts and says what is missing.
+
+import { Theme } from "theme.slint";
+import { Button, Icons, Slider, TextField, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+
+// One action in the form. `kind`: "scene", "show", "toggle", "sound" or
+// "replay"; the others' fields stay empty.
+export struct RewardActRow {
+    kind: string,
+    name: string,
+    // Places in the scenes and in `sources`, or -1.
+    scene: int,
+    sources: [string],
+    source: int,
+    secs: string,
+    file: string,
+    volume: float,
+    heard: bool,
+    problem: string,
+}
+
+// The actions being edited; once per window, like every global.
+export global Acts {
+    in property <[RewardActRow]> rows;
+    in property <[string]> scenes;
+    // What can be added.
+    in property <[string]> kinds;
+    in property <int> max;
+
+    callback add(int);
+    callback remove(int);
+    // true: up, false: down.
+    callback move(int, bool);
+    callback set-scene(int, int);
+    callback set-source(int, int);
+    callback set-secs(int, string);
+    callback set-file(int);
+    callback set-volume(int, float);
+    callback set-heard(int, bool);
+}
+
+export component Label inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    overflow: elide;
+}
+
+export component Hint inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+export component Heading inherits Text {
+    color: Theme.fg-primary;
+    font-size: Theme.size-md;
+    font-weight: 600;
+    overflow: elide;
+}
+
+export component Problem inherits HorizontalLayout {
+    in property <string> text;
+    spacing: Theme.space-xs;
+    Text {
+        text: Icons.warning;
+        font-family: Theme.family-icon;
+        font-size: Theme.size-sm;
+        color: Theme.live;
+        accessible-role: none;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        font-size: Theme.size-sm;
+        color: Theme.fg-primary;
+        wrap: word-wrap;
+    }
+}
+
+export component ActEditor inherits VerticalLayout {
+    // A list opened: its top in the window and its height.
+    callback opened(length, length);
+    spacing: Theme.space-md;
+
+    for act[i] in Acts.rows: Rectangle {
+        background: Theme.bg-raised;
+        border-radius: Theme.radius-sm;
+        accessible-role: groupbox;
+        accessible-label: act.name;
+        VerticalLayout {
+            padding: Theme.space-sm;
+            spacing: Theme.space-xs;
+            HorizontalLayout {
+                spacing: 2px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: act.name;
+                    color: Theme.fg-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: @tr("Move up");
+                    tooltip: @tr("Move up");
+                    icon: Icons.up;
+                    flat: true;
+                    enabled: i > 0;
+                    clicked => {
+                        Acts.move(i, true);
+                    }
+                }
+                Button {
+                    text: @tr("Move down");
+                    tooltip: @tr("Move down");
+                    icon: Icons.down;
+                    flat: true;
+                    enabled: i < Acts.rows.length - 1;
+                    clicked => {
+                        Acts.move(i, false);
+                    }
+                }
+                Button {
+                    text: @tr("Remove action");
+                    tooltip: @tr("Remove action");
+                    icon: Icons.close;
+                    flat: true;
+                    clicked => {
+                        Acts.remove(i);
+                    }
+                }
+            }
+            if act.kind == "scene" || act.kind == "show" || act.kind == "toggle": Label {
+                text: @tr("Scene");
+            }
+            if act.kind == "scene" || act.kind == "show" || act.kind == "toggle": Choice {
+                opened(top, height) => {
+                    root.opened(top, height);
+                }
+                label: @tr("Scene");
+                options: Acts.scenes;
+                current: act.scene;
+                chosen(place) => {
+                    Acts.set-scene(i, place);
+                }
+            }
+            if act.kind == "show" || act.kind == "toggle": Label {
+                text: @tr("Source");
+            }
+            if act.kind == "show" || act.kind == "toggle": Choice {
+                opened(top, height) => {
+                    root.opened(top, height);
+                }
+                label: @tr("Source");
+                options: act.sources;
+                current: act.source;
+                chosen(place) => {
+                    Acts.set-source(i, place);
+                }
+            }
+            if act.kind == "scene" || act.kind == "show": Label {
+                text: act.kind == "scene" ? @tr("Go back after so many seconds (empty: stay)") : @tr("For so many seconds");
+            }
+            if act.kind == "scene" || act.kind == "show": TextField {
+                text: act.secs;
+                label: act.kind == "scene" ? @tr("Go back after so many seconds (empty: stay)") : @tr("For so many seconds");
+                edited(text) => {
+                    Acts.set-secs(i, text);
+                }
+            }
+            if act.kind == "sound": HorizontalLayout {
+                spacing: Theme.space-sm;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: act.file == "" ? @tr("No file chosen") : act.file;
+                    color: act.file == "" ? Theme.fg-muted : Theme.fg-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: @tr("Choose…");
+                    clicked => {
+                        Acts.set-file(i);
+                    }
+                }
+            }
+            if act.kind == "sound": HorizontalLayout {
+                spacing: Theme.space-sm;
+                Label {
+                    text: @tr("Volume");
+                    vertical-alignment: center;
+                }
+                Slider {
+                    label: @tr("Volume");
+                    value: act.volume;
+                    changed(volume) => {
+                        Acts.set-volume(i, volume);
+                    }
+                }
+            }
+            if act.kind == "sound": Toggle {
+                text: @tr("Hear it yourself too");
+                checked: act.heard;
+                toggled => {
+                    Acts.set-heard(i, self.checked);
+                }
+            }
+            if act.kind == "replay": Hint {
+                text: @tr("The replay buffer has to be on.");
+            }
+            if act.problem != "": Problem {
+                text: act.problem;
+            }
+        }
+    }
+    if Acts.rows.length < Acts.max: VerticalLayout {
+        spacing: 2px;
+        Label {
+            text: @tr("Add an action");
+        }
+        Choice {
+            opened(top, height) => {
+                root.opened(top, height);
+            }
+            label: @tr("Add an action");
+            options: Acts.kinds;
+            current: -1;
+            chosen(i) => {
+                Acts.add(i);
+            }
+        }
+    }
+}

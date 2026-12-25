@@ -7,8 +7,8 @@
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { App } from "app.slint";
-import { Button, Icons, ListFrame, Slider, TextField, Toggle } from "widgets.slint";
-import { Choice } from "properties.slint";
+import { Button, Icons, ListFrame, TextField, Toggle } from "widgets.slint";
+import { ActEditor, Acts, Heading, Hint, Label, Problem } from "acts.slint";
 import { ColorPicker } from "color_picker.slint";
 
 export struct RewardRow {
@@ -25,60 +25,6 @@ export struct RewardRow {
     paused: bool,
     // Onyxcast made it, so it can change it.
     managed: bool,
-}
-
-// One action in the form. `kind`: "scene", "show", "toggle", "sound" or
-// "replay"; the others' fields stay empty.
-export struct RewardActRow {
-    kind: string,
-    name: string,
-    // Places in the scenes and in `sources`, or -1.
-    scene: int,
-    sources: [string],
-    source: int,
-    secs: string,
-    file: string,
-    volume: float,
-    heard: bool,
-    problem: string,
-}
-
-component Label inherits Text {
-    color: Theme.fg-muted;
-    font-size: Theme.size-sm;
-    overflow: elide;
-}
-
-component Hint inherits Text {
-    color: Theme.fg-muted;
-    font-size: Theme.size-sm;
-    wrap: word-wrap;
-}
-
-component Heading inherits Text {
-    color: Theme.fg-primary;
-    font-size: Theme.size-md;
-    font-weight: 600;
-    overflow: elide;
-}
-
-component Problem inherits HorizontalLayout {
-    in property <string> text;
-    spacing: Theme.space-xs;
-    Text {
-        text: Icons.warning;
-        font-family: Theme.family-icon;
-        font-size: Theme.size-sm;
-        color: Theme.live;
-        accessible-role: none;
-    }
-    Text {
-        horizontal-stretch: 1;
-        text: root.text;
-        font-size: Theme.size-sm;
-        color: Theme.fg-primary;
-        wrap: word-wrap;
-    }
 }
 
 // A field of the form with its name above it.
@@ -214,10 +160,6 @@ export component ChannelPointsWindow inherits Window {
     in-out property <bool> picking;
     // Twitch keeps the description when it is emptied.
     in property <bool> keeps-prompt;
-    in property <[string]> scenes;
-    in property <[RewardActRow]> acts;
-    in property <[string]> act-kinds;
-    in property <int> max-acts;
     in-out property <bool> mark-done;
     in-out property <bool> give-back;
     // What is still missing, or what Twitch said; `sending`: it is asked.
@@ -238,16 +180,6 @@ export component ChannelPointsWindow inherits Window {
     callback changed-form();
     callback pick-color(color);
     callback enter-color(string);
-    callback add-act(int);
-    callback remove-act(int);
-    // true: up, false: down.
-    callback move-act(int, bool);
-    callback act-scene(int, int);
-    callback act-source(int, int);
-    callback act-secs(int, string);
-    callback act-file(int);
-    callback act-volume(int, float);
-    callback act-heard(int, bool);
     callback save();
     callback cancel();
     callback close-window();
@@ -536,167 +468,23 @@ export component ChannelPointsWindow inherits Window {
                 Heading {
                     text: @tr("In Onyxcast");
                 }
-                if root.acts.length == 0: Hint {
+                if Acts.rows.length == 0: Hint {
                     text: @tr("Nothing happens here when a viewer redeems it. Add an action below.");
                 }
-                for act[i] in root.acts: Rectangle {
-                    background: Theme.bg-raised;
-                    border-radius: Theme.radius-sm;
-                    accessible-role: groupbox;
-                    accessible-label: act.name;
-                    VerticalLayout {
-                        padding: Theme.space-sm;
-                        spacing: Theme.space-xs;
-                        HorizontalLayout {
-                            spacing: 2px;
-                            Text {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                text: act.name;
-                                color: Theme.fg-primary;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Button {
-                                text: @tr("Move up");
-                                tooltip: @tr("Move up");
-                                icon: Icons.up;
-                                flat: true;
-                                enabled: i > 0;
-                                clicked => {
-                                    root.move-act(i, true);
-                                }
-                            }
-                            Button {
-                                text: @tr("Move down");
-                                tooltip: @tr("Move down");
-                                icon: Icons.down;
-                                flat: true;
-                                enabled: i < root.acts.length - 1;
-                                clicked => {
-                                    root.move-act(i, false);
-                                }
-                            }
-                            Button {
-                                text: @tr("Remove action");
-                                tooltip: @tr("Remove action");
-                                icon: Icons.close;
-                                flat: true;
-                                clicked => {
-                                    root.remove-act(i);
-                                }
-                            }
-                        }
-                        if act.kind == "scene" || act.kind == "show" || act.kind == "toggle": Label {
-                            text: @tr("Scene");
-                        }
-                        if act.kind == "scene" || act.kind == "show" || act.kind == "toggle": Choice {
-                            opened(top, height) => {
-                                form.reveal(top, height);
-                            }
-                            label: @tr("Scene");
-                            options: root.scenes;
-                            current: act.scene;
-                            chosen(place) => {
-                                root.act-scene(i, place);
-                            }
-                        }
-                        if act.kind == "show" || act.kind == "toggle": Label {
-                            text: @tr("Source");
-                        }
-                        if act.kind == "show" || act.kind == "toggle": Choice {
-                            opened(top, height) => {
-                                form.reveal(top, height);
-                            }
-                            label: @tr("Source");
-                            options: act.sources;
-                            current: act.source;
-                            chosen(place) => {
-                                root.act-source(i, place);
-                            }
-                        }
-                        if act.kind == "scene" || act.kind == "show": Label {
-                            text: act.kind == "scene" ? @tr("Go back after so many seconds (empty: stay)") : @tr("For so many seconds");
-                        }
-                        if act.kind == "scene" || act.kind == "show": TextField {
-                            text: act.secs;
-                            label: act.kind == "scene" ? @tr("Go back after so many seconds (empty: stay)") : @tr("For so many seconds");
-                            edited(text) => {
-                                root.act-secs(i, text);
-                            }
-                        }
-                        if act.kind == "sound": HorizontalLayout {
-                            spacing: Theme.space-sm;
-                            Text {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                text: act.file == "" ? @tr("No file chosen") : act.file;
-                                color: act.file == "" ? Theme.fg-muted : Theme.fg-primary;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Button {
-                                text: @tr("Choose…");
-                                clicked => {
-                                    root.act-file(i);
-                                }
-                            }
-                        }
-                        if act.kind == "sound": HorizontalLayout {
-                            spacing: Theme.space-sm;
-                            Label {
-                                text: @tr("Volume");
-                                vertical-alignment: center;
-                            }
-                            Slider {
-                                label: @tr("Volume");
-                                value: act.volume;
-                                changed(volume) => {
-                                    root.act-volume(i, volume);
-                                }
-                            }
-                        }
-                        if act.kind == "sound": Toggle {
-                            text: @tr("Hear it yourself too");
-                            checked: act.heard;
-                            toggled => {
-                                root.act-heard(i, self.checked);
-                            }
-                        }
-                        if act.kind == "replay": Hint {
-                            text: @tr("The replay buffer has to be on.");
-                        }
-                        if act.problem != "": Problem {
-                            text: act.problem;
-                        }
+                ActEditor {
+                    opened(top, height) => {
+                        form.reveal(top, height);
                     }
                 }
-                if root.acts.length < root.max-acts: VerticalLayout {
-                    spacing: 2px;
-                    Label {
-                        text: @tr("Add an action");
-                    }
-                    Choice {
-                        opened(top, height) => {
-                            form.reveal(top, height);
-                        }
-                        label: @tr("Add an action");
-                        options: root.act-kinds;
-                        current: -1;
-                        chosen(i) => {
-                            root.add-act(i);
-                        }
-                    }
-                }
-                if root.acts.length > 0 && root.managed && !root.skips-queue: Toggle {
+                if Acts.rows.length > 0 && root.managed && !root.skips-queue: Toggle {
                     text: @tr("Then mark the redemption as done");
                     checked <=> root.mark-done;
                 }
-                if root.acts.length > 0 && root.managed && !root.skips-queue: Toggle {
+                if Acts.rows.length > 0 && root.managed && !root.skips-queue: Toggle {
                     text: @tr("Give the points back if it can't be carried out");
                     checked <=> root.give-back;
                 }
-                if root.acts.length > 0 && !(root.managed && !root.skips-queue): Hint {
+                if Acts.rows.length > 0 && !(root.managed && !root.skips-queue): Hint {
                     text: root.managed ? @tr("Points can't be given back, as this reward skips the queue.") : @tr("Points can only be given back on Twitch, as Onyxcast didn't make this reward.");
                 }
             }

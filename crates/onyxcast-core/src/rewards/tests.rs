@@ -97,6 +97,9 @@ impl Stage for Fake {
     fn save_replay(&mut self) {
         self.saved += 1;
     }
+    fn start_replay(&mut self) {
+        self.replay = true;
+    }
 }
 
 struct Test {
@@ -146,7 +149,7 @@ impl Test {
     fn redeem(&mut self, reward: &str) -> Vec<Result<(), RewardRefusal>> {
         let redemption = self.redemption(reward);
         let now = self.time();
-        let at_once = self.rewards.redeem(redemption, now);
+        let at_once = self.rewards.redeem(redemption, false, &mut self.stage, now);
         at_once.into_iter().chain(self.step()).collect()
     }
 
@@ -392,16 +395,19 @@ fn neither_twice_nor_late() {
     let mut t = Test::new(vec![("toggle", vec![toggle()])]);
     let once = t.redemption("toggle");
     let now = t.time();
-    assert_eq!(t.rewards.redeem(once.clone(), now), None);
+    assert_eq!(
+        t.rewards.redeem(once.clone(), false, &mut t.stage, now),
+        None
+    );
     assert_eq!(t.step(), OK);
-    assert_eq!(t.rewards.redeem(once, now), None);
+    assert_eq!(t.rewards.redeem(once, false, &mut t.stage, now), None);
     assert_eq!(t.step(), []);
     assert!(t.stage.cat().0);
     // The engine took its time to start.
     let old = t.redemption("toggle");
     t.now += 90.0;
     let now = t.time();
-    let result = t.rewards.redeem(old, now);
+    let result = t.rewards.redeem(old, false, &mut t.stage, now);
     assert_eq!(result, Some(Err(RewardRefusal::TooLate)));
     assert_eq!(t.redeem("unknown"), []);
 }
@@ -559,4 +565,54 @@ fn what_is_lent_is_not_saved() {
     assert!(!seen("groups", 0, 0));
     let same = without_lent(sources.to_string(), &[]);
     assert_eq!(serde_json::from_str::<Value>(&same).unwrap(), sources);
+}
+
+#[test]
+fn moments_in_a_game_have_their_own_switch() {
+    let mut t = Test::new(vec![
+        ("lol:kill", vec![show("Cat", 10)]),
+        ("cat", vec![show("Cat", 10)]),
+    ]);
+    assert_eq!(t.redeem("lol:kill"), [], "off at first");
+    assert!(!t.stage.cat().0);
+    // Trying them out works anyway.
+    let (redemption, now) = (t.redemption("lol:kill"), t.time());
+    assert_eq!(t.rewards.redeem(redemption, true, &mut t.stage, now), None);
+    assert_eq!(t.rewards.step(&mut t.stage, now).len(), 1);
+    assert_eq!(t.stage.cat(), (true, true));
+    t.rewards.turn_games(true);
+    t.rewards.turn(false, &mut t.stage);
+    assert_eq!(t.redeem("cat"), []);
+    assert_eq!(t.redeem("lol:kill"), OK);
+    t.rewards.turn_games(false);
+    assert_eq!(t.redeem("lol:kill"), []);
+}
+
+#[test]
+fn the_replay_of_a_game_never_waits() {
+    let scene = |scene: &str| RewardAct::Scene {
+        scene: scene.into(),
+        secs: 10,
+    };
+    let mut t = Test::new(vec![
+        ("b", vec![scene("B")]),
+        ("lol:penta", vec![RewardAct::SaveReplay, scene("C")]),
+        ("lol:ace", vec![RewardAct::SaveReplay]),
+        ("lol:start", vec![RewardAct::StartReplay]),
+    ]);
+    t.rewards.turn_games(true);
+    assert_eq!(t.redeem("lol:ace"), [Err(RewardRefusal::ReplayOff)]);
+    assert_eq!(t.redeem("lol:start"), OK);
+    assert_eq!(t.redeem("lol:start"), [Err(RewardRefusal::AlreadySo)]);
+    assert_eq!(t.redeem("b"), OK);
+    // A viewer's scene is on: the scene waits, the replay doesn't.
+    assert_eq!(t.redeem("lol:penta"), []);
+    assert_eq!((t.stage.saved, t.stage.live.as_str()), (1, "B"));
+    assert_eq!(t.redeem("lol:ace"), OK);
+    assert_eq!(t.stage.saved, 2);
+    // Off refuses only the game's.
+    assert_eq!(t.redeem("b"), []);
+    let out = t.rewards.turn_games(false);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].0.reward, "lol:penta");
 }

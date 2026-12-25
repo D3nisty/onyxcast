@@ -499,6 +499,9 @@ export global App {
     in property <bool> chat-bot-on;
     callback set-chat-bot(bool);
     callback show-chat-bot();
+    // Moments in a League of Legends game set off actions.
+    in property <bool> lol-actions-on;
+    callback set-lol-actions(bool);
     // Live captions (src/captions.rs): the switch, how they are doing, and
     // the last words.
     in-out property <bool> captions-on;

@@ -738,6 +738,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     });
     window.on_open_channel_points(|| defer(crate::channel_points::open));
     window.on_open_chat_bot(|| defer(crate::chat_bot::open));
+    window.on_open_lol_auto(|| defer(crate::lol_auto::open));
     window.on_twitch_connect(|| defer(services::twitch_connect));
     window.on_twitch_disconnect(|| defer(services::twitch_disconnect));
     window.on_open_activation(|| defer(services::open_activation_page));

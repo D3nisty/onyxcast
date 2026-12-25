@@ -135,7 +135,7 @@ impl Stage for Engine<'_> {
     }
 
     fn go(&mut self, scene: &str) {
-        log::info!("channel points switch to “{scene}”");
+        log::info!("an action switches to “{scene}”");
         self.follow_rule(&Go {
             scene: scene.to_owned(),
             transition: None,
@@ -151,7 +151,7 @@ impl Stage for Engine<'_> {
             match Player::new(&self.ctx) {
                 Ok(player) => self.rewarding.sound = Some(player),
                 Err(err) => {
-                    log::warn!("channel points can't play a sound: {err}");
+                    log::warn!("an action can't play its sound: {err}");
                     return false;
                 }
             }
@@ -189,6 +189,10 @@ impl Stage for Engine<'_> {
 
     fn save_replay(&mut self) {
         Engine::save_replay(self);
+    }
+
+    fn start_replay(&mut self) {
+        Engine::start_replay(self);
     }
 }
 
@@ -240,15 +244,24 @@ impl Engine<'_> {
                 );
                 return self.tell_outcomes(out);
             }
+            RewardsChange::GamesOn(on) => {
+                let out = self.rewarding.rewards.turn_games(on);
+                log::info!("actions of games {}", if on { "on" } else { "off" });
+                return self.tell_outcomes(out);
+            }
             RewardsChange::Save(actions) => self.rewarding.rewards.save(actions),
             RewardsChange::Remove(reward) => self.rewarding.rewards.remove(&reward),
         }
         self.save_collection();
     }
 
-    /// [`crate::Command::Redeem`]; [`Self::run_rewards`] carries it out.
-    pub(super) fn redeem(&mut self, redemption: Redemption) {
-        let result = (self.rewarding.rewards).redeem(redemption.clone(), Instant::now());
+    /// [`crate::Command::Redeem`] and, `tried`,
+    /// [`crate::Command::TryGameActions`]; [`Self::run_rewards`] carries it
+    /// out.
+    pub(super) fn redeem(&mut self, redemption: Redemption, tried: bool) {
+        let asked = redemption.clone();
+        let result = self
+            .with_rewards(|rewards, engine| rewards.redeem(asked, tried, engine, Instant::now()));
         if let Some(result) = result {
             self.tell_outcomes(vec![(redemption, result)]);
         }

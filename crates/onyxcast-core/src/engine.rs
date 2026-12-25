@@ -830,7 +830,8 @@ impl<'a> Engine<'a> {
             C::ShowItemTransitions(item) => self.show_item_transitions(item),
             C::Switcher(change) => self.change_switcher(change),
             C::RewardActions(change) => self.change_rewards(change),
-            C::Redeem(redemption) => self.redeem(redemption),
+            C::Redeem(redemption) => self.redeem(redemption, false),
+            C::TryGameActions(redemption) => self.redeem(redemption, true),
             C::SetItemTransition { item, turn, kind } => {
                 self.set_item_transition(item, turn, kind.as_deref());
             }

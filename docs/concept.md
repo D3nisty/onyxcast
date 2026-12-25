@@ -925,6 +925,21 @@ A source (`lol_history`, `lol_source.rs`) in the style of the widgets of §5.37 
 
 **Testing:** `tools/lol-mock.mjs` stands in for the game, reached with `ONYXCAST_LOL_MOCK=http://127.0.0.1:8092` in debug builds only; with a certificate of its own it answers with https like the game. Not tested yet: a real game, and with it whether `GameEnd` comes.
 
+### 5.41 League of Legends automation
+
+What happens in the user's own game does something in Onyxcast: a pentakill saves the replay, the end of a game goes to another scene. The window (`ui/lol_auto.slint`, `src/lol_auto.rs`) opens from Settings → General → Games. It lists 14 moments: a game starts; kill, first blood, double to penta kill, ace, dragon, Baron, death; won, lost, over. Each can have up to 10 actions.
+
+- **Within what Riot approved** (§5.40): the registration names this feature. The same four addresses of the running game, the same watching thread, Riot's notice in the window, and off until the user turns on "Watch my game". Only what the user does or what happens to them is a moment; events of others never leave `lol.rs`. It only acts in Onyxcast, never in the game, and gives no advice.
+- **The actions are those of channel points** (§5.35), with the same rules for several at once and the same editor (`ui/acts.slint`, `src/acts.rs`): a moment is a reward whose id begins with `lol:`. So they are saved with the scene collection and follow renames, and there is only one place that changes scenes by itself. One more action is for games only: start the replay buffer.
+- **The replay never waits.** It is saved the moment the game tells, even if a viewer's scene is on and the moment's own scene has to wait, or a source is gone. There are no points to give back, so nothing has to be all or nothing here.
+- **Only the biggest multikill counts:** a double kill is reported 10 seconds later, if it didn't become a triple kill. The replay buffer (30 seconds at first) still has it. A pentakill counts at once; one that took longer than those 10 seconds comes after the quadra kill.
+- **Won and lost** need the event `GameEnd` with a `Result`, which Riot doesn't document (§5.40). "The game is over" also comes when nobody answers any more.
+- **Never old news:** if Onyxcast starts in the middle of a game, only the last 15 seconds count. The practice tool works too, which is how to try it for real; **Try the actions now** does it without a game, also while watching is off.
+- **Names:** events have names without the tag. If somebody else in the game has the same name, those events can't be told apart and are left out.
+- **Failures** are a notice in the status line; an action that has nothing to do (the scene is live already) says nothing.
+
+**Code:** `lol_moments.rs` decides what is new, as plain logic. **Testing:** `tools/lol-mock.mjs` has the events (`?event=…`). Not tested yet: a real game.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

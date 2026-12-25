@@ -34,7 +34,7 @@ pub use images::{
 };
 pub use kick::{KICK_PORT, KICK_REDIRECT, KICK_WEBHOOK, Kick};
 pub use link::ChatLink;
-pub use lol::{LolClient, LolGame, LolState};
+pub use lol::{LolClient, LolEvent, LolGame, LolMoment, LolState};
 #[cfg(debug_assertions)]
 pub use mock::{secrets as mock_secrets, visit as visit_mock};
 pub use speech::{DownloadHandle, SpeechDownload, SpeechPaths, SpeechStore, speech_model_page};

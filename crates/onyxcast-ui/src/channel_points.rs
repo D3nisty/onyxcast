@@ -8,15 +8,13 @@
 //! collection: the core keeps it, carries it out and says how that went
 //! ([`onyxcast_core::Event::Redeemed`]).
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    Command, MAX_REWARD_SECS, Redemption, RewardAct, RewardActions, RewardNames, RewardRefusal,
-    RewardsChange, RewardsState, reward_problem,
+    Command, Redemption, RewardAct, RewardActions, RewardRefusal, RewardsChange, RewardsState,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::{
@@ -27,12 +25,11 @@ use slint::{
     CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel,
 };
 
+use crate::acts::{self, Draft, Edits, Kind, drafts, number, read_number};
 use crate::docking::{Host, place_near_main, set_rows};
-use crate::properties::{Picker, Picks, pick};
-use crate::scene_switch::{at, place, strings};
 use crate::services::{parse_rgb, said};
 use crate::{
-    App, ChannelPointsWindow, RewardActRow, RewardRow, Shell, confirm, current_shell, defer,
+    Acts, App, ChannelPointsWindow, RewardActRow, RewardRow, Shell, confirm, current_shell, defer,
     init_window,
 };
 
@@ -41,8 +38,6 @@ const SETTLE_TOGETHER: Duration = Duration::from_millis(300);
 /// One redeemed longer ago than this (the connection was gone) isn't
 /// carried out any more; it waits for the streamer.
 const FRESH: Duration = Duration::from_secs(60);
-/// The most actions one reward has.
-const MAX_ACTS: usize = 10;
 /// How many redemptions' ends are remembered: more than the list shows.
 const KEPT: usize = 1000;
 
@@ -58,6 +53,24 @@ enum Fate {
     /// It no longer waits; Twitch didn't say why.
     Over,
 }
+
+const EDITS: Edits = Edits {
+    kinds: &Kind::VIEWERS,
+    change: |shell, change| {
+        let state = &shell.channel_points;
+        if let Some(form) = &mut *state.form.borrow_mut() {
+            change(&mut form.acts, &state.core.borrow().names);
+        }
+    },
+    changed: |shell, rebuilt| {
+        let state = &shell.channel_points;
+        if rebuilt {
+            state.act_rows.set_vec(Vec::new());
+        }
+        show_acts(state);
+        check_form(shell);
+    },
+};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -97,212 +110,7 @@ struct Form {
     refused: String,
 }
 
-/// An action in the form, as typed.
-#[derive(Debug, Clone, PartialEq)]
-struct Draft {
-    kind: Kind,
-    scene: String,
-    source: String,
-    secs: String,
-    file: PathBuf,
-    volume: f32,
-    heard: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Scene,
-    Show,
-    Toggle,
-    Sound,
-    Replay,
-}
-
-impl Kind {
-    const ALL: [Self; 5] = [
-        Self::Show,
-        Self::Toggle,
-        Self::Scene,
-        Self::Sound,
-        Self::Replay,
-    ];
-
-    /// As ui/channel_points.slint knows it.
-    fn key(self) -> &'static str {
-        match self {
-            Self::Scene => "scene",
-            Self::Show => "show",
-            Self::Toggle => "toggle",
-            Self::Sound => "sound",
-            Self::Replay => "replay",
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Scene => tr!("Go to a scene"),
-            Self::Show => tr!("Show a source for a while"),
-            Self::Toggle => tr!("Show a source, or hide it if it is shown"),
-            Self::Sound => tr!("Play a sound"),
-            Self::Replay => tr!("Save the replay"),
-        }
-    }
-}
-
-impl Draft {
-    fn new(kind: Kind) -> Self {
-        Self {
-            kind,
-            scene: String::new(),
-            source: String::new(),
-            secs: "10".into(),
-            file: PathBuf::new(),
-            volume: 0.75,
-            heard: true,
-        }
-    }
-
-    fn of(act: &RewardAct) -> Self {
-        let mut draft = Self::new(match act {
-            RewardAct::Scene { .. } => Kind::Scene,
-            RewardAct::Show { .. } => Kind::Show,
-            RewardAct::Toggle { .. } => Kind::Toggle,
-            RewardAct::Sound { .. } => Kind::Sound,
-            RewardAct::SaveReplay => Kind::Replay,
-        });
-        match act {
-            RewardAct::Scene { scene, secs } => {
-                draft.scene.clone_from(scene);
-                draft.secs = number(*secs);
-            }
-            RewardAct::Show {
-                scene,
-                source,
-                secs,
-            } => {
-                draft.scene.clone_from(scene);
-                draft.source.clone_from(source);
-                draft.secs = number(*secs);
-            }
-            RewardAct::Toggle { scene, source } => {
-                draft.scene.clone_from(scene);
-                draft.source.clone_from(source);
-            }
-            RewardAct::Sound {
-                file,
-                volume,
-                heard,
-            } => {
-                draft.file.clone_from(file);
-                draft.volume = *volume;
-                draft.heard = *heard;
-            }
-            RewardAct::SaveReplay => {}
-        }
-        draft
-    }
-
-    /// The action, or what is still missing.
-    fn act(&self) -> Result<RewardAct, &'static str> {
-        if !matches!(self.kind, Kind::Sound | Kind::Replay) && self.scene.is_empty() {
-            return Err(tr!("Choose the scene."));
-        }
-        if matches!(self.kind, Kind::Show | Kind::Toggle) && self.source.is_empty() {
-            return Err(tr!("Choose the source."));
-        }
-        let secs = || {
-            read_number(&self.secs)
-                .filter(|&secs| secs <= MAX_REWARD_SECS)
-                .ok_or(tr!("Enter whole seconds, 600 at most."))
-        };
-        Ok(match self.kind {
-            Kind::Scene => RewardAct::Scene {
-                scene: self.scene.clone(),
-                secs: secs()?,
-            },
-            Kind::Show => RewardAct::Show {
-                scene: self.scene.clone(),
-                source: self.source.clone(),
-                secs: match secs()? {
-                    0 => return Err(tr!("Enter for how many seconds.")),
-                    secs => secs,
-                },
-            },
-            Kind::Toggle => RewardAct::Toggle {
-                scene: self.scene.clone(),
-                source: self.source.clone(),
-            },
-            Kind::Sound if self.file.as_os_str().is_empty() => {
-                return Err(tr!("Choose the sound file."));
-            }
-            Kind::Sound => RewardAct::Sound {
-                file: self.file.clone(),
-                volume: self.volume,
-                heard: self.heard,
-            },
-            Kind::Replay => RewardAct::SaveReplay,
-        })
-    }
-
-    fn row(&self, names: &RewardNames) -> RewardActRow {
-        let scenes: Vec<String> = names.scenes.iter().map(|(name, _)| name.clone()).collect();
-        let sources = (names.scenes.iter().find(|(name, _)| *name == self.scene))
-            .map_or(&[][..], |(_, sources)| sources);
-        // One that is only missing is said below the form.
-        let problem = (self.act().ok()).and_then(|act| reward_problem(&act, names));
-        RewardActRow {
-            kind: self.kind.key().into(),
-            name: self.kind.name().into(),
-            scene: place(&scenes, &self.scene),
-            sources: strings(sources),
-            source: place(sources, &self.source),
-            secs: self.secs.as_str().into(),
-            file: file_name(&self.file).into(),
-            volume: self.volume,
-            heard: self.heard,
-            problem: problem.map_or_else(String::new, |p| p.text()).into(),
-        }
-    }
-}
-
 // --- Texts ------------------------------------------------------------------------
-
-/// A number for a field; 0 is empty.
-fn number(value: u32) -> String {
-    if value == 0 {
-        String::new()
-    } else {
-        value.to_string()
-    }
-}
-
-/// What [`number`] wrote, or the user.
-fn read_number(text: &str) -> Option<u32> {
-    match text.trim() {
-        "" => Some(0),
-        text if text.chars().all(|c| c.is_ascii_digit()) => text.parse().ok(),
-        _ => None,
-    }
-}
-
-fn file_name(file: &Path) -> String {
-    (file.file_name()).map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-}
-
-fn act_text(act: &RewardAct) -> String {
-    match act {
-        RewardAct::Scene { scene, secs: 0 } => tr!("go to “{0}”", scene),
-        RewardAct::Scene { scene, secs } => tr!("go to “{0}” for {1} s", scene, secs),
-        RewardAct::Show {
-            scene,
-            source,
-            secs,
-        } => tr!("show “{0}” in “{1}” for {2} s", source, scene, secs),
-        RewardAct::Toggle { scene, source } => tr!("show or hide “{0}” in “{1}”", source, scene),
-        RewardAct::Sound { file, .. } => tr!("play “{0}”", file_name(file)),
-        RewardAct::SaveReplay => tr!("save the replay").into(),
-    }
-}
 
 /// "300 points · made on Twitch · paused".
 fn detail(reward: &Reward) -> String {
@@ -490,7 +298,7 @@ pub(crate) fn redeemed(
     }
 }
 
-fn refusal(title: &str, why: &str, back: bool) -> String {
+pub(crate) fn refusal(title: &str, why: &str, back: bool) -> String {
     if back {
         tr!(
             "“{0}” was not carried out: {1}. The points go back.",
@@ -754,6 +562,12 @@ fn answered(shell: &Shell, request: RewardRequest, result: Result<(), ActionErro
     state.problem.replace(why.to_string());
 }
 
+/// The actions and names as the core last sent them, also those of moments
+/// in a game.
+pub(crate) fn core(shell: &Shell) -> Ref<'_, RewardsState> {
+    shell.channel_points.core.borrow()
+}
+
 /// The core sent the actions or the names they can use.
 pub(crate) fn show(shell: &Shell, new: RewardsState) {
     let state = &shell.channel_points;
@@ -764,17 +578,18 @@ pub(crate) fn show(shell: &Shell, new: RewardsState) {
         if let Some(form) = &mut *state.form.borrow_mut()
             && let Some(id) = &form.id
             && let (Some(before), Some(now)) = (old.config.of(id), core.config.of(id))
-            && drafts(before) == form.acts
+            && drafts(&before.acts) == form.acts
         {
-            form.acts = drafts(now);
+            form.acts = drafts(&now.acts);
         }
     }
     fill(shell);
     if let Some(window) = &*state.window.borrow() {
-        fill_scenes(state, window);
+        acts::fill_scenes(&window.global::<Acts>(), &state.core.borrow().names);
     }
     show_acts(state);
     check_form(shell);
+    crate::lol_auto::show(shell, &old);
 }
 
 /// Another collection has its own actions: whatever is in the form belongs
@@ -791,7 +606,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     refresh_activity(shell);
     let state = &shell.channel_points;
     if let Some(window) = &*state.window.borrow() {
-        window.set_act_kinds(strings(Kind::ALL.map(Kind::name)));
+        acts::refresh_texts(&window.global::<Acts>(), EDITS);
         fill_about(state, window);
     }
     show_acts(state);
@@ -822,11 +637,10 @@ pub(crate) fn open(shell: &Shell) {
         };
         init_window(shell, &window, Host::Main);
         window.set_rewards(ModelRc::from(state.rows.clone()));
-        window.set_acts(ModelRc::from(state.act_rows.clone()));
-        window.set_act_kinds(strings(Kind::ALL.map(Kind::name)));
-        window.set_max_acts(MAX_ACTS as i32);
+        let ui = window.global::<Acts>();
+        acts::bind(&ui, &state.act_rows, EDITS);
+        acts::fill_scenes(&ui, &state.core.borrow().names);
         bind_window(&window);
-        fill_scenes(state, &window);
         place_near_main(shell, window.window(), |(x, y, width, _), scale| {
             let own = (560.0 * scale) as i32;
             (x + ((width - own) / 2).max(0), y + (90.0 * scale) as i32)
@@ -847,11 +661,6 @@ fn close(shell: &Shell) {
     }
 }
 
-fn fill_scenes(state: &State, window: &ChannelPointsWindow) {
-    let core = state.core.borrow();
-    window.set_scenes(strings(core.names.scenes.iter().map(|(name, _)| name)));
-}
-
 /// Fills the window's list and its line above.
 fn fill(shell: &Shell) {
     let state = &shell.channel_points;
@@ -870,20 +679,12 @@ fn fill(shell: &Shell) {
 
 fn row(reward: &Reward, core: &RewardsState) -> RewardRow {
     let acts = (core.config.of(&reward.id)).map_or(&[][..], |a| &a.acts);
-    let texts: Vec<String> = acts.iter().map(act_text).collect();
-    let problem = acts.iter().find_map(|a| reward_problem(a, &core.names));
     RewardRow {
         id: reward.id.as_str().into(),
         title: reward.parts.title.as_str().into(),
         detail: detail(reward).into(),
-        acts: if texts.is_empty() {
-            Default::default()
-        } else {
-            tr!("Here: {0}", texts.join(", ")).into()
-        },
-        problem: problem
-            .map_or_else(String::new, |p| tr!("Can't be carried out: {0}", p.text()))
-            .into(),
+        acts: acts::acts_text(acts).into(),
+        problem: acts::acts_problem(acts, &core.names).into(),
         color: color(&reward.parts.color),
         enabled: reward.enabled,
         paused: reward.paused,
@@ -908,10 +709,6 @@ fn ask_delete(shell: &Shell, id: String) {
 }
 
 // --- The form ---------------------------------------------------------------------
-
-fn drafts(actions: &RewardActions) -> Vec<Draft> {
-    actions.acts.iter().map(Draft::of).collect()
-}
 
 /// Opens the form for a reward, or for a new one.
 fn edit(shell: &Shell, id: Option<String>) {
@@ -956,7 +753,7 @@ fn edit(shell: &Shell, id: Option<String>) {
         managed,
         color: parts.color.clone(),
         parts,
-        acts: drafts(&actions),
+        acts: drafts(&actions.acts),
         actions,
         sending: false,
         refused: String::new(),
@@ -985,32 +782,11 @@ fn stop_editing(shell: &Shell) {
     }
 }
 
-/// Shows the form's actions; the rows that stay keep their widgets.
+/// Shows the form's actions.
 fn show_acts(state: &State) {
-    let core = state.core.borrow();
     let form = state.form.borrow();
-    let acts = form.as_ref().map_or(&[][..], |f| &f.acts);
-    let rows: Vec<RewardActRow> = acts.iter().map(|a| a.row(&core.names)).collect();
-    if rows.len() == state.act_rows.row_count() {
-        for (i, row) in rows.into_iter().enumerate() {
-            if !(state.act_rows.row_data(i)).is_some_and(|old| same(&old, &row)) {
-                state.act_rows.set_row_data(i, row);
-            }
-        }
-    } else {
-        state.act_rows.set_vec(rows);
-    }
-}
-
-/// Whether two rows show the same; their lists of sources are models, which
-/// only compare by identity.
-fn same(a: &RewardActRow, b: &RewardActRow) -> bool {
-    let sources = a.sources.iter().eq(b.sources.iter());
-    let b = RewardActRow {
-        sources: a.sources.clone(),
-        ..b.clone()
-    };
-    sources && *a == b
+    let drafts = form.as_ref().map_or(&[][..], |f| &f.acts);
+    acts::show(&state.act_rows, drafts, &state.core.borrow().names);
 }
 
 /// Twitch's part of the form, or what is wrong with it.
@@ -1136,61 +912,6 @@ fn save(shell: &Shell) {
     }
 }
 
-/// Changes the form's actions; `rebuilt`: others are at their places.
-fn edit_acts(rebuilt: bool, f: impl FnOnce(&mut Vec<Draft>, &RewardNames) + 'static) {
-    defer(move |shell| {
-        let state = &shell.channel_points;
-        if let Some(form) = &mut *state.form.borrow_mut() {
-            f(&mut form.acts, &state.core.borrow().names);
-        }
-        if rebuilt {
-            state.act_rows.set_vec(Vec::new());
-        }
-        show_acts(state);
-        check_form(shell);
-    });
-}
-
-/// Changes one of them.
-fn edit_act(index: i32, f: impl FnOnce(&mut Draft, &RewardNames) + 'static) {
-    edit_acts(false, move |acts, names| {
-        let act = usize::try_from(index).ok().and_then(|i| acts.get_mut(i));
-        if let Some(act) = act {
-            f(act, names);
-        }
-    });
-}
-
-fn pick_sound(shell: &Shell, index: i32) {
-    let state = &shell.channel_points;
-    let folder = {
-        let form = state.form.borrow();
-        let act = usize::try_from(index).ok();
-        let act = act.and_then(|i| form.as_ref()?.acts.get(i));
-        let Some(act) = act else {
-            return;
-        };
-        (act.file.parent()).map_or_else(PathBuf::new, Path::to_path_buf)
-    };
-    let picker = Picker {
-        title: tr!("Sound").into(),
-        folder,
-        filters: vec![(
-            tr!("Sounds").into(),
-            ["mp3", "wav", "ogg", "flac", "m4a"].map(Into::into).into(),
-        )],
-        what: Picks::File,
-    };
-    pick(picker, move |_, path| {
-        // The form may be about something else by now.
-        edit_act(index, move |act, _| {
-            if act.kind == Kind::Sound {
-                act.file = path;
-            }
-        });
-    });
-}
-
 fn set_color(shell: &Shell, new: String) {
     let state = &shell.channel_points;
     if let Some(window) = &*state.window.borrow() {
@@ -1241,56 +962,6 @@ fn bind_window(window: &ChannelPointsWindow) {
             }
         });
     });
-    window.on_add_act(|index| {
-        let kind = usize::try_from(index).ok().and_then(|i| Kind::ALL.get(i));
-        if let Some(&kind) = kind {
-            edit_acts(true, move |acts, _| {
-                if acts.len() < MAX_ACTS {
-                    acts.push(Draft::new(kind));
-                }
-            });
-        }
-    });
-    window.on_remove_act(|index| {
-        edit_acts(true, move |acts, _| {
-            if let Some(i) = usize::try_from(index).ok().filter(|&i| i < acts.len()) {
-                acts.remove(i);
-            }
-        });
-    });
-    window.on_move_act(|index, up| {
-        edit_acts(true, move |acts, _| {
-            let other = if up { index - 1 } else { index + 1 };
-            if let (Ok(a), Ok(b)) = (usize::try_from(index), usize::try_from(other))
-                && a.max(b) < acts.len()
-            {
-                acts.swap(a, b);
-            }
-        });
-    });
-    window.on_act_scene(|index, chosen| {
-        edit_act(index, move |act, names| {
-            let scene = usize::try_from(chosen).ok();
-            if let Some((name, sources)) = scene.and_then(|i| names.scenes.get(i)) {
-                act.scene.clone_from(name);
-                if !sources.contains(&act.source) {
-                    act.source.clear();
-                }
-            }
-        });
-    });
-    window.on_act_source(|index, chosen| {
-        edit_act(index, move |act, names| {
-            let scene = names.scenes.iter().find(|(name, _)| *name == act.scene);
-            if let Some(source) = scene.and_then(|(_, sources)| at(sources, chosen)) {
-                source.clone_into(&mut act.source);
-            }
-        });
-    });
-    window.on_act_secs(|index, text| edit_act(index, move |act, _| act.secs = text.into()));
-    window.on_act_file(|index| defer(move |shell| pick_sound(shell, index)));
-    window.on_act_volume(|index, volume| edit_act(index, move |act, _| act.volume = volume));
-    window.on_act_heard(|index, heard| edit_act(index, move |act, _| act.heard = heard));
     window.on_save(|| defer(save));
     window.on_cancel(|| defer(stop_editing));
     window.on_close_window(|| defer(close));
@@ -1357,43 +1028,6 @@ mod tests {
             row(&reward, &core).problem,
             "Can't be carried out: the source “Dog” is gone"
         );
-    }
-
-    #[test]
-    fn actions_go_through_the_form() {
-        let all = [
-            show("Cat"),
-            RewardAct::Toggle {
-                scene: "Game".into(),
-                source: "Cat".into(),
-            },
-            RewardAct::Scene {
-                scene: "Game".into(),
-                secs: 0,
-            },
-            RewardAct::Sound {
-                file: "C:/sounds/gong.mp3".into(),
-                volume: 0.5,
-                heard: false,
-            },
-            RewardAct::SaveReplay,
-        ];
-        for act in &all {
-            assert_eq!(Draft::of(act).act().as_ref(), Ok(act));
-        }
-        assert_eq!(
-            Draft::of(&all[3]).row(&RewardNames::default()).file,
-            "gong.mp3"
-        );
-        for kind in Kind::ALL {
-            // Only the replay needs nothing more.
-            assert_eq!(Draft::new(kind).act().is_ok(), kind == Kind::Replay);
-        }
-        let mut draft = Draft::of(&all[0]);
-        for bad in ["", "0", "601", "ten", "-1", "1.5"] {
-            draft.secs = bad.into();
-            assert!(draft.act().is_err(), "{bad}");
-        }
     }
 
     #[test]

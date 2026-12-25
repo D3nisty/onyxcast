@@ -99,6 +99,8 @@ pub struct Settings {
     /// The chat bot (`docs/concept.md` §5.38).
     #[serde(skip_serializing_if = "BotSettings::is_default")]
     pub bot: BotSettings,
+    #[serde(skip_serializing_if = "GameSettings::is_default")]
+    pub games: GameSettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -206,6 +208,21 @@ impl Default for UpdateSettings {
 }
 
 impl UpdateSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What the user's own games set off (`[games]`, `docs/concept.md` §5.41);
+/// what each moment does is in the scene collection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameSettings {
+    /// League of Legends is watched for it.
+    pub lol_actions: bool,
+}
+
+impl GameSettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -1023,6 +1040,7 @@ impl Default for Settings {
             remote: RemoteSettings::default(),
             updates: UpdateSettings::default(),
             bot: BotSettings::default(),
+            games: GameSettings::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

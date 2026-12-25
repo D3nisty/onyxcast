@@ -1,18 +1,21 @@
 //! The user's League of Legends games (`docs/concept.md` §5.40): watches the
 //! game on this PC while a source asks for it, and keeps the user's own
 //! results in `%APPDATA%\Onyxcast\lol_matches.toml`, apart for each Riot ID.
+//! It also tells what happens in the game, for the actions of §5.41, while
+//! those are on.
 //!
 //! Riot IDs and games never go to the log.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use onyxcast_services::{LolClient, LolGame, LolState};
 use serde::{Deserialize, Serialize};
 
 use crate::counter_source::{Change, Score};
+use crate::lol_moments::{Moment, Moments};
 use crate::lol_source::State;
 use crate::look::Shared;
 use crate::names::SAME_STREAM;
@@ -187,7 +190,11 @@ pub(crate) struct LolHistory {
     changed: Condvar,
     /// The stream is on.
     live: AtomicBool,
+    /// Told what happens in the game, on the thread that watches it.
+    tell: OnceLock<Box<Tell>>,
 }
+
+type Tell = dyn Fn(&[Moment]) + Send + Sync;
 
 #[derive(Default)]
 struct Inner {
@@ -196,6 +203,9 @@ struct Inner {
     /// The thread runs.
     watched: bool,
     game: Tracker,
+    /// Moments of the game set something off.
+    actions: bool,
+    moments: Moments,
 }
 
 impl Inner {
@@ -205,8 +215,31 @@ impl Inner {
     }
 
     /// A source asks for the user's games.
-    fn wanted(&self) -> bool {
+    fn listed(&self) -> bool {
         self.any(|s| s.style.watch)
+    }
+
+    /// Somebody wants to know about the game.
+    fn wanted(&self) -> bool {
+        self.actions || self.listed()
+    }
+
+    /// Takes in what the game said: the games that are over, for the list,
+    /// and what happened, for the actions.
+    fn saw(&mut self, state: LolState, now: i64) -> (Vec<Seen>, Vec<Moment>) {
+        let moments = if self.actions {
+            self.moments.saw(&state)
+        } else {
+            self.moments.forget();
+            Vec::new()
+        };
+        let done = if self.listed() {
+            self.game.saw(state, now, &self.file)
+        } else {
+            self.game = Tracker::default();
+            Vec::new()
+        };
+        (done, moments)
     }
 }
 
@@ -306,11 +339,26 @@ impl LolHistory {
             }),
             changed: Condvar::new(),
             live: AtomicBool::new(false),
+            tell: OnceLock::new(),
         }
     }
 
     pub(crate) fn set_live(&self, live: bool) {
         self.live.store(live, Ordering::Relaxed);
+    }
+
+    /// Who is told what happens in the game.
+    pub(crate) fn on_moments(&self, tell: impl Fn(&[Moment]) + Send + Sync + 'static) {
+        // Only once, as the app starts.
+        let _ = self.tell.set(Box::new(tell));
+    }
+
+    /// Turns that on or off.
+    pub(crate) fn set_actions(self: &Arc<Self>, on: bool) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.actions = on;
+        }
+        self.check();
     }
 
     pub(crate) fn is_live(&self) -> bool {
@@ -371,8 +419,8 @@ impl LolHistory {
         });
     }
 
-    /// Starts watching the game if a source asks for it now; the thread
-    /// ends by itself when none does any more.
+    /// Starts watching the game if a source or the actions ask for it now;
+    /// the thread ends by itself when nobody does any more.
     pub(crate) fn check(self: &Arc<Self>) {
         if let Ok(mut inner) = self.inner.lock()
             && inner.wanted()
@@ -392,20 +440,21 @@ impl LolHistory {
         loop {
             // Without the lock: the answer can take a while.
             let state = client.ask();
-            let done = match self.inner.lock() {
-                Ok(mut inner) => {
-                    let inner = &mut *inner;
-                    inner.game.saw(state, now(), &inner.file)
-                }
+            let runs = state != LolState::NoGame;
+            let (done, moments) = match self.inner.lock() {
+                Ok(mut inner) => inner.saw(state, now()),
                 Err(_) => return,
             };
+            if let Some(tell) = self.tell.get().filter(|_| !moments.is_empty()) {
+                tell(&moments);
+            }
             for over in done {
                 self.change(|file, count| file.finish(&over, count));
             }
             let Ok(inner) = self.inner.lock() else {
                 return;
             };
-            let pause = if inner.game.playing.is_some() || inner.game.over.is_some() {
+            let pause = if runs || inner.game.playing.is_some() || inner.moments.in_game() {
                 PLAYING
             } else {
                 IDLE
@@ -418,6 +467,7 @@ impl LolHistory {
             if !inner.wanted() {
                 inner.watched = false;
                 inner.game = Tracker::default();
+                inner.moments.forget();
                 return;
             }
         }
@@ -462,6 +512,7 @@ mod tests {
             seconds,
             ended: false,
             won: None,
+            events: Vec::new(),
         }
     }
 

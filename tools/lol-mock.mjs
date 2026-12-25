@@ -1,5 +1,6 @@
 // A stand-in for a running League of Legends game, for testing the source
-// "LoL Match History" without the game (docs/concept.md §5.40). It answers
+// "LoL Match History" and the automation without the game (docs/concept.md
+// §5.40 and §5.41). It answers
 // like the documented Live Client Data API, and only the four addresses
 // Onyxcast asks. Nothing leaves this PC, and the real game isn't touched.
 //
@@ -21,6 +22,10 @@
 //   ?time=SECONDS    sets the game's clock
 //   ?champion=NAME  ?kills=N  ?deaths=N  ?assists=N  ?mode=CLASSIC
 //   ?name=NAME#TAG   the Riot ID (write # as %23); empty: only watching
+//   ?event=NAME      something happens now (§5.41): ChampionKill (the user's
+//                    kill, counted; &who=victim: they die, &who=other:
+//                    somebody else's), FirstBlood, Multikill&streak=2…5,
+//                    Ace, DragonKill, BaronKill (&who=assist)
 // GET /mock/log lists what was asked, and how often.
 
 import { createServer as http } from "node:http";
@@ -39,6 +44,7 @@ const key = option("key");
 const state = {
   game: false, loading: false, end: null, started: 0,
   champion: "Ahri", kills: 0, deaths: 0, assists: 0, mode: "CLASSIC", name: "Mock Player#QA1",
+  events: [],
 };
 const asked = {};
 
@@ -62,17 +68,38 @@ const answers = {
     Events: [
       { EventID: 0, EventName: "GameStart", EventTime: 0.03 },
       { EventID: 1, EventName: "MinionsSpawning", EventTime: 65.1 },
-      ...(state.end === null ? [] : [{ EventID: 2, EventName: "GameEnd", EventTime: time(), ...(state.end && { Result: state.end }) }]),
+      ...state.events,
+      ...(state.end === null ? [] : [{ EventID: 2 + state.events.length, EventName: "GameEnd", EventTime: time(), ...(state.end && { Result: state.end }) }]),
     ],
   }),
 };
 
+// What the game says about it: names come without the tag there.
+const happen = (name, who, streak) => {
+  const me = state.name.split("#")[0];
+  const killer = who === "victim" || who === "other" || who === "assist" ? "Somebody Else" : me;
+  const event = { EventID: 2 + state.events.length, EventName: name, EventTime: time() };
+  if (["ChampionKill", "DragonKill", "BaronKill"].includes(name)) {
+    Object.assign(event, { KillerName: killer, Assisters: who === "assist" ? [me] : [] });
+  }
+  if (name === "ChampionKill") {
+    event.VictimName = who === "victim" ? me : "Bot";
+    if (who === "victim") state.deaths += 1;
+    else if (killer === me) state.kills += 1;
+  }
+  if (name === "Multikill") Object.assign(event, { KillerName: killer, KillStreak: streak });
+  if (name === "FirstBlood") event.Recipient = killer;
+  if (name === "Ace") Object.assign(event, { Acer: killer, AcingTeam: "ORDER" });
+  state.events.push(event);
+};
+
 const set = (query) => {
-  if (query.get("game") === "1") Object.assign(state, { game: true, end: null, started: Date.now() });
+  if (query.get("game") === "1") Object.assign(state, { game: true, end: null, events: [], started: Date.now() });
   if (query.get("game") === "0") Object.assign(state, { game: false, end: null });
   if (query.has("loading")) state.loading = query.get("loading") === "1";
   if (query.has("end")) state.end = query.get("end");
   if (query.has("time")) state.started = Date.now() - Number(query.get("time")) * 1000;
+  if (query.has("event")) happen(query.get("event"), query.get("who"), Number(query.get("streak") ?? 2));
   for (const name of ["kills", "deaths", "assists"]) if (query.has(name)) state[name] = Number(query.get(name));
   for (const name of ["champion", "mode", "name"]) if (query.has(name)) state[name] = query.get(name);
 };

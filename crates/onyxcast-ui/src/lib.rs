@@ -15,6 +15,7 @@
 // The windows in ui/, compiled in a crate of their own.
 pub(crate) use onyxcast_ui_slint::*;
 
+mod acts;
 mod add_source;
 mod alert_window;
 mod alerts;
@@ -51,7 +52,9 @@ mod layouts;
 mod levels;
 mod library;
 mod live;
+mod lol_auto;
 mod lol_history;
+mod lol_moments;
 mod lol_source;
 mod look;
 mod moderation;
@@ -174,6 +177,8 @@ pub(crate) struct Shell {
     channel_points: channel_points::State,
     /// The chat bot (`docs/concept.md` §5.38).
     chat_bot: chat_bot::State,
+    /// What a League of Legends game sets off (`docs/concept.md` §5.41).
+    lol_auto: lol_auto::State,
     /// The setup wizard (`docs/concept.md` §5.28).
     wizard: wizard::State,
     /// The selected source, as the core last reported it.
@@ -407,6 +412,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         scene_switch: scene_switch::State::default(),
         channel_points: channel_points::State::default(),
         chat_bot: chat_bot::State::default(),
+        lol_auto: lol_auto::State::default(),
         wizard: wizard::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
@@ -451,6 +457,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     }
     channel_points::start(&shell);
     chat_bot::update(&shell);
+    lol_auto::start(&shell);
     services::start(&shell);
     remote::update(&shell);
     camera::update(&shell);
@@ -559,6 +566,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         viewers::stop(shell);
         channel_points::stop(shell);
         chat_bot::stop(shell);
+        lol_auto::stop(shell);
         moderation::stop(shell);
         camera::stop(shell);
         context_menu::hide_all(shell);
@@ -613,6 +621,7 @@ app_window!(
     SceneSwitchWindow,
     ChannelPointsWindow,
     ChatBotWindow,
+    LolAutoWindow,
     AlertWindow,
     WizardWindow,
     InteractWindow,
@@ -647,6 +656,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.chat_bot.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.lol_auto.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.alert_window.window.borrow() {
@@ -730,6 +742,7 @@ impl Shell {
         // The settings window's lists and search results.
         settings_window::refresh_texts(self);
         alert_window::refresh_texts(self);
+        lol_auto::refresh_texts(self);
         wizard::refresh_texts(self);
         updates::refresh_texts(self);
     }
@@ -1286,6 +1299,7 @@ fn apply(shell: &Shell, event: Event) {
             plugins::event(shell, HostEvent::Collection(name.clone()));
             scene_switch::collection_changed(shell, &name);
             channel_points::collection_changed(shell, &name);
+            lol_auto::collection_changed(shell, &name);
             settings_window::collection_changed(shell, name);
         }
         Event::Selected(item) => {
@@ -1314,7 +1328,11 @@ fn apply(shell: &Shell, event: Event) {
             redemption,
             reward,
             result,
-        } => channel_points::redeemed(shell, &redemption, &reward, &result),
+        } => {
+            if !lol_auto::carried_out(shell, &redemption, &reward, &result) {
+                channel_points::redeemed(shell, &redemption, &reward, &result);
+            }
+        }
         Event::Pc(pc) => wizard::pc_checked(shell, pc),
         Event::BandwidthTest(state) => wizard::test_changed(shell, state),
         Event::Canvas { width, height } => shell.canvas.set((width, height)),

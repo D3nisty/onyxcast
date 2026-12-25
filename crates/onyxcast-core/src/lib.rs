@@ -130,16 +130,17 @@ pub use profile::{
 };
 pub use recommend::{Advised, Choice, Facts, Purpose, Recommendation, recommend};
 pub use rewards::{
-    MAX_REWARD_SECS, Redemption, RewardAct, RewardActions, RewardNames, RewardRefusal,
-    RewardsChange, RewardsConfig, RewardsState, reward_problem,
+    GAME_ACTIONS, MAX_REWARD_SECS, Redemption, RewardAct, RewardActions, RewardNames,
+    RewardRefusal, RewardsChange, RewardsConfig, RewardsState, reward_problem,
 };
 pub use selective::ShownIn;
 pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
-    CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GoalKind, GoalSettings,
-    HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition, ProjectorKind,
-    ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TwitchSettings,
-    UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WindowSettings, app_dir, default_device,
+    CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GameSettings, GoalKind,
+    GoalSettings, HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition,
+    ProjectorKind, ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings,
+    TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WindowSettings, app_dir,
+    default_device,
 };
 pub use sources::{
     CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, LABEL_SOURCE, LOL_SOURCE,
@@ -703,8 +704,11 @@ pub enum Command {
     /// Changes what channel points do in the open collection.
     RewardActions(RewardsChange),
     /// A viewer redeemed a reward: carries out its actions, if it has any,
-    /// and answers with [`Event::Redeemed`].
+    /// and answers with [`Event::Redeemed`]. Something that happened in the
+    /// streamer's own game comes the same way ([`GAME_ACTIONS`]).
     Redeem(Redemption),
+    /// The same to see what it does, also while they are turned off.
+    TryGameActions(Redemption),
     /// Gives a source a transition of this type for when it is shown or
     /// hidden, or none.
     SetItemTransition {

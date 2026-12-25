@@ -314,6 +314,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     crate::viewers::bind_app(shell, app);
     crate::channel_points::bind_app(shell, app);
     crate::chat_bot::bind_app(shell, app);
+    crate::lol_auto::bind_app(shell, app);
     crate::moderation::bind_app(shell, app);
     crate::platforms::bind_app(shell, app);
     app.on_clear_activity(|| crate::defer(|shell| shell.services.activity.set_vec(Vec::new())));

@@ -130,6 +130,7 @@ const SETUP: &str = tr_noop!("Setup");
 const PROFILE: &str = tr_noop!("Profile");
 const COLLECTION: &str = tr_noop!("Scene collection");
 const LANGUAGE: &str = tr_noop!("Language");
+const GAMES: &str = tr_noop!("Games");
 const UPDATES: &str = tr_noop!("New versions");
 const INTERFACE: &str = tr_noop!("Interface");
 const THEME: &str = tr_noop!("Theme");
@@ -159,6 +160,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
     // The languages by their own names too, so either finds the row.
     entry(Tab::General, LANGUAGE, tr_noop!("Language"), "language", &["sprache", "english", "englisch", "deutsch", "german", "translation", "locale", "system language"]),
+    entry(Tab::General, GAMES, tr_noop!("League of Legends automation"), "lol-auto", &["lol", "league", "riot", "game", "pentakill", "multikill", "replay", "clip", "events", "spiel", "automatik"]),
     entry(Tab::General, UPDATES, tr_noop!("Look for a new version once a day"), "updates", &["update", "updates", "upgrade", "Check now", "release", "what's new", "changelog", "github", "aktualisierung", "aktualisieren"]),
     // Appearance
     entry(Tab::Appearance, INTERFACE, tr_noop!("Interface size"), "ui-scale", &["zoom", "scale", "bigger", "larger", "smaller", "text size", "button size", "ui size", "accessibility", "größer", "groß", "skalierung", "barrierefreiheit"]),
