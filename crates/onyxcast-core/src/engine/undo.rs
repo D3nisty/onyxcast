@@ -406,6 +406,16 @@ impl Engine<'_> {
             | C::StartReplayBuffer
             | C::StopReplayBuffer
             | C::SaveReplay
+            | C::PlayClip(_)
+            | C::PlayLastReplay { .. }
+            | C::StopClip
+            | C::SetClipLook(_)
+            | C::OpenClip(_)
+            | C::AttachClipView { .. }
+            | C::ResizeClipView { .. }
+            | C::DetachClipView
+            | C::SeekClip(_)
+            | C::RunClip { .. }
             | C::Screenshot
             | C::StartVirtualCamera
             | C::StopVirtualCamera

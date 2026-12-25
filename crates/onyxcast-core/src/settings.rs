@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    GuestSettings, MultiviewSettings, ShownIn, alert_look,
+    ClipLook, GuestSettings, MultiviewSettings, ShownIn, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -101,6 +101,9 @@ pub struct Settings {
     pub bot: BotSettings,
     #[serde(skip_serializing_if = "GameSettings::is_default")]
     pub games: GameSettings,
+    /// How saved replays play in the stream (`docs/concept.md` §5.42).
+    #[serde(skip_serializing_if = "ClipLook::is_default")]
+    pub highlights: ClipLook,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -709,6 +712,7 @@ pub struct HotkeySettings {
     pub split_recording: Option<String>,
     pub toggle_replay_buffer: Option<String>,
     pub save_replay: Option<String>,
+    pub play_replay: Option<String>,
     pub toggle_virtual_camera: Option<String>,
     pub toggle_mic_mute: Option<String>,
     pub toggle_desktop_mute: Option<String>,
@@ -745,6 +749,8 @@ pub enum HotkeyAction {
     SplitRecording,
     ToggleReplayBuffer,
     SaveReplay,
+    /// Plays the newest replay in the stream, or stops the clip that plays.
+    PlayReplay,
     ToggleVirtualCamera,
     /// Mutes or unmutes a mixer channel (a toggle, not push-to-talk).
     ToggleMute(AudioChannel),
@@ -811,13 +817,14 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
         Self::SplitRecording,
         Self::ToggleReplayBuffer,
         Self::SaveReplay,
+        Self::PlayReplay,
         Self::ToggleVirtualCamera,
         Self::ToggleMute(AudioChannel::Mic),
         Self::ToggleMute(AudioChannel::Desktop),
@@ -850,6 +857,7 @@ impl HotkeyAction {
             Self::SplitRecording => tr!("Split recording"),
             Self::ToggleReplayBuffer => tr!("Start/stop the replay buffer"),
             Self::SaveReplay => tr!("Save replay"),
+            Self::PlayReplay => tr!("Play the last replay in the stream, or stop it"),
             Self::ToggleVirtualCamera => tr!("Start/stop the virtual camera"),
             Self::ToggleMute(channel) => match channel {
                 AudioChannel::Desktop => tr!("Mute/unmute Desktop Audio"),
@@ -887,6 +895,7 @@ impl HotkeyAction {
             Self::SplitRecording => "split_recording",
             Self::ToggleReplayBuffer => "toggle_replay_buffer",
             Self::SaveReplay => "save_replay",
+            Self::PlayReplay => "play_replay",
             Self::ToggleVirtualCamera => "toggle_virtual_camera",
             Self::ToggleMute(channel) => match channel {
                 AudioChannel::Desktop => "toggle_desktop_mute",
@@ -941,6 +950,7 @@ impl HotkeySettings {
             HotkeyAction::SplitRecording => &self.split_recording,
             HotkeyAction::ToggleReplayBuffer => &self.toggle_replay_buffer,
             HotkeyAction::SaveReplay => &self.save_replay,
+            HotkeyAction::PlayReplay => &self.play_replay,
             HotkeyAction::ToggleVirtualCamera => &self.toggle_virtual_camera,
             HotkeyAction::ToggleMute(channel) => self.mute_slot(channel),
             HotkeyAction::ToggleMiniMode => &self.toggle_mini_mode,
@@ -969,6 +979,7 @@ impl HotkeySettings {
             HotkeyAction::SplitRecording => &mut self.split_recording,
             HotkeyAction::ToggleReplayBuffer => &mut self.toggle_replay_buffer,
             HotkeyAction::SaveReplay => &mut self.save_replay,
+            HotkeyAction::PlayReplay => &mut self.play_replay,
             HotkeyAction::ToggleVirtualCamera => &mut self.toggle_virtual_camera,
             HotkeyAction::ToggleMute(channel) => self.mute_slot_mut(channel),
             HotkeyAction::ToggleMiniMode => &mut self.toggle_mini_mode,
@@ -1041,6 +1052,7 @@ impl Default for Settings {
             updates: UpdateSettings::default(),
             bot: BotSettings::default(),
             games: GameSettings::default(),
+            highlights: ClipLook::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

@@ -37,21 +37,25 @@ pub(crate) enum Kind {
     Replay,
     /// Starts the replay buffer.
     Buffer,
+    /// Plays the newest replay in the stream.
+    Play,
 }
 
 impl Kind {
     /// What a viewer can set off.
-    pub(crate) const VIEWERS: [Self; 5] = [
+    pub(crate) const VIEWERS: [Self; 6] = [
         Self::Show,
         Self::Toggle,
         Self::Scene,
         Self::Sound,
         Self::Replay,
+        Self::Play,
     ];
 
     /// What a moment in a game can.
-    pub(crate) const GAMES: [Self; 6] = [
+    pub(crate) const GAMES: [Self; 7] = [
         Self::Replay,
+        Self::Play,
         Self::Show,
         Self::Scene,
         Self::Sound,
@@ -68,6 +72,7 @@ impl Kind {
             Self::Sound => "sound",
             Self::Replay => "replay",
             Self::Buffer => "buffer",
+            Self::Play => "play",
         }
     }
 
@@ -79,6 +84,7 @@ impl Kind {
             Self::Sound => tr!("Play a sound"),
             Self::Replay => tr!("Save the replay"),
             Self::Buffer => tr!("Start the replay buffer"),
+            Self::Play => tr!("Play the last replay in the stream"),
         }
     }
 }
@@ -104,6 +110,7 @@ impl Draft {
             RewardAct::Sound { .. } => Kind::Sound,
             RewardAct::SaveReplay => Kind::Replay,
             RewardAct::StartReplay => Kind::Buffer,
+            RewardAct::PlayReplay { .. } => Kind::Play,
         });
         match act {
             RewardAct::Scene { scene, secs } => {
@@ -132,6 +139,7 @@ impl Draft {
                 draft.volume = *volume;
                 draft.heard = *heard;
             }
+            RewardAct::PlayReplay { secs } => draft.secs = number(*secs),
             RewardAct::SaveReplay | RewardAct::StartReplay => {}
         }
         draft
@@ -139,8 +147,7 @@ impl Draft {
 
     /// The action, or what is still missing.
     pub(crate) fn act(&self) -> Result<RewardAct, &'static str> {
-        if !matches!(self.kind, Kind::Sound | Kind::Replay | Kind::Buffer) && self.scene.is_empty()
-        {
+        if matches!(self.kind, Kind::Scene | Kind::Show | Kind::Toggle) && self.scene.is_empty() {
             return Err(tr!("Choose the scene."));
         }
         if matches!(self.kind, Kind::Show | Kind::Toggle) && self.source.is_empty() {
@@ -178,6 +185,7 @@ impl Draft {
             },
             Kind::Replay => RewardAct::SaveReplay,
             Kind::Buffer => RewardAct::StartReplay,
+            Kind::Play => RewardAct::PlayReplay { secs: secs()? },
         })
     }
 
@@ -239,6 +247,8 @@ pub(crate) fn act_text(act: &RewardAct) -> String {
         RewardAct::Sound { file, .. } => tr!("play “{0}”", file_name(file)),
         RewardAct::SaveReplay => tr!("save the replay").into(),
         RewardAct::StartReplay => tr!("start the replay buffer").into(),
+        RewardAct::PlayReplay { secs: 0 } => tr!("play the last replay").into(),
+        RewardAct::PlayReplay { secs } => tr!("play the last {0} s of the replay", secs),
     }
 }
 
@@ -451,6 +461,8 @@ mod tests {
             },
             RewardAct::SaveReplay,
             RewardAct::StartReplay,
+            RewardAct::PlayReplay { secs: 0 },
+            RewardAct::PlayReplay { secs: 15 },
         ];
         for act in &all {
             assert_eq!(Draft::of(act).act().as_ref(), Ok(act));
@@ -460,7 +472,7 @@ mod tests {
             "gong.mp3"
         );
         for kind in Kind::GAMES {
-            let ready = matches!(kind, Kind::Replay | Kind::Buffer);
+            let ready = matches!(kind, Kind::Replay | Kind::Buffer | Kind::Play);
             assert_eq!(Draft::new(kind).act().is_ok(), ready);
         }
         let mut draft = Draft::of(&all[0]);

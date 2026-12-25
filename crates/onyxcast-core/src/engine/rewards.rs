@@ -194,6 +194,14 @@ impl Stage for Engine<'_> {
     fn start_replay(&mut self) {
         Engine::start_replay(self);
     }
+
+    fn has_replay(&self) -> bool {
+        Engine::has_replay(self)
+    }
+
+    fn play_replay(&mut self, secs: u32) {
+        self.play_last_replay(secs);
+    }
 }
 
 impl Engine<'_> {

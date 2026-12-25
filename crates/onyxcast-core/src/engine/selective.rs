@@ -28,7 +28,7 @@ const KEY: &str = "onyxcast_shown_in";
 /// picture shows the stand-ins.
 #[derive(Default)]
 pub(super) struct Selective {
-    picture: Option<SecondPicture>,
+    pub(super) picture: Option<SecondPicture>,
     /// What the picture shows instead of the withheld sources, by the
     /// source; one each for all scenes, so a Move transition knows it again.
     stand_ins: Vec<(usize, Source)>,

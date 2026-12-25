@@ -14,6 +14,7 @@ import { CameraPanel } from "camera.slint";
 import { MultiviewPanel } from "multiview.slint";
 import { SyncRow, SyncSign } from "sync_offset.slint";
 import { GuestsPanel } from "guests.slint";
+import { HighlightsPanel } from "highlights.slint";
 import { CaptionsPanel } from "captions.slint";
 import { ViewerCount } from "viewers.slint";
 import { HeldMessages, ModeSign, RemovedNote } from "moderation.slint";
@@ -3043,6 +3044,12 @@ export component PanelContent inherits Rectangle {
     if root.panel.kind == PanelKind.guests: GuestsPanel {
         width: parent.width;
         height: parent.height;
+        chrome: false;
+    }
+    if root.panel.kind == PanelKind.highlights: HighlightsPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
     }
     if root.panel.kind == PanelKind.browser: BrowserDockPanel {
         width: parent.width;

@@ -42,6 +42,7 @@ mod filters;
 mod fonts;
 mod groups;
 mod guests;
+mod highlights;
 mod hotkeys;
 mod i18n;
 mod ingests;
@@ -195,6 +196,8 @@ pub(crate) struct Shell {
     groups: groups::State,
     /// The Guests panel and its dialog.
     guests: guests::State,
+    /// The Highlights panel and the Trim window.
+    highlights: highlights::State,
     captions: captions::Captions,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
@@ -421,6 +424,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         multiview: multiview::Panel::default(),
         groups: groups::State::default(),
         guests: guests::State::default(),
+        highlights: highlights::State::default(),
         captions,
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
@@ -458,6 +462,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     channel_points::start(&shell);
     chat_bot::update(&shell);
     lol_auto::start(&shell);
+    highlights::start(&shell);
     services::start(&shell);
     remote::update(&shell);
     camera::update(&shell);
@@ -553,6 +558,9 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.browser_docks.window.borrow_mut().take() {
             let _ = window.hide();
         }
+        if let Some(window) = &*shell.highlights.window.borrow() {
+            let _ = window.hide();
+        }
         if let Some(window) = shell.guests.window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -627,6 +635,7 @@ app_window!(
     InteractWindow,
     BrowserDockWindow,
     GuestWindow,
+    TrimWindow,
     TwitchWindow,
     ChatSettingsWindow,
     CameraWindow,
@@ -674,6 +683,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.browser_docks.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.highlights.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.guests.window.borrow() {
@@ -732,6 +744,7 @@ impl Shell {
         transition::refresh_texts(self);
         scene_switch::refresh_texts(self);
         guests::refresh_texts(self);
+        highlights::refresh_texts(self);
         captions::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
@@ -880,6 +893,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     multiview::bind_app(app, host);
     groups::bind_app(shell, app);
     guests::bind_app(shell, app);
+    highlights::bind_app(shell, app);
     captions::bind_app(app);
     undo::bind_app(shell, app);
     properties::bind_app(shell, app);
@@ -1250,6 +1264,9 @@ fn apply(shell: &Shell, event: Event) {
             };
             shell.each_app(|app| app.set_replay_state(state.into()));
         }
+        Event::ReplaySaved(_) => highlights::changed(shell),
+        Event::ClipPlays(file) => highlights::playing(shell, file),
+        Event::ClipTime(time) => highlights::time(shell, time),
         Event::VirtualCamera(state) => shell.each_app(|app| {
             app.set_vcam_installed(state.installed);
             app.set_vcam_installing(state.installing);

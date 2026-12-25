@@ -940,6 +940,18 @@ What happens in the user's own game does something in Onyxcast: a pentakill save
 
 **Code:** `lol_moments.rs` decides what is new, as plain logic. **Testing:** `tools/lol-mock.mjs` has the events (`?event=…`). Not tested yet: a real game.
 
+### 5.42 Highlights: saved replays
+
+The panel **Highlights** (`ui/highlights.slint`, `src/highlights.rs`; in the library, not in the built-in layouts) lists the replays the replay buffer saved, newest first: the files in the recordings folder whose name begins with "Replay ". Each can be played into the stream, watched and trimmed, or moved to the recycle bin after a question. Streamlabs sells the like as "Highlighter"; here everything stays on this PC.
+
+- **Playing in the stream:** a media source of its own on output channel 9, over the scenes and under the alerts, so no scene changes and nothing of it is saved. It also shows in the vertical picture and in a recording with its own picture (§5.27, §5.30). It fills the picture, or two fifths of it in a corner (webcam and game stay visible). Its sound goes into the stream and, unless switched off, to the streamer's monitoring device. One clip at a time: another one ends the first.
+- **"Play the last replay"** is a button, a hotkey (pressed again it stops) and an action for channel points and games (§5.35, §5.41), there also for its last seconds only. While a replay is being saved it waits for that one: "save the replay, play it" shows the pentakill that just happened.
+- **Trimming:** the Trim window shows the clip in a view like the Interact window's (§5.14), which nobody else sees or hears. Two handles, or "Start here" and "End here", choose the part; it can go into the stream as it is, or be saved as a new file beside the old one, which stays.
+- **No new encoding:** `cut_video` (`onyxcast-obs/src/cut.rs`) copies the packets with the FFmpeg libraries OBS brings along. It takes a moment and loses nothing, but a video can only begin at a full picture, so the new file begins a little earlier; the window says by how much. The replay buffer's encoder sets a keyframe every second, so it is a second at most, also for the parts played in the stream. Only a handful of functions are declared by hand, with the struct layouts of that major version tested; with another major version trimming says that FFmpeg isn't there.
+- **Files:** the folder is read when the panel comes into view and after each change, away from the UI. Clips are let go of before they are deleted.
+
+**Code:** `onyxcast-core/src/highlights.rs` decides when a clip is shown and over, as plain logic; `engine/highlights.rs` has the players. Every clip gets a source of its own: libobs applies changes to a running one only at the next frame, and then no longer sees that it was stopped in between. **Testing:** `cargo test -p onyxcast-core --test highlights -- --ignored` saves, plays and cuts a real replay.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

@@ -33,6 +33,7 @@ mod enhanced;
 mod guests;
 mod item_hotkeys;
 pub use engine::{Handle, handle_at};
+mod highlights;
 mod mixer;
 mod multiview;
 mod overlay;
@@ -92,6 +93,7 @@ pub use guests::{
     GuestInfo, GuestLink, GuestOptions, GuestQuality, GuestSettings, GuestSound, MAX_NEW_GUESTS,
     clean_guest_name,
 };
+pub use highlights::{Clip, ClipLook, ClipPart, ClipPlace, ClipTime, SavedReplay, saved_replays};
 pub use item_hotkeys::ItemHotkeys;
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
@@ -119,6 +121,7 @@ pub use onyxcast_obs::{
     ListFormat, ListItem, LiveChoices, Order, Property, PropertyKind, PropertyValue, Rect, Setting,
     SettingsView, Transform, Turn,
 };
+pub use onyxcast_obs::{CutError, cut_video, move_to_recycle_bin};
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 use onyxcast_remote::{Action, Failure, Reply, Sink, status};
@@ -126,7 +129,7 @@ pub use overlay::{AlertView, GoalView};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile, Profiles,
     RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings, VideoEncoder,
-    VideoProfile, check_name, delete_stream_key, load_stream_key, store_stream_key,
+    VideoProfile, check_name, delete_stream_key, load_stream_key, recordings_dir, store_stream_key,
 };
 pub use recommend::{Advised, Choice, Facts, Purpose, Recommendation, recommend};
 pub use rewards::{
@@ -478,6 +481,40 @@ pub enum Command {
     StartReplayBuffer,
     StopReplayBuffer,
     SaveReplay,
+    /// Plays a file into the stream and the recording, over the scenes and
+    /// under the alerts (`docs/concept.md` §5.42). Another one that plays
+    /// ends. [`Event::ClipPlays`] says when it begins and is over.
+    PlayClip(Clip),
+    /// The same with the newest replay, once it is written if it is being
+    /// saved; only its last `secs` seconds, or all of it (0).
+    PlayLastReplay {
+        secs: u32,
+    },
+    StopClip,
+    /// How clips play, also the one that does.
+    SetClipLook(ClipLook),
+    /// Opens a file in the Trim window's view, or lets go of it. Told about
+    /// with [`Event::ClipTime`].
+    OpenClip(Option<PathBuf>),
+    /// The Trim window's view (see [`Command::AttachPreview`]).
+    AttachClipView {
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+    },
+    ResizeClipView {
+        width: u32,
+        height: u32,
+    },
+    DetachClipView,
+    /// Jumps to so many milliseconds in the Trim window's clip.
+    SeekClip(u64),
+    /// Plays that clip (in its window only) or stops it, `from` there if
+    /// given.
+    RunClip {
+        plays: bool,
+        from: Option<u64>,
+    },
     /// Saves a PNG of the program to the recordings folder
     /// (`Screenshot YYYY-MM-DD hh-mm-ss.png`); a notice names the file.
     Screenshot,
@@ -1302,6 +1339,13 @@ pub enum Event {
     Guests(Vec<GuestInfo>),
     Recording(RecordingState),
     Replay(ReplayState),
+    /// A replay was written to this file.
+    ReplaySaved(PathBuf),
+    /// The file that plays in the stream now ([`Command::PlayClip`]), or
+    /// none any more.
+    ClipPlays(Option<PathBuf>),
+    /// Where the Trim window's clip is.
+    ClipTime(ClipTime),
     VirtualCamera(VirtualCameraState),
     /// The source asked for with [`Command::ShowInteract`]; `None` when it
     /// is gone or none was asked for.

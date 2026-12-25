@@ -1,0 +1,506 @@
+// The Highlights panel and the Trim window (docs/concept.md §5.42): saved
+// replays, played into the stream, whole or cut. Rust (src/highlights.rs)
+// has the files; the core plays them.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, Slider, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Hint, Label, Problem } from "acts.slint";
+import { App, ClipRow } from "app.slint";
+
+component ClipLine inherits Rectangle {
+    in property <ClipRow> item;
+    border-radius: Theme.radius-sm;
+    border-width: root.item.playing ? 1px : 0px;
+    border-color: Theme.accent;
+    background: Theme.bg-app;
+    accessible-role: list-item;
+    accessible-label: root.item.name + ", " + root.item.detail;
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        padding-left: Theme.space-sm;
+        spacing: 2px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                min-width: 0px;
+                text: root.item.name;
+                color: Theme.fg-primary;
+                font-size: Theme.size-md;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Text {
+                min-width: 0px;
+                text: root.item.detail;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: root.item.playing ? Icons.stop : Icons.play;
+                text: root.item.playing ? @tr("Stop the clip") : @tr("Play {} in the stream", root.item.name);
+                tooltip: self.text;
+                flat: true;
+                enabled: App.engine-ready;
+                clicked => {
+                    if root.item.playing {
+                        App.clip-stop();
+                    } else {
+                        App.clip-play(root.item.path);
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: Icons.cut;
+                text: @tr("Watch and trim {}…", root.item.name);
+                tooltip: self.text;
+                flat: true;
+                enabled: App.engine-ready;
+                clicked => {
+                    App.clip-trim(root.item.path);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: Icons.remove;
+                text: @tr("Delete {}…", root.item.name);
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.clip-delete(root.item.path);
+                }
+            }
+        }
+    }
+}
+
+export component HighlightsPanel inherits Panel {
+    property <bool> options;
+    title: @tr("HIGHLIGHTS");
+
+    init => {
+        App.clips-look();
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            icon: App.clip-on ? Icons.stop : Icons.play;
+            text: App.clip-on ? @tr("Stop the clip") : @tr("Play the last replay");
+            show-text: true;
+            tooltip: App.clip-on ? "" : @tr("Shows the replay saved last in the stream.");
+            horizontal-stretch: 1;
+            enabled: App.engine-ready && (App.clip-on || App.clips.length > 0);
+            clicked => {
+                if App.clip-on {
+                    App.clip-stop();
+                } else {
+                    App.clip-play-last();
+                }
+            }
+        }
+        Button {
+            icon: Icons.settings;
+            text: @tr("How clips play");
+            tooltip: self.text;
+            toggle: true;
+            checked: root.options;
+            clicked => {
+                root.options = !root.options;
+            }
+        }
+        Button {
+            icon: Icons.folder;
+            text: @tr("Open the folder");
+            tooltip: self.text;
+            clicked => {
+                App.clips-folder();
+            }
+        }
+    }
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            if root.options: VerticalLayout {
+                spacing: Theme.space-xs;
+                padding-bottom: Theme.space-sm;
+                Label {
+                    text: @tr("Where on the picture");
+                }
+                Choice {
+                    label: @tr("Where on the picture");
+                    options: [@tr("Over the whole picture"), @tr("Top left"), @tr("Top right"), @tr("Bottom left"), @tr("Bottom right")];
+                    current: App.clip-place;
+                    chosen(i) => {
+                        App.set-clip-place(i);
+                    }
+                }
+                Label {
+                    text: @tr("Volume in the stream");
+                }
+                Slider {
+                    label: @tr("Volume in the stream");
+                    value <=> App.clip-volume;
+                    changed(value) => {
+                        App.set-clip-volume(value, false);
+                    }
+                    released => {
+                        App.set-clip-volume(App.clip-volume, true);
+                    }
+                }
+                Toggle {
+                    text: @tr("I hear clips too");
+                    checked <=> App.clip-heard;
+                    toggled => {
+                        App.set-clip-heard(App.clip-heard);
+                    }
+                }
+            }
+
+            for clip in App.clips: ClipLine {
+                item: clip;
+            }
+            if App.clips.length == 0: Hint {
+                text: @tr("Replays you save appear here. Start the replay buffer in Controls and save one: it keeps the last seconds of your stream.");
+            }
+        }
+    }
+}
+
+// The clip's whole length, with the part that is kept and where it is now.
+// The handles move the part's ends, a click elsewhere jumps there.
+component TrimBar inherits Rectangle {
+    // All 0 to 1.
+    in property <float> at;
+    in property <float> start;
+    in property <float> end;
+    in property <bool> enabled;
+    in property <string> label;
+    in property <string> value-text;
+    callback seek(float);
+    callback move-start(float);
+    callback move-end(float);
+
+    // Handles stay inside at both ends.
+    property <length> edge: 6px;
+    property <length> room: max(1px, root.width - 2 * root.edge);
+    // 0: jumps, 1: the start, 2: the end.
+    property <int> held;
+
+    height: 36px;
+    min-width: 120px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-value: root.value-text;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 2;
+    accessible-action-increment => {
+        root.seek(min(1, root.at + 0.02));
+    }
+    accessible-action-decrement => {
+        root.seek(max(0, root.at - 0.02));
+    }
+    accessible-action-set-value(text) => {
+        if text.is-float() {
+            root.seek(clamp(text.to-float() / 100, 0, 1));
+        }
+    }
+
+    function follow(x: length) {
+        if root.held == 1 {
+            root.move-start(clamp((x - root.edge) / root.room, 0, 1));
+        } else if root.held == 2 {
+            root.move-end(clamp((x - root.edge) / root.room, 0, 1));
+        } else {
+            root.seek(clamp((x - root.edge) / root.room, 0, 1));
+        }
+    }
+
+    // All of it.
+    Rectangle {
+        x: root.edge;
+        y: (parent.height - self.height) / 2;
+        width: root.room;
+        height: 20px;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-raised;
+    }
+    // What is kept.
+    Rectangle {
+        x: root.edge + root.room * root.start;
+        y: (parent.height - self.height) / 2;
+        width: root.room * max(0, root.end - root.start);
+        height: 20px;
+        background: Theme.accent.with-alpha(root.enabled ? 0.45 : 0.15);
+    }
+    for right in [false, true]: Rectangle {
+        x: root.edge + root.room * (right ? root.end : root.start) - (right ? 0px : self.width);
+        y: (parent.height - self.height) / 2;
+        width: 6px;
+        height: 28px;
+        border-radius: 2px;
+        background: root.enabled ? Theme.accent : Theme.border;
+    }
+    // Where it is.
+    if root.enabled: Rectangle {
+        x: root.edge + root.room * root.at - 1px;
+        y: 0px;
+        width: 2px;
+        height: parent.height;
+        background: Theme.fg-primary;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.held = self.mouse-x <= root.edge + root.room * root.start + 3px && self.mouse-x >= root.edge + root.room * root.start - 9px ? 1 : self.mouse-x >= root.edge + root.room * root.end - 3px && self.mouse-x <= root.edge + root.room * root.end + 9px ? 2 : 0;
+                root.follow(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.follow(self.mouse-x);
+            }
+        }
+    }
+}
+
+export component TrimWindow inherits Window {
+    in property <string> name;
+    // The file is open: its length is known.
+    in property <bool> opened;
+    in property <bool> playing;
+    // 0 to 1 of the clip.
+    in property <float> at;
+    in property <float> start;
+    in property <float> end;
+    // "0:12.3 / 0:30.0" and "0:12.0 to 0:20.0 (8.0 s)".
+    in property <string> time;
+    in property <string> part;
+    // The whole clip is kept: nothing to save.
+    in property <bool> whole;
+    in property <bool> saving;
+    in property <bool> on-stream;
+    in property <string> note;
+    in property <bool> note-bad;
+    // `area` in physical pixels of the window's client area.
+    out property <int> px-x: round(area.absolute-position.x / 1phx);
+    out property <int> px-y: round(area.absolute-position.y / 1phx);
+    out property <int> px-width: round(area.width / 1phx);
+    out property <int> px-height: round(area.height / 1phx);
+    callback geometry-changed();
+    changed px-x => { root.geometry-changed(); }
+    changed px-y => { root.geometry-changed(); }
+    changed px-width => { root.geometry-changed(); }
+    changed px-height => { root.geometry-changed(); }
+    callback seek(float);
+    // By so many milliseconds.
+    callback step(int);
+    callback move-start(float);
+    callback move-end(float);
+    callback start-here();
+    callback end-here();
+    callback play();
+    callback play-stream();
+    callback save();
+    callback close-window();
+
+    title: @tr("Trim · {}", root.name);
+    preferred-width: 760px;
+    preferred-height: 560px;
+    min-width: 470px;
+    min-height: 300px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        // Also while a button has the focus; Enter presses that one.
+        capture-key-pressed(event) => {
+            if root.opened && event.text == Key.Space {
+                root.play();
+                return accept;
+            }
+            reject
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            if !root.opened {
+                return reject;
+            }
+            if event.text == Key.LeftArrow {
+                root.step(event.modifiers.shift ? -100 : -1000);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                root.step(event.modifiers.shift ? 100 : 1000);
+                return accept;
+            }
+            if event.text == "i" {
+                root.start-here();
+                return accept;
+            }
+            if event.text == "o" {
+                root.end-here();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-sm;
+            spacing: Theme.space-sm;
+
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.preview-background;
+                border-width: Theme.hairline;
+                border-color: Theme.preview-frame;
+                // Nothing may overlap the area: the native view draws on top.
+                area := Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                }
+            }
+
+            TrimBar {
+                label: @tr("Place in the clip");
+                value-text: root.time;
+                enabled: root.opened && !root.saving;
+                at: root.at;
+                start: root.start;
+                end: root.end;
+                seek(at) => {
+                    root.seek(at);
+                }
+                move-start(at) => {
+                    root.move-start(at);
+                }
+                move-end(at) => {
+                    root.move-end(at);
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    icon: root.playing ? Icons.pause : Icons.play;
+                    text: root.playing ? @tr("Pause") : @tr("Play");
+                    tooltip: @tr("{} (space bar)", self.text);
+                    enabled: root.opened;
+                    clicked => {
+                        root.play();
+                    }
+                }
+                Button {
+                    text: @tr("Start here");
+                    tooltip: @tr("The clip begins where you are (I)");
+                    enabled: root.opened && !root.saving;
+                    clicked => {
+                        root.start-here();
+                    }
+                }
+                Button {
+                    text: @tr("End here");
+                    tooltip: @tr("The clip ends where you are (O)");
+                    enabled: root.opened && !root.saving;
+                    clicked => {
+                        root.end-here();
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.time;
+                    color: Theme.fg-primary;
+                    font-size: Theme.size-md;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Hint {
+                text: @tr("Kept: {}. You only see the clip here; its sound is in the stream and in the file.", root.part);
+            }
+            if root.note != "" && root.note-bad: Problem {
+                text: root.note;
+            }
+            if root.note != "" && !root.note-bad: Hint {
+                text: root.note;
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    icon: root.on-stream ? Icons.stop : Icons.play;
+                    text: root.on-stream ? @tr("Stop the clip") : @tr("Play in the stream");
+                    show-text: true;
+                    enabled: root.opened;
+                    clicked => {
+                        root.play-stream();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    icon: Icons.save;
+                    text: root.saving ? @tr("Saving…") : @tr("Save as a new clip");
+                    show-text: true;
+                    primary: true;
+                    enabled: root.opened && !root.saving && !root.whole;
+                    clicked => {
+                        root.save();
+                    }
+                }
+                Button {
+                    text: @tr("Close");
+                    clicked => {
+                        root.close-window();
+                    }
+                }
+            }
+        }
+    }
+}

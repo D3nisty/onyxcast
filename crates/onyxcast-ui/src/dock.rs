@@ -206,6 +206,8 @@ pub enum PanelId {
     Guests,
     /// The live captions: their switch and what was said last (§5.33).
     Captions,
+    /// Saved replays (`crate::highlights`).
+    Highlights,
     /// A UI plugin's panel; see [`PanelId::plugin`].
     Plugin(Slot),
     /// A browser dock (§5.15); see [`PanelId::browser`].
@@ -286,7 +288,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -303,9 +305,10 @@ impl PanelId {
         Self::Multiview,
         Self::Guests,
         Self::Captions,
+        Self::Highlights,
     ];
 
-    const NAMES: [&'static str; 16] = [
+    const NAMES: [&'static str; 17] = [
         "preview",
         "scenes",
         "sources",
@@ -322,6 +325,7 @@ impl PanelId {
         "multiview",
         "guests",
         "captions",
+        "highlights",
     ];
 
     /// The plugin panel with this key, loaded or not: the plugin's id (a
@@ -422,6 +426,7 @@ impl PanelId {
             Self::Multiview => tr!("Multiview").into(),
             Self::Guests => tr!("Guests").into(),
             Self::Captions => tr!("Captions").into(),
+            Self::Highlights => tr!("Highlights").into(),
             Self::Plugin(slot) => PLUGIN_PANELS
                 .get(slot, |e| e.title.clone())
                 .unwrap_or_default(),
@@ -467,7 +472,7 @@ impl PanelId {
             | Self::Multiview
             | Self::Guests => "Production",
             Self::Mixer => "Audio",
-            Self::Controls | Self::Stats | Self::Captions => "Live",
+            Self::Controls | Self::Stats | Self::Captions | Self::Highlights => "Live",
             Self::Chat | Self::Activity | Self::StreamInfo | Self::TwitchActions => "Community",
             Self::Plugin(_) => "Plugins",
             Self::Browser(_) => "Browser docks",

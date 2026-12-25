@@ -10,6 +10,7 @@ struct Fake {
     played: u32,
     replay: bool,
     saved: u32,
+    replayed: Vec<u32>,
     went: Vec<String>,
 }
 
@@ -23,6 +24,7 @@ impl Fake {
             played: 0,
             replay: false,
             saved: 0,
+            replayed: Vec::new(),
             went: Vec::new(),
         }
     }
@@ -99,6 +101,12 @@ impl Stage for Fake {
     }
     fn start_replay(&mut self) {
         self.replay = true;
+    }
+    fn has_replay(&self) -> bool {
+        self.saved > 0
+    }
+    fn play_replay(&mut self, secs: u32) {
+        self.replayed.push(secs);
     }
 }
 
@@ -477,6 +485,7 @@ fn saved_and_read_again() {
             toggle(),
             sound("a.mp3"),
             RewardAct::SaveReplay,
+            RewardAct::PlayReplay { secs: 15 },
         ],
         mark_done: false,
         give_back: true,
@@ -586,6 +595,25 @@ fn moments_in_a_game_have_their_own_switch() {
     assert_eq!(t.redeem("lol:kill"), OK);
     t.rewards.turn_games(false);
     assert_eq!(t.redeem("lol:kill"), []);
+}
+
+#[test]
+fn the_last_replay_plays_if_there_is_one() {
+    let play = |secs| RewardAct::PlayReplay { secs };
+    let mut t = Test::new(vec![
+        ("again", vec![play(10)]),
+        ("now", vec![RewardAct::SaveReplay, play(0)]),
+        ("lol:penta", vec![RewardAct::SaveReplay, play(20)]),
+    ]);
+    t.rewards.turn_games(true);
+    assert_eq!(t.redeem("again"), [Err(RewardRefusal::NoReplay)]);
+    // The one it saves itself will do.
+    assert_eq!(t.redeem("now"), [Err(RewardRefusal::ReplayOff)]);
+    t.stage.replay = true;
+    assert_eq!(t.redeem("now"), OK);
+    assert_eq!(t.redeem("again"), OK);
+    assert_eq!(t.redeem("lol:penta"), OK);
+    assert_eq!((t.stage.saved, &*t.stage.replayed), (2, &[0, 10, 20][..]));
 }
 
 #[test]

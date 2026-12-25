@@ -2,12 +2,14 @@
 //! (libobs' `replay_buffer` output) and writes them to a file on request,
 //! next to the recordings.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
 use onyxcast_obs::{Canvas, Data, Encoder, Output};
 
 use super::{Engine, STOP_TIMEOUT, stop_reason};
+use crate::highlights::REPLAY_NAME;
 use crate::{Event, ReplayState, profile};
 
 /// How long writing a replay may take before we give up waiting.
@@ -53,6 +55,11 @@ impl Engine<'_> {
         self.replay.is_some()
     }
 
+    /// A replay is being written.
+    pub(super) fn replay_saves(&self) -> bool {
+        (self.replay.as_ref()).is_some_and(|replay| replay.saving.is_some())
+    }
+
     pub(super) fn start_replay(&mut self) {
         if self.replay.is_some() {
             return;
@@ -72,11 +79,12 @@ impl Engine<'_> {
         let dir = profile::recordings_dir(&self.profile, &self.fallback_recordings_dir);
         std::fs::create_dir_all(&dir)
             .map_err(|e| tr!("cannot create {0}: {1}", dir.display(), e))?;
-        let (video, audio) = self.file_encoders("Replay", canvas, software)?;
+        // Clips begin and are cut at keyframes.
+        let (video, audio) = self.file_encoders("Replay", canvas, software, 1)?;
         let secs = self.profile.recording.replay_secs;
         let settings = Data::new()
             .set_string("directory", &dir.to_string_lossy().replace('\\', "/"))
-            .set_string("format", "Replay %CCYY-%MM-%DD %hh-%mm-%ss")
+            .set_string("format", &format!("{REPLAY_NAME}%CCYY-%MM-%DD %hh-%mm-%ss"))
             .set_string("extension", self.profile.recording.format.extension())
             .set_bool("allow_spaces", true)
             .set_int("max_time_sec", i64::from(secs))
@@ -140,15 +148,25 @@ impl Engine<'_> {
             if latest.is_some() && latest != *before {
                 replay.saving = None;
                 let path = latest.unwrap_or_default();
+                // libobs names it even if it couldn't write it.
+                if !Path::new(&path).is_file() {
+                    log::warn!("the replay's file isn't there");
+                    self.notice(tr!("The replay could not be saved"));
+                    self.emit(Event::Replay(ReplayState::Active));
+                    self.replay_written(None);
+                    return;
+                }
                 log::info!("replay saved");
                 self.notice(tr!("Replay saved to {0}", path.replace('/', "\\")));
                 self.emit(Event::Replay(ReplayState::Active));
+                self.replay_written(Some(Path::new(&path)));
                 return;
             }
             if started.elapsed() > SAVE_TIMEOUT {
                 replay.saving = None;
                 self.notice(tr!("The replay was not saved in time"));
                 self.emit(Event::Replay(ReplayState::Active));
+                self.replay_written(None);
                 return;
             }
         }
@@ -160,7 +178,9 @@ impl Engine<'_> {
             return;
         }
         let requested = replay.stop_requested.is_some();
-        self.replay = None;
+        if self.replay.take().is_some_and(|r| r.saving.is_some()) {
+            self.replay_written(None);
+        }
         match stop {
             Some(stop) if stop.is_success() || requested => {}
             Some(stop) => self.notice(tr!(

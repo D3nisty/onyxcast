@@ -72,6 +72,8 @@ pub(crate) fn apply_profile(shell: &Shell, name: &str, profile: Profile) {
     *shell.profile.borrow_mut() = profile;
     shell.each_app(|app| app.set_profile_name(name.into()));
     crate::destinations::plan_changed(shell);
+    // Its recordings can be in another folder.
+    crate::highlights::changed(shell);
     // Covers adding and deleting profiles too: both switch.
     crate::plugins::profiles_changed(shell);
 }
@@ -1711,6 +1713,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
             _ => shell.commands.send(Command::StopReplayBuffer),
         },
         HotkeyAction::SaveReplay => shell.commands.send(Command::SaveReplay),
+        HotkeyAction::PlayReplay => crate::highlights::play_or_stop(shell),
         HotkeyAction::ToggleVirtualCamera => crate::toggle_virtual_camera(shell),
         HotkeyAction::ToggleMute(channel) => crate::hotkeys::toggle_mute(shell, channel),
         HotkeyAction::ToggleMiniMode => toggle_mini(shell),

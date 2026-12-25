@@ -153,6 +153,7 @@ pub(crate) fn run(
             engine.sync_projectors();
             engine.send_selection();
         }
+        engine.run_highlights();
         engine.show_remote(false);
         engine.sync_captions();
         engine.tell_picture_problems();
@@ -402,6 +403,7 @@ struct Engine<'a> {
     switching: switching::Switching,
     /// What channel points do, and what runs of it.
     rewarding: rewards::Rewarding,
+    highlights: highlights::Highlights,
     history: undo::History,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -564,6 +566,7 @@ impl<'a> Engine<'a> {
             groups_settle: Default::default(),
             switching: Default::default(),
             rewarding: Default::default(),
+            highlights: Default::default(),
             history: Default::default(),
             overlay,
             alerts_leave: false,
@@ -875,6 +878,20 @@ impl<'a> Engine<'a> {
             C::StartReplayBuffer => self.start_replay(),
             C::StopReplayBuffer => self.stop_replay(),
             C::SaveReplay => self.save_replay(),
+            C::PlayClip(clip) => self.play_clip(clip),
+            C::PlayLastReplay { secs } => self.play_last_replay(secs),
+            C::StopClip => self.stop_clip(),
+            C::SetClipLook(look) => self.set_clip_look(look),
+            C::OpenClip(file) => self.open_clip(file.as_deref()),
+            C::AttachClipView {
+                window,
+                width,
+                height,
+            } => self.attach_clip_view(window, width, height),
+            C::ResizeClipView { width, height } => self.resize_clip_view(width, height),
+            C::DetachClipView => self.detach_clip_view(),
+            C::SeekClip(ms) => self.seek_clip(ms),
+            C::RunClip { plays, from } => self.run_clip(plays, from),
             C::StartVirtualCamera => self.start_virtual_camera(),
             C::StopVirtualCamera => self.stop_virtual_camera(),
             C::InstallVirtualCamera => self.install_virtual_camera(),
@@ -1034,6 +1051,7 @@ impl<'a> Engine<'a> {
         (own.into_iter().chain(self.remote.look_in()))
             .chain(self.switching.look_in())
             .chain(self.rewarding.look_in())
+            .chain(self.highlights.look_in())
             .chain(self.history_look_in())
             .chain(self.groups_wait())
             .chain(self.alerts_wait())
@@ -1235,6 +1253,7 @@ impl<'a> Engine<'a> {
                     if let Some(overlay) = &mut self.overlay {
                         overlay.set_canvas(&self.ctx, (wanted.base_width, wanted.base_height));
                     }
+                    self.place_clip();
                     self.resize_transitions();
                     // Items that filled the old canvas fill the new one;
                     // anything placed otherwise stays where it is.
@@ -2446,7 +2465,7 @@ impl<'a> Engine<'a> {
             .map_err(|e| tr!("cannot create {0}: {1}", dir.display(), e))?;
         let extension = self.profile.recording.format.extension();
         let path = recording::first_path(&dir, extension);
-        let (video, audio) = self.file_encoders("Recording", canvas, software)?;
+        let (video, audio) = self.file_encoders("Recording", canvas, software, 0)?;
         let err = |e: onyxcast_obs::Error| e.to_string();
         let mut output = self
             .ctx
@@ -2483,14 +2502,17 @@ impl<'a> Engine<'a> {
     /// Encoders for files (recordings, replays): constant quality from the
     /// profile, and AAC at 192 kbit/s for each of the profile's recording
     /// tracks, in track order. Named `{what} Video` and `{what} Audio <n>`.
-    /// For `canvas` instead of the main picture if given.
+    /// For `canvas` instead of the main picture if given, with a keyframe
+    /// every `key_secs` seconds (0: as the encoder likes).
     fn file_encoders(
         &self,
         what: &str,
         canvas: Option<&Canvas>,
         software: bool,
+        key_secs: i64,
     ) -> Result<(Encoder, Vec<Encoder>), String> {
         let (encoder_id, video_settings) = self.file_video_settings(Picture::Horizontal, software);
+        let video_settings = video_settings.set_int("keyint_sec", key_secs);
         let err = |e: onyxcast_obs::Error| e.to_string();
         let name = format!("{what} Video");
         let video = match canvas {
@@ -2665,6 +2687,7 @@ impl<'a> Engine<'a> {
         self.ctx.set_output_source(OVERLAY_CHANNEL, None);
         self.overlay = None;
         self.shut_down_rewards();
+        self.shut_down_highlights();
         self.program_view = None;
         self.interact_view = None;
         self.browser_docks.clear();
@@ -2808,6 +2831,7 @@ mod file_transitions;
 mod filters;
 mod groups;
 mod guests;
+mod highlights;
 mod interact;
 mod isolated;
 mod item_hotkeys;

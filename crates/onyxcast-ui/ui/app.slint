@@ -68,6 +68,15 @@ export struct GuestRow {
     has-link: bool,
 }
 
+// A saved replay (docs/concept.md §5.42).
+export struct ClipRow {
+    path: string,
+    name: string,
+    detail: string,
+    // In the stream right now.
+    playing: bool,
+}
+
 // One property of the selected source (docs/concept.md §5.2). `kind`:
 // "bool", "int", "float", "text", "multiline", "password", "info", "path",
 // "list", "color", "font" or "button".
@@ -124,7 +133,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -813,6 +822,26 @@ export global App {
     callback guest-edit(string);
     callback guest-new-link(string);
     callback guest-remove(string);
+    // The Highlights panel (src/highlights.rs), by ClipRow.path.
+    in property <[ClipRow]> clips;
+    in property <bool> clip-on;
+    // How clips play: a place in Rust's list, 0 to 1, on the streamer's
+    // speakers too.
+    in-out property <int> clip-place;
+    in-out property <float> clip-volume;
+    in-out property <bool> clip-heard;
+    // The panel came into view: the folder is read again.
+    callback clips-look();
+    callback clip-play(string);
+    callback clip-play-last();
+    callback clip-stop();
+    callback clip-trim(string);
+    callback clip-delete(string);
+    callback clips-folder();
+    callback set-clip-place(int);
+    // true: the slider was let go.
+    callback set-clip-volume(float, bool);
+    callback set-clip-heard(bool);
     callback set-source-visible(int, bool);
     // OBS's padlock: a locked source can't be moved or resized in the preview.
     callback set-source-locked(int, bool);

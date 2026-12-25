@@ -10,8 +10,9 @@ use onyxcast_obs::{
 };
 
 use super::ItemEntry;
+use super::highlights::{CLIP_CHANNEL, put_clip};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
-use crate::{ItemId, SceneId};
+use crate::{ClipLook, ItemId, SceneId};
 
 /// The canvas and what is on it. Fields drop in order: everything on the
 /// canvas goes before it.
@@ -24,6 +25,8 @@ pub(super) struct SecondPicture {
     /// On channel 0 while it runs.
     pub(super) transition: Option<(Source, End)>,
     overlay: Option<Overlay>,
+    /// A clip that plays (`highlights`), over the scenes.
+    clip: Option<(Scene, SceneItem)>,
     pub(super) scenes: Vec<SecondScene>,
     /// What the scenes here show for the groups.
     views: Vec<GroupView>,
@@ -103,6 +106,7 @@ impl Drop for SecondPicture {
     fn drop(&mut self) {
         // The canvas may live on for a moment in a display or an output.
         self.clear();
+        self.end_clip();
         self.canvas.set_channel(OVERLAY_CHANNEL, None);
     }
 }
@@ -114,6 +118,7 @@ impl SecondPicture {
             leaving: Vec::new(),
             transition: None,
             overlay,
+            clip: None,
             scenes: Vec::new(),
             views: Vec::new(),
             canvas,
@@ -127,6 +132,34 @@ impl SecondPicture {
 
     pub(super) fn overlay(&mut self) -> Option<&mut Overlay> {
         self.overlay.as_mut()
+    }
+
+    /// Shows a clip that plays on the main picture here too.
+    pub(super) fn show_clip(&mut self, source: &Source, look: &ClipLook) {
+        self.end_clip();
+        let shown = (self.canvas.create_scene("Onyxcast highlights"))
+            .and_then(|scene| scene.add(source).map(|item| (scene, item)));
+        match shown {
+            Ok(clip) => {
+                self.canvas.set_channel(CLIP_CHANNEL, Some(&clip.0));
+                self.clip = Some(clip);
+                self.place_clip(look);
+            }
+            Err(err) => log::warn!("a clip is missing in a second picture: {err}"),
+        }
+    }
+
+    pub(super) fn place_clip(&self, look: &ClipLook) {
+        if let Some((_, item)) = &self.clip {
+            put_clip(item, look, self.size);
+        }
+    }
+
+    pub(super) fn end_clip(&mut self) {
+        if let Some((_scene, item)) = self.clip.take() {
+            self.canvas.set_channel(CLIP_CHANNEL, None);
+            item.remove();
+        }
     }
 
     pub(super) fn scene(&self, id: SceneId) -> Option<&SecondScene> {

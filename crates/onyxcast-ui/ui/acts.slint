@@ -171,6 +171,19 @@ export component ActEditor inherits VerticalLayout {
                     Acts.set-secs(i, text);
                 }
             }
+            if act.kind == "play": Label {
+                text: @tr("Only so many seconds at its end (empty: all of it)");
+            }
+            if act.kind == "play": TextField {
+                text: act.secs;
+                label: @tr("Only so many seconds at its end (empty: all of it)");
+                edited(text) => {
+                    Acts.set-secs(i, text);
+                }
+            }
+            if act.kind == "play": Hint {
+                text: @tr("If a replay is being saved, that one plays. The Highlights panel says where on the picture.");
+            }
             if act.kind == "sound": HorizontalLayout {
                 spacing: Theme.space-sm;
                 Text {

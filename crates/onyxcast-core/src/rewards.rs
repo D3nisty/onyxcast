@@ -84,6 +84,12 @@ pub enum RewardAct {
     SaveReplay,
     /// Starts the replay buffer, if it doesn't run.
     StartReplay,
+    /// Plays the newest replay in the stream, or only its last seconds (0:
+    /// all of it).
+    PlayReplay {
+        #[serde(default)]
+        secs: u32,
+    },
 }
 
 fn is_game(reward: &str) -> bool {
@@ -102,7 +108,9 @@ impl RewardAct {
     /// Brings what was typed or loaded into shape.
     fn tidy(&mut self) {
         match self {
-            Self::Scene { secs, .. } => *secs = (*secs).min(MAX_REWARD_SECS),
+            Self::Scene { secs, .. } | Self::PlayReplay { secs } => {
+                *secs = (*secs).min(MAX_REWARD_SECS)
+            }
             Self::Show { secs, .. } => *secs = (*secs).clamp(1, MAX_REWARD_SECS),
             Self::Sound { volume, .. } => {
                 *volume = if volume.is_finite() {
@@ -278,6 +286,8 @@ pub enum RewardRefusal {
     FileGone(String),
     NoSound,
     ReplayOff,
+    /// There is none to play.
+    NoReplay,
     TooMany,
     TooLate,
     /// Somebody chose another scene while it waited for its turn.
@@ -298,6 +308,7 @@ impl RewardRefusal {
             Self::FileGone(file) => tr!("the sound “{0}” is gone", file),
             Self::NoSound => tr!("the sound can't be played").into(),
             Self::ReplayOff => tr!("the replay buffer is off").into(),
+            Self::NoReplay => tr!("no replay is saved yet").into(),
             Self::TooMany => tr!("too many at once").into(),
             Self::TooLate => tr!("it came too late").into(),
             Self::SceneChanged => tr!("another scene was chosen meanwhile").into(),
@@ -329,7 +340,7 @@ pub fn reward_problem(act: &RewardAct, names: &RewardNames) -> Option<RewardRefu
         RewardAct::Sound { file, .. } => {
             (file.as_os_str().is_empty()).then_some(RewardRefusal::Unfinished)
         }
-        RewardAct::SaveReplay | RewardAct::StartReplay => None,
+        RewardAct::SaveReplay | RewardAct::StartReplay | RewardAct::PlayReplay { .. } => None,
     }
 }
 
@@ -369,6 +380,9 @@ pub(crate) trait Stage {
     fn replay_runs(&self) -> bool;
     fn save_replay(&mut self);
     fn start_replay(&mut self);
+    /// One is saved, or being saved.
+    fn has_replay(&self) -> bool;
+    fn play_replay(&mut self, secs: u32);
 }
 
 /// A redemption of a reward.
@@ -729,6 +743,12 @@ impl Rewards {
                 }
                 RewardAct::SaveReplay => true,
                 RewardAct::StartReplay => !stage.replay_runs(),
+                RewardAct::PlayReplay { .. } => {
+                    if !stage.has_replay() && !acts.contains(&RewardAct::SaveReplay) {
+                        return Err(RewardRefusal::NoReplay);
+                    }
+                    true
+                }
             };
         }
         if !changes {
@@ -777,8 +797,8 @@ impl Rewards {
                 }
                 RewardAct::SaveReplay => stage.save_replay(),
                 RewardAct::StartReplay if !stage.replay_runs() => stage.start_replay(),
-                RewardAct::StartReplay => {}
-                RewardAct::Sound { .. } => {}
+                RewardAct::PlayReplay { secs } => stage.play_replay(*secs),
+                RewardAct::StartReplay | RewardAct::Sound { .. } => {}
             }
         }
         Ok(())
@@ -837,7 +857,7 @@ fn missing(act: &RewardAct, stage: &dyn Stage) -> Option<RewardRefusal> {
             let name = file.file_name().unwrap_or(file.as_os_str());
             RewardRefusal::FileGone(name.to_string_lossy().into_owned())
         }),
-        RewardAct::SaveReplay | RewardAct::StartReplay => None,
+        RewardAct::SaveReplay | RewardAct::StartReplay | RewardAct::PlayReplay { .. } => None,
     }
 }
 
