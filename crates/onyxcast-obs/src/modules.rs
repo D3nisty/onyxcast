@@ -173,6 +173,7 @@ fn open_and_init(bin: &Path, data: &Path) -> Result<(), String> {
     if unsafe { crate::picture_loads::watch(sys::obs_get_module_lib(module)) } {
         log::debug!("{}: its pictures are looked at first", bin.display());
     }
+    crate::qt_core::ensure();
     // SAFETY: `module` was just opened successfully. On failure libobs keeps
     // it in its list, marked not loaded, and frees it at shutdown.
     if unsafe { sys::obs_init_module(module) } {

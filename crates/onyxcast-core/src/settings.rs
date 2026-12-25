@@ -681,6 +681,18 @@ pub struct WatchSettings {
     pub chat: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chats: Vec<WatchedChannel>,
+    /// How much of the Player panel the first of two streams has, in
+    /// percent; 0: half.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub split: u32,
+    /// The channel list is folded to a strip of profile pictures.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -689,6 +701,9 @@ pub struct WatchedChannel {
     pub id: String,
     pub login: String,
     pub name: String,
+    /// The address of its profile picture.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub picture: String,
 }
 
 /// YouTube settings that are not secret.

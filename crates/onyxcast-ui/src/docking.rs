@@ -39,6 +39,8 @@ pub(crate) enum Host {
     /// A floating group's window, by [`crate::dock::Floating::id`].
     Float(u64),
     Mini,
+    /// The window of a player that fills a monitor (`crate::watch`).
+    Full,
 }
 
 /// A rect in a window's client area, in physical pixels.
@@ -511,10 +513,24 @@ fn apply_layout(shell: &Shell) {
 fn refresh_frame(shell: &Shell) {
     let dock = &shell.dock;
     let area = dock_area(shell);
-    let frame = dock.layout.borrow().frame(area);
+    let frame = (dock.layout.borrow()).frame_folded(area, folds_channels(shell));
     shell.main.set_grid_mode(frame.grid);
+    let app = shell.main.global::<App>();
+    app.set_watch_foldable(frame.foldable);
     show_frame(&frame, &dock.groups, &dock.splitters);
     *dock.frame.borrow_mut() = frame;
+}
+
+/// Whether the channel list is narrowed. While the panels are arranged it
+/// has its full width, which the splitters are about.
+fn folds_channels(shell: &Shell) -> bool {
+    shell.settings.borrow().watch.folded && !editing(shell)
+}
+
+/// The channel list was folded or unfolded.
+pub(crate) fn refresh_frames(shell: &Shell) {
+    refresh_frame(shell);
+    refresh_float_frames(shell);
 }
 
 /// Puts a laid-out tree into a window's group and splitter models.
@@ -559,7 +575,9 @@ fn refresh_float_frames(shell: &Shell) {
         };
         let window = &entry.window;
         let area = Rect::new(0.0, 0.0, window.get_dock_width(), window.get_dock_height());
-        let frame = layout.floating_frame(index, area);
+        let frame = layout.floating_frame(index, area, folds_channels(shell));
+        let app = window.global::<App>();
+        app.set_watch_foldable(frame.foldable);
         let heading: Vec<String> = (frame.groups.iter())
             .filter_map(|g| g.tabs.active_panel().map(PanelId::title))
             .collect();
@@ -867,7 +885,7 @@ fn group_ref(shell: &Shell, host: Host, group: i32) -> Option<GroupRef> {
                     .clone(),
             )
         }
-        Host::Mini => None,
+        Host::Mini | Host::Full => None,
     }
 }
 
@@ -899,7 +917,7 @@ fn float_or_dock(shell: &Shell, host: Host, group: i32) {
                 change(shell, |l| l.dock_group(&group));
             }
         }
-        Host::Mini => {}
+        Host::Mini | Host::Full => {}
     }
 }
 
@@ -1009,7 +1027,7 @@ fn screen_point(shell: &Shell, host: Host, x: f32, y: f32) -> Option<((i32, i32)
         Host::Float(id) => (shell.dock.floats.borrow().iter())
             .find(|e| e.id == id)
             .and_then(|e| place(e.window.window())),
-        Host::Mini => None,
+        Host::Mini | Host::Full => None,
     }
 }
 
@@ -1221,6 +1239,7 @@ fn set_editing(shell: &Shell, on: bool) {
         crate::zoom::refit();
     }
     shell.each_app(|app| app.set_editing(on));
+    refresh_frames(shell);
     // Native windows draw over everything: the preview steps aside while
     // the panels are being arranged.
     update_preview(shell);
@@ -1564,6 +1583,7 @@ pub(crate) fn host_geometry(
             .find(|e| e.id == id)
             .and_then(|e| of(e.window.window())),
         Host::Mini => (shell.dock.mini.borrow().as_ref()).and_then(|m| of(m.window())),
+        Host::Full => None,
     }
 }
 
@@ -1574,6 +1594,7 @@ pub(crate) fn host_handle(shell: &Shell, host: Host) -> Option<onyxcast_core::Na
             .find(|e| e.id == id)
             .and_then(|e| native_handle(e.window.window())),
         Host::Mini => None,
+        Host::Full => crate::watch::full_handle(shell),
     }
 }
 

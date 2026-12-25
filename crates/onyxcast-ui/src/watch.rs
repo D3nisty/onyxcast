@@ -13,20 +13,26 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use onyxcast_core::{BrowserPage, WatchedChannel};
+use onyxcast_core::{BrowserPage, InteractMouse, NativeWindow, WatchedChannel, monitors};
 use onyxcast_i18n::{integer_in, language, tr};
 use onyxcast_services::{
     ActionError, ChatMessage, Connection, Service, WatchChannel, WatchChat, WatchNews,
     WatchRequest, WatchState,
 };
-use slint::{Model, ModelRc, Timer, TimerMode, VecModel};
+use slint::{
+    CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, PhysicalPosition, PhysicalSize,
+    Timer, TimerMode, VecModel,
+};
 
+use crate::browser_docks::{PLAYER, POINTS, SECOND};
+use crate::context_menu::{Action, Entry, icon};
 use crate::dock::PanelId;
-use crate::docking::set_rows;
+use crate::docking::{Host, set_rows};
 use crate::moderation::{self, Chat, Facts};
 use crate::services::{ChatSource, Removal, chat_line, overlay_message, said, source, status_text};
 use crate::{
-    App, ChatLine, HeldRow, Shell, WatchPlaying, WatchRow, WatchTab, current_shell, defer,
+    App, ChatLine, HeldRow, Shell, WatchFullWindow, WatchPage, WatchPlaying, WatchRow, WatchTab,
+    current_shell, defer, init_window, native_handle,
 };
 
 /// Messages kept of each chat.
@@ -81,13 +87,26 @@ pub(crate) struct State {
 
     /// The Twitch connection, in one line; empty while it stands.
     trouble: RefCell<String>,
-    /// What the player plays.
-    playing: RefCell<Option<WatchChannel>>,
+    /// What the two players play.
+    playing: [RefCell<Option<WatchChannel>>; 2],
     /// What was typed for a chat and not sent, by channel id.
     drafts: RefCell<HashMap<String, String>>,
-    /// The player shows Twitch's login instead.
-    login_page: Cell<bool>,
+    /// The page of Twitch's website the first player shows instead.
+    page: Cell<WatchPage>,
+    /// Twitch's own chat stands in the chat's place.
+    points: Cell<bool>,
+    /// A channel's picture is still loading.
+    pictures_wait: Cell<bool>,
+
+    /// The player that fills a monitor, by its slot, and its window.
+    full: Cell<Option<usize>>,
+    pub(crate) full_window: RefCell<Option<WatchFullWindow>>,
+    /// The mouse button's release belongs to a press the page didn't get.
+    swallow: Cell<bool>,
 }
+
+/// The players' slots, in the order of [`State::playing`].
+const PLAYERS: [usize; 2] = [PLAYER, SECOND];
 
 fn state(shell: &Shell) -> &State {
     &shell.services.watch
@@ -118,6 +137,7 @@ pub(crate) fn start(shell: &Shell) {
 }
 
 pub(crate) fn stop(shell: &Shell) {
+    leave_full(shell);
     let state = state(shell);
     state.show_timer.stop();
     state.linger_timer.stop();
@@ -159,6 +179,9 @@ fn save(shell: &Shell) {
 
 /// Panels opened, closed or moved: reads and plays what has a place.
 pub(crate) fn panels_changed(shell: &Shell) {
+    if !is_open(shell, PanelId::WatchPlayer) {
+        leave_full(shell);
+    }
     let state = state(shell);
     let open = is_open(shell, PanelId::WatchChat);
     if open {
@@ -326,14 +349,13 @@ fn with_tab<T>(shell: &Shell, channel: &str, f: impl FnOnce(&mut Tab) -> T) -> O
 /// The player's channel as the list shows it now: its title may be new.
 fn follow_player(shell: &Shell) {
     let state = state(shell);
-    let known = {
-        let playing = state.playing.borrow();
-        playing.as_ref().and_then(|p| find(shell, &p.id))
-    };
-    if known.is_some() {
-        *state.playing.borrow_mut() = known;
-        show_player(shell);
+    for playing in &state.playing {
+        let id = playing.borrow().as_ref().map(|p| p.id.clone());
+        if let Some(known) = id.and_then(|id| find(shell, &id)) {
+            *playing.borrow_mut() = Some(known);
+        }
     }
+    show_player(shell);
 }
 
 /// A channel of the lists.
@@ -367,27 +389,34 @@ fn list_rows(
     moderated: &[WatchChannel],
     followed: &[WatchChannel],
     chats: &[String],
-    playing: &str,
+    playing: [&str; 2],
+    picture: impl Fn(&str) -> Option<Image>,
 ) -> Vec<WatchRow> {
-    let row = |c: &WatchChannel, moderator: bool| WatchRow {
-        heading: false,
-        id: c.id.as_str().into(),
-        name: c.name.as_str().into(),
-        detail: (c.live.as_ref()).map_or_else(
-            || tr!("Offline").into(),
-            |l| match (l.category.is_empty(), l.title.is_empty()) {
-                (false, false) => format!("{} · {}", l.category, l.title).into(),
-                (false, true) => l.category.as_str().into(),
-                _ => l.title.as_str().into(),
-            },
-        ),
-        viewers: (c.live.as_ref())
-            .map_or_else(String::new, |l| integer_in(language(), l.viewers.into()))
-            .into(),
-        live: c.live.is_some(),
-        moderator,
-        chat: chats.contains(&c.id),
-        playing: c.id == playing,
+    let row = |c: &WatchChannel, moderator: bool| {
+        let picture = picture(&c.picture);
+        WatchRow {
+            heading: false,
+            id: c.id.as_str().into(),
+            name: c.name.as_str().into(),
+            detail: (c.live.as_ref()).map_or_else(
+                || tr!("Offline").into(),
+                |l| match (l.category.is_empty(), l.title.is_empty()) {
+                    (false, false) => format!("{} · {}", l.category, l.title).into(),
+                    (false, true) => l.category.as_str().into(),
+                    _ => l.title.as_str().into(),
+                },
+            ),
+            viewers: (c.live.as_ref())
+                .map_or_else(String::new, |l| integer_in(language(), l.viewers.into()))
+                .into(),
+            live: c.live.is_some(),
+            moderator,
+            chat: chats.contains(&c.id),
+            playing: c.id == playing[0],
+            second: c.id == playing[1],
+            pictured: picture.is_some(),
+            picture: picture.unwrap_or_default(),
+        }
     };
     let heading = |text: &str| WatchRow {
         heading: true,
@@ -440,17 +469,39 @@ fn fill_channels(shell: &Shell, app: &App) {
     app.set_watch_finding(state.finding.get());
 }
 
+/// A channel's picture by its address, if it is there already. Otherwise it
+/// loads, and [`refresh_pictures`] shows it.
+fn picture(shell: &Shell, address: &str) -> Option<Image> {
+    if address.is_empty() {
+        return None;
+    }
+    let image = shell.services.images.get(address);
+    if !image.is_done() {
+        state(shell).pictures_wait.set(true);
+    }
+    crate::services::picture(shell, &image)?.frames.row_data(0)
+}
+
+/// The ids of what plays; empty for none.
+fn playing(state: &State) -> [String; 2] {
+    let id = |p: &RefCell<Option<WatchChannel>>| {
+        (p.borrow().as_ref()).map_or_else(String::new, |p| p.id.clone())
+    };
+    [id(&state.playing[0]), id(&state.playing[1])]
+}
+
 fn show_channels(shell: &Shell) {
     let state = state(shell);
     let chats: Vec<String> = (state.tabs.borrow().iter())
         .map(|t| t.channel.id.clone())
         .collect();
-    let playing = (state.playing.borrow().as_ref()).map_or_else(String::new, |p| p.id.clone());
+    let [first, second] = playing(state);
     let rows = list_rows(
         &state.moderated.borrow(),
         &state.followed.borrow(),
         &chats,
-        &playing,
+        [&first, &second],
+        |address| picture(shell, address),
     );
     set_rows(&state.channel_rows, rows);
     shell.each_app(|app| fill_channels(shell, app));
@@ -474,7 +525,7 @@ fn look_up(shell: &Shell, name: &str) {
 fn open_channel(shell: &Shell, channel: WatchChannel) {
     open_chat(shell, &channel);
     if is_open(shell, PanelId::WatchPlayer) {
-        play(shell, channel);
+        play(shell, channel, 0);
     }
 }
 
@@ -502,6 +553,9 @@ fn open_chat(shell: &Shell, channel: &WatchChannel) {
         // It may have a new name.
         tab.channel.login.clone_from(&channel.login);
         tab.channel.name.clone_from(&channel.name);
+        if !channel.picture.is_empty() {
+            tab.channel.picture.clone_from(&channel.picture);
+        }
     });
     if known.is_none() {
         if state.tabs.borrow().len() >= MAX_CHATS {
@@ -515,6 +569,7 @@ fn open_chat(shell: &Shell, channel: &WatchChannel) {
             id: channel.id.clone(),
             login: channel.login.clone(),
             name: channel.name.clone(),
+            picture: channel.picture.clone(),
         }));
         if state.reading.get() {
             read_chats(shell);
@@ -532,6 +587,7 @@ fn choose(shell: &Shell, channel: &str) {
         save(shell);
         show_chat(shell);
         moderation::show_held(shell);
+        crate::browser_docks::update(shell);
     }
 }
 
@@ -561,6 +617,7 @@ fn close_chat(shell: &Shell, channel: &str) {
     state.drafts.borrow_mut().remove(channel);
     moderation::forget(shell, channel);
     show_channels(shell);
+    crate::browser_docks::update(shell);
 }
 
 /// Whether a message can be moderated: neither the user's own nor the
@@ -638,6 +695,10 @@ fn show_chat(shell: &Shell) {
 /// Rows again whose pictures have loaded.
 pub(crate) fn refresh_pictures(shell: &Shell) {
     change_rows(shell, |source| source.waiting);
+    if state(shell).pictures_wait.replace(false) {
+        show_channels(shell);
+        show_tabs(shell);
+    }
 }
 
 /// Makes the rows again of the messages `change` says it changed, in all
@@ -716,7 +777,10 @@ pub(crate) fn show_tabs(shell: &Shell) {
     let state = state(shell);
     let active = state.active.borrow();
     let rows = (state.tabs.borrow().iter())
-        .map(|t| WatchTab {
+        .map(|t| (t, picture(shell, &t.channel.picture)))
+        .map(|(t, picture)| WatchTab {
+            pictured: picture.is_some(),
+            picture: picture.unwrap_or_default(),
             id: t.channel.id.as_str().into(),
             name: t.channel.name.as_str().into(),
             active: t.channel.id == *active,
@@ -761,6 +825,7 @@ fn fill_state(shell: &Shell, app: &App) {
         let name = String::new();
         (name, trouble.clone(), false)
     });
+    app.set_watch_points(state.points.get());
     app.set_watch_chat_id(active.as_str().into());
     app.set_watch_chat_name(name.into());
     app.set_watch_chat_note(note.into());
@@ -799,22 +864,50 @@ fn muted() -> bool {
     false
 }
 
-/// What the Player panel shows now; `None`: nothing plays, or it has no
-/// place in this layout.
-pub(crate) fn player_page(shell: &Shell) -> Option<BrowserPage> {
+/// Twitch's own chat of a channel: the only place where its channel points
+/// can be collected and spent, as Twitch has no interface for that.
+fn points_url(login: &str, dark: bool) -> String {
+    let dark = if dark { "darkpopout" } else { "popout" };
+    format!("https://www.twitch.tv/popout/{login}/chat?{dark}=")
+}
+
+/// A channel's name that may go into an address.
+fn in_address(login: &str) -> bool {
+    !login.is_empty() && (login.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// What Twitch shows in a slot now; `None`: nothing, or it has no place in
+/// this layout.
+pub(crate) fn page(shell: &Shell, slot: usize) -> Option<BrowserPage> {
     let state = state(shell);
-    if !is_open(shell, PanelId::WatchPlayer) {
+    let panel = if slot == POINTS {
+        PanelId::WatchChat
+    } else {
+        PanelId::WatchPlayer
+    };
+    if !is_open(shell, panel) {
         return None;
     }
-    let url = if state.login_page.get() {
-        "https://www.twitch.tv/login".to_owned()
-    } else {
-        let login = state.playing.borrow().as_ref()?.login.clone();
-        // It goes into an address.
-        if !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    let url = if slot == POINTS {
+        let active = state.active.borrow().clone();
+        let login = with_tab(shell, &active, |tab| tab.channel.login.clone())?;
+        if !state.points.get() || !in_address(&login) {
             return None;
         }
-        player_url(&login, muted())
+        points_url(&login, crate::dark_theme(shell))
+    } else {
+        match state.page.get() {
+            WatchPage::Login if slot == PLAYER => "https://www.twitch.tv/login".to_owned(),
+            WatchPage::Drops if slot == PLAYER => {
+                "https://www.twitch.tv/drops/inventory".to_owned()
+            }
+            _ => {
+                let playing = state.playing[usize::from(slot == SECOND)].borrow();
+                let login = &playing.as_ref().filter(|p| in_address(&p.login))?.login;
+                // Two streams at once would talk over each other.
+                player_url(login, muted() || slot == SECOND)
+            }
+        }
     };
     Some(BrowserPage {
         url,
@@ -822,28 +915,218 @@ pub(crate) fn player_page(shell: &Shell) -> Option<BrowserPage> {
     })
 }
 
-fn play(shell: &Shell, channel: WatchChannel) {
+/// Plays a channel in the first (0) or the second (1) player.
+fn play(shell: &Shell, channel: WatchChannel, player: usize) {
     let state = state(shell);
-    state.login_page.set(false);
-    *state.playing.borrow_mut() = Some(channel);
+    if player == 0 {
+        state.page.set(WatchPage::Player);
+    }
+    // Never the same stream twice.
+    let mut other = state.playing[1 - player].borrow_mut();
+    if other.as_ref().is_some_and(|c| c.id == channel.id) {
+        other.take();
+    }
+    drop(other);
+    *state.playing[player].borrow_mut() = Some(channel);
     player_changed(shell);
 }
 
-fn stop_player(shell: &Shell) {
+/// Plays a channel as the second stream, or ends it there. Without a first
+/// one it is the first.
+fn play_beside(shell: &Shell, channel: WatchChannel) {
+    let [first, second] = playing(state(shell));
+    if second == channel.id {
+        stop_player(shell, SECOND);
+    } else if first != channel.id {
+        play(shell, channel, usize::from(!first.is_empty()));
+    }
+}
+
+fn stop_player(shell: &Shell, slot: usize) {
     let state = state(shell);
-    state.login_page.set(false);
-    state.playing.borrow_mut().take();
+    state.playing[usize::from(slot == SECOND)]
+        .borrow_mut()
+        .take();
     player_changed(shell);
 }
 
-/// Twitch's login in the player: it is apart from Onyxcast's own, which the
-/// player can't use.
-fn show_login(shell: &Shell, on: bool) {
-    state(shell).login_page.set(on);
+/// A page of Twitch's website in the first player. Its login is apart from
+/// Onyxcast's own, which the player can't use.
+fn show_page(shell: &Shell, page: WatchPage) {
+    state(shell).page.set(page);
     player_changed(shell);
+}
+
+fn show_points(shell: &Shell, on: bool) {
+    state(shell).points.set(on);
+    show_state(shell);
+    crate::browser_docks::update(shell);
+}
+
+// --- Full screen --------------------------------------------------------------------------
+
+/// A page can ask to fill the screen, but nobody tells the app: so the ways
+/// into full screen of Twitch's player (its button, a double click, F) are
+/// taken here, before the page gets them.
+pub(crate) fn takes_mouse(
+    shell: &Shell,
+    slot: usize,
+    action: &InteractMouse,
+    (x, y): (i32, i32),
+) -> bool {
+    let state = state(shell);
+    match action {
+        InteractMouse::Down { button, clicks } => {
+            let hit = plays(shell, slot)
+                && *button == onyxcast_core::MouseButton::Left
+                && crate::browser_docks::page_area(shell, slot)
+                    .is_some_and(|(size, zoom)| asks_full((x, y), size, zoom, *clicks == 2));
+            state.swallow.set(hit);
+            hit
+        }
+        InteractMouse::Up { .. } if state.swallow.take() => {
+            defer(move |shell| toggle_full(shell, slot));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether a press at a point of the player asks for full screen: on the
+/// button in its corner, or the second of a double click on the picture.
+fn asks_full((x, y): (i32, i32), size: (i32, i32), zoom: f64, double: bool) -> bool {
+    // CSS pixels from the lower right corner. Twitch's logo is in it, the
+    // button beside that.
+    let right = f64::from(size.0 - x) / zoom;
+    let bottom = f64::from(size.1 - y) / zoom;
+    let on_button = (66.0..96.0).contains(&right) && (6.0..38.0).contains(&bottom);
+    // The bars above and below have buttons that may be clicked fast.
+    let on_picture = bottom > 60.0 && f64::from(y) / zoom > 60.0;
+    on_button || (double && on_picture)
+}
+
+pub(crate) fn takes_key(shell: &Shell, slot: usize, text: &str, down: bool) -> bool {
+    let hit = plays(shell, slot) && text == "f";
+    if hit && down {
+        defer(move |shell| toggle_full(shell, slot));
+    }
+    hit
+}
+
+/// Whether a slot shows a stream, not another page.
+fn plays(shell: &Shell, slot: usize) -> bool {
+    let state = state(shell);
+    let playing = |i: usize| state.playing[i].borrow().is_some();
+    match slot {
+        PLAYER => state.page.get() == WatchPage::Player && playing(0),
+        SECOND => playing(1),
+        _ => false,
+    }
+}
+
+pub(crate) fn is_full(shell: &Shell, slot: usize) -> bool {
+    state(shell).full.get() == Some(slot)
+}
+
+pub(crate) fn full_handle(shell: &Shell) -> Option<NativeWindow> {
+    let window = state(shell).full_window.borrow();
+    window.as_ref().and_then(|w| native_handle(w.window()))
+}
+
+fn toggle_full(shell: &Shell, slot: usize) {
+    if is_full(shell, slot) {
+        leave_full(shell);
+    } else {
+        enter_full(shell, slot);
+    }
+}
+
+/// Puts a player over the whole monitor its panel is on.
+fn enter_full(shell: &Shell, slot: usize) {
+    if !plays(shell, slot) {
+        return;
+    }
+    leave_full(shell);
+    let from = crate::docking::native_view_host(shell, PanelId::WatchPlayer)
+        .and_then(|host| crate::docking::host_handle(shell, host))
+        .and_then(onyxcast_core::restored_rect);
+    let Some((left, top, right, bottom)) = from.and_then(|r| {
+        let list: Vec<_> = monitors().iter().map(|m| m.rect).collect();
+        // Left, top, width, height.
+        monitor_at((r.0 + r.2 / 2, r.1 + r.3 / 2), &list)
+    }) else {
+        return;
+    };
+    let window = match WatchFullWindow::new() {
+        Ok(window) => window,
+        Err(err) => {
+            log::error!("cannot open the full screen window: {err}");
+            return;
+        }
+    };
+    let state = state(shell);
+    state.full.set(Some(slot));
+    init_window(shell, &window, Host::Full);
+    window.window().on_close_requested(|| {
+        defer(leave_full);
+        CloseRequestResponse::KeepWindowShown
+    });
+    let place = move |window: &slint::Window| {
+        window.set_position(PhysicalPosition::new(left, top));
+        window.set_size(PhysicalSize::new(
+            (right - left).unsigned_abs(),
+            (bottom - top).unsigned_abs(),
+        ));
+    };
+    place(window.window());
+    crate::docking::show(shell, &window);
+    window.invoke_focus_page();
+    // A monitor with other display scaling changes the size it was made with.
+    let weak = window.as_weak();
+    Timer::single_shot(Duration::from_millis(150), move || {
+        if let Some(window) = weak.upgrade() {
+            place(window.window());
+        }
+    });
+    *state.full_window.borrow_mut() = Some(window);
+    show_player(shell);
+    crate::browser_docks::update(shell);
+}
+
+/// Back into the panel.
+fn leave_full(shell: &Shell) {
+    let state = state(shell);
+    if state.full.take().is_none() {
+        return;
+    }
+    state.swallow.set(false);
+    // The page leaves the window before it closes.
+    crate::browser_docks::move_home(shell, Host::Full);
+    let window = state.full_window.borrow_mut().take();
+    if let Some(window) = window {
+        let _ = window.hide();
+    }
+    show_player(shell);
+    crate::browser_docks::update(shell);
+}
+
+/// The monitor a point is on, of these (left, top, right, bottom).
+fn monitor_at(
+    (x, y): (i32, i32),
+    monitors: &[(i32, i32, i32, i32)],
+) -> Option<(i32, i32, i32, i32)> {
+    let on = |m: &&(i32, i32, i32, i32)| m.0 <= x && x < m.2 && m.1 <= y && y < m.3;
+    monitors.iter().find(on).or(monitors.first()).copied()
 }
 
 fn player_changed(shell: &Shell) {
+    if state(shell)
+        .full
+        .get()
+        .is_some_and(|slot| !plays(shell, slot))
+    {
+        leave_full(shell);
+    }
     show_player(shell);
     show_channels(shell);
     crate::browser_docks::update(shell);
@@ -855,14 +1138,20 @@ fn show_player(shell: &Shell) {
 
 fn fill_player(shell: &Shell, app: &App) {
     let state = state(shell);
-    let playing = state.playing.borrow();
-    app.set_watch_playing(WatchPlaying {
-        id: (playing.as_ref()).map_or_else(Default::default, |p| p.id.as_str().into()),
-        name: (playing.as_ref()).map_or_else(Default::default, |p| p.name.as_str().into()),
-        title: (playing.as_ref().and_then(|p| p.live.as_ref()))
-            .map_or_else(Default::default, |l| l.title.as_str().into()),
-        login_page: state.login_page.get(),
-    });
+    let playing = |player: usize, page: WatchPage| {
+        let playing = state.playing[player].borrow();
+        WatchPlaying {
+            id: (playing.as_ref()).map_or_else(Default::default, |p| p.id.as_str().into()),
+            name: (playing.as_ref()).map_or_else(Default::default, |p| p.name.as_str().into()),
+            title: (playing.as_ref().and_then(|p| p.live.as_ref()))
+                .map_or_else(Default::default, |l| l.title.as_str().into()),
+            page,
+        }
+    };
+    app.set_watch_playing(playing(0, state.page.get()));
+    app.set_watch_second(playing(1, WatchPage::Player));
+    let full = state.full.get().map_or(-1, |slot| slot as i32);
+    app.set_watch_full(full);
 }
 
 /// A channel by its id: from the lists or an open chat.
@@ -872,6 +1161,7 @@ fn channel(shell: &Shell, id: &str) -> Option<WatchChannel> {
             id: tab.channel.id.clone(),
             login: tab.channel.login.clone(),
             name: tab.channel.name.clone(),
+            picture: tab.channel.picture.clone(),
             live: None,
         })
     })
@@ -885,7 +1175,12 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.set_watch_tabs(ModelRc::from(state.tab_rows.clone()));
     app.set_watch_chat(ModelRc::from(state.rows.clone()));
     app.set_watch_held(ModelRc::from(state.held.clone()));
-    app.set_watch_player_slot(crate::browser_docks::PLAYER as i32);
+    app.set_watch_player_slot(PLAYER as i32);
+    app.set_watch_second_slot(SECOND as i32);
+    app.set_watch_points_slot(POINTS as i32);
+    let split = shell.settings.borrow().watch.split;
+    app.set_watch_split(split_share(split));
+    app.set_watch_folded(shell.settings.borrow().watch.folded);
     fill_channels(shell, app);
     fill_state(shell, app);
     fill_player(shell, app);
@@ -905,15 +1200,42 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.on_watch_play(|id| {
         defer(move |shell| {
             if let Some(channel) = channel(shell, &id) {
-                if !is_open(shell, PanelId::WatchPlayer) {
-                    crate::docking::show_panel(shell, PanelId::WatchPlayer);
-                }
-                play(shell, channel);
+                show_player_panel(shell);
+                play(shell, channel, 0);
             }
         });
     });
-    app.on_watch_stop(|| defer(stop_player));
-    app.on_watch_login_page(|on| defer(move |shell| show_login(shell, on)));
+    app.on_watch_beside(|id| {
+        defer(move |shell| {
+            if let Some(channel) = channel(shell, &id) {
+                show_player_panel(shell);
+                play_beside(shell, channel);
+            }
+        });
+    });
+    app.on_watch_fold(|on| defer(move |shell| fold(shell, on)));
+    app.on_watch_stop(|slot| {
+        let slot = PLAYERS[usize::from(slot == SECOND as i32)];
+        defer(move |shell| stop_player(shell, slot));
+    });
+    app.on_watch_show_page(|page| defer(move |shell| show_page(shell, page)));
+    app.on_watch_show_points(|on| defer(move |shell| show_points(shell, on)));
+    app.on_watch_fullscreen(|slot| {
+        defer(
+            move |shell| match PLAYERS.iter().find(|s| **s as i32 == slot) {
+                Some(&slot) => enter_full(shell, slot),
+                None => leave_full(shell),
+            },
+        );
+    });
+    app.on_watch_split_moved(|share| {
+        if let Some(shell) = current_shell() {
+            shell.settings.borrow_mut().watch.split = (share * 100.0).round() as u32;
+            // The panel may be in another window later.
+            shell.each_app(|app| app.set_watch_split(share));
+            shell.save_settings();
+        }
+    });
     app.on_watch_show_chat(|id| defer(move |shell| choose(shell, &id)));
     app.on_watch_close_chat(|id| defer(move |shell| close_chat(shell, &id)));
     app.on_watch_draft(|from, text, to| {
@@ -944,6 +1266,102 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     });
 }
 
+/// What a channel's right-click menu does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChannelAction {
+    Watch,
+    /// As the second stream; if it is that already, ends it.
+    Beside,
+    Chat,
+}
+
+/// The right-click menu of a channel in the list: the folded list has no
+/// room for buttons.
+pub(crate) fn menu(shell: &Shell, id: u64) -> Option<Vec<Entry>> {
+    let channel = channel(shell, &id.to_string())?;
+    let [first, second] = playing(state(shell));
+    let live = channel.live.is_some();
+    Some(menu_entries(
+        id,
+        &channel.name,
+        live,
+        first == channel.id,
+        second == channel.id,
+    ))
+}
+
+fn menu_entries(id: u64, name: &str, live: bool, first: bool, second: bool) -> Vec<Entry> {
+    let entry = |label: &str, icon: &'static str, action: ChannelAction, enabled: bool| Entry {
+        enabled,
+        ..Entry::new(label, icon, Action::Channel(id, action))
+    };
+    let beside = if second {
+        tr!("End the second stream")
+    } else {
+        tr!("Watch as a second stream")
+    };
+    vec![
+        Entry {
+            label: name.to_owned(),
+            ..Entry::default()
+        },
+        Entry::separator(),
+        entry(tr!("Watch"), icon::WATCH, ChannelAction::Watch, !first),
+        entry(
+            beside,
+            icon::BESIDE,
+            ChannelAction::Beside,
+            second || live && !first,
+        ),
+        entry(
+            tr!("Open only the chat"),
+            icon::CHAT,
+            ChannelAction::Chat,
+            true,
+        ),
+    ]
+}
+
+pub(crate) fn run(shell: &Shell, id: u64, action: ChannelAction) {
+    let Some(channel) = channel(shell, &id.to_string()) else {
+        return;
+    };
+    match action {
+        ChannelAction::Watch => open_channel(shell, channel),
+        ChannelAction::Beside => {
+            show_player_panel(shell);
+            play_beside(shell, channel);
+        }
+        ChannelAction::Chat => open_chat(shell, &channel),
+    }
+}
+
+fn show_player_panel(shell: &Shell) {
+    if !is_open(shell, PanelId::WatchPlayer) {
+        crate::docking::show_panel(shell, PanelId::WatchPlayer);
+    }
+}
+
+/// Folds the channel list to profile pictures, or unfolds it.
+fn fold(shell: &Shell, on: bool) {
+    shell.settings.borrow_mut().watch.folded = on;
+    shell.save_settings();
+    shell.each_app(|app| {
+        app.set_watch_folded(on);
+        // The picture under the mouse is gone.
+        app.set_watch_hint(Default::default());
+    });
+    crate::docking::refresh_frames(shell);
+}
+
+/// The first stream's share of the panel, from the setting in percent.
+fn split_share(percent: u32) -> f32 {
+    match percent {
+        0 => 0.5,
+        percent => percent.clamp(20, 80) as f32 / 100.0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use onyxcast_services::WatchStream;
@@ -955,6 +1373,7 @@ mod tests {
             id: id.into(),
             login: name.to_lowercase(),
             name: name.into(),
+            picture: format!("picture of {name}"),
             live: viewers.map(|viewers| WatchStream {
                 title: "Compilers".into(),
                 category: "Science".into(),
@@ -974,7 +1393,8 @@ mod tests {
             channel("4", "Linus", Some(1200)),
             channel("3", "Grace", Some(7)),
         ];
-        let rows = list_rows(&moderated, &followed, &["2".into()], "4");
+        let picture = |address: &str| (address != "picture of Ada").then(Image::default);
+        let rows = list_rows(&moderated, &followed, &["2".into()], ["4", "3"], picture);
         let names: Vec<_> = rows.iter().map(|r| (r.heading, r.name.as_str())).collect();
         assert_eq!(
             names,
@@ -990,7 +1410,25 @@ mod tests {
         assert_eq!(rows[1].detail, "Science · Compilers");
         assert_eq!((rows[2].detail.as_str(), rows[2].chat), ("Offline", true));
         assert_eq!((rows[5].viewers.as_str(), rows[5].playing), ("1,200", true));
-        assert!(list_rows(&[], &[], &[], "").is_empty());
+        assert!(rows[1].second && !rows[1].playing && !rows[5].second);
+        assert!(rows[1].pictured && !rows[2].pictured);
+        assert!(list_rows(&[], &[], &[], ["", ""], |_| None).is_empty());
+    }
+
+    #[test]
+    fn the_menu_offers_what_a_channel_can_do() {
+        let on = |live, first, second| -> Vec<bool> {
+            let entries = menu_entries(7, "Grace", live, first, second);
+            assert_eq!(entries[0].label, "Grace");
+            entries[2..].iter().map(Entry::selectable).collect()
+        };
+        assert_eq!(on(true, false, false), [true, true, true]);
+        assert_eq!(on(true, true, false), [false, false, true]);
+        assert_eq!(on(false, false, false), [true, false, true]);
+        // It went offline while it played second: that can be ended.
+        assert_eq!(on(false, false, true), [true, true, true]);
+        let second = menu_entries(7, "Grace", true, false, true);
+        assert_eq!(second[3].label, "End the second stream");
     }
 
     #[test]
@@ -1019,5 +1457,42 @@ mod tests {
             player_url("ada", false),
             "https://player.twitch.tv/?channel=ada&parent=localhost&muted=false"
         );
+        assert_eq!(
+            points_url("ada", true),
+            "https://www.twitch.tv/popout/ada/chat?darkpopout="
+        );
+        assert!(in_address("ada_l0velace"));
+        assert!(!in_address("ada&parent=x") && !in_address("a/b") && !in_address(""));
+    }
+
+    #[test]
+    fn the_players_own_ways_into_full_screen_are_seen() {
+        let size = (1600, 900);
+        // Its button, beside the logo in the lower right corner.
+        assert!(asks_full((1520, 880), size, 1.0, false));
+        assert!(!asks_full((1580, 880), size, 1.0, false));
+        assert!(!asks_full((1490, 880), size, 1.0, false));
+        assert!(asks_full((1440, 858), size, 2.0, false));
+        // A double click on the picture, not on the bars.
+        assert!(asks_full((800, 450), size, 1.0, true));
+        assert!(!asks_full((800, 450), size, 1.0, false));
+        assert!(!asks_full((800, 870), size, 1.0, true));
+        assert!(!asks_full((800, 20), size, 1.0, true));
+    }
+
+    #[test]
+    fn full_screen_is_on_the_panels_monitor() {
+        let screens = [(0, 0, 1920, 1080), (-4480, 0, -1920, 1600)];
+        assert_eq!(monitor_at((-3000, 800), &screens), Some(screens[1]));
+        assert_eq!(monitor_at((100, 100), &screens), Some(screens[0]));
+        assert_eq!(monitor_at((9000, 0), &screens), Some(screens[0]));
+        assert_eq!(monitor_at((0, 0), &[]), None);
+    }
+
+    #[test]
+    fn the_split_leaves_room_for_both() {
+        assert_eq!(split_share(0), 0.5);
+        assert_eq!(split_share(35), 0.35);
+        assert_eq!(split_share(99), 0.8);
     }
 }

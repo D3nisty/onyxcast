@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::actions::{ActionError, TwitchAccess, channel_login};
 use super::api::{ApiError, Session, User};
 use super::catalog::{Catalog, SharedCatalog};
+use super::emotes::{load_channels, parse_users};
 use super::eventsub::{Parsed, Seen, parse};
 use super::moderation::{self, ModRequest, ModUpdate, Removals};
 use crate::net::{self, Backoff, Read, StopFlag, encode};
@@ -40,6 +41,8 @@ pub struct WatchChannel {
     pub id: String,
     pub login: String,
     pub name: String,
+    /// The address of its profile picture, once it is known.
+    pub picture: String,
     /// What it streams, if it is live.
     pub live: Option<WatchStream>,
 }
@@ -150,6 +153,7 @@ fn channel(v: &Value, of: &str) -> Option<WatchChannel> {
         name: if name.is_empty() { login.clone() } else { name },
         id,
         login,
+        picture: String::new(),
         live: None,
     })
 }
@@ -172,6 +176,32 @@ impl Session {
         Ok(all)
     }
 
+    /// Gives the channels their pictures; without one they work as well.
+    fn add_pictures(&self, channels: &mut [WatchChannel]) {
+        let Ok(mut known) = self.pictures.lock() else {
+            return;
+        };
+        let missing: Vec<String> = (channels.iter())
+            .filter(|c| !known.contains_key(&c.id))
+            .map(|c| c.id.clone())
+            .collect();
+        if !missing.is_empty() {
+            let mut found = load_channels(self, &missing);
+            // Nothing at all: the request failed, so it is made again.
+            if !found.is_empty() {
+                known.extend(missing.into_iter().map(|id| {
+                    let picture = found.remove(&id).and_then(|c| c.image);
+                    (id, picture)
+                }));
+            }
+        }
+        for channel in channels {
+            if let Some(Some(picture)) = known.get(&channel.id) {
+                channel.picture.clone_from(picture);
+            }
+        }
+    }
+
     /// The followed channels that are live.
     fn followed(&self) -> Result<Vec<WatchChannel>, ActionError> {
         let me = self.me()?;
@@ -188,6 +218,7 @@ impl Session {
         // A stream that moves between two pages comes twice.
         let mut seen = HashSet::new();
         channels.retain(|c| seen.insert(c.id.clone()));
+        self.add_pictures(&mut channels);
         Ok(channels)
     }
 
@@ -210,6 +241,7 @@ impl Session {
                 }
             }
         }
+        self.add_pictures(&mut channels);
         Ok(channels)
     }
 
@@ -227,7 +259,9 @@ impl Session {
             )));
         }
         let streams = self.helix("GET", &format!("/streams?user_id={}", encode(&id)), None)?;
+        let picture = parse_users(&users).remove(&id).and_then(|c| c.image);
         Ok(WatchChannel {
+            picture: picture.unwrap_or_default(),
             id,
             login: text(&user["login"]),
             name: text(&user["display_name"]),

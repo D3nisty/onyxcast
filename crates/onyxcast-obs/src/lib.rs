@@ -60,6 +60,7 @@ mod pictures;
 mod process;
 mod projector;
 mod properties;
+mod qt_core;
 mod recycle;
 mod remote;
 mod restore;

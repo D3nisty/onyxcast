@@ -1079,8 +1079,15 @@ const helix = {
     const [login, id] = [query.get("login"), query.get("id")];
     if (login || id) {
       const known = [ME, ...Object.values(CHANNELS)];
-      const found = known.find((c) => (login ? c.login === login : c.id === id));
-      return page(found ? [user(found)] : []);
+      const ids = query.getAll("id");
+      // Twitch's own picture for accounts without one.
+      const picture =
+        "https://static-cdn.jtvnw.net/user-default-pictures-uv/cdd517fe-def4-11e9-948e-784f43822e80-profile_image-300x300.png";
+      return page(
+        known
+          .filter((c) => (login ? c.login === login : ids.includes(c.id)))
+          .map((c) => ({ ...user(c), profile_image_url: picture })),
+      );
     }
     return page([{ ...ME, broadcaster_type: state.partner ? "affiliate" : "" }]);
   },

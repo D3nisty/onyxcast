@@ -148,6 +148,11 @@ fn watches_and_moderates_other_channels() {
     });
     let names: Vec<_> = moderated.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Grace", "Linus"]);
+    assert!(
+        moderated
+            .iter()
+            .all(|c| c.picture.starts_with("https://static-cdn.jtvnw.net/"))
+    );
     assert_eq!(moderated[0].live.as_ref().unwrap().viewers, 1234);
     assert_eq!(moderated[1].live, None);
     let followed = news(&rx, |n| match n {

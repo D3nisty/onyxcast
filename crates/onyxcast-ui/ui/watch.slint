@@ -2,11 +2,12 @@
 // (docs/concept.md §5.43): the Channels, Player and Channel Chat panels.
 // Rust (src/watch.rs) has the lists, the chats and the player.
 
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Panel, TextField } from "widgets.slint";
+import { Splitter } from "splitter.slint";
 import { Hint } from "acts.slint";
-import { App, WatchRow, WatchTab } from "app.slint";
+import { App, WatchPage, WatchPlaying, WatchRow, WatchTab } from "app.slint";
 import { ChatList, EmotePicker, StatusLine } from "chat.slint";
 import { HeldMessages, ModeSign } from "moderation.slint";
 import { BrowserDockPanel } from "browser_panel.slint";
@@ -45,12 +46,41 @@ component FindChannel inherits HorizontalLayout {
     }
 }
 
+// A channel's round profile picture; until it loads, a person's outline.
+component ChannelPicture inherits Rectangle {
+    in property <bool> loaded;
+    in property <image> picture;
+    in property <length> size;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.loaded ? transparent : Theme.bg-raised;
+    clip: true;
+    if root.loaded: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.picture;
+        image-fit: cover;
+        image-rendering: smooth;
+        accessible-role: none;
+    }
+    if !root.loaded: Text {
+        text: Icons.people;
+        font-family: Theme.family-icon;
+        font-size: root.size * 0.5;
+        color: Theme.fg-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
 component ChannelLine inherits Rectangle {
     in property <WatchRow> item;
 
     height: root.item.heading ? Theme.size-sm + 16px : lines.preferred-height;
     border-radius: Theme.radius-sm;
-    background: root.item.heading ? transparent : root.item.playing ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover || chat.has-hover ? Theme.bg-raised : transparent;
+    background: root.item.heading ? transparent : root.item.playing || root.item.second ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover || buttons.hovered ? Theme.bg-raised : transparent;
     accessible-role: list-item;
     accessible-label: root.item.heading ? root.item.name
         : root.item.live ? @tr("Watch {}: {}, {} viewers", root.item.name, root.item.detail, root.item.viewers)
@@ -78,12 +108,25 @@ component ChannelLine inherits Rectangle {
         clicked => {
             App.watch-open(root.item.id, false);
         }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                App.watch-menu(root.item.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
     lines := HorizontalLayout {
         visible: !root.item.heading;
         padding: Theme.space-xs;
         padding-right: 2px;
-        spacing: Theme.space-xs;
+        spacing: Theme.space-sm;
+        VerticalLayout {
+            alignment: center;
+            ChannelPicture {
+                size: 32px;
+                loaded: root.item.pictured;
+                picture: root.item.picture;
+            }
+        }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
@@ -117,39 +160,165 @@ component ChannelLine inherits Rectangle {
             }
             Text {
                 min-width: 0px;
-                text: root.item.detail;
+                // Not as tooltips: a player beside the list would cover them.
+                text: beside.has-hover && root.item.live ? (root.item.second ? @tr("End the second stream") : @tr("Watch as a second stream"))
+                    : chat.has-hover ? @tr("Open only the chat")
+                    : root.item.detail;
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 overflow: elide;
                 accessible-role: none;
             }
         }
-        VerticalLayout {
-            alignment: center;
-            chat := Button {
-                icon: Icons.chat;
-                text: @tr("Only the chat of {}", root.item.name);
-                tooltip: self.text;
-                flat: true;
-                checked: root.item.chat;
-                enabled: !root.item.heading;
-                clicked => {
-                    App.watch-open(root.item.id, true);
+        buttons := HorizontalLayout {
+            property <bool> hovered: chat.has-hover || beside.has-hover;
+            VerticalLayout {
+                alignment: center;
+                beside := Button {
+                    visible: root.item.live;
+                    icon: Icons.studio;
+                    text: root.item.second ? @tr("Stop watching {} as the second stream", root.item.name) : @tr("Watch {} as a second stream", root.item.name);
+                    flat: true;
+                    checked: root.item.second;
+                    enabled: root.item.live && !root.item.playing;
+                    clicked => {
+                        App.watch-beside(root.item.id);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                chat := Button {
+                    icon: Icons.chat;
+                    text: @tr("Only the chat of {}", root.item.name);
+                    flat: true;
+                    checked: root.item.chat;
+                    enabled: !root.item.heading;
+                    clicked => {
+                        App.watch-open(root.item.id, true);
+                    }
                 }
             }
         }
     }
 }
 
+// A channel in the folded list: its profile picture, with a dot while it is
+// live. The Player panel says who it is.
+component ChannelFace inherits Rectangle {
+    in property <WatchRow> item;
+    in property <bool> first;
+    property <string> hint: root.item.live ? @tr("{} · {} · {} viewers", root.item.name, root.item.detail, root.item.viewers) : root.item.name + " · " + root.item.detail;
+
+    height: root.item.heading ? (root.first ? 0px : 9px) : 42px;
+    border-radius: Theme.radius-sm;
+    background: root.item.heading ? transparent : root.item.playing || root.item.second ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: list-item;
+    accessible-label: root.item.heading ? root.item.name
+        : root.item.live ? @tr("Watch {}: {}, {} viewers", root.item.name, root.item.detail, root.item.viewers)
+        : @tr("Open {}, offline", root.item.name);
+    accessible-action-default => {
+        if !root.item.heading {
+            App.watch-open(root.item.id, false);
+        }
+    }
+
+    if root.item.heading && !root.first: Rectangle {
+        height: Theme.hairline;
+        background: Theme.border;
+    }
+    touch := TouchArea {
+        enabled: !root.item.heading;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            App.watch-open(root.item.id, false);
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                App.watch-menu(root.item.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        changed has-hover => {
+            if self.has-hover {
+                App.watch-hint = root.hint;
+            } else if App.watch-hint == root.hint {
+                App.watch-hint = "";
+            }
+        }
+    }
+    if !root.item.heading: Rectangle {
+        width: 32px;
+        height: 32px;
+        ChannelPicture {
+            size: 32px;
+            opacity: root.item.live ? 1 : 0.45;
+            loaded: root.item.pictured;
+            picture: root.item.picture;
+        }
+        if root.item.live: Rectangle {
+            x: parent.width - self.width + 1px;
+            y: parent.height - self.height + 1px;
+            width: 11px;
+            height: 11px;
+            border-radius: 5.5px;
+            border-width: 2px;
+            border-color: Theme.bg-panel;
+            background: Theme.live;
+        }
+    }
+}
+
 // Who the user moderates, and who they follow that is live.
 export component WatchChannelsPanel inherits Panel {
+    // Folded, or made that narrow by hand.
+    property <bool> narrow: root.width < 110px;
     title: @tr("CHANNELS");
 
-    FindChannel { }
-    if App.watch-needs-login && App.twitch-code == "": Hint {
+    if root.narrow && App.watch-folded: HorizontalLayout {
+        alignment: center;
+        Button {
+            icon: Icons.submenu;
+            text: @tr("Unfold the channel list");
+            tooltip: self.text;
+            flat: true;
+            clicked => {
+                App.watch-fold(false);
+            }
+        }
+    }
+    if root.narrow: Rectangle {
+        vertical-stretch: 1;
+        min-height: 40px;
+        // Placed by hand: a list wants more width than the strip has.
+        ListView {
+            x: -4px;
+            width: parent.width + 8px;
+            height: parent.height;
+            for row[i] in App.watch-rows: ChannelFace {
+                item: row;
+                first: i == 0;
+            }
+        }
+    }
+    if !root.narrow: HorizontalLayout {
+        spacing: 2px;
+        FindChannel {
+            horizontal-stretch: 1;
+        }
+        if App.watch-foldable && !App.editing: Button {
+            icon: Icons.collapse;
+            text: @tr("Fold the channel list");
+            tooltip: @tr("Fold the list to profile pictures");
+            flat: true;
+            clicked => {
+                App.watch-fold(true);
+            }
+        }
+    }
+    if !root.narrow && App.watch-needs-login && App.twitch-code == "": Hint {
         text: @tr("To list the channels you follow and moderate, Onyxcast needs permissions your Twitch login doesn't have yet.");
     }
-    if App.watch-needs-login && App.twitch-code == "": HorizontalLayout {
+    if !root.narrow && App.watch-needs-login && App.twitch-code == "": HorizontalLayout {
         alignment: start;
         Button {
             text: @tr("Log in again");
@@ -158,10 +327,10 @@ export component WatchChannelsPanel inherits Panel {
             }
         }
     }
-    if App.twitch-code != "": Hint {
+    if !root.narrow && App.twitch-code != "": Hint {
         text: App.twitch-status;
     }
-    if App.twitch-code != "": HorizontalLayout {
+    if !root.narrow && App.twitch-code != "": HorizontalLayout {
         alignment: start;
         Button {
             text: @tr("Open twitch.tv/activate");
@@ -171,15 +340,35 @@ export component WatchChannelsPanel inherits Panel {
             }
         }
     }
-    if App.watch-note != "" && App.twitch-code == "": StatusLine {
+    if !root.narrow && App.watch-note != "" && App.twitch-code == "": StatusLine {
         text: App.watch-note;
     }
-    ListView {
+    if !root.narrow: ListView {
         vertical-stretch: 1;
         min-height: 40px;
         for row in App.watch-rows: ChannelLine {
             item: row;
         }
+    }
+}
+
+// One of Twitch's web pages, in a view the app places over it.
+component TwitchPage inherits BrowserDockPanel {
+    in property <int> slot;
+    geometry-changed => {
+        App.browser-geometry(root.slot, self.px-x, self.px-y, self.px-width, self.px-height);
+    }
+    mouse(kind, button, x, y, shift, control, alt) => {
+        App.browser-mouse(root.slot, kind, button, x, y, shift, control, alt);
+    }
+    wheel(x, y, dx, dy, shift, control, alt) => {
+        App.browser-wheel(root.slot, x, y, dx, dy, shift, control, alt);
+    }
+    key(text, down, shift, control, alt) => {
+        App.browser-key(root.slot, text, down, shift, control, alt);
+    }
+    focus-changed(focus) => {
+        App.browser-focus(root.slot, focus);
     }
 }
 
@@ -213,8 +402,16 @@ component TabChip inherits Rectangle {
         }
     }
     content := HorizontalLayout {
-        padding-left: Theme.space-sm;
+        padding-left: root.tab.pictured ? Theme.space-xs : Theme.space-sm;
         spacing: Theme.space-xs;
+        if root.tab.pictured: VerticalLayout {
+            alignment: center;
+            ChannelPicture {
+                size: 18px;
+                loaded: true;
+                picture: root.tab.picture;
+            }
+        }
         Text {
             horizontal-stretch: 1;
             min-width: 0px;
@@ -312,6 +509,20 @@ export component WatchChatPanel inherits Panel {
                 root.finding = !root.finding;
             }
         }
+        if App.watch-chat-id != "": Button {
+            height: Theme.control-height - 4px;
+            width: Theme.control-height;
+            icon: Icons.star;
+            text: App.watch-points ? @tr("Back to Onyxcast's chat") : @tr("Channel points and rewards");
+            tooltip: App.watch-points ? self.text : @tr("Channel points and rewards: Twitch's own chat, where you collect and spend them. It needs the login in the player.");
+            flat: true;
+            toggle: true;
+            checked: App.watch-points;
+            clicked => {
+                root.picking = false;
+                App.watch-show-points(!App.watch-points);
+            }
+        }
     }
     if root.finding: FindChannel {
         init => {
@@ -351,10 +562,17 @@ export component WatchChatPanel inherits Panel {
             }
         }
         list := ChatList {
-            visible: !root.picking;
+            visible: !root.picking && !App.watch-points;
             lines: App.watch-chat;
             text-size: root.text-size;
             platform: false;
+        }
+        if App.watch-points && App.watch-chat-id != "": TwitchPage {
+            width: parent.width;
+            height: parent.height;
+            slot: App.watch-points-slot;
+            title: App.watch-chat-name;
+            host: "twitch.tv";
         }
     }
     if App.watch-held.length > 0 && !root.picking: HeldMessages {
@@ -363,68 +581,80 @@ export component WatchChatPanel inherits Panel {
             App.watch-decide(key, allow);
         }
     }
-    if App.watch-sign != "": ModeSign {
+    if App.watch-sign != "" && !App.watch-points: ModeSign {
         sign: App.watch-sign;
         enabled: App.watch-moderates;
         clicked => {
             App.watch-settings();
         }
     }
-    HorizontalLayout {
-        spacing: Theme.space-xs;
-        message := TextField {
-            label: @tr("Message to {}", App.watch-chat-name);
-            placeholder: App.watch-chat-id == "" ? @tr("No chat is open") : @tr("Message to {}", App.watch-chat-name);
-            enabled: App.watch-can-send;
-            accepted(text) => {
-                if text != "" && App.watch-send(App.watch-chat-id, text) {
-                    self.text = "";
-                    list.follow-on();
+    // Twitch's own chat has a field of its own.
+    Rectangle {
+        visible: !App.watch-points;
+        height: App.watch-points ? 0px : Theme.control-height;
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            message := TextField {
+                label: @tr("Message to {}", App.watch-chat-name);
+                placeholder: App.watch-chat-id == "" ? @tr("No chat is open") : @tr("Message to {}", App.watch-chat-name);
+                enabled: App.watch-can-send && !App.watch-points;
+                accepted(text) => {
+                    if text != "" && App.watch-send(App.watch-chat-id, text) {
+                        self.text = "";
+                        list.follow-on();
+                    }
                 }
             }
-        }
-        Button {
-            icon: Icons.emoji;
-            icon-size: Theme.size-lg + 6px;
-            width: Theme.control-height + 8px;
-            text: @tr("Emotes");
-            tooltip: root.picking ? @tr("Close emotes") : @tr("Emotes");
-            flat: true;
-            toggle: true;
-            checked: root.picking;
-            enabled: App.watch-can-send;
-            clicked => {
-                if root.picking {
-                    root.close-picker();
-                } else {
-                    root.open-picker();
+            Button {
+                icon: Icons.emoji;
+                icon-size: Theme.size-lg + 6px;
+                width: Theme.control-height + 8px;
+                text: @tr("Emotes");
+                tooltip: root.picking ? @tr("Close emotes") : @tr("Emotes");
+                flat: true;
+                toggle: true;
+                checked: root.picking;
+                enabled: App.watch-can-send;
+                clicked => {
+                    if root.picking {
+                        root.close-picker();
+                    } else {
+                        root.open-picker();
+                    }
                 }
             }
-        }
-        if App.watch-chat-id != "" && App.watch-playing.id != App.watch-chat-id: Button {
-            icon: Icons.play;
-            text: @tr("Watch {}", App.watch-chat-name);
-            tooltip: self.text;
-            flat: true;
-            clicked => {
-                App.watch-play(App.watch-chat-id);
+            if App.watch-chat-id != "" && App.watch-playing.id != App.watch-chat-id && App.watch-second.id != App.watch-chat-id: Button {
+                icon: Icons.play;
+                text: @tr("Watch {}", App.watch-chat-name);
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.watch-play(App.watch-chat-id);
+                }
             }
-        }
-        if App.watch-moderates: Button {
-            icon: Icons.settings;
-            text: @tr("Chat settings");
-            tooltip: self.text;
-            flat: true;
-            clicked => {
-                App.watch-settings();
+            if App.watch-moderates: Button {
+                icon: Icons.settings;
+                text: @tr("Chat settings");
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.watch-settings();
+                }
             }
         }
     }
 }
 
-// Twitch's own player as a web page, under a strip that says what plays.
-export component WatchPlayerPanel inherits Rectangle {
-    property <bool> shows: App.watch-playing.login-page || App.watch-playing.id != "";
+// A player under a strip that says what plays. The second one can only
+// play; Twitch's other pages take the first one's place.
+component PlayerTile inherits Rectangle {
+    in property <WatchPlaying> item;
+    in property <int> slot;
+    // Twitch's other pages open in the other tile.
+    in property <bool> plain;
+    property <bool> plays: root.item.id != "" && root.item.page == WatchPage.player;
+    property <bool> shows: root.item.id != "" || root.item.page != WatchPage.player;
+    property <bool> full: App.watch-full == root.slot;
 
     VerticalLayout {
         HorizontalLayout {
@@ -434,29 +664,40 @@ export component WatchPlayerPanel inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                text: App.watch-playing.login-page ? @tr("Log in here once: channels you subscribe to then play without ads.")
-                    : App.watch-playing.id == "" ? @tr("Nothing is playing")
-                    : App.watch-playing.title != "" ? App.watch-playing.name + " · " + App.watch-playing.title
-                    : App.watch-playing.name;
-                color: App.watch-playing.id != "" && !App.watch-playing.login-page ? Theme.fg-primary : Theme.fg-muted;
+                text: App.watch-hint != "" && !root.plain ? App.watch-hint
+                    : root.item.page == WatchPage.login ? @tr("Log in here once: channels you subscribe to then play without ads.")
+                    : root.item.page == WatchPage.drops ? @tr("Your drops: how far you are, and what you can claim.")
+                    : root.item.id == "" ? @tr("Nothing is playing")
+                    : root.item.title != "" ? root.item.name + " · " + root.item.title
+                    : root.item.name;
+                color: root.plays || (App.watch-hint != "" && !root.plain) ? Theme.fg-primary : Theme.fg-muted;
                 font-size: Theme.size-md;
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if App.watch-playing.login-page: Button {
-                text: App.watch-playing.id != "" ? @tr("Back to the player") : @tr("Done");
+            if root.item.page != WatchPage.player: Button {
+                text: root.item.id != "" ? @tr("Back to the player") : @tr("Done");
                 primary: true;
                 clicked => {
-                    App.watch-login-page(false);
+                    App.watch-show-page(WatchPage.player);
                 }
             }
-            if !App.watch-playing.login-page: Button {
+            if !root.plain && root.item.page == WatchPage.player: Button {
                 icon: Icons.people;
                 text: @tr("Log in to Twitch in the player");
                 tooltip: @tr("Log in to Twitch in the player: it doesn't know Onyxcast's login. Channels you subscribe to then play without ads.");
                 flat: true;
                 clicked => {
-                    App.watch-login-page(true);
+                    App.watch-show-page(WatchPage.login);
+                }
+            }
+            if !root.plain && root.item.page == WatchPage.player: Button {
+                icon: Icons.gift;
+                text: @tr("Your drops on Twitch");
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.watch-show-page(WatchPage.drops);
                 }
             }
             if root.shows: Button {
@@ -465,20 +706,31 @@ export component WatchPlayerPanel inherits Rectangle {
                 tooltip: self.text;
                 flat: true;
                 clicked => {
-                    App.reload-browser-dock(App.watch-player-slot);
+                    App.reload-browser-dock(root.slot);
                 }
             }
-            if App.watch-playing.id != "" && !App.watch-playing.login-page: Button {
+            if root.plays: Button {
+                icon: Icons.fill;
+                text: root.full ? @tr("End full screen") : @tr("Full screen");
+                tooltip: root.full ? self.text : @tr("Full screen (Esc or a double click ends it)");
+                flat: true;
+                toggle: true;
+                checked: root.full;
+                clicked => {
+                    App.watch-fullscreen(root.full ? -1 : root.slot);
+                }
+            }
+            if root.plays: Button {
                 icon: Icons.stop;
                 text: @tr("Stop watching");
                 tooltip: self.text;
                 flat: true;
                 clicked => {
-                    App.watch-stop();
+                    App.watch-stop(root.slot);
                 }
             }
         }
-        if !root.shows: Rectangle {
+        if !root.shows || root.full: Rectangle {
             vertical-stretch: 1;
             background: Theme.preview-background;
             VerticalLayout {
@@ -486,7 +738,7 @@ export component WatchPlayerPanel inherits Rectangle {
                 padding: Theme.space-md;
                 spacing: Theme.space-sm;
                 Text {
-                    text: Icons.play;
+                    text: root.full ? Icons.fill : Icons.play;
                     font-family: Theme.family-icon;
                     font-size: Theme.size-lg + 14px;
                     color: Theme.fg-muted;
@@ -494,30 +746,93 @@ export component WatchPlayerPanel inherits Rectangle {
                     accessible-role: none;
                 }
                 Hint {
-                    text: @tr("Pick a channel in Channels to watch it here.");
+                    text: root.full ? @tr("It plays in full screen.") : @tr("Pick a channel in Channels to watch it here.");
                     horizontal-alignment: center;
                 }
             }
         }
-        if root.shows: BrowserDockPanel {
+        if root.shows && !root.full: TwitchPage {
             vertical-stretch: 1;
-            title: App.watch-playing.login-page ? @tr("Twitch login") : App.watch-playing.name;
-            host: App.watch-playing.login-page ? "twitch.tv" : "player.twitch.tv";
-            geometry-changed => {
-                App.browser-geometry(App.watch-player-slot, self.px-x, self.px-y, self.px-width, self.px-height);
+            slot: root.slot;
+            title: root.item.page == WatchPage.login ? @tr("Twitch login")
+                : root.item.page == WatchPage.drops ? @tr("Drops")
+                : root.item.name;
+            host: root.plays ? "player.twitch.tv" : "twitch.tv";
+        }
+    }
+}
+
+// Twitch's own player as a web page, or two: side by side where the panel
+// is wide, else one above the other, with a bar between them to drag in edit mode.
+export component WatchPlayerPanel inherits Rectangle {
+    property <bool> first: App.watch-playing.id != "" || App.watch-playing.page != WatchPage.player || !root.second;
+    property <bool> second: App.watch-second.id != "";
+    property <bool> both: root.first && root.second;
+    // Where two 16:9 pictures get bigger.
+    property <bool> beside: root.width > root.height * 16 / 9;
+    property <length> bar: 6px;
+    property <length> room: (root.beside ? root.width : root.height) - root.bar;
+    property <length> first-size: round(root.room * App.watch-split / 1px) * 1px;
+
+    if root.first: PlayerTile {
+        x: 0px;
+        y: 0px;
+        width: root.both && root.beside ? root.first-size : root.width;
+        height: root.both && !root.beside ? root.first-size : root.height;
+        item: App.watch-playing;
+        slot: App.watch-player-slot;
+    }
+    if root.both: Splitter {
+        x: root.beside ? root.first-size : 0px;
+        y: root.beside ? 0px : root.first-size;
+        width: root.beside ? root.bar : root.width;
+        height: root.beside ? root.height : root.bar;
+        horizontal: root.beside;
+        moved(delta) => {
+            App.watch-split-moved(clamp(App.watch-split + delta / root.room, 0.2, 0.8));
+        }
+    }
+    if root.second: PlayerTile {
+        x: root.both && root.beside ? root.first-size + root.bar : 0px;
+        y: root.both && !root.beside ? root.first-size + root.bar : 0px;
+        width: root.width - self.x;
+        height: root.height - self.y;
+        item: App.watch-second;
+        slot: App.watch-second-slot;
+        plain: root.both;
+    }
+}
+
+// A player over a whole monitor. The page covers all of it, so what ends
+// it is Esc, a double click, F or the player's own button (src/watch.rs).
+export component WatchFullWindow inherits Window {
+    title: @tr("Onyxcast · {}", App.watch-full == App.watch-second-slot ? App.watch-second.name : App.watch-playing.name);
+    no-frame: true;
+    background: black;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    public function focus-page() {
+        page.focus-page();
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                App.watch-fullscreen(-1);
+                return accept;
             }
-            mouse(kind, button, x, y, shift, control, alt) => {
-                App.browser-mouse(App.watch-player-slot, kind, button, x, y, shift, control, alt);
-            }
-            wheel(x, y, dx, dy, shift, control, alt) => {
-                App.browser-wheel(App.watch-player-slot, x, y, dx, dy, shift, control, alt);
-            }
-            key(text, down, shift, control, alt) => {
-                App.browser-key(App.watch-player-slot, text, down, shift, control, alt);
-            }
-            focus-changed(focus) => {
-                App.browser-focus(App.watch-player-slot, focus);
-            }
+            reject
+        }
+        page := TwitchPage {
+            width: parent.width;
+            height: parent.height;
+            slot: App.watch-full;
+            title: root.title;
+            host: "player.twitch.tv";
         }
     }
 }

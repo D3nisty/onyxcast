@@ -292,6 +292,11 @@ export struct WatchRow {
     moderator: bool,
     chat: bool,
     playing: bool,
+    // It plays in the second player.
+    second: bool,
+    // Its profile picture, once it is loaded.
+    pictured: bool,
+    picture: image,
 }
 
 // Another channel's open chat. `held`: messages waiting for an answer.
@@ -301,15 +306,19 @@ export struct WatchTab {
     active: bool,
     unread: bool,
     held: int,
+    pictured: bool,
+    picture: image,
 }
 
-// What the player shows; no `id`: nothing. `login-page`: Twitch's login
-// stands in its place.
+// A page of Twitch's website that can stand in the player's place.
+export enum WatchPage { player, login, drops }
+
+// What a player shows; no `id`: nothing.
 export struct WatchPlaying {
     id: string,
     name: string,
     title: string,
-    login-page: bool,
+    page: WatchPage,
 }
 
 // A chat platform that is set up. `shown`: its messages are in the Chat
@@ -675,6 +684,12 @@ export global App {
     // is empty; the login is from before it needed a permission; a typed
     // channel is being looked up.
     in property <[WatchRow]> watch-rows;
+    // The list is folded to profile pictures; whether it can be where it is.
+    in property <bool> watch-folded;
+    in property <bool> watch-foldable;
+    // About the profile picture under the mouse in the folded list. The
+    // Player panel shows it, as its picture would cover a tooltip.
+    in-out property <string> watch-hint;
     in property <string> watch-note;
     in property <bool> watch-needs-login;
     in property <bool> watch-finding;
@@ -690,6 +705,16 @@ export global App {
     in property <string> watch-sign;
     in property <[HeldRow]> watch-held;
     in property <WatchPlaying> watch-playing;
+    // The second stream, beside or below the first.
+    in property <WatchPlaying> watch-second;
+    in property <int> watch-second-slot;
+    // The first one's share of the panel, 0 to 1.
+    in-out property <float> watch-split: 0.5;
+    // The player that fills the screen, by its slot; -1: none.
+    in property <int> watch-full: -1;
+    // Twitch's own chat stands in the chat's place.
+    in property <bool> watch-points;
+    in property <int> watch-points-slot;
     // The player's slot for the `browser-…` callbacks.
     in property <int> watch-player-slot;
     in property <string> activity-status;
@@ -977,8 +1002,16 @@ export global App {
     callback watch-find(string);
     callback watch-open(string, /* only the chat */ bool);
     callback watch-play(string);
-    callback watch-stop();
-    callback watch-login-page(bool);
+    // A right-click on a channel at x, y in logical pixels of the window.
+    callback watch-menu(string, length, length);
+    callback watch-fold(bool);
+    callback watch-beside(string);
+    callback watch-stop(/* slot */ int);
+    callback watch-show-page(WatchPage);
+    callback watch-split-moved(/* the first one's share */ float);
+    // By slot; -1 ends it.
+    callback watch-fullscreen(int);
+    callback watch-show-points(bool);
     callback watch-show-chat(string);
     callback watch-close-chat(string);
     // Sends to a channel's chat; false: the text stays in the input.

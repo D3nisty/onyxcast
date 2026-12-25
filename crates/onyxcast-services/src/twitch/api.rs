@@ -1,5 +1,6 @@
 //! Twitch OAuth (device code flow as a public client) and the Helix API.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -114,6 +115,9 @@ pub(crate) struct Session {
     tokens: Mutex<Option<Tokens>>,
     /// The account: user id, login and display name.
     pub user: Mutex<Option<User>>,
+    /// Other channels' pictures by channel id; `None` for one without.
+    /// They hardly ever change, so each is asked for once.
+    pub pictures: Mutex<HashMap<String, Option<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +152,7 @@ impl Session {
             client_id,
             secrets,
             tokens: Mutex::new(None),
+            pictures: Mutex::default(),
             user: Mutex::new(None),
         }
     }

@@ -41,6 +41,7 @@ use crate::docking::{Host, panel_visible};
 use crate::groups::{GroupAction, Target};
 use crate::moderation::ModAction;
 use crate::projectors::ScreenLabel;
+use crate::watch::ChannelAction;
 use crate::{
     App, AppWindow, ContextMenu, MenuRow, RenameWindow, Shell, current_shell, defer, native_handle,
     style_window,
@@ -93,6 +94,10 @@ pub(crate) mod icon {
     pub(crate) const TIMEOUT: &str = "\u{E823}";
     pub(crate) const BAN: &str = "\u{F140}";
     pub(crate) const UNBAN: &str = "\u{E785}";
+    // Watching a channel: "Play", the second stream's button, "Message".
+    pub(crate) const WATCH: &str = "\u{E768}";
+    pub(crate) const BESIDE: &str = "\u{E7C4}";
+    pub(crate) const CHAT: &str = "\u{E8BD}";
     /// "Lightning bolt": automatic scene switching.
     pub(super) const SWITCHER: &str = "\u{E945}";
 }
@@ -185,6 +190,8 @@ pub(crate) enum Action {
     Grouping(GroupAction),
     /// A message in the Twitch chat (`crate::moderation`).
     Moderate(ModAction),
+    /// Another Twitch channel, by its id (`crate::watch`).
+    Channel(u64, ChannelAction),
 }
 
 /// One menu entry: an action, a separator, or a submenu of entries.
@@ -1005,6 +1012,8 @@ enum Subject {
     Transitions,
     /// A message in the Twitch chat, by its key.
     Chat(u64),
+    /// Another Twitch channel, by its id.
+    Channel(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1158,6 +1167,15 @@ pub(crate) fn bind_app(app: &App, host: Host) {
     app.on_source_menu(subject_menu(Subject::Source));
     app.on_audio_menu(subject_menu(Subject::Audio));
     app.on_chat_menu(subject_menu(Subject::Chat));
+    app.on_watch_menu(move |id, x, y| {
+        if let Ok(id) = id.parse() {
+            defer(move |shell| {
+                if let Some(anchor) = click_anchor(shell, host, (x, y)) {
+                    open(shell, Subject::Channel(id), anchor);
+                }
+            });
+        }
+    });
     app.on_multiview_menu(move |x, y| {
         defer(move |shell| {
             if let Some(anchor) = click_anchor(shell, host, (x, y)) {
@@ -1304,6 +1322,7 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
     let entries = match subject {
         // Works without the engine.
         Subject::Chat(key) => return crate::moderation::menu(shell, key),
+        Subject::Channel(id) => return crate::watch::menu(shell, id),
         Subject::Preview => {
             let groups = crate::groups::targets(shell);
             let selected = (shell.selected.get()).and_then(|id| source_facts(shell, id, &groups));
@@ -2055,6 +2074,7 @@ fn run(shell: &Shell, action: Action) {
         Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
         Action::Grouping(action) => crate::groups::run(shell, action),
         Action::Moderate(action) => crate::moderation::run(shell, action),
+        Action::Channel(id, action) => crate::watch::run(shell, id, action),
         Action::LockPreview(on) => crate::set_lock_preview(shell, on),
         Action::HideAudio(id) => send(Command::SetAudioHidden(id, true)),
         Action::UnhideAllAudio => crate::unhide_audio(shell),

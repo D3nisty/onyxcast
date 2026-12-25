@@ -1854,6 +1854,12 @@ impl Layout {
 
     /// Lays the docked tree out in `area`.
     pub fn frame(&self, area: Rect) -> Frame {
+        self.frame_folded(area, false)
+    }
+
+    /// The same, the channel list narrowed to [`FOLDED`] if `fold` and it
+    /// can be ([`Frame::foldable`]).
+    pub fn frame_folded(&self, area: Rect, fold: bool) -> Frame {
         let mut frame = Frame {
             area,
             grid: self.arrange == Arrange::Grid,
@@ -1862,7 +1868,7 @@ impl Layout {
         match self.arrange {
             Arrange::Docked => {
                 if let Some(root) = &self.root {
-                    lay_out(root, None, area, &mut Vec::new(), &mut frame);
+                    lay_out(root, None, area, fold, &mut Vec::new(), &mut frame);
                 }
             }
             Arrange::Grid => {
@@ -1874,6 +1880,7 @@ impl Layout {
                         tabs: g.group.clone(),
                     });
                 }
+                fold_grid(&mut frame, fold);
             }
         }
         frame
@@ -1881,7 +1888,7 @@ impl Layout {
 
     /// Lays floating window number `index` out in `area` (its window's dock
     /// area).
-    pub fn floating_frame(&self, index: usize, area: Rect) -> Frame {
+    pub fn floating_frame(&self, index: usize, area: Rect, fold: bool) -> Frame {
         let mut frame = Frame {
             area,
             ..Frame::default()
@@ -1892,6 +1899,7 @@ impl Layout {
                 &floating.root,
                 Some(index),
                 area,
+                fold,
                 &mut Vec::new(),
                 &mut frame,
             );
@@ -2182,6 +2190,9 @@ pub struct Frame {
     /// The floating window laid out, by [`Floating::id`]; `None` for the
     /// main window.
     pub window: Option<u64>,
+    /// The channel list can be folded here: it is alone in its group, and
+    /// something beside it can take the room.
+    pub foldable: bool,
     pub groups: Vec<GroupFrame>,
     pub splitters: Vec<SplitterFrame>,
 }
@@ -2230,12 +2241,65 @@ pub struct SplitterFrame {
     pub span: f32,
 }
 
+/// The width of the folded channel list: a profile picture and its margins.
+pub const FOLDED: f32 = 60.0;
+
+fn is_channel_list(tabs: &Tabs) -> bool {
+    tabs.tabs == [PanelId::WatchChannels]
+}
+
+/// Folds the channel list in the grid arrangement: the boxes right of it
+/// move up to it, else those left of it.
+fn fold_grid(frame: &mut Frame, fold: bool) {
+    let Some((list, cells)) = (frame.groups.iter().enumerate())
+        .find_map(|(i, g)| Some((i, g.cells.filter(|_| is_channel_list(&g.tabs))?)))
+    else {
+        return;
+    };
+    let beside = |right: bool| -> Vec<usize> {
+        let touches = |c: Cells| {
+            let level = c.y >= cells.y && c.y + c.h <= cells.y + cells.h;
+            level
+                && if right {
+                    c.x == cells.x + cells.w
+                } else {
+                    c.x + c.w == cells.x
+                }
+        };
+        (frame.groups.iter().enumerate())
+            .filter(|(_, g)| g.cells.is_some_and(touches))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let (mut others, mut right) = (beside(true), true);
+    if others.is_empty() {
+        (others, right) = (beside(false), false);
+    }
+    frame.foldable = !others.is_empty();
+    let room = frame.groups[list].rect.width - FOLDED;
+    if !fold || !frame.foldable || room <= 0.0 {
+        return;
+    }
+    frame.groups[list].rect.width = FOLDED;
+    if !right {
+        frame.groups[list].rect.x += room;
+    }
+    for i in others {
+        let rect = &mut frame.groups[i].rect;
+        rect.width += room;
+        if right {
+            rect.x -= room;
+        }
+    }
+}
+
 /// Lays `node` out in `rect`: a node of the main window's tree, or of
 /// floating window number `float`.
 fn lay_out(
     node: &Node,
     float: Option<usize>,
     rect: Rect,
+    fold: bool,
     path: &mut Vec<usize>,
     frame: &mut Frame,
 ) {
@@ -2260,8 +2324,24 @@ fn lay_out(
             };
             let gaps = GAP * (children.len() - 1) as f32;
             let span = (length - gaps).max(0.0);
-            let mut lens: Vec<f32> = sizes.iter().map(|size| (span * size).round()).collect();
+            let list = (children.iter())
+                .position(|c| matches!(c, Node::Tabs(tabs) if is_channel_list(tabs)))
+                .filter(|_| *split == Axis::Row && children.len() > 1);
+            frame.foldable |= list.is_some();
+            let mut shares = sizes.clone();
+            let folded = list.filter(|_| fold);
+            if let Some(i) = folded {
+                shares.remove(i);
+            }
+            let all: f32 = folded.map_or(1.0, |_| shares.iter().sum());
+            let room = folded.map_or(span, |_| (span - FOLDED).max(0.0));
+            let mut lens: Vec<f32> = (shares.iter())
+                .map(|share| (room * share / all).round())
+                .collect();
             keep_min(&mut lens, MIN_GROUP);
+            if let Some(i) = folded {
+                lens.insert(i, FOLDED);
+            }
             let mut offset = 0.0;
             for (i, (child, &len)) in children.iter().zip(&lens).enumerate() {
                 // The last child takes what is left, so rounding never leaves
@@ -2276,7 +2356,7 @@ fn lay_out(
                     Axis::Column => Rect::new(rect.x, rect.y + offset, rect.width, len),
                 };
                 path.push(i);
-                lay_out(child, float, child_rect, path, frame);
+                lay_out(child, float, child_rect, fold, path, frame);
                 path.pop();
                 offset += len;
                 if i + 1 < children.len() {
@@ -3014,7 +3094,7 @@ mod tests {
     fn drops_into_floating_windows() {
         let (mut layout, id) = with_float();
         let area = Rect::new(0.0, 0.0, 400.0, 300.0);
-        let frame = layout.floating_frame(0, area);
+        let frame = layout.floating_frame(0, area, false);
         assert_eq!(frame.window, Some(id));
         assert_eq!(frame.groups[0].group, GroupRef::Floating(0, vec![]));
 
@@ -3038,7 +3118,7 @@ mod tests {
         assert!(layout.is_shown(Scenes));
 
         // …a side splits the window's group…
-        let frame = layout.floating_frame(0, area);
+        let frame = layout.floating_frame(0, area, false);
         let drop = frame.drop_at(Sources, 60.0, 150.0).unwrap();
         assert_eq!(
             drop.target,
@@ -3050,7 +3130,7 @@ mod tests {
         layout.move_panel(Sources, drop.target);
         assert_eq!(layout.find(Sources), Some(GroupRef::Floating(0, vec![0])));
         assert_eq!(layout.find(Scenes), Some(GroupRef::Floating(0, vec![1])));
-        let frame = layout.floating_frame(0, area);
+        let frame = layout.floating_frame(0, area, false);
         assert_eq!((frame.groups.len(), frame.splitters.len()), (2, 1));
 
         // …and the window's edge docks along it.
@@ -3075,7 +3155,7 @@ mod tests {
         all_open(&layout);
 
         // A floating group's tab strip takes a tab between two others.
-        let frame = layout.floating_frame(0, area);
+        let frame = layout.floating_frame(0, area, false);
         let scenes = frame
             .groups
             .iter()
@@ -3094,7 +3174,7 @@ mod tests {
         );
 
         // A splitter in the window moves.
-        let s = layout.floating_frame(0, area).splitters[0].clone();
+        let s = layout.floating_frame(0, area, false).splitters[0].clone();
         let before = layout.floating[0].root.clone();
         layout.resize_floating(0, &s.path, s.index, 30.0, s.span);
         assert_ne!(layout.floating[0].root, before);
@@ -3114,7 +3194,7 @@ mod tests {
     fn floating_drops_that_change_nothing() {
         let (mut layout, id) = with_float();
         let area = Rect::new(0.0, 0.0, 400.0, 300.0);
-        let frame = layout.floating_frame(0, area);
+        let frame = layout.floating_frame(0, area, false);
         // Alone in its window: no edge, no centre, no tab spot.
         for (x, y) in [(200.0, 150.0), (200.0, 295.0), (5.0, 150.0), (40.0, 10.0)] {
             assert_eq!(frame.drop_at(Controls, x, y), None, "{x},{y}");
@@ -4164,6 +4244,102 @@ mod tests {
         layout.show(Activity, area, &default_category);
         assert_eq!(layout.find(Activity), layout.find(Chat));
         all_usable(&layout, area);
+    }
+
+    #[test]
+    fn the_channel_list_folds() {
+        let row = |panels: &[PanelId], sizes: &[f32]| Layout {
+            root: Some(Node::Split {
+                split: Axis::Row,
+                sizes: sizes.to_vec(),
+                children: panels.iter().map(|&p| tabs(&[p])).collect(),
+            }),
+            ..Layout::empty("watch")
+        };
+        let area = Rect::new(0.0, 0.0, 1212.0, 700.0);
+        let widths = |frame: &Frame| -> Vec<f32> {
+            for pair in frame.groups.windows(2) {
+                assert_eq!(pair[0].rect.x + pair[0].rect.width + GAP, pair[1].rect.x);
+            }
+            let last = frame.groups.last().unwrap().rect;
+            assert_eq!(last.x + last.width, area.width);
+            frame.groups.iter().map(|g| g.rect.width).collect()
+        };
+        let sizes = [0.2, 0.6, 0.2];
+        let left = row(&[WatchChannels, WatchPlayer, WatchChat], &sizes);
+        let open = left.frame(area);
+        assert!(open.foldable);
+        assert_eq!(widths(&open), [240.0, 720.0, 240.0]);
+        // The others share the room as they did before.
+        let folded = left.frame_folded(area, true);
+        assert_eq!(widths(&folded), [FOLDED, 855.0, 285.0]);
+        let right = row(&[WatchChat, WatchPlayer, WatchChannels], &sizes);
+        let folded = right.frame_folded(area, true);
+        assert_eq!(widths(&folded), [285.0, 855.0, FOLDED]);
+
+        // Not where another panel would be narrowed with it, or none could
+        // take the room.
+        let mut shared = left.clone();
+        shared.root = Some(Node::Split {
+            split: Axis::Row,
+            sizes: vec![0.2, 0.8],
+            children: vec![tabs(&[WatchChannels, WatchChat]), tabs(&[WatchPlayer])],
+        });
+        let mut alone = left.clone();
+        alone.root = Some(tabs(&[WatchChannels]));
+        for layout in [shared, alone, streaming()] {
+            let folded = layout.frame_folded(area, true);
+            assert!(!folded.foldable);
+            assert_eq!(folded, layout.frame(area));
+        }
+    }
+
+    #[test]
+    fn the_channel_list_folds_on_the_grid() {
+        let area = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let grid = |boxes: &[(PanelId, Cells)]| Layout {
+            arrange: Arrange::Grid,
+            grid: (boxes.iter())
+                .map(|&(p, cells)| GridGroup {
+                    group: Tabs::new([p]),
+                    cells,
+                })
+                .collect(),
+            ..Layout::empty("watch")
+        };
+        // The player and the chat below it move up to the list; what is
+        // under the list stays.
+        let layout = grid(&[
+            (WatchChannels, Cells::new(0, 0, 6, 12)),
+            (WatchPlayer, Cells::new(6, 0, 18, 8)),
+            (WatchChat, Cells::new(6, 8, 18, 4)),
+            (Mixer, Cells::new(0, 12, 24, 4)),
+        ]);
+        let open = layout.frame(area);
+        let folded = layout.frame_folded(area, true);
+        assert!(open.foldable && folded.foldable);
+        assert_eq!(folded.groups[0].rect.width, FOLDED);
+        for i in [1, 2] {
+            let (was, now) = (open.groups[i].rect, folded.groups[i].rect);
+            assert_eq!(now.x, FOLDED + GAP);
+            assert_eq!(now.x + now.width, was.x + was.width);
+            assert_eq!((now.y, now.height), (was.y, was.height));
+        }
+        assert_eq!(folded.groups[3], open.groups[3]);
+
+        // At the right edge.
+        let layout = grid(&[
+            (WatchPlayer, Cells::new(0, 0, 18, 16)),
+            (WatchChannels, Cells::new(18, 0, 6, 16)),
+        ]);
+        let folded = layout.frame_folded(area, true);
+        let (player, list) = (folded.groups[0].rect, folded.groups[1].rect);
+        assert_eq!((list.width, list.x + list.width), (FOLDED, area.width));
+        assert_eq!(player.x + player.width + GAP, list.x);
+
+        let alone = grid(&[(WatchChannels, Cells::new(0, 0, 6, 12))]);
+        assert!(!alone.frame(area).foldable);
+        assert_eq!(alone.frame_folded(area, true), alone.frame(area));
     }
 
     #[test]

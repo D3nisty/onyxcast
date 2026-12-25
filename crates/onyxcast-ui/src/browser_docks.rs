@@ -26,12 +26,22 @@ use crate::{
     native_handle,
 };
 
-/// The slot of the player for other people's channels (§5.43): a page in a
-/// view as the docks have it, but in a panel of its own. No dock gets that
-/// far.
+/// The slots of the pages for other people's channels (§5.43): the two
+/// players and Twitch's own chat. They are pages in a view as the docks have
+/// them, but in panels of their own. No dock gets that far.
 pub(crate) const PLAYER: usize = 1_000_000;
-/// The core's name for it; docks' ids have no spaces.
-const PLAYER_ID: &str = "twitch player";
+pub(crate) const SECOND: usize = PLAYER + 1;
+pub(crate) const POINTS: usize = PLAYER + 2;
+/// Their panels, and the core's names for them; docks' ids have no spaces.
+const WATCHED: [(usize, PanelId, &str); 3] = [
+    (PLAYER, PanelId::WatchPlayer, "twitch player"),
+    (SECOND, PanelId::WatchPlayer, "second twitch player"),
+    (POINTS, PanelId::WatchChat, "twitch chat"),
+];
+
+fn is_watched(slot: usize) -> bool {
+    WATCHED.iter().any(|(s, ..)| *s == slot)
+}
 
 /// A rect in a window's client area, in physical pixels.
 type PixelRect = (i32, i32, i32, i32);
@@ -188,16 +198,16 @@ fn settings_of(shell: &Shell, slot: usize) -> Option<BrowserDockSettings> {
 
 /// The core's id of the page in a slot.
 fn id_of(slot: usize) -> Option<String> {
-    if slot == PLAYER {
-        return Some(PLAYER_ID.to_owned());
+    if let Some((.., id)) = WATCHED.iter().find(|(s, ..)| *s == slot) {
+        return Some((*id).to_owned());
     }
     PanelId::from_browser_slot(slot)?.extra_id()
 }
 
 /// What the core shows in a slot; `None`: nothing (any more).
 fn page_of(shell: &Shell, slot: usize) -> Option<BrowserPage> {
-    if slot == PLAYER {
-        let page = crate::watch::player_page(shell)?;
+    if is_watched(slot) {
+        let page = crate::watch::page(shell, slot)?;
         let zoom = zoom(shell, onyxcast_core::DEFAULT_DOCK_ZOOM);
         return Some(BrowserPage { zoom, ..page });
     }
@@ -336,15 +346,22 @@ pub(crate) fn update(shell: &Shell) {
         defer(update);
         return;
     };
-    update_player(shell, &mut views);
+    for (slot, ..) in WATCHED {
+        update_watched(shell, &mut views, slot);
+    }
     let mut waiting = false;
-    let slots = (PanelId::all().into_iter()).filter_map(|panel| match panel {
-        PanelId::WatchPlayer => Some((panel, PLAYER)),
+    let docked = (PanelId::all().into_iter()).filter_map(|panel| match panel {
         PanelId::Browser(_) => Some((panel, panel.extra_slot()?)),
         _ => None,
     });
-    for (panel, slot) in slots {
-        let rect = docking::native_view_host(shell, panel).and_then(|host| {
+    let watched = WATCHED.iter().map(|&(slot, panel, _)| (panel, slot));
+    for (panel, slot) in watched.chain(docked) {
+        let host = if crate::watch::is_full(shell, slot) {
+            Some(Host::Full)
+        } else {
+            docking::native_view_host(shell, panel)
+        };
+        let rect = host.and_then(|host| {
             let (at, rect) = docks.rects.borrow().get(&slot).copied()?;
             (at == host && rect.2 > 0 && rect.3 > 0).then_some((host, rect))
         });
@@ -421,21 +438,21 @@ pub(crate) fn update(shell: &Shell) {
     }
 }
 
-/// The player's page changes with the channel, and ends (its sound too) when
+/// A player's page changes with the channel, and ends (its sound too) when
 /// nothing plays or its panel is closed. Hidden behind a tab it plays on.
-fn update_player(shell: &Shell, views: &mut HashMap<usize, View>) {
-    let Some(view) = views.get_mut(&PLAYER) else {
+fn update_watched(shell: &Shell, views: &mut HashMap<usize, View>, slot: usize) {
+    let Some(view) = views.get_mut(&slot) else {
         return;
     };
-    match page_of(shell, PLAYER) {
+    match page_of(shell, slot) {
         Some(page) if page.url == view.url => {}
         Some(page) => {
             view.url.clone_from(&page.url);
-            send_to(shell, PLAYER, |id| Command::SetBrowserDockPage { id, page });
+            send_to(shell, slot, |id| Command::SetBrowserDockPage { id, page });
         }
         None => {
-            send_to(shell, PLAYER, Command::CloseBrowserDock);
-            if let Some(view) = views.remove(&PLAYER) {
+            send_to(shell, slot, Command::CloseBrowserDock);
+            if let Some(view) = views.remove(&slot) {
                 view.view.set_visible(false);
                 shell.browser_docks.retired.borrow_mut().push(view.view);
             }
@@ -463,6 +480,13 @@ fn send_to(shell: &Shell, slot: usize, command: impl FnOnce(String) -> Command) 
     if let Some(id) = id_of(slot) {
         shell.commands.send(command(id));
     }
+}
+
+/// The size of a slot's page area now, in physical pixels, and its zoom.
+pub(crate) fn page_area(shell: &Shell, slot: usize) -> Option<((i32, i32), f64)> {
+    let (_, (_, _, width, height)) = shell.browser_docks.rects.borrow().get(&slot).copied()?;
+    let zoom = zoom(shell, onyxcast_core::DEFAULT_DOCK_ZOOM);
+    Some(((width, height), zoom))
 }
 
 /// Moves the views out of a window that is about to close, into the main
@@ -514,6 +538,9 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
         };
         let event = pointer(&shell, slot).event(&kind, &name, x, y, shift, control, alt);
         if let Some((action, modifiers)) = event {
+            if is_watched(slot) && crate::watch::takes_mouse(&shell, slot, &action, (x, y)) {
+                return;
+            }
             send_to(&shell, slot, |id| Command::BrowserDockMouse {
                 id,
                 action,
@@ -540,6 +567,10 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
         let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) else {
             return;
         };
+        let plain = !(shift || control || alt);
+        if is_watched(slot) && plain && crate::watch::takes_key(&shell, slot, &text, down) {
+            return;
+        }
         let key = interact::key(&text, down, shift, control, alt);
         send_to(&shell, slot, |id| Command::BrowserDockKey {
             id,

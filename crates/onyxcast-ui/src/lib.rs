@@ -622,6 +622,7 @@ macro_rules! app_window {
 app_window!(
     MainWindow,
     FloatWindow,
+    WatchFullWindow,
     MiniWindow,
     SettingsWindow,
     PropertiesWindow,
@@ -683,6 +684,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.interact_window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.services.watch.full_window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.browser_docks.window.borrow() {

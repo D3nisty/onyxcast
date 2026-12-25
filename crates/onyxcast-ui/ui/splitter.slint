@@ -1,0 +1,37 @@
+import { Theme } from "theme.slint";
+import { App } from "app.slint";
+
+// The handle between two groups. `horizontal`: the groups are side by
+// side, so it moves horizontally.
+export component Splitter inherits Rectangle {
+    in property <bool> horizontal;
+    // How far the pointer is from where the handle was grabbed.
+    callback moved(length);
+
+    touch := TouchArea {
+        // Only in edit mode.
+        enabled: App.editing;
+        mouse-cursor: root.horizontal ? MouseCursor.col-resize : MouseCursor.row-resize;
+        moved => {
+            root.moved(root.horizontal ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y);
+        }
+    }
+
+    // A line while hovered or dragged, with a grip in the middle.
+    Rectangle {
+        x: root.horizontal ? (parent.width - self.width) / 2 : 0;
+        y: root.horizontal ? 0 : (parent.height - self.height) / 2;
+        width: root.horizontal ? 2px : parent.width;
+        height: root.horizontal ? parent.height : 2px;
+        border-radius: 1px;
+        background: touch.pressed ? Theme.accent : touch.has-hover ? Theme.border : transparent;
+    }
+    Rectangle {
+        width: root.horizontal ? 4px : 32px;
+        height: root.horizontal ? 32px : 4px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 2px;
+        background: touch.pressed ? Theme.accent : touch.has-hover ? Theme.fg-muted : transparent;
+    }
+}

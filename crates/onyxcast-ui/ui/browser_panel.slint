@@ -22,6 +22,10 @@ export component BrowserDockPanel inherits Rectangle {
     init => {
         root.geometry-changed();
     }
+    // The page gets the keys.
+    public function focus-page() {
+        keys.focus();
+    }
     // As InteractWindow's: kind, button, x, y, shift, control, alt.
     callback mouse(string, string, int, int, bool, bool, bool);
     callback wheel(int, int, float, float, bool, bool, bool);
