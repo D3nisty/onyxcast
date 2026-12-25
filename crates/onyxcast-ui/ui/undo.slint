@@ -16,6 +16,8 @@ export component HistoryButton inherits TouchArea {
 
     property <string> now: root.what == "" ? root.action : root.named;
     property <string> shown;
+    // While the mouse is on it: a tooltip would open behind the preview.
+    out property <string> hint: root.has-hover || button.has-hover ? root.shown : "";
 
     min-width: button.min-width;
     preferred-width: button.preferred-width;
@@ -42,7 +44,6 @@ export component HistoryButton inherits TouchArea {
         icon: root.icon;
         text: root.action;
         full-text: root.now;
-        tooltip: root.shown;
         clicked => {
             root.done();
         }

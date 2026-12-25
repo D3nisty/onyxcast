@@ -685,6 +685,10 @@ pub struct WatchSettings {
     /// percent; 0: half.
     #[serde(skip_serializing_if = "is_zero")]
     pub split: u32,
+    /// Twitch's own chat, with the channel points, shows instead of
+    /// Onyxcast's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub points: bool,
     /// The channel list is folded to a strip of profile pictures.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub folded: bool,

@@ -4,7 +4,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, TextField } from "widgets.slint";
-import { App, ChatLine, ChatToken, EmoteCell, EmoteGroupCell } from "app.slint";
+import { App, ChatLine, ChatNoteKind, ChatToken, EmoteCell, EmoteGroupCell } from "app.slint";
 import { RemovedNote } from "moderation.slint";
 import { PlatformBadge } from "platforms.slint";
 
@@ -497,7 +497,9 @@ component ChatMessage inherits Rectangle {
     in property <length> text-size;
     in property <bool> platform;
 
-    height: flow.preferred-height;
+    property <bool> noted: root.line.note-kind != ChatNoteKind.none;
+    property <length> note-height: root.noted ? note.preferred-height : 0px;
+    height: root.note-height + (root.line.only-note ? 0px : flow.preferred-height);
     background: self.pointed ? Theme.bg-raised.with-alpha(0.5) : transparent;
     property <bool> pointed: root.line.acts && (touch.has-hover || more.has-hover);
 
@@ -509,7 +511,54 @@ component ChatMessage inherits Rectangle {
             }
         }
     }
+    // One block for a note and what belongs to it.
+    if root.noted: Rectangle {
+        y: 1px;
+        height: parent.height - 2px;
+        border-radius: Theme.radius-sm;
+        background: Theme.accent.with-alpha(0.14);
+    }
+    note := HorizontalLayout {
+        visible: root.noted;
+        y: 0px;
+        height: root.note-height;
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        padding-top: 4px;
+        padding-bottom: root.line.only-note ? 4px : 0px;
+        spacing: Theme.space-xs + 1px;
+        VerticalLayout {
+            padding-top: 2px;
+            alignment: start;
+            Text {
+                text: root.line.note-kind == ChatNoteKind.points ? Icons.star
+                    : root.line.note-kind == ChatNoteKind.sub ? Icons.heart
+                    : root.line.note-kind == ChatNoteKind.gift ? Icons.gift
+                    : root.line.note-kind == ChatNoteKind.cheer ? Icons.money
+                    : root.line.note-kind == ChatNoteKind.raid ? Icons.people
+                    : root.line.note-kind == ChatNoteKind.announcement ? Icons.chat
+                    : Icons.info;
+                font-family: Theme.family-icon;
+                font-size: root.text-size * 0.9;
+                color: Theme.accent;
+                horizontal-stretch: 0;
+                accessible-role: none;
+            }
+        }
+        Text {
+            text: root.line.note;
+            color: Theme.fg-primary;
+            font-size: root.text-size * 0.9;
+            font-weight: 600;
+            wrap: word-wrap;
+            min-width: 0px;
+            horizontal-stretch: 1;
+        }
+    }
     flow := FlexboxLayout {
+        visible: !root.line.only-note;
+        y: root.note-height;
+        height: root.height - root.note-height;
         padding-left: Theme.space-sm;
         padding-right: Theme.space-sm;
         padding-top: 2px;

@@ -234,10 +234,24 @@ export struct ChatToken {
     badge: bool,
 }
 
+// What the line above a message, or in place of one, is about: watch
+// streaks, subs and the like in other channels' chats (docs/concept.md §5.43).
+export enum ChatNoteKind {
+    none,
+    points,
+    sub,
+    gift,
+    cheer,
+    raid,
+    announcement,
+    other,
+}
+
 // A chat message (docs/concept.md §5.6). `has-color`: the user chose a
 // name colour. `platform`: "twitch", "youtube" or "kick". `key`: which
 // message it is; `acts`: the streamer can do something about it (§5.34).
-// `removed`: `words` are only there while they are `revealed`.
+// `removed`: `words` are only there while they are `revealed`. `note` stands
+// above it; `only-note`: there is no message.
 export struct ChatLine {
     key: int,
     acts: bool,
@@ -249,6 +263,9 @@ export struct ChatLine {
     has-color: bool,
     badges: [ChatToken],
     words: [ChatToken],
+    note: string,
+    note-kind: ChatNoteKind,
+    only-note: bool,
 }
 
 // What restricts the Twitch chat (docs/concept.md §5.34). `logged-in`:

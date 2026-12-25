@@ -51,6 +51,7 @@ pub use twitch::mock::secrets as twitch_mock_secrets;
 pub use twitch::moderation::{
     ChatModes, HeldMessage, HeldReason, ModRequest, ModUpdate, ModeChange,
 };
+pub use twitch::notes::{ChatNote, NoteKind};
 pub use twitch::rewards::{
     MAX_REWARDS, REWARD_COOLDOWN, REWARD_COST, REWARD_PROMPT, REWARD_TITLE, Reward, RewardNews,
     RewardParts, RewardRequest,

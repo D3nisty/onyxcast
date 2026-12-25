@@ -538,7 +538,7 @@ pub(super) fn parse(kind: &str, e: &Value, catalog: &Catalog) -> Option<Parsed> 
 }
 
 /// "1000" → 1, "2000" → 2, "3000" → 3 (Prime is "1000").
-fn tier(v: &Value) -> u8 {
+pub(super) fn tier(v: &Value) -> u8 {
     match v.as_str() {
         Some("2000") => 2,
         Some("3000") => 3,
@@ -546,7 +546,7 @@ fn tier(v: &Value) -> u8 {
     }
 }
 
-fn count(v: &Value) -> u32 {
+pub(super) fn count(v: &Value) -> u32 {
     v.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
 }
 

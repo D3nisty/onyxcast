@@ -15,9 +15,9 @@ use std::time::{Duration, Instant, SystemTime};
 use onyxcast_i18n::tr;
 use onyxcast_plugins::HostEvent;
 use onyxcast_services::{
-    Activity, ActivityKind, ChatMessage, ChatPart, Connection, EventSink, ImageStore, Lru,
-    RaidTarget, RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips, Twitch,
-    TwitchUpdate,
+    Activity, ActivityKind, ChatMessage, ChatNote, ChatPart, Connection, EventSink, ImageStore,
+    Lru, NoteKind, RaidTarget, RemoteImage, SecretKey, SecretStore, Service, ServiceEvent, Tips,
+    Twitch, TwitchUpdate,
 };
 use slint::{
     Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode,
@@ -28,7 +28,9 @@ use crate::chat_overlay::{ChatFeed, OverlayMessage, Piece};
 use crate::dock::PanelId;
 use crate::moderation::Chat;
 use crate::raid_history::now;
-use crate::{ActivityLine, App, CategoryRow, ChatLine, ChatToken, Shell, current_shell};
+use crate::{
+    ActivityLine, App, CategoryRow, ChatLine, ChatNoteKind, ChatToken, Shell, current_shell,
+};
 
 /// The panels with a chat in them.
 const CHATS: [PanelId; 2] = [PanelId::Chat, PanelId::WatchChat];
@@ -125,6 +127,8 @@ pub(crate) struct Services {
 pub(crate) struct ChatSource {
     pub service: Service,
     pub message: Arc<OverlayMessage>,
+    /// What stands above it, in other channels' chats.
+    pub note: Option<ChatNote>,
     /// It has a row in the panel's list.
     pub shown: bool,
     /// Badges without a picture, as text.
@@ -730,6 +734,7 @@ pub(crate) fn source(
     ChatSource {
         service: message.service,
         message: overlay,
+        note: None,
         shown: false,
         labels: (message.badges.iter())
             .filter(|b| b.image.is_none())
@@ -776,7 +781,11 @@ pub(crate) fn chat_line(shell: &Shell, source: &mut ChatSource) -> ChatLine {
         words.clear();
     }
     let color = message.color.map(|[r, g, b]| readable(r, g, b));
+    let note = source.note.as_ref();
     ChatLine {
+        note: note.map_or_else(SharedString::new, |n| n.text.as_str().into()),
+        note_kind: note.map_or(ChatNoteKind::None, |n| note_kind(n.kind)),
+        only_note: note.is_some() && message.pieces.is_empty(),
         // One that doesn't fit finds no message, after 2 billion of them.
         key: i32::try_from(source.key).unwrap_or(-1),
         acts: source.acts,
@@ -788,6 +797,18 @@ pub(crate) fn chat_line(shell: &Shell, source: &mut ChatSource) -> ChatLine {
         has_color: color.is_some(),
         badges: ModelRc::new(VecModel::from(badges)),
         words: ModelRc::new(VecModel::from(words)),
+    }
+}
+
+fn note_kind(kind: NoteKind) -> ChatNoteKind {
+    match kind {
+        NoteKind::Points => ChatNoteKind::Points,
+        NoteKind::Sub => ChatNoteKind::Sub,
+        NoteKind::Gift => ChatNoteKind::Gift,
+        NoteKind::Cheer => ChatNoteKind::Cheer,
+        NoteKind::Raid => ChatNoteKind::Raid,
+        NoteKind::Announcement => ChatNoteKind::Announcement,
+        NoteKind::Other => ChatNoteKind::Other,
     }
 }
 

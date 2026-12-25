@@ -509,18 +509,30 @@ export component WatchChatPanel inherits Panel {
                 root.finding = !root.finding;
             }
         }
+        // A page under it would cover a tooltip, so it says what it does.
         if App.watch-chat-id != "": Button {
             height: Theme.control-height - 4px;
-            width: Theme.control-height;
             icon: Icons.star;
-            text: App.watch-points ? @tr("Back to Onyxcast's chat") : @tr("Channel points and rewards");
-            tooltip: App.watch-points ? self.text : @tr("Channel points and rewards: Twitch's own chat, where you collect and spend them. It needs the login in the player.");
+            text: @tr("Channel points");
+            show-text: true;
+            tooltip: App.watch-points ? "" : @tr("Channel points and rewards: Twitch's own chat, where you collect and spend them. It needs the login in the player.");
             flat: true;
             toggle: true;
             checked: App.watch-points;
             clicked => {
                 root.picking = false;
                 App.watch-show-points(!App.watch-points);
+            }
+        }
+        if App.watch-chat-id != "" && App.watch-points: Button {
+            height: Theme.control-height - 4px;
+            icon: Icons.people;
+            text: @tr("Log in");
+            full-text: @tr("Log in to Twitch in the player");
+            show-text: true;
+            flat: true;
+            clicked => {
+                App.watch-show-page(WatchPage.login);
             }
         }
     }
@@ -645,6 +657,21 @@ export component WatchChatPanel inherits Panel {
     }
 }
 
+// A button in the player's strip. A tooltip would open behind the native
+// player, so the strip's title says what it does while the mouse is on it.
+component StripButton inherits Button {
+    in property <string> does: self.text;
+    in-out property <string> hint;
+    flat: true;
+    changed has-hover => {
+        if self.has-hover {
+            self.hint = self.does;
+        } else if self.hint == self.does {
+            self.hint = "";
+        }
+    }
+}
+
 // A player under a strip that says what plays. The second one can only
 // play; Twitch's other pages take the first one's place.
 component PlayerTile inherits Rectangle {
@@ -655,6 +682,8 @@ component PlayerTile inherits Rectangle {
     property <bool> plays: root.item.id != "" && root.item.page == WatchPage.player;
     property <bool> shows: root.item.id != "" || root.item.page != WatchPage.player;
     property <bool> full: App.watch-full == root.slot;
+    property <string> button-hint;
+    property <string> hint: root.button-hint != "" ? root.button-hint : root.plain ? "" : App.watch-hint;
 
     VerticalLayout {
         HorizontalLayout {
@@ -664,13 +693,13 @@ component PlayerTile inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                text: App.watch-hint != "" && !root.plain ? App.watch-hint
+                text: root.hint != "" ? root.hint
                     : root.item.page == WatchPage.login ? @tr("Log in here once: channels you subscribe to then play without ads.")
                     : root.item.page == WatchPage.drops ? @tr("Your drops: how far you are, and what you can claim.")
                     : root.item.id == "" ? @tr("Nothing is playing")
                     : root.item.title != "" ? root.item.name + " · " + root.item.title
                     : root.item.name;
-                color: root.plays || (App.watch-hint != "" && !root.plain) ? Theme.fg-primary : Theme.fg-muted;
+                color: root.plays || root.hint != "" ? Theme.fg-primary : Theme.fg-muted;
                 font-size: Theme.size-md;
                 vertical-alignment: center;
                 overflow: elide;
@@ -682,50 +711,50 @@ component PlayerTile inherits Rectangle {
                     App.watch-show-page(WatchPage.player);
                 }
             }
-            if !root.plain && root.item.page == WatchPage.player: Button {
+            if !root.plain && root.item.page == WatchPage.player: StripButton {
                 icon: Icons.people;
                 text: @tr("Log in to Twitch in the player");
-                tooltip: @tr("Log in to Twitch in the player: it doesn't know Onyxcast's login. Channels you subscribe to then play without ads.");
-                flat: true;
+                hint <=> root.button-hint;
                 clicked => {
+                    root.button-hint = "";
                     App.watch-show-page(WatchPage.login);
                 }
             }
-            if !root.plain && root.item.page == WatchPage.player: Button {
+            if !root.plain && root.item.page == WatchPage.player: StripButton {
                 icon: Icons.gift;
                 text: @tr("Your drops on Twitch");
-                tooltip: self.text;
-                flat: true;
+                hint <=> root.button-hint;
                 clicked => {
+                    root.button-hint = "";
                     App.watch-show-page(WatchPage.drops);
                 }
             }
-            if root.shows: Button {
+            if root.shows: StripButton {
                 icon: Icons.reload;
                 text: @tr("Reload");
-                tooltip: self.text;
-                flat: true;
+                hint <=> root.button-hint;
                 clicked => {
                     App.reload-browser-dock(root.slot);
                 }
             }
-            if root.plays: Button {
+            if root.plays: StripButton {
                 icon: Icons.fill;
                 text: root.full ? @tr("End full screen") : @tr("Full screen");
-                tooltip: root.full ? self.text : @tr("Full screen (Esc or a double click ends it)");
-                flat: true;
+                does: root.full ? self.text : @tr("Full screen (Esc or a double click ends it)");
+                hint <=> root.button-hint;
                 toggle: true;
                 checked: root.full;
                 clicked => {
+                    root.button-hint = "";
                     App.watch-fullscreen(root.full ? -1 : root.slot);
                 }
             }
-            if root.plays: Button {
+            if root.plays: StripButton {
                 icon: Icons.stop;
                 text: @tr("Stop watching");
-                tooltip: self.text;
-                flat: true;
+                hint <=> root.button-hint;
                 clicked => {
+                    root.button-hint = "";
                     App.watch-stop(root.slot);
                 }
             }

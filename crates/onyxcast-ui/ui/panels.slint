@@ -163,7 +163,7 @@ export component PreviewPanel inherits Rectangle {
                     root.set-lock-preview(!root.lock-preview);
                 }
             }
-            HistoryButton {
+            undo := HistoryButton {
                 icon: Icons.undo;
                 action: @tr("Undo");
                 named: @tr("Undo: {}", root.undo-what);
@@ -172,7 +172,7 @@ export component PreviewPanel inherits Rectangle {
                     root.undo();
                 }
             }
-            HistoryButton {
+            redo := HistoryButton {
                 icon: Icons.redo;
                 action: @tr("Redo");
                 named: @tr("Redo: {}", root.redo-what);
@@ -217,7 +217,7 @@ export component PreviewPanel inherits Rectangle {
             }
             Text {
                 horizontal-stretch: 1;
-                text: root.recording-view ? @tr("This is the recording's picture, not the stream's") : root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
+                text: undo.hint != "" ? undo.hint : redo.hint != "" ? redo.hint : root.recording-view ? @tr("This is the recording's picture, not the stream's") : root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 vertical-alignment: center;

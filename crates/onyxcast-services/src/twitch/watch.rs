@@ -20,6 +20,7 @@ use super::catalog::{Catalog, SharedCatalog};
 use super::emotes::{load_channels, parse_users};
 use super::eventsub::{Parsed, Seen, parse};
 use super::moderation::{self, ModRequest, ModUpdate, Removals};
+use super::notes::{self, ChatNote, NOTICE};
 use crate::net::{self, Backoff, Read, StopFlag, encode};
 use crate::{ChatMessage, EventSink, ServiceEvent};
 
@@ -109,7 +110,9 @@ pub enum WatchNews {
     },
     Chat {
         channel: String,
+        /// Its text may be empty if there is a note.
         message: ChatMessage,
+        note: Option<ChatNote>,
     },
     Moderation {
         channel: String,
@@ -610,6 +613,12 @@ impl Connection {
                 }
             }
             self.state(channel, WatchState::Reading);
+            // Watch streaks, subs and the like. Never a reason to lose the chat.
+            let condition = json!({ "broadcaster_user_id": channel, "user_id": self.user.id });
+            match (self.session).subscribe(connection, NOTICE, "1", condition) {
+                Ok(id) => subscriptions.push(id),
+                Err(e) => log::info!("Twitch: no {NOTICE} events from another channel: {e}"),
+            }
             if !known && self.pictures {
                 self.load_pictures(channel, catalog);
             }
@@ -674,9 +683,25 @@ impl Connection {
         let Some(chat) = self.chats.get_mut(&channel) else {
             return;
         };
+        let mut note = None;
+        // A notice says who and what like a message does.
+        let as_kind = match kind.as_str() {
+            NOTICE => {
+                note = notes::of_notice(event);
+                if note.is_none() {
+                    return;
+                }
+                MESSAGE
+            }
+            MESSAGE => {
+                note = notes::of_message(event);
+                MESSAGE
+            }
+            other => other,
+        };
         let parsed = match chat.catalog.read() {
-            Ok(catalog) => parse(&kind, event, &catalog),
-            Err(_) => parse(&kind, event, &Catalog::default()),
+            Ok(catalog) => parse(as_kind, event, &catalog),
+            Err(_) => parse(as_kind, event, &Catalog::default()),
         };
         let news = match parsed {
             Some(Parsed::Chat(message)) if chat.removals.cover(&message, &sent) => {
@@ -685,7 +710,11 @@ impl Connection {
                     update: ModUpdate::RemovedMessage(message),
                 }
             }
-            Some(Parsed::Chat(message)) => WatchNews::Chat { channel, message },
+            Some(Parsed::Chat(message)) => WatchNews::Chat {
+                channel,
+                message,
+                note,
+            },
             Some(Parsed::Moderation(update)) => {
                 chat.removals.note(&update, &sent);
                 WatchNews::Moderation { channel, update }

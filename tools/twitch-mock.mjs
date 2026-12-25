@@ -81,6 +81,13 @@
 // can't read barbara's chat (banned there) nor write in dennis's.
 // The chat commands above take &in=LOGIN for another channel's chat:
 //   /mock/chat?in=grace&from=ada&text=hi, /mock/set?in=grace&slow=30, …
+//   /mock/chat?…&highlighted=1, &reward=1 or &bits=N  a message for channel
+//                    points or bits
+//   /mock/notice?in=LOGIN&from=LOGIN&kind=KIND&amount=N  what the chat says
+//                    beside the messages: watch_streak (&points=N), sub,
+//                    resub, sub_gift, community_sub_gift, raid, announcement,
+//                    modiversary or bits_badge_tier. &text=TEXT with a message,
+//                    &tier=1000|2000|3000, &prime=1, &anonymous=1
 //   /mock/set?moderates=LOGIN,LOGIN  and ?follows=LOGIN,… change the lists
 //   /mock/set?before_watching=0|1    a login from before all this (next login)
 //   /mock/subscriptions              what is subscribed to, by connection
@@ -792,22 +799,62 @@ function roomOf(query) {
 }
 
 // Someone's message arrives in the chat.
-function say(room, who, text, { id = randomUUID(), twice = false } = {}) {
+function say(room, who, text, { id = randomUUID(), twice = false, extra = {} } = {}) {
   room.messages.set(id, who);
+  notifyIn(room, "channel.chat.message", { ...written(room, who, text, id), message_type: "text", ...extra }, twice ? 2 : 1);
+  return id;
+}
+
+// What a message and a notice have in common.
+function written(room, who, text, id) {
   const badge =
     who.id === room.channel.id ? "broadcaster" : { [ME.id]: "moderator", [MODERATOR.id]: "moderator", [STAFF.id]: "staff" }[who.id];
-  const event = {
+  return {
     broadcaster_user_id: room.channel.id,
     chatter_user_id: who.id,
     chatter_user_login: who.login,
     chatter_user_name: who.display_name,
     message_id: id,
-    message: { text, fragments: [{ type: "text", text }] },
+    message: { text, fragments: text ? [{ type: "text", text }] : [] },
     color: who === ME ? "#9146FF" : "",
     badges: badge ? [{ set_id: badge, id: "1", info: "" }] : [],
   };
-  notifyIn(room, "channel.chat.message", event, twice ? 2 : 1);
-  return id;
+}
+
+// What the chat says beside the messages.
+function notice(query) {
+  const room = roomOf(query);
+  const who = viewer(query.get("from"));
+  const kind = query.get("kind") ?? "watch_streak";
+  const amount = Number(query.get("amount") ?? 3);
+  const sub = { sub_tier: query.get("tier") ?? "1000", is_prime: query.get("prime") === "1" };
+  const to = { recipient_user_id: "9002", recipient_user_login: "bo", recipient_user_name: "Bo" };
+  const played = {
+    watch_streak: { streak_count: amount, channel_points_awarded: Number(query.get("points") ?? 350) },
+    sub: { ...sub, duration_months: 1 },
+    resub: { ...sub, cumulative_months: amount, duration_months: 1, is_gift: false },
+    sub_gift: { ...sub, ...to, community_gift_id: null },
+    community_sub_gift: { ...sub, id: "7", total: amount },
+    raid: { user_id: who.id, user_login: who.login, user_name: who.display_name, viewer_count: amount },
+    announcement: { color: "PRIMARY" },
+    modiversary: { months: amount },
+    bits_badge_tier: { tier: amount },
+  };
+  if (!played[kind]) throw new Refused(400, `kind is one of ${Object.keys(played).join(", ")}`);
+  const send = (type, data) =>
+    notifyIn(room, "channel.chat.notification", {
+      ...written(room, who, query.get("text") ?? "", randomUUID()),
+      chatter_is_anonymous: query.get("anonymous") === "1",
+      notice_type: type,
+      system_message: type === "announcement" ? "" : `${who.display_name}: ${type} ${amount}`,
+      [type]: data,
+    });
+  send(kind, played[kind]);
+  // Twitch also tells of each of them.
+  if (kind === "community_sub_gift") {
+    for (let n = 0; n < amount; n++) send("sub_gift", { ...sub, ...to, community_gift_id: "7" });
+  }
+  return { from: who.login, kind };
 }
 
 function unsay(room, id) {
@@ -837,7 +884,12 @@ function chat(query) {
     if (query.get("removed_first") === "1") {
       notifyIn(room, "channel.chat.message_delete", { ...target(room, who), message_id: id });
     }
-    say(room, who, count > 1 ? `${text} ${n}` : text, { id, twice: query.get("twice") === "1" });
+    const extra = {
+      ...(query.get("highlighted") === "1" && { message_type: "channel_points_highlighted" }),
+      ...(query.get("reward") === "1" && { channel_points_custom_reward_id: "r1" }),
+      ...(query.has("bits") && { cheer: { bits: Number(query.get("bits")) } }),
+    };
+    say(room, who, count > 1 ? `${text} ${n}` : text, { id, twice: query.get("twice") === "1", extra });
     ids.push(id);
   }
   return { from: who.login, ids };
@@ -1484,6 +1536,7 @@ function answer(method, url, headers, text) {
   if (path === "/mock/log") return log;
   if (path === "/mock/subscriptions") return [...sockets].map((s) => [...s.kinds]);
   if (path === "/mock/chat") return chat(url.searchParams);
+  if (path === "/mock/notice") return notice(url.searchParams);
   if (path === "/mock/delete") return deleteLatest(url.searchParams);
   if (path === "/mock/timeout") {
     unsayAllOf(roomOf(url.searchParams), viewer(url.searchParams.get("user")));

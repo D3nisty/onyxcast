@@ -13,6 +13,7 @@ pub(crate) mod ingests;
 #[cfg(debug_assertions)]
 pub(crate) mod mock;
 pub(crate) mod moderation;
+pub(crate) mod notes;
 pub(crate) mod rewards;
 pub(crate) mod watch;
 

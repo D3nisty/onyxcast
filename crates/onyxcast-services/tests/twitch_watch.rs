@@ -15,8 +15,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use onyxcast_services::{
-    ActionError, Connection, ModRequest, ModUpdate, ModeChange, Service, ServiceEvent, Twitch,
-    TwitchUpdate, WatchChat, WatchNews, WatchRequest, WatchState,
+    ActionError, Connection, ModRequest, ModUpdate, ModeChange, NoteKind, Service, ServiceEvent,
+    Twitch, TwitchUpdate, WatchChat, WatchNews, WatchRequest, WatchState,
 };
 
 const GRACE: &str = "2000";
@@ -112,7 +112,9 @@ fn watches_and_moderates_other_channels() {
     };
     let chat = |of: &str, text: &str| {
         news(&rx, |n| match n {
-            WatchNews::Chat { channel, message } if message.text == text => {
+            WatchNews::Chat {
+                channel, message, ..
+            } if message.text == text => {
                 assert_eq!(channel, of);
                 Some(message)
             }
@@ -207,6 +209,37 @@ fn watches_and_moderates_other_channels() {
         _ => None,
     });
     assert_eq!(mine, "mine");
+
+    // What stands beside the messages, with and without one.
+    let noted = |of: &str| {
+        news(&rx, |n| match n {
+            WatchNews::Chat {
+                channel,
+                message,
+                note: Some(note),
+            } if channel == of => Some((note, message)),
+            _ => None,
+        })
+    };
+    mock("notice?in=ada&from=grace&kind=watch_streak&amount=5&points=450&text=hey");
+    let (note, message) = noted(ADA);
+    assert_eq!(note.kind, NoteKind::Points);
+    assert!(note.text.starts_with("Grace has watched 5 streams"));
+    assert_eq!(
+        (message.user.as_str(), message.text.as_str()),
+        ("Grace", "hey")
+    );
+    // The gifts of one notice don't have a line each.
+    mock("notice?in=ada&from=grace&kind=community_sub_gift&amount=3");
+    let (note, message) = noted(ADA);
+    assert_eq!(note.text, "Grace gifted 3 Tier 1 subs");
+    assert_eq!(message.text, "");
+    mock("chat?in=ada&from=grace&text=look&highlighted=1");
+    let (note, message) = noted(ADA);
+    assert_eq!(
+        (note.kind, message.text.as_str()),
+        (NoteKind::Points, "look")
+    );
 
     // Moderating where the user may, and where they may not.
     let delete = ModRequest::DeleteMessage(hello.id.clone());

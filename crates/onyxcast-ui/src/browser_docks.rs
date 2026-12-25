@@ -482,6 +482,10 @@ fn send_to(shell: &Shell, slot: usize, command: impl FnOnce(String) -> Command) 
     }
 }
 
+pub(crate) fn reload(shell: &Shell, slot: usize) {
+    send_to(shell, slot, Command::ReloadBrowserDock);
+}
+
 /// The size of a slot's page area now, in physical pixels, and its zoom.
 pub(crate) fn page_area(shell: &Shell, slot: usize) -> Option<((i32, i32), f64)> {
     let (_, (_, _, width, height)) = shell.browser_docks.rects.borrow().get(&slot).copied()?;
@@ -585,7 +589,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App, host: Host) {
     });
     app.on_reload_browser_dock(|slot| {
         if let (Some(shell), Ok(slot)) = (current_shell(), usize::try_from(slot)) {
-            send_to(&shell, slot, Command::ReloadBrowserDock);
+            reload(&shell, slot);
         }
     });
     app.on_edit_browser_dock(|slot| defer(move |shell| open(shell, usize::try_from(slot).ok())));

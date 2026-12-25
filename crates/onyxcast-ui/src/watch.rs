@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use onyxcast_core::{BrowserPage, InteractMouse, NativeWindow, WatchedChannel, monitors};
 use onyxcast_i18n::{integer_in, language, tr};
 use onyxcast_services::{
-    ActionError, ChatMessage, Connection, Service, WatchChannel, WatchChat, WatchNews,
+    ActionError, ChatMessage, ChatNote, Connection, Service, WatchChannel, WatchChat, WatchNews,
     WatchRequest, WatchState,
 };
 use slint::{
@@ -93,8 +93,6 @@ pub(crate) struct State {
     drafts: RefCell<HashMap<String, String>>,
     /// The page of Twitch's website the first player shows instead.
     page: Cell<WatchPage>,
-    /// Twitch's own chat stands in the chat's place.
-    points: Cell<bool>,
     /// A channel's picture is still loading.
     pictures_wait: Cell<bool>,
 
@@ -325,9 +323,16 @@ pub(crate) fn apply(shell: &Shell, news: WatchNews) {
             with_tab(shell, &channel, |tab| tab.state = Some(now));
             show_state(shell);
         }
-        WatchNews::Chat { channel, message } => {
-            moderation::arrived(shell, &Chat::Other(channel.clone()), &message);
-            add_message(shell, &channel, &message, false);
+        WatchNews::Chat {
+            channel,
+            message,
+            note,
+        } => {
+            // Only what someone wrote says that they can write.
+            if !message.text.is_empty() {
+                moderation::arrived(shell, &Chat::Other(channel.clone()), &message);
+            }
+            add_message(shell, &channel, &message, note, false);
         }
         WatchNews::Moderation { channel, update } => {
             // Left meanwhile.
@@ -626,7 +631,13 @@ fn acts(user: &str, channel: &str, own: Option<&str>) -> bool {
     !user.is_empty() && user != channel && Some(user) != own
 }
 
-fn add_message(shell: &Shell, channel: &str, message: &ChatMessage, removed: bool) {
+fn add_message(
+    shell: &Shell,
+    channel: &str,
+    message: &ChatMessage,
+    note: Option<ChatNote>,
+    removed: bool,
+) {
     let state = state(shell);
     let may = moderates(shell, channel)
         && !moderation::is_own(shell, message)
@@ -634,6 +645,7 @@ fn add_message(shell: &Shell, channel: &str, message: &ChatMessage, removed: boo
     let overlay = Arc::new(overlay_message(&shell.services.images, message));
     let mut source = source(shell, message, overlay);
     (source.acts, source.removed) = (may, removed);
+    source.note = note;
     let shown = *state.active.borrow() == channel;
     let mut news = false;
     with_tab(shell, channel, |tab| {
@@ -750,7 +762,7 @@ pub(crate) fn add_removed(shell: &Shell, channel: &str, message: &ChatMessage) {
         tab.sources.iter().any(|s| s.message.id == message.id)
     });
     if known == Some(false) {
-        add_message(shell, channel, message, true);
+        add_message(shell, channel, message, None, true);
     }
 }
 
@@ -825,7 +837,7 @@ fn fill_state(shell: &Shell, app: &App) {
         let name = String::new();
         (name, trouble.clone(), false)
     });
-    app.set_watch_points(state.points.get());
+    app.set_watch_points(shell.settings.borrow().watch.points);
     app.set_watch_chat_id(active.as_str().into());
     app.set_watch_chat_name(name.into());
     app.set_watch_chat_note(note.into());
@@ -891,7 +903,7 @@ pub(crate) fn page(shell: &Shell, slot: usize) -> Option<BrowserPage> {
     let url = if slot == POINTS {
         let active = state.active.borrow().clone();
         let login = with_tab(shell, &active, |tab| tab.channel.login.clone())?;
-        if !state.points.get() || !in_address(&login) {
+        if !shell.settings.borrow().watch.points || !in_address(&login) {
             return None;
         }
         points_url(&login, crate::dark_theme(shell))
@@ -953,12 +965,22 @@ fn stop_player(shell: &Shell, slot: usize) {
 /// A page of Twitch's website in the first player. Its login is apart from
 /// Onyxcast's own, which the player can't use.
 fn show_page(shell: &Shell, page: WatchPage) {
-    state(shell).page.set(page);
+    if page != WatchPage::Player {
+        // Asked for from the chat, too.
+        show_player_panel(shell);
+    }
+    let before = state(shell).page.replace(page);
     player_changed(shell);
+    // Twitch's own chat doesn't notice by itself that there is a login now.
+    if before == WatchPage::Login && page == WatchPage::Player {
+        crate::browser_docks::reload(shell, POINTS);
+    }
 }
 
+/// Twitch's own chat stands in the chat's place, or no longer.
 fn show_points(shell: &Shell, on: bool) {
-    state(shell).points.set(on);
+    shell.settings.borrow_mut().watch.points = on;
+    shell.save_settings();
     show_state(shell);
     crate::browser_docks::update(shell);
 }

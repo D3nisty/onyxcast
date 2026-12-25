@@ -1549,24 +1549,24 @@ msgstr "Quelle"
 msgid "Multiview"
 msgstr "Multiview"
 
-#: crates/onyxcast-core/src/settings.rs:846
+#: crates/onyxcast-core/src/settings.rs:850
 #: crates/onyxcast-ui/src/settings_window/search.rs:85
 #: crates/onyxcast-ui/ui/settings.slint:290
 msgid "General"
 msgstr "Allgemein"
 
-#: crates/onyxcast-core/src/settings.rs:847
+#: crates/onyxcast-core/src/settings.rs:851
 #: crates/onyxcast-ui/src/dock.rs:425
 #: crates/onyxcast-ui/src/wizard.rs:935
 msgid "Scenes"
 msgstr "Szenen"
 
-#: crates/onyxcast-core/src/settings.rs:848
+#: crates/onyxcast-core/src/settings.rs:852
 #: crates/onyxcast-ui/src/dock.rs:433
 msgid "Transitions"
 msgstr "Szenenübergänge"
 
-#: crates/onyxcast-core/src/settings.rs:849
+#: crates/onyxcast-core/src/settings.rs:853
 #: crates/onyxcast-ui/src/library.rs:18
 #: crates/onyxcast-ui/src/settings_window/search.rs:90
 #: crates/onyxcast-ui/src/settings_window/search.rs:143
@@ -1574,121 +1574,121 @@ msgstr "Szenenübergänge"
 msgid "Audio"
 msgstr "Audio"
 
-#: crates/onyxcast-core/src/settings.rs:889
+#: crates/onyxcast-core/src/settings.rs:893
 msgid "Start/stop streaming"
 msgstr "Stream starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:890
+#: crates/onyxcast-core/src/settings.rs:894
 msgid "Start/stop recording"
 msgstr "Aufnahme starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:891
+#: crates/onyxcast-core/src/settings.rs:895
 msgid "Pause/resume recording"
 msgstr "Aufnahme pausieren/fortsetzen"
 
-#: crates/onyxcast-core/src/settings.rs:892
+#: crates/onyxcast-core/src/settings.rs:896
 #: crates/onyxcast-ui/ui/panels.slint:1036
 msgid "Split recording"
 msgstr "Aufnahme teilen"
 
-#: crates/onyxcast-core/src/settings.rs:893
+#: crates/onyxcast-core/src/settings.rs:897
 msgid "Start/stop the replay buffer"
 msgstr "Wiederholungspuffer starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:894
+#: crates/onyxcast-core/src/settings.rs:898
 #: crates/onyxcast-ui/ui/panels.slint:1070
 msgid "Save replay"
 msgstr "Replay speichern"
 
-#: crates/onyxcast-core/src/settings.rs:895
+#: crates/onyxcast-core/src/settings.rs:899
 msgid "Play the last replay in the stream, or stop it"
 msgstr "Letztes Replay im Stream abspielen oder stoppen"
 
-#: crates/onyxcast-core/src/settings.rs:896
+#: crates/onyxcast-core/src/settings.rs:900
 msgid "Start/stop the virtual camera"
 msgstr "Virtuelle Kamera starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:898
+#: crates/onyxcast-core/src/settings.rs:902
 msgid "Mute/unmute Desktop Audio"
 msgstr "Desktop-Audio stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:899
+#: crates/onyxcast-core/src/settings.rs:903
 msgid "Mute/unmute Desktop Audio 2"
 msgstr "Desktop-Audio 2 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:900
+#: crates/onyxcast-core/src/settings.rs:904
 msgid "Mute/unmute Mic/Aux"
 msgstr "Mikrofon/AUX stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:901
+#: crates/onyxcast-core/src/settings.rs:905
 msgid "Mute/unmute Mic/Aux 2"
 msgstr "Mikrofon/AUX 2 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:902
+#: crates/onyxcast-core/src/settings.rs:906
 msgid "Mute/unmute Mic/Aux 3"
 msgstr "Mikrofon/AUX 3 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:903
+#: crates/onyxcast-core/src/settings.rs:907
 msgid "Mute/unmute Mic/Aux 4"
 msgstr "Mikrofon/AUX 4 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:905
+#: crates/onyxcast-core/src/settings.rs:909
 msgid "Mini mode on/off"
 msgstr "Mini-Modus ein/aus"
 
-#: crates/onyxcast-core/src/settings.rs:906
+#: crates/onyxcast-core/src/settings.rs:910
 msgid "Transition (studio mode)"
 msgstr "Übergang (Studio-Modus)"
 
-#: crates/onyxcast-core/src/settings.rs:907
+#: crates/onyxcast-core/src/settings.rs:911
 msgid "Screenshot of the program"
 msgstr "Screenshot des Programms"
 
-#: crates/onyxcast-core/src/settings.rs:908
+#: crates/onyxcast-core/src/settings.rs:912
 msgid "Set a Twitch stream marker"
 msgstr "Twitch-Stream-Markierung setzen"
 
-#: crates/onyxcast-core/src/settings.rs:909
+#: crates/onyxcast-core/src/settings.rs:913
 msgid "Create a Twitch clip"
 msgstr "Twitch-Clip erstellen"
 
-#: crates/onyxcast-core/src/settings.rs:910
+#: crates/onyxcast-core/src/settings.rs:914
 msgid "Shoutout to the last raider"
 msgstr "Shoutout für den letzten Raider"
 
-#: crates/onyxcast-core/src/settings.rs:911
+#: crates/onyxcast-core/src/settings.rs:915
 msgid "Automatic scene switching on/off"
 msgstr "Automatischer Szenenwechsel an/aus"
 
-#: crates/onyxcast-core/src/settings.rs:912
+#: crates/onyxcast-core/src/settings.rs:916
 msgid "Camera: hold/release autofocus"
 msgstr "Kamera: Autofokus halten/loslassen"
 
-#: crates/onyxcast-core/src/settings.rs:913
+#: crates/onyxcast-core/src/settings.rs:917
 msgid "Camera: start/stop recording in the camera"
 msgstr "Kamera: Aufnahme in der Kamera starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:914
+#: crates/onyxcast-core/src/settings.rs:918
 msgid "Live captions on/off"
 msgstr "Live-Untertitel ein/aus"
 
-#: crates/onyxcast-core/src/settings.rs:915
+#: crates/onyxcast-core/src/settings.rs:919
 msgid "Start/pause the countdown or stopwatch"
 msgstr "Countdown oder Stoppuhr starten/anhalten"
 
-#: crates/onyxcast-core/src/settings.rs:916
+#: crates/onyxcast-core/src/settings.rs:920
 msgid "Reset the countdown or stopwatch"
 msgstr "Countdown oder Stoppuhr zurücksetzen"
 
-#: crates/onyxcast-core/src/settings.rs:917
+#: crates/onyxcast-core/src/settings.rs:921
 msgid "Win/loss counter: a win"
 msgstr "Sieg/Niederlage-Zähler: ein Sieg"
 
-#: crates/onyxcast-core/src/settings.rs:918
+#: crates/onyxcast-core/src/settings.rs:922
 msgid "Win/loss counter: a loss"
 msgstr "Sieg/Niederlage-Zähler: eine Niederlage"
 
-#: crates/onyxcast-core/src/settings.rs:919
+#: crates/onyxcast-core/src/settings.rs:923
 msgid "Win/loss counter: reset"
 msgstr "Sieg/Niederlage-Zähler: zurücksetzen"
 
@@ -2110,7 +2110,7 @@ msgid "Kick refused the Client ID or the client secret"
 msgstr "Kick hat die Client-ID oder das Client-Secret abgelehnt"
 
 #: crates/onyxcast-services/src/kick/mod.rs:256
-#: crates/onyxcast-services/src/twitch/mod.rs:305
+#: crates/onyxcast-services/src/twitch/mod.rs:306
 #: crates/onyxcast-services/src/youtube/mod.rs:265
 msgid "set a Client ID first"
 msgstr "zuerst eine Client-ID festlegen"
@@ -2144,102 +2144,103 @@ msgstr "Fertig. Du kannst diese Seite schließen und zu Onyxcast zurückkehren."
 msgid "The login was declined. You can close this page."
 msgstr "Die Anmeldung wurde abgelehnt. Du kannst diese Seite schließen."
 
-#: crates/onyxcast-services/src/lib.rs:356
+#: crates/onyxcast-services/src/lib.rs:357
+#: crates/onyxcast-services/src/twitch/notes.rs:66
 #: crates/onyxcast-ui/src/alerts.rs:170
 #: crates/onyxcast-ui/src/names.rs:118
 msgid "Anonymous"
 msgstr "Anonym"
 
-#: crates/onyxcast-services/src/lib.rs:358
+#: crates/onyxcast-services/src/lib.rs:359
 #: crates/onyxcast-ui/src/names.rs:141
 msgid "{0} followed"
 msgstr "{0} folgt jetzt"
 
-#: crates/onyxcast-services/src/lib.rs:359
+#: crates/onyxcast-services/src/lib.rs:360
 #: crates/onyxcast-ui/src/names.rs:148
 msgid "{0} subscribed"
 msgstr "{0} hat abonniert"
 
-#: crates/onyxcast-services/src/lib.rs:360
+#: crates/onyxcast-services/src/lib.rs:361
 #: crates/onyxcast-ui/src/names.rs:142
 msgid "{0} resubscribed for {n} month"
 msgid_plural "{0} resubscribed for {n} months"
 msgstr[0] "{0} hat {n} Monat verlängert"
 msgstr[1] "{0} hat {n} Monate verlängert"
 
-#: crates/onyxcast-services/src/lib.rs:367
+#: crates/onyxcast-services/src/lib.rs:368
 #: crates/onyxcast-ui/src/names.rs:149
 msgid "{0} gifted {n} sub"
 msgid_plural "{0} gifted {n} subs"
 msgstr[0] "{0} hat {n} Abo verschenkt"
 msgstr[1] "{0} hat {n} Abos verschenkt"
 
-#: crates/onyxcast-services/src/lib.rs:369
+#: crates/onyxcast-services/src/lib.rs:370
 msgid "{0} subscribed (Tier {1})"
 msgstr "{0} hat abonniert (Stufe {1})"
 
-#: crates/onyxcast-services/src/lib.rs:370
+#: crates/onyxcast-services/src/lib.rs:371
 msgid "{0} resubscribed for {n} month (Tier {1})"
 msgid_plural "{0} resubscribed for {n} months (Tier {1})"
 msgstr[0] "{0} hat {n} Monat verlängert (Stufe {1})"
 msgstr[1] "{0} hat {n} Monate verlängert (Stufe {1})"
 
-#: crates/onyxcast-services/src/lib.rs:377
+#: crates/onyxcast-services/src/lib.rs:378
 msgid "{0} gifted {n} Tier {1} sub"
 msgid_plural "{0} gifted {n} Tier {1} subs"
 msgstr[0] "{0} hat {n} Abo der Stufe {1} verschenkt"
 msgstr[1] "{0} hat {n} Abos der Stufe {1} verschenkt"
 
-#: crates/onyxcast-services/src/lib.rs:385
+#: crates/onyxcast-services/src/lib.rs:386
 #: crates/onyxcast-ui/src/names.rs:150
 msgid "{0} cheered {n} bit"
 msgid_plural "{0} cheered {n} bits"
 msgstr[0] "{0} hat {n} Bit gecheert"
 msgstr[1] "{0} hat {n} Bits gecheert"
 
-#: crates/onyxcast-services/src/lib.rs:387
+#: crates/onyxcast-services/src/lib.rs:388
 #: crates/onyxcast-ui/src/names.rs:156
 msgid "{0} raided with {n} viewer"
 msgid_plural "{0} raided with {n} viewers"
 msgstr[0] "{0} raidet mit {n} Zuschauer"
 msgstr[1] "{0} raidet mit {n} Zuschauern"
 
-#: crates/onyxcast-services/src/lib.rs:393
+#: crates/onyxcast-services/src/lib.rs:394
 #: crates/onyxcast-ui/src/names.rs:162
 msgid "{0} tipped {1}"
 msgstr "{0} hat {1} gespendet"
 
-#: crates/onyxcast-services/src/lib.rs:395
+#: crates/onyxcast-services/src/lib.rs:396
 msgid "{0} sent a Super Chat: {1}"
 msgstr "{0} hat einen Super Chat geschickt: {1}"
 
-#: crates/onyxcast-services/src/lib.rs:398
+#: crates/onyxcast-services/src/lib.rs:399
 msgid "{0} became a member"
 msgstr "{0} ist jetzt Mitglied"
 
-#: crates/onyxcast-services/src/lib.rs:400
+#: crates/onyxcast-services/src/lib.rs:401
 msgid "{0} became a member ({1})"
 msgstr "{0} ist jetzt Mitglied ({1})"
 
-#: crates/onyxcast-services/src/lib.rs:401
+#: crates/onyxcast-services/src/lib.rs:402
 msgid "{0} has been a member for {n} month"
 msgid_plural "{0} has been a member for {n} months"
 msgstr[0] "{0} ist seit {n} Monat Mitglied"
 msgstr[1] "{0} ist seit {n} Monaten Mitglied"
 
-#: crates/onyxcast-services/src/lib.rs:407
+#: crates/onyxcast-services/src/lib.rs:408
 msgid "{0} gifted {n} membership"
 msgid_plural "{0} gifted {n} memberships"
 msgstr[0] "{0} hat {n} Mitgliedschaft verschenkt"
 msgstr[1] "{0} hat {n} Mitgliedschaften verschenkt"
 
-#: crates/onyxcast-services/src/lib.rs:414
+#: crates/onyxcast-services/src/lib.rs:415
 msgid "{0} sent {n} KICK"
 msgid_plural "{0} sent {n} KICKs"
 msgstr[0] "{0} hat {n} KICK geschickt"
 msgstr[1] "{0} hat {n} KICKs geschickt"
 
-#: crates/onyxcast-services/src/lib.rs:416
+#: crates/onyxcast-services/src/lib.rs:417
 msgid "{0} redeemed “{1}”"
 msgstr "{0} hat „{1}“ eingelöst"
 
@@ -2340,9 +2341,9 @@ msgid "token refused: {0}"
 msgstr "Token abgelehnt: {0}"
 
 #: crates/onyxcast-services/src/twitch/actions.rs:163
-#: crates/onyxcast-ui/src/services.rs:612
-#: crates/onyxcast-ui/ui/app.slint:660
-#: crates/onyxcast-ui/ui/app.slint:669
+#: crates/onyxcast-ui/src/services.rs:616
+#: crates/onyxcast-ui/ui/app.slint:677
+#: crates/onyxcast-ui/ui/app.slint:686
 msgid "Twitch is not connected"
 msgstr "Twitch ist nicht verbunden"
 
@@ -2438,12 +2439,12 @@ msgid "You can't give your own channel a shoutout"
 msgstr "Deinem eigenen Kanal kannst du keinen Shoutout geben"
 
 #: crates/onyxcast-services/src/twitch/actions.rs:689
-#: crates/onyxcast-services/src/twitch/watch.rs:251
+#: crates/onyxcast-services/src/twitch/watch.rs:254
 msgid "“{0}” is not a channel name"
 msgstr "„{0}“ ist kein Kanalname"
 
 #: crates/onyxcast-services/src/twitch/actions.rs:884
-#: crates/onyxcast-services/src/twitch/watch.rs:256
+#: crates/onyxcast-services/src/twitch/watch.rs:259
 msgid "There is no Twitch channel “{0}”"
 msgstr "Es gibt keinen Twitch-Kanal „{0}“"
 
@@ -2500,7 +2501,7 @@ msgid "Twitch's answer is an error (HTTP {0})"
 msgstr "Twitch antwortet mit einem Fehler (HTTP {0})"
 
 #: crates/onyxcast-services/src/twitch/eventsub.rs:100
-#: crates/onyxcast-services/src/twitch/watch.rs:526
+#: crates/onyxcast-services/src/twitch/watch.rs:529
 msgid "no keepalive"
 msgstr "kein Keepalive"
 
@@ -2508,16 +2509,16 @@ msgstr "kein Keepalive"
 msgid "Twitch's list of servers is empty"
 msgstr "Twitchs Serverliste ist leer"
 
-#: crates/onyxcast-services/src/twitch/mod.rs:293
-#: crates/onyxcast-ui/src/watch.rs:516
+#: crates/onyxcast-services/src/twitch/mod.rs:294
+#: crates/onyxcast-ui/src/watch.rs:521
 msgid "Connect Twitch in Settings first"
 msgstr "Zuerst Twitch in den Einstellungen verbinden"
 
-#: crates/onyxcast-services/src/twitch/mod.rs:485
+#: crates/onyxcast-services/src/twitch/mod.rs:486
 msgid "Finish connecting Twitch first"
 msgstr "Zuerst die Verbindung mit Twitch abschließen"
 
-#: crates/onyxcast-services/src/twitch/mod.rs:491
+#: crates/onyxcast-services/src/twitch/mod.rs:492
 #: crates/onyxcast-services/src/youtube/api.rs:214
 #: crates/onyxcast-services/src/youtube/mod.rs:358
 msgid "the code expired; connect again"
@@ -2559,6 +2560,60 @@ msgstr "Jemand anderes ändert das gerade; versuch es gleich noch einmal"
 msgid "This message was decided already, or its time ran out"
 msgstr "Über diese Nachricht wurde schon entschieden, oder ihre Zeit ist abgelaufen"
 
+#: crates/onyxcast-services/src/twitch/notes.rs:73
+msgid "{0} has watched {n} stream in a row"
+msgid_plural "{0} has watched {n} streams in a row"
+msgstr[0] "{0} hat {n} Stream in Folge gesehen"
+msgstr[1] "{0} hat {n} Streams in Folge gesehen"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:83
+msgid "+{n} channel point"
+msgid_plural "+{n} channel points"
+msgstr[0] "+{n} Kanalpunkt"
+msgstr[1] "+{n} Kanalpunkte"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:87
+msgid "{0} subscribed with Prime"
+msgstr "{0} hat mit Prime abonniert"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:99
+msgid "{0} resubscribed with Prime for {n} month"
+msgid_plural "{0} resubscribed with Prime for {n} months"
+msgstr[0] "{0} hat mit Prime verlängert, {n} Monat"
+msgstr[1] "{0} hat mit Prime verlängert, {n} Monate"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:118
+msgid "{0} gifted {1} a Tier {2} sub"
+msgstr "{0} hat {1} ein Abo der Stufe {2} geschenkt"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:134
+msgid "Announcement"
+msgstr "Ankündigung"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:139
+msgid "{0} has been a moderator for {n} month"
+msgid_plural "{0} has been a moderator for {n} months"
+msgstr[0] "{0} moderiert hier seit {n} Monat"
+msgstr[1] "{0} moderiert hier seit {n} Monaten"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:156
+msgid "{n} bit"
+msgid_plural "{n} bits"
+msgstr[0] "{n} Bit"
+msgstr[1] "{n} Bits"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:161
+msgid "Highlighted message, for channel points"
+msgstr "Hervorgehobene Nachricht, für Kanalpunkte"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:165
+msgid "Sent in subscribers-only mode, for channel points"
+msgstr "Im Abo-Modus gesendet, für Kanalpunkte"
+
+#: crates/onyxcast-services/src/twitch/notes.rs:169
+msgid "Reward redeemed with channel points"
+msgstr "Belohnung mit Kanalpunkten eingelöst"
+
 #: crates/onyxcast-services/src/twitch/rewards.rs:105
 #: crates/onyxcast-services/src/twitch/rewards.rs:357
 msgid "There is a reward with this title already."
@@ -2588,7 +2643,7 @@ msgstr "Twitch hat abgelehnt: Nur die App, die eine Belohnung angelegt hat, kann
 msgid "Twitch does not find this reward any more"
 msgstr "Twitch findet diese Belohnung nicht mehr"
 
-#: crates/onyxcast-services/src/twitch/watch.rs:704
+#: crates/onyxcast-services/src/twitch/watch.rs:733
 msgid "Twitch no longer lets you read this chat"
 msgstr "Twitch lässt dich diesen Chat nicht mehr lesen"
 
@@ -3351,6 +3406,7 @@ msgstr "Spenden"
 #: crates/onyxcast-ui/src/settings_window/search.rs:206
 #: crates/onyxcast-ui/ui/channel_points.slint:189
 #: crates/onyxcast-ui/ui/settings.slint:2248
+#: crates/onyxcast-ui/ui/watch.slint:516
 msgid "Channel points"
 msgstr "Kanalpunkte"
 
@@ -3500,63 +3556,63 @@ msgstr "Lokale Datei"
 msgid "{0}: page"
 msgstr "{0}-Seite"
 
-#: crates/onyxcast-ui/src/browser_docks.rs:669
+#: crates/onyxcast-ui/src/browser_docks.rs:673
 msgid "Give the dock a name."
 msgstr "Bitte einen Namen für das Dock eingeben."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:686
+#: crates/onyxcast-ui/src/browser_docks.rs:690
 msgid "Could not store the address in the Windows Credential Manager."
 msgstr "Die Adresse konnte nicht in der Windows-Anmeldeinformationsverwaltung gespeichert werden."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:742
+#: crates/onyxcast-ui/src/browser_docks.rs:746
 msgid "No custom browser docks found in OBS Studio on this PC."
 msgstr "Auf diesem PC wurden in OBS Studio keine benutzerdefinierten Browser-Docks gefunden."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:792
+#: crates/onyxcast-ui/src/browser_docks.rs:796
 msgid "OBS Studio's browser docks are all here already."
 msgstr "Alle Browser-Docks aus OBS Studio sind bereits vorhanden."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:793
+#: crates/onyxcast-ui/src/browser_docks.rs:797
 msgid "Imported {n} browser dock from OBS; it's in the panel library."
 msgid_plural "Imported {n} browser docks from OBS; they're in the panel library."
 msgstr[0] "{n} Browser-Dock aus OBS importiert; es ist in der Panel-Bibliothek."
 msgstr[1] "{n} Browser-Docks aus OBS importiert; sie sind in der Panel-Bibliothek."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:801
+#: crates/onyxcast-ui/src/browser_docks.rs:805
 msgid "{n} couldn't be stored in the Windows Credential Manager."
 msgid_plural "{n} couldn't be stored in the Windows Credential Manager."
 msgstr[0] "{n} konnte nicht in der Windows-Anmeldeinformationsverwaltung gespeichert werden."
 msgstr[1] "{n} konnten nicht in der Windows-Anmeldeinformationsverwaltung gespeichert werden."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:826
+#: crates/onyxcast-ui/src/browser_docks.rs:830
 msgid "There are no browser docks with an address to export."
 msgstr "Es gibt keine Browser-Docks mit Adresse zum Exportieren."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:848
+#: crates/onyxcast-ui/src/browser_docks.rs:852
 msgid "OBS Studio has these browser docks already."
 msgstr "OBS Studio hat diese Browser-Docks bereits."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:849
+#: crates/onyxcast-ui/src/browser_docks.rs:853
 msgid "Exported {n} dock to OBS."
 msgid_plural "Exported {n} docks to OBS."
 msgstr[0] "{n} Dock nach OBS exportiert."
 msgstr[1] "{n} Docks nach OBS exportiert."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:854
+#: crates/onyxcast-ui/src/browser_docks.rs:858
 msgid "Exported {n} dock to OBS ({0} already there)."
 msgid_plural "Exported {n} docks to OBS ({0} already there)."
 msgstr[0] "{n} Dock nach OBS exportiert ({0} bereits vorhanden)."
 msgstr[1] "{n} Docks nach OBS exportiert ({0} bereits vorhanden)."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:872
+#: crates/onyxcast-ui/src/browser_docks.rs:876
 msgid "Delete browser dock “{0}”? Its address is removed too."
 msgstr "Browser-Dock „{0}“ löschen? Die Adresse wird ebenfalls entfernt."
 
-#: crates/onyxcast-ui/src/browser_docks.rs:887
+#: crates/onyxcast-ui/src/browser_docks.rs:891
 msgid "Delete Browser Dock"
 msgstr "Browser-Dock löschen"
 
-#: crates/onyxcast-ui/src/browser_docks.rs:889
+#: crates/onyxcast-ui/src/browser_docks.rs:893
 #: crates/onyxcast-ui/src/camera_window.rs:791
 #: crates/onyxcast-ui/src/captions.rs:467
 #: crates/onyxcast-ui/src/channel_points.rs:706
@@ -5585,7 +5641,7 @@ msgid "Minimal"
 msgstr "Minimal"
 
 #: crates/onyxcast-ui/src/layouts.rs:24
-#: crates/onyxcast-ui/src/watch.rs:1309
+#: crates/onyxcast-ui/src/watch.rs:1331
 msgid "Watch"
 msgstr "Zuschauen"
 
@@ -6501,60 +6557,60 @@ msgstr "Gib die Dauer ein: Sekunden oder Minuten:Sekunden."
 msgid "Enter a time of day, such as 20:00."
 msgstr "Gib eine Uhrzeit ein, zum Beispiel 20:00."
 
-#: crates/onyxcast-ui/src/services.rs:375
+#: crates/onyxcast-ui/src/services.rs:379
 msgid "A Twitch Client ID has only letters and digits"
 msgstr "Eine Twitch-Client-ID besteht nur aus Buchstaben und Ziffern"
 
-#: crates/onyxcast-ui/src/services.rs:378
+#: crates/onyxcast-ui/src/services.rs:382
 msgid "The Client ID is already in use"
 msgstr "Diese Client-ID wird bereits verwendet"
 
-#: crates/onyxcast-ui/src/services.rs:384
+#: crates/onyxcast-ui/src/services.rs:388
 msgid "Twitch is off"
 msgstr "Twitch ist aus"
 
-#: crates/onyxcast-ui/src/services.rs:386
+#: crates/onyxcast-ui/src/services.rs:390
 msgid "Client ID saved"
 msgstr "Client-ID gespeichert"
 
-#: crates/onyxcast-ui/src/services.rs:412
+#: crates/onyxcast-ui/src/services.rs:416
 msgid "Could not open the browser; go to twitch.tv/activate"
 msgstr "Der Browser konnte nicht geöffnet werden; bitte twitch.tv/activate aufrufen"
 
-#: crates/onyxcast-ui/src/services.rs:613
+#: crates/onyxcast-ui/src/services.rs:617
 msgid "{0} is not connected"
 msgstr "{0} ist nicht verbunden"
 
-#: crates/onyxcast-ui/src/services.rs:614
+#: crates/onyxcast-ui/src/services.rs:618
 msgid "{0}: no token"
 msgstr "{0}: kein Token"
 
-#: crates/onyxcast-ui/src/services.rs:616
+#: crates/onyxcast-ui/src/services.rs:620
 msgid "{0}: approve the login in the browser"
 msgstr "{0}: Bestätige die Anmeldung im Browser"
 
-#: crates/onyxcast-ui/src/services.rs:619
+#: crates/onyxcast-ui/src/services.rs:623
 msgid "Enter the code {0} at google.com/device"
 msgstr "Gib den Code {0} auf google.com/device ein"
 
-#: crates/onyxcast-ui/src/services.rs:622
+#: crates/onyxcast-ui/src/services.rs:626
 msgid "Enter the code {0} at twitch.tv/activate"
 msgstr "Code {0} auf twitch.tv/activate eingeben"
 
-#: crates/onyxcast-ui/src/services.rs:624
+#: crates/onyxcast-ui/src/services.rs:628
 #: crates/onyxcast-ui/src/wizard.rs:688
 msgid "Connecting to {0}…"
 msgstr "Verbindung mit {0} wird hergestellt…"
 
-#: crates/onyxcast-ui/src/services.rs:625
+#: crates/onyxcast-ui/src/services.rs:629
 msgid "{0}: connected"
 msgstr "{0}: verbunden"
 
-#: crates/onyxcast-ui/src/services.rs:626
+#: crates/onyxcast-ui/src/services.rs:630
 msgid "{0}: connected as {1}"
 msgstr "{0}: verbunden als {1}"
 
-#: crates/onyxcast-ui/src/services.rs:628
+#: crates/onyxcast-ui/src/services.rs:632
 msgid "{0}: reconnecting ({1})"
 msgstr "{0}: Verbindung wird wiederhergestellt ({1})"
 
@@ -7797,54 +7853,54 @@ msgstr "Es gibt eine neuere Version."
 msgid "Arrange the sources of “{0}” in the vertical picture automatically again? Their places and sizes there are lost; the horizontal picture stays as it is."
 msgstr "Die Quellen von „{0}“ im Hochformat wieder automatisch anordnen? Ihre Plätze und Größen dort gehen verloren; das Querformat bleibt, wie es ist."
 
-#: crates/onyxcast-ui/src/watch.rs:402
+#: crates/onyxcast-ui/src/watch.rs:407
 #: crates/onyxcast-ui/ui/panels.slint:1241
 msgid "Offline"
 msgstr "Offline"
 
-#: crates/onyxcast-ui/src/watch.rs:431
+#: crates/onyxcast-ui/src/watch.rs:436
 msgid "You moderate"
 msgstr "Du moderierst"
 
-#: crates/onyxcast-ui/src/watch.rs:439
+#: crates/onyxcast-ui/src/watch.rs:444
 msgid "Live now"
 msgstr "Jetzt live"
 
-#: crates/onyxcast-ui/src/watch.rs:456
+#: crates/onyxcast-ui/src/watch.rs:461
 msgid "Asking Twitch who is live…"
 msgstr "Twitch wird gefragt, wer live ist …"
 
-#: crates/onyxcast-ui/src/watch.rs:458
+#: crates/onyxcast-ui/src/watch.rs:463
 msgid "Nobody you follow is live"
 msgstr "Niemand, dem du folgst, ist live"
 
-#: crates/onyxcast-ui/src/watch.rs:562
+#: crates/onyxcast-ui/src/watch.rs:567
 msgid "At most {0} chats at once: close one first"
 msgstr "Höchstens {0} Chats gleichzeitig: Schließe zuerst einen"
 
-#: crates/onyxcast-ui/src/watch.rs:798
+#: crates/onyxcast-ui/src/watch.rs:810
 msgid "Connecting to the chat…"
 msgstr "Verbindung zum Chat wird hergestellt …"
 
-#: crates/onyxcast-ui/src/watch.rs:800
+#: crates/onyxcast-ui/src/watch.rs:812
 msgid "The chat is reconnecting ({0})"
 msgstr "Der Chat verbindet sich neu ({0})"
 
-#: crates/onyxcast-ui/src/watch.rs:802
+#: crates/onyxcast-ui/src/watch.rs:814
 msgid "This chat can't be read. {0}"
 msgstr "Dieser Chat kann nicht gelesen werden. {0}"
 
-#: crates/onyxcast-ui/src/watch.rs:1299
+#: crates/onyxcast-ui/src/watch.rs:1321
 #: crates/onyxcast-ui/ui/watch.slint:164
 msgid "End the second stream"
 msgstr "Zweiten Stream beenden"
 
-#: crates/onyxcast-ui/src/watch.rs:1301
+#: crates/onyxcast-ui/src/watch.rs:1323
 #: crates/onyxcast-ui/ui/watch.slint:164
 msgid "Watch as a second stream"
 msgstr "Als zweiten Stream ansehen"
 
-#: crates/onyxcast-ui/src/watch.rs:1317
+#: crates/onyxcast-ui/src/watch.rs:1339
 #: crates/onyxcast-ui/ui/watch.slint:165
 msgid "Open only the chat"
 msgstr "Nur den Chat öffnen"
@@ -8151,7 +8207,7 @@ msgstr "{} hinzufügen"
 #: crates/onyxcast-ui/ui/guests.slint:373
 #: crates/onyxcast-ui/ui/main.slint:933
 #: crates/onyxcast-ui/ui/panels.slint:1734
-#: crates/onyxcast-ui/ui/watch.slint:679
+#: crates/onyxcast-ui/ui/watch.slint:708
 msgid "Done"
 msgstr "Fertig"
 
@@ -8908,7 +8964,7 @@ msgstr "Zuletzt"
 
 #: crates/onyxcast-ui/ui/chat.slint:320
 #: crates/onyxcast-ui/ui/panels.slint:1705
-#: crates/onyxcast-ui/ui/watch.slint:613
+#: crates/onyxcast-ui/ui/watch.slint:625
 msgid "Close emotes"
 msgstr "Emotes schließen"
 
@@ -8927,16 +8983,16 @@ msgstr "Für Abo-Emotes erneut bei Twitch anmelden"
 #: crates/onyxcast-ui/ui/chat.slint:407
 #: crates/onyxcast-ui/ui/panels.slint:1704
 #: crates/onyxcast-ui/ui/panels.slint:1705
-#: crates/onyxcast-ui/ui/watch.slint:612
-#: crates/onyxcast-ui/ui/watch.slint:613
+#: crates/onyxcast-ui/ui/watch.slint:624
+#: crates/onyxcast-ui/ui/watch.slint:625
 msgid "Emotes"
 msgstr "Emotes"
 
-#: crates/onyxcast-ui/ui/chat.slint:564
+#: crates/onyxcast-ui/ui/chat.slint:613
 msgid "Moderate the message from {}"
 msgstr "Nachricht von {} moderieren"
 
-#: crates/onyxcast-ui/ui/chat.slint:565
+#: crates/onyxcast-ui/ui/chat.slint:614
 msgid "Moderate"
 msgstr "Moderieren"
 
@@ -9716,7 +9772,7 @@ msgid "REC"
 msgstr "REC"
 
 #: crates/onyxcast-ui/ui/main.slint:1283
-#: crates/onyxcast-ui/ui/watch.slint:809
+#: crates/onyxcast-ui/ui/watch.slint:838
 msgid "Onyxcast · {}"
 msgstr "Onyxcast · {}"
 
@@ -10257,8 +10313,8 @@ msgstr "Liest den Chat auch ohne Stream aus Onyxcast"
 
 #: crates/onyxcast-ui/ui/panels.slint:1688
 #: crates/onyxcast-ui/ui/panels.slint:1690
-#: crates/onyxcast-ui/ui/watch.slint:598
-#: crates/onyxcast-ui/ui/watch.slint:599
+#: crates/onyxcast-ui/ui/watch.slint:610
+#: crates/onyxcast-ui/ui/watch.slint:611
 msgid "Message to {}"
 msgstr "Nachricht an {}"
 
@@ -10275,7 +10331,7 @@ msgid "{} can't take messages now"
 msgstr "{} nimmt gerade keine Nachrichten an"
 
 #: crates/onyxcast-ui/ui/panels.slint:1719
-#: crates/onyxcast-ui/ui/watch.slint:637
+#: crates/onyxcast-ui/ui/watch.slint:649
 msgid "Chat settings"
 msgstr "Chat-Einstellungen"
 
@@ -10328,7 +10384,7 @@ msgid "Update"
 msgstr "Aktualisieren"
 
 #: crates/onyxcast-ui/ui/panels.slint:1989
-#: crates/onyxcast-ui/ui/watch.slint:705
+#: crates/onyxcast-ui/ui/watch.slint:734
 msgid "Reload"
 msgstr "Neu laden"
 
@@ -11869,87 +11925,80 @@ msgstr "KANAL-CHAT"
 msgid "Open another chat"
 msgstr "Weiteren Chat öffnen"
 
-#: crates/onyxcast-ui/ui/watch.slint:516
-msgid "Back to Onyxcast's chat"
-msgstr "Zurück zum Chat von Onyxcast"
-
-#: crates/onyxcast-ui/ui/watch.slint:516
-msgid "Channel points and rewards"
-msgstr "Kanalpunkte und Belohnungen"
-
-#: crates/onyxcast-ui/ui/watch.slint:517
+#: crates/onyxcast-ui/ui/watch.slint:518
 msgid "Channel points and rewards: Twitch's own chat, where you collect and spend them. It needs the login in the player."
 msgstr "Kanalpunkte und Belohnungen: der Chat von Twitch selbst, wo du sie sammelst und einlöst. Dafür musst du im Player angemeldet sein."
 
-#: crates/onyxcast-ui/ui/watch.slint:536
-msgid "Open a channel in Channels, or with the plus: its chat shows here, and nothing of it gets into your stream."
-msgstr "Öffne einen Kanal unter „Kanäle“ oder mit dem Plus: Sein Chat erscheint hier, und nichts davon kommt in deinen Stream."
+#: crates/onyxcast-ui/ui/watch.slint:530
+msgid "Log in"
+msgstr "Anmelden"
 
-#: crates/onyxcast-ui/ui/watch.slint:599
-msgid "No chat is open"
-msgstr "Kein Chat offen"
-
-#: crates/onyxcast-ui/ui/watch.slint:628
-msgid "Watch {}"
-msgstr "{} ansehen"
-
-#: crates/onyxcast-ui/ui/watch.slint:668
-msgid "Log in here once: channels you subscribe to then play without ads."
-msgstr "Melde dich hier einmal an: Kanäle, die du abonniert hast, laufen dann ohne Werbung."
-
-#: crates/onyxcast-ui/ui/watch.slint:669
-msgid "Your drops: how far you are, and what you can claim."
-msgstr "Deine Drops: wie weit du bist und was du abholen kannst."
-
-#: crates/onyxcast-ui/ui/watch.slint:670
-msgid "Nothing is playing"
-msgstr "Es läuft nichts"
-
-#: crates/onyxcast-ui/ui/watch.slint:679
-msgid "Back to the player"
-msgstr "Zurück zum Player"
-
-#: crates/onyxcast-ui/ui/watch.slint:687
+#: crates/onyxcast-ui/ui/watch.slint:531
+#: crates/onyxcast-ui/ui/watch.slint:716
 msgid "Log in to Twitch in the player"
 msgstr "Im Player bei Twitch anmelden"
 
-#: crates/onyxcast-ui/ui/watch.slint:688
-msgid "Log in to Twitch in the player: it doesn't know Onyxcast's login. Channels you subscribe to then play without ads."
-msgstr "Im Player bei Twitch anmelden: Er kennt die Anmeldung von Onyxcast nicht. Kanäle, die du abonniert hast, laufen dann ohne Werbung."
+#: crates/onyxcast-ui/ui/watch.slint:548
+msgid "Open a channel in Channels, or with the plus: its chat shows here, and nothing of it gets into your stream."
+msgstr "Öffne einen Kanal unter „Kanäle“ oder mit dem Plus: Sein Chat erscheint hier, und nichts davon kommt in deinen Stream."
 
-#: crates/onyxcast-ui/ui/watch.slint:696
+#: crates/onyxcast-ui/ui/watch.slint:611
+msgid "No chat is open"
+msgstr "Kein Chat offen"
+
+#: crates/onyxcast-ui/ui/watch.slint:640
+msgid "Watch {}"
+msgstr "{} ansehen"
+
+#: crates/onyxcast-ui/ui/watch.slint:697
+msgid "Log in here once: channels you subscribe to then play without ads."
+msgstr "Melde dich hier einmal an: Kanäle, die du abonniert hast, laufen dann ohne Werbung."
+
+#: crates/onyxcast-ui/ui/watch.slint:698
+msgid "Your drops: how far you are, and what you can claim."
+msgstr "Deine Drops: wie weit du bist und was du abholen kannst."
+
+#: crates/onyxcast-ui/ui/watch.slint:699
+msgid "Nothing is playing"
+msgstr "Es läuft nichts"
+
+#: crates/onyxcast-ui/ui/watch.slint:708
+msgid "Back to the player"
+msgstr "Zurück zum Player"
+
+#: crates/onyxcast-ui/ui/watch.slint:725
 msgid "Your drops on Twitch"
 msgstr "Deine Drops auf Twitch"
 
-#: crates/onyxcast-ui/ui/watch.slint:714
+#: crates/onyxcast-ui/ui/watch.slint:742
 msgid "End full screen"
 msgstr "Vollbild beenden"
 
-#: crates/onyxcast-ui/ui/watch.slint:714
+#: crates/onyxcast-ui/ui/watch.slint:742
 msgid "Full screen"
 msgstr "Vollbild"
 
-#: crates/onyxcast-ui/ui/watch.slint:715
+#: crates/onyxcast-ui/ui/watch.slint:743
 msgid "Full screen (Esc or a double click ends it)"
 msgstr "Vollbild (Esc oder ein Doppelklick beendet es)"
 
-#: crates/onyxcast-ui/ui/watch.slint:725
+#: crates/onyxcast-ui/ui/watch.slint:754
 msgid "Stop watching"
 msgstr "Nicht mehr zuschauen"
 
-#: crates/onyxcast-ui/ui/watch.slint:749
+#: crates/onyxcast-ui/ui/watch.slint:778
 msgid "It plays in full screen."
 msgstr "Läuft im Vollbild."
 
-#: crates/onyxcast-ui/ui/watch.slint:749
+#: crates/onyxcast-ui/ui/watch.slint:778
 msgid "Pick a channel in Channels to watch it here."
 msgstr "Wähle unter „Kanäle“ einen Kanal, um ihn hier anzusehen."
 
-#: crates/onyxcast-ui/ui/watch.slint:757
+#: crates/onyxcast-ui/ui/watch.slint:786
 msgid "Twitch login"
 msgstr "Twitch-Anmeldung"
 
-#: crates/onyxcast-ui/ui/watch.slint:758
+#: crates/onyxcast-ui/ui/watch.slint:787
 msgid "Drops"
 msgstr "Drops"
 
