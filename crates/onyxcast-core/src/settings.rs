@@ -103,6 +103,9 @@ pub struct Settings {
     pub bot: BotSettings,
     #[serde(skip_serializing_if = "GameSettings::is_default")]
     pub games: GameSettings,
+    /// The icon in the notification area (`docs/concept.md` §5.47).
+    #[serde(skip_serializing_if = "TraySettings::is_default")]
+    pub tray: TraySettings,
     /// How saved replays play in the stream (`docs/concept.md` §5.42).
     #[serde(skip_serializing_if = "ClipLook::is_default")]
     pub highlights: ClipLook,
@@ -228,6 +231,31 @@ pub struct GameSettings {
 }
 
 impl GameSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The icon in the notification area (`[tray]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TraySettings {
+    /// It is there.
+    pub icon: bool,
+    /// The main window minimises to it instead of the taskbar.
+    pub minimize: bool,
+}
+
+impl Default for TraySettings {
+    fn default() -> Self {
+        Self {
+            icon: true,
+            minimize: false,
+        }
+    }
+}
+
+impl TraySettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -1091,6 +1119,7 @@ impl Default for Settings {
             updates: UpdateSettings::default(),
             bot: BotSettings::default(),
             games: GameSettings::default(),
+            tray: TraySettings::default(),
             highlights: ClipLook::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),

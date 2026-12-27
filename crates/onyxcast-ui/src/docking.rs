@@ -1357,8 +1357,47 @@ fn set_mini(shell: &Shell, on: bool) {
             let _ = mini.hide();
         }
     }
+    crate::tray::shown(shell);
     update_preview(shell);
     crate::live::panels_changed(shell);
+}
+
+/// Shows or hides the floating windows (`src/tray.rs`).
+pub(crate) fn show_floats(shell: &Shell, on: bool) {
+    for entry in shell.dock.floats.borrow().iter() {
+        if on {
+            show(shell, &entry.window);
+        } else {
+            let _ = entry.window.hide();
+        }
+    }
+    update_preview(shell);
+    crate::live::panels_changed(shell);
+}
+
+/// The same for the mini window.
+pub(crate) fn show_mini(shell: &Shell, on: bool) {
+    if let Some(mini) = &*shell.dock.mini.borrow() {
+        if on {
+            show(shell, mini);
+        } else {
+            let _ = mini.hide();
+        }
+    }
+    crate::live::panels_changed(shell);
+}
+
+/// Restores the minimised main or, in mini mode, mini window.
+pub(crate) fn restore(shell: &Shell) {
+    match &*shell.dock.mini.borrow() {
+        Some(mini) if mini_active(shell) => mini.window().set_minimized(false),
+        _ => shell.main.window().set_minimized(false),
+    }
+}
+
+/// The mini window's native handle.
+pub(crate) fn mini_handle(shell: &Shell) -> Option<NativeWindow> {
+    native_handle(shell.dock.mini.borrow().as_ref()?.window())
 }
 
 /// Moves a new window to a spot next to the main window that `at` picks from
@@ -1402,9 +1441,8 @@ pub(crate) fn mini_active(shell: &Shell) -> bool {
 /// Whether the mini window can be seen now: mini mode on and not minimised.
 pub(crate) fn mini_visible(shell: &Shell) -> bool {
     shell.dock.mini_active.get()
-        && (shell.dock.mini.borrow().as_ref())
-            .and_then(|mini| native_handle(mini.window()))
-            .is_some_and(|handle| !is_minimized(handle))
+        && !crate::tray::hides(shell, Host::Mini)
+        && mini_handle(shell).is_some_and(|handle| !is_minimized(handle))
 }
 
 /// Tells the mini window which mixer rows are desktop audio and the mic.
@@ -1425,6 +1463,7 @@ fn open_mini(shell: &Shell) -> Option<MiniWindow> {
         }
     };
     init_window(shell, &mini, Host::Mini);
+    crate::tray::watch(mini.window());
     mini.set_scenes(ModelRc::from(shell.mini_scenes.clone()));
     let (desktop, mic) = shell.live.channel_rows();
     mini.set_desktop_row(desktop);
@@ -1534,7 +1573,8 @@ pub(crate) fn panel_visible(shell: &Shell, panel: PanelId) -> bool {
             _ => Host::Main,
         }
     };
-    host_handle(shell, host).is_some_and(|handle| !is_minimized(handle))
+    !crate::tray::hides(shell, host)
+        && host_handle(shell, host).is_some_and(|handle| !is_minimized(handle))
 }
 
 /// Where a panel's native view (a browser dock's page) should be now: the
@@ -1553,10 +1593,11 @@ pub(crate) fn native_view_host(shell: &Shell, panel: PanelId) -> Option<Host> {
     if !layout.is_shown(panel) {
         return None;
     }
-    Some(match layout.find(panel) {
+    let host = match layout.find(panel) {
         Some(GroupRef::Floating(i, _)) => Host::Float(layout.floating[i].id),
         _ => Host::Main,
-    })
+    };
+    (!crate::tray::hides(shell, host)).then_some(host)
 }
 
 /// Where the layout wants the preview.
@@ -1629,6 +1670,7 @@ fn update_preview_view(shell: &Shell) {
         && !empty
         && shown
         && !dock.mini_active.get()
+        && !crate::tray::hides(shell, host)
         && dock.dragging.get().is_none()
         && !editing(shell);
 

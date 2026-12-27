@@ -112,13 +112,13 @@ pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, LocalTime, Monitor, NativeView, NativeWindow,
     OutputStats, PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement,
-    activate_if_app_in_front, activate_instead, client_origin, cursor_position, delete_secret,
-    drawable_font_families, enforce_min_size, font_families, foreground_window, is_foreground,
-    is_minimized, is_on_a_monitor, is_process_running, is_visible, load_secret, local_clock,
-    local_time, make_popup, monitor_scale, monitors, own_foreground_window, restored_rect,
-    set_dark_title_bar, set_owner, set_window_enabled, show_again, started_without_activation,
-    store_secret, user_ui_language, utc_offset_minutes, window_at, window_placement, work_area,
-    z_depth,
+    activate_if_app_in_front, activate_instead, bring_to_front, client_origin, cursor_position,
+    delete_secret, drawable_font_families, enforce_min_size, font_families, foreground_window,
+    is_foreground, is_minimized, is_on_a_monitor, is_process_running, is_visible, load_secret,
+    local_clock, local_time, make_popup, monitor_scale, monitors, own_foreground_window,
+    restored_rect, set_dark_title_bar, set_owner, set_window_enabled, show_again,
+    started_without_activation, store_secret, user_ui_language, utc_offset_minutes, window_at,
+    window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{Blending, Deinterlacing, Interlacing, ItemLook, Scaling};
@@ -150,8 +150,8 @@ pub use settings::{
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GameSettings, GoalKind,
     GoalSettings, HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition,
     ProjectorKind, ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings,
-    TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WatchSettings, WatchedChannel,
-    WindowSettings, app_dir, default_device,
+    TraySettings, TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WatchSettings,
+    WatchedChannel, WindowSettings, app_dir, default_device,
 };
 pub use sources::{
     CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, LABEL_SOURCE, LOL_SOURCE,

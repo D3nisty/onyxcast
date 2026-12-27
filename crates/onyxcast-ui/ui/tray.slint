@@ -1,0 +1,78 @@
+// The icon in Windows' notification area and its menu (docs/concept.md
+// §5.47). It has no window and none of the globals the windows share: Rust
+// (src/tray.rs) sets what it shows.
+
+export component TrayIcon inherits SystemTrayIcon {
+    in property <image> picture;
+    in property <string> tip;
+    in property <bool> ready;
+    // The main window can't be seen: it is here or in the taskbar only.
+    in property <bool> away;
+    // As in `App`.
+    in property <string> stream-state: "idle";
+    in property <bool> recording;
+    in property <bool> recording-stopping;
+    in property <string> replay-state: "idle";
+    callback open();
+    callback hide-all();
+    callback stream();
+    callback record();
+    callback replay();
+    callback save-replay();
+    callback quit();
+
+    icon: root.picture;
+    tooltip: root.tip;
+    clicked => {
+        root.open();
+    }
+
+    Menu {
+        MenuItem {
+            title: root.away ? @tr("Show Onyxcast") : @tr("Hide Onyxcast");
+            activated => {
+                if root.away {
+                    root.open();
+                } else {
+                    root.hide-all();
+                }
+            }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: root.stream-state == "stopping" ? @tr("Stopping…") : root.stream-state != "idle" ? @tr("Stop Stream") : @tr("Go Live");
+            enabled: root.ready && root.stream-state != "stopping";
+            activated => {
+                root.stream();
+            }
+        }
+        MenuItem {
+            title: root.recording-stopping ? @tr("Saving recording…") : root.recording ? @tr("Stop recording") : @tr("Start recording");
+            enabled: root.ready && !root.recording-stopping;
+            activated => {
+                root.record();
+            }
+        }
+        MenuItem {
+            title: root.replay-state == "stopping" ? @tr("Stopping replay buffer…") : root.replay-state == "idle" ? @tr("Start replay buffer") : @tr("Stop replay buffer");
+            enabled: root.ready && root.replay-state != "stopping";
+            activated => {
+                root.replay();
+            }
+        }
+        MenuItem {
+            title: @tr("Save replay");
+            enabled: root.replay-state == "active";
+            activated => {
+                root.save-replay();
+            }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: @tr("Quit Onyxcast");
+            activated => {
+                root.quit();
+            }
+        }
+    }
+}

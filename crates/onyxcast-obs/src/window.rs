@@ -1280,6 +1280,16 @@ pub fn activate_if_app_in_front(window: NativeWindow) -> bool {
     }
 }
 
+/// Brings `window` (one of this thread's) to the front because the user asked
+/// for it outside the app's windows: with the icon in the notification area,
+/// or by starting the app again. Windows allows it only then; else the
+/// taskbar button blinks.
+pub fn bring_to_front(window: NativeWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    // SAFETY: a plain call on a window handle; an invalid one makes it fail.
+    unsafe { SetForegroundWindow(window.0 as HWND) };
+}
+
 /// The foreground window if this thread owns it (one of the app's windows
 /// is active), e.g. the window a dialog was asked from.
 pub fn own_foreground_window() -> Option<NativeWindow> {

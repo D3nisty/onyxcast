@@ -17,6 +17,8 @@ onyxcast-ui-slint.workspace = true
 onyxcast-plugins.workspace = true
 onyxcast-remote.workspace = true
 onyxcast-services.workspace = true
+# Makes the notification area's icon small; onyxcast-remote has it too.
+image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6.2"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"

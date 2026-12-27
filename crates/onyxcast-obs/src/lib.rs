@@ -113,7 +113,10 @@ pub use hotkeys::{Accelerator, GlobalHotkeys};
 pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
 };
-pub use instance::{InstanceLock, bring_instance_forward, claim_instance, instance_name};
+pub use instance::{
+    InstanceLock, ask_running_instance, bring_instance_forward, claim_instance, instance_name,
+    on_second_start,
+};
 pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use item_transitions::ItemTurn;
 pub use locale::user_ui_language;
@@ -161,11 +164,11 @@ pub use voice_gate::{
 };
 pub use window::{
     ForegroundWindow, Monitor, NativeView, PreviewWindow, WindowPlacement,
-    activate_if_app_in_front, activate_instead, client_origin, cursor_position, enforce_min_size,
-    foreground_window, is_foreground, is_minimized, is_on_a_monitor, is_visible, make_popup,
-    monitor_scale, monitors, own_foreground_window, restored_rect, set_dark_title_bar, set_owner,
-    set_window_enabled, show_again, started_without_activation, window_at, window_placement,
-    work_area, z_depth,
+    activate_if_app_in_front, activate_instead, bring_to_front, client_origin, cursor_position,
+    enforce_min_size, foreground_window, is_foreground, is_minimized, is_on_a_monitor, is_visible,
+    make_popup, monitor_scale, monitors, own_foreground_window, restored_rect, set_dark_title_bar,
+    set_owner, set_window_enabled, show_again, started_without_activation, window_at,
+    window_placement, work_area, z_depth,
 };
 
 /// Errors from the libobs wrapper.

@@ -724,6 +724,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     });
     // Accounts: the status lines come from the window's App global.
     crate::services::bind_app(shell, &window.global::<crate::App>());
+    crate::tray::bind_app(shell, &window.global::<crate::App>());
     window.on_apply_client_id(|id| {
         defer(move |shell| {
             let message = services::set_client_id(shell, &id);

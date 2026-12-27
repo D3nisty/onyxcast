@@ -607,6 +607,11 @@ export global App {
     // Moments in a League of Legends game set off actions.
     in property <bool> lol-actions-on;
     callback set-lol-actions(bool);
+    // The icon in the notification area (src/tray.rs): it is there, and the
+    // main window minimises to it.
+    in property <bool> tray-icon: true;
+    in property <bool> tray-minimize;
+    callback set-tray(icon: bool, minimize: bool);
     // Live captions (src/captions.rs): the switch, how they are doing, and
     // the last words.
     in-out property <bool> captions-on;

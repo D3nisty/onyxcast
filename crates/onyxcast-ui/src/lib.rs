@@ -84,6 +84,7 @@ mod sync_offset;
 mod theming;
 mod timer_source;
 mod transition;
+mod tray;
 mod twitch_actions;
 mod undo;
 mod updates;
@@ -190,6 +191,7 @@ pub(crate) struct Shell {
     /// What a League of Legends game sets off (`docs/concept.md` §5.41).
     convert: convert::State,
     lol_auto: lol_auto::State,
+    tray: tray::State,
     /// The setup wizard (`docs/concept.md` §5.28).
     wizard: wizard::State,
     /// The selected source, as the core last reported it.
@@ -292,6 +294,12 @@ pub(crate) fn unhide_audio(shell: &Shell) {
     for row in shell.live.audio.iter().filter(|a| a.hidden) {
         (shell.commands).send(Command::SetAudioHidden(id(row.id), false));
     }
+}
+
+/// Brings the app forward from any thread: it was started again.
+pub fn come_forward() {
+    // Without an event loop yet or any more there is nothing to show.
+    let _ = slint::invoke_from_event_loop(|| defer(tray::open));
 }
 
 pub(crate) fn defer(f: impl FnOnce(&Shell) + 'static) {
@@ -431,6 +439,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         chat_bot: chat_bot::State::default(),
         convert: convert::State::default(),
         lol_auto: lol_auto::State::default(),
+        tray: tray::State::default(),
         wizard: wizard::State::default(),
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
@@ -499,6 +508,11 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
             shut_down(&core);
             CloseRequestResponse::HideWindow
         }
+    });
+    // So does the menu of the icon in the notification area.
+    tray::start(&shell, {
+        let core = core.clone();
+        move || shut_down(&core)
     });
 
     // Where it was at the last exit (QA F47). Set before the first show,
@@ -591,6 +605,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         viewers::stop(shell);
         channel_points::stop(shell);
         chat_bot::stop(shell);
+        tray::stop(shell);
         convert::stop(shell);
         lol_auto::stop(shell);
         moderation::stop(shell);
@@ -784,6 +799,7 @@ impl Shell {
         alert_window::refresh_texts(self);
         convert::refresh_texts(self);
         lol_auto::refresh_texts(self);
+        tray::update(self);
         wizard::refresh_texts(self);
         updates::refresh_texts(self);
     }
@@ -1185,6 +1201,7 @@ fn apply(shell: &Shell, event: Event) {
                 app.set_engine_ready(true);
                 app.set_encoder(encoder.as_str().into());
             });
+            tray::update(shell);
             if shell.settings.borrow().studio_mode {
                 set_studio_mode(shell, true);
             }
@@ -1294,6 +1311,7 @@ fn apply(shell: &Shell, event: Event) {
                 }
                 RecordingState::Idle | RecordingState::Stopping => shell.recording_timer.stop(),
             }
+            tray::update(shell);
         }
         Event::Replay(state) => {
             let state = match state {
@@ -1303,6 +1321,7 @@ fn apply(shell: &Shell, event: Event) {
                 ReplayState::Stopping => "stopping",
             };
             shell.each_app(|app| app.set_replay_state(state.into()));
+            tray::update(shell);
         }
         Event::ReplaySaved(_) => highlights::changed(shell),
         Event::ClipPlays(file) => highlights::playing(shell, file),

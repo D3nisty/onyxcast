@@ -1,5 +1,5 @@
 //! One Onyxcast per settings folder (`docs/concept.md` §3): a named mutex
-//! claims it, and a second start brings the running one's window forward
+//! claims it, and a second start asks the running one to come forward
 //! instead of opening another (two would overwrite each other's files).
 
 use std::ffi::OsStr;
@@ -8,15 +8,16 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, GetCurrentProcessId, INFINITE, OpenEventW,
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    SetEvent, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
-    SetForegroundWindow, ShowWindow,
+    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
 
 /// Held while this process is the one Onyxcast for its settings folder;
@@ -56,6 +57,52 @@ pub fn claim_instance(name: &str) -> io::Result<Option<InstanceLock>> {
     }
     let lock = InstanceLock(handle);
     Ok((error != ERROR_ALREADY_EXISTS).then_some(lock))
+}
+
+/// The event a second start of the instance `name` sets.
+fn second_start_event(name: &str) -> Vec<u16> {
+    wide(OsStr::new(&format!("{name}-show")))
+}
+
+/// Calls `f` on a thread of its own whenever the app is started again while
+/// this process holds the lock `name`, until the process ends.
+pub fn on_second_start(name: &str, f: impl Fn() + Send + 'static) -> io::Result<()> {
+    let event = second_start_event(name);
+    // SAFETY: plain Win32 call; the name is NUL-terminated and outlives it.
+    // An event that resets itself, not set at first.
+    let handle = unsafe { CreateEventW(std::ptr::null(), 0, 0, event.as_ptr()) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = handle as isize;
+    std::thread::Builder::new()
+        .name("second start".into())
+        .spawn(move || {
+            // SAFETY: the handle is this thread's alone and never closed.
+            while unsafe { WaitForSingleObject(handle as HANDLE, INFINITE) } == WAIT_OBJECT_0 {
+                f();
+            }
+        })?;
+    Ok(())
+}
+
+/// Asks the running instance `name` to show its window ([`on_second_start`])
+/// and lets it take the focus: this process was started by the user just
+/// now, so it may pass that on. Whether the instance listens.
+pub fn ask_running_instance(name: &str) -> bool {
+    let event = second_start_event(name);
+    // SAFETY: plain Win32 calls; the name is NUL-terminated and outlives the
+    // call, and the handle is closed once.
+    unsafe {
+        let handle = OpenEventW(EVENT_MODIFY_STATE, 0, event.as_ptr());
+        if handle.is_null() {
+            return false;
+        }
+        AllowSetForegroundWindow(ASFW_ANY);
+        let asked = SetEvent(handle) != 0;
+        CloseHandle(handle);
+        asked
+    }
 }
 
 /// Brings the running instance's window forward: the first visible
@@ -174,6 +221,23 @@ mod tests {
         assert_eq!(a, instance_name(r"c:\users\A\appdata\roaming\ONYXCAST"));
         // Another folder (a sandbox, a portable copy) is another instance.
         assert_ne!(a, instance_name(r"D:\sandbox\appdata\Onyxcast"));
+    }
+
+    #[test]
+    fn a_second_start_reaches_the_first() {
+        let name = instance_name(&format!("onyxcast-second-{}", std::process::id()));
+        assert!(!ask_running_instance(&name));
+        let (sender, asked) = std::sync::mpsc::channel();
+        on_second_start(&name, move || {
+            let _ = sender.send(());
+        })
+        .unwrap();
+        for _ in 0..2 {
+            assert!(ask_running_instance(&name));
+            let wait = std::time::Duration::from_secs(5);
+            assert!(asked.recv_timeout(wait).is_ok());
+        }
+        assert!(asked.try_recv().is_err());
     }
 
     #[test]

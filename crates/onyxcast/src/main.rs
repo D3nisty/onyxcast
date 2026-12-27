@@ -73,11 +73,15 @@ fn run_window() -> ExitCode {
     let key = dir
         .as_ref()
         .map_or_else(String::new, |d| d.display().to_string());
-    let _lock = match onyxcast_obs::claim_instance(&onyxcast_obs::instance_name(&key)) {
+    let name = onyxcast_obs::instance_name(&key);
+    let lock = match onyxcast_obs::claim_instance(&name) {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
             // Restoring it is the user's own action: they started us.
-            if !onyxcast_obs::bring_instance_forward(&["Onyxcast", "Onyxcast Mini"]) {
+            // One that doesn't listen is an older version.
+            if !onyxcast_obs::ask_running_instance(&name)
+                && !onyxcast_obs::bring_instance_forward(&["Onyxcast", "Onyxcast Mini"])
+            {
                 eprintln!("Onyxcast is already running.");
             }
             return ExitCode::SUCCESS;
@@ -104,6 +108,11 @@ fn run_window() -> ExitCode {
         log::error!("panic: {info}");
         default_hook(info);
     }));
+    if lock.is_some()
+        && let Err(err) = onyxcast_obs::on_second_start(&name, onyxcast_ui::come_forward)
+    {
+        log::warn!("a second start will not bring this one forward: {err}");
+    }
     match onyxcast_ui::run(onyxcast_core::CoreConfig::default()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

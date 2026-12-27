@@ -719,6 +719,9 @@ export component SettingsWindow inherits Window {
         if anchor == "language" {
             return { top: language-heading.y, height: language-row.y + language-row.height - language-heading.y };
         }
+        if anchor == "tray" {
+            return { top: tray-heading.y, height: tray-hint.y + tray-hint.height - tray-heading.y };
+        }
         if anchor == "lol-auto" {
             return { top: lol-auto-heading.y, height: lol-auto-hint.y + lol-auto-hint.height - lol-auto-heading.y };
         }
@@ -1206,6 +1209,32 @@ export component SettingsWindow inherits Window {
                                 column: root.width < 430px;
                             }
                         }
+                    }
+
+                    // Applies at once too.
+                    Gap { }
+                    tray-heading := Section {
+                        text: @tr("NOTIFICATION AREA");
+                    }
+                    Toggle {
+                        text: @tr("Show an icon beside the clock");
+                        controlled: true;
+                        checked: App.tray-icon;
+                        toggled => {
+                            App.set-tray(!App.tray-icon, App.tray-minimize);
+                        }
+                    }
+                    Toggle {
+                        text: @tr("Minimise to the icon instead of the taskbar");
+                        controlled: true;
+                        enabled: App.tray-icon;
+                        checked: App.tray-minimize;
+                        toggled => {
+                            App.set-tray(App.tray-icon, !App.tray-minimize);
+                        }
+                    }
+                    tray-hint := Hint {
+                        text: @tr("The icon has a dot while you are live or recording. A click brings Onyxcast back; a right click opens a menu to start and stop the stream, the recording and the replay buffer.");
                     }
 
                     Gap { }
