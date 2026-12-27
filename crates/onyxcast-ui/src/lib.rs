@@ -84,6 +84,7 @@ mod shoutouts;
 mod sync_offset;
 mod theming;
 mod timer_source;
+mod train_source;
 mod transition;
 mod tray;
 mod twitch_actions;
@@ -831,6 +832,7 @@ pub(crate) fn frame_sources(
         credits_source::source_type(widgets.names.clone()),
         counter_source::source_type(widgets.score.clone()),
         lol_source::source_type(widgets.lol.clone()),
+        train_source::source_type(widgets.names.clone()),
     ]
 }
 

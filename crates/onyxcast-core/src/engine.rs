@@ -1664,7 +1664,8 @@ impl<'a> Engine<'a> {
             SourceKind::Timer
             | SourceKind::Credits
             | SourceKind::Counter
-            | SourceKind::LolHistory => Some((0.5, onyxcast_obs::align::CENTER)),
+            | SourceKind::LolHistory
+            | SourceKind::Train => Some((0.5, onyxcast_obs::align::CENTER)),
             _ => None,
         };
         if let Some((down, held)) = place

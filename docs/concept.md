@@ -1031,6 +1031,16 @@ An icon beside the clock (`ui/tray.slint`, `onyxcast-ui/src/tray.rs`), there unl
 
 **Testing:** `cargo test -p onyxcast-core --test missing_files -- --ignored` lists, exchanges and undoes with an image, a playlist and a filter.
 
+### 5.49 Sub train
+
+A source (`train`, `train_source.rs`) in the style of the widgets of §5.37, as Streamlabs' "Sub Train": every sub adds a wagon, gifted subs one each, and a bar shows how long the train still waits for the next one. If nobody comes, it is gone, and the next sub starts a new one.
+
+- **What makes it longer:** subs (new, renewed and gifted), new followers, or every kind of support. From which length on it shows can be set (2 at first), so a single sub isn't a train yet, and so can how long it waits (10 seconds to 30 minutes, 5 minutes at first).
+- **What is drawn:** an own text with `{count}` and `{name}` (who came last; never read as a placeholder), the engine with as many wagons as there is room for, and the bar. The picture can be left out. Without a train the source is empty but as big, so nothing jumps.
+- **Where it comes from:** the names feed (§5.37) also keeps the last 1,000 events with their time, in memory only and only of the account shown. The train is worked out from them, so every source and every scene shows the same one. A restart ends it.
+- **An example** shows for 15 seconds in a new source (not while streaming) and with its button, and for 4 after a setting was changed.
+- **Cost:** a picture whenever the bar gets a pixel shorter (at most 10 a second), and only while a train runs.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

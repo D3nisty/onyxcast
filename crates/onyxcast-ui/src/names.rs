@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use onyxcast_i18n::{integer_in, language, tr, trn};
 use onyxcast_services::{Activity, ActivityKind};
@@ -18,6 +18,8 @@ use crate::saved;
 const SCHEMA: u32 = 1;
 /// How many of the latest events are kept.
 pub(crate) const RECENT: usize = 10;
+/// How many moments are kept for the sub trains.
+const MOMENTS: usize = 1000;
 /// How many people of a kind the end credits have at most.
 const MOST: usize = 1000;
 /// A stream that starts this soon after the last one is the same: the
@@ -179,6 +181,16 @@ impl Supporter {
     }
 }
 
+/// Something that happened while Onyxcast runs; only in memory.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Moment {
+    pub did: Did,
+    pub name: String,
+    /// As a [`Supporter`]'s.
+    pub count: u32,
+    pub at: Instant,
+}
+
 /// Everyone since the stream started.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Session {
@@ -335,6 +347,8 @@ struct FeedState {
     version: u64,
     /// The stream is on.
     live: bool,
+    /// On this account, the oldest first.
+    moments: Vec<Moment>,
 }
 
 impl NamesFeed {
@@ -376,6 +390,15 @@ impl NamesFeed {
     pub(crate) fn activity(&self, activity: &Activity, now: i64) {
         if let Some(new) = Supporter::of(activity, now) {
             self.change(|state| {
+                if state.moments.len() >= MOMENTS {
+                    state.moments.remove(0);
+                }
+                state.moments.push(Moment {
+                    did: new.did,
+                    name: new.name.clone(),
+                    count: new.count,
+                    at: Instant::now(),
+                });
                 state.file.current().add(new);
                 true
             });
@@ -398,6 +421,7 @@ impl NamesFeed {
                 file.current().id = id.to_owned();
             }
             file.current = id.to_owned();
+            state.moments.clear();
             true
         });
     }
@@ -440,6 +464,15 @@ impl NamesFeed {
         (self.state.lock()).map_or_else(
             |_| (0, Names::default()),
             |mut s| (s.version, s.file.current().clone()),
+        )
+    }
+
+    /// The version, whether the stream is on, and what happened since
+    /// Onyxcast started.
+    pub(crate) fn moments(&self) -> (u64, bool, Vec<Moment>) {
+        (self.state.lock()).map_or_else(
+            |_| (0, false, Vec::new()),
+            |s| (s.version, s.live, s.moments.clone()),
         )
     }
 

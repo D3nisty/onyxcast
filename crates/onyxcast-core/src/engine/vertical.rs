@@ -53,7 +53,8 @@ fn role(kind: Option<SourceKind>) -> Role {
             | K::Label
             | K::Credits
             | K::Counter
-            | K::LolHistory,
+            | K::LolHistory
+            | K::Train,
         ) => Role::Decoration,
         _ => Role::Content,
     }

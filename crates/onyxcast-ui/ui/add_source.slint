@@ -1005,6 +1005,60 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "train": Rectangle {
+        // It rolls in with one more wagon, while the bar runs down.
+        property <length> car: root.w * 0.17;
+        property <float> came: clamp((root.t - 0.35) * 5, 0, 1);
+        clip: true;
+        Text {
+            y: root.h * 0.12;
+            width: root.w;
+            text: root.t < 0.5 ? "× 3" : "× 4";
+            color: white;
+            font-size: root.h * 0.16;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        for i in 4: Rectangle {
+            x: root.w * 0.09 + i * root.w * 0.21 - (i == 0 ? (1 - parent.came) * root.w * 0.3 : 0px);
+            y: root.h * (i == 3 ? 0.4 : 0.46);
+            width: parent.car;
+            height: root.h * (i == 3 ? 0.26 : 0.2);
+            border-radius: 3px;
+            background: Theme.accent;
+            for at in [0.18, 0.62]: Rectangle {
+                x: parent.width * at;
+                y: parent.height - self.height * 0.5;
+                width: parent.width * 0.22;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent.darker(0.6);
+            }
+            Rectangle {
+                x: parent.width * 0.2;
+                y: parent.height * 0.18;
+                width: parent.width * 0.6;
+                height: parent.height * 0.24;
+                border-radius: 1px;
+                background: white.with-alpha(0.75);
+            }
+        }
+        Rectangle {
+            x: root.w * 0.09;
+            y: root.h * 0.8;
+            width: root.w * 0.82;
+            height: 5px;
+            border-radius: 2px;
+            background: black.with-alpha(0.5);
+            Rectangle {
+                x: 0px;
+                width: parent.width * (root.t < 0.5 ? 0.6 - 0.6 * root.t : 1.4 - 0.8 * root.t);
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+        }
+    }
+
     if root.kind == "vtube_studio": Rectangle {
         // An avatar over the game, with a see-through background.
         for i in 48: Rectangle {

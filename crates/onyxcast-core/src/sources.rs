@@ -23,6 +23,8 @@ pub const COUNTER_SOURCE: &str = "onyxcast_counter";
 /// The libobs type id of the League of Legends match history (registered by
 /// the UI).
 pub const LOL_SOURCE: &str = "onyxcast_lol_history";
+/// The libobs type id of the sub train (registered by the UI).
+pub const TRAIN_SOURCE: &str = "onyxcast_train";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -77,11 +79,13 @@ pub enum SourceKind {
     Counter,
     /// The user's last League of Legends games.
     LolHistory,
+    /// Grows with every sub, as long as they keep coming.
+    Train,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 24] = [
+    pub const ALL: [SourceKind; 25] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -106,6 +110,7 @@ impl SourceKind {
         SourceKind::Credits,
         SourceKind::Counter,
         SourceKind::LolHistory,
+        SourceKind::Train,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -135,6 +140,7 @@ impl SourceKind {
             SourceKind::Credits => tr!("End Credits"),
             SourceKind::Counter => tr!("Win/Loss Counter"),
             SourceKind::LolHistory => tr!("LoL Match History"),
+            SourceKind::Train => tr!("Sub Train"),
         }
     }
 
@@ -165,6 +171,7 @@ impl SourceKind {
             SourceKind::Credits => "credits",
             SourceKind::Counter => "counter",
             SourceKind::LolHistory => "lol_history",
+            SourceKind::Train => "train",
         }
     }
 
@@ -200,6 +207,7 @@ impl SourceKind {
             SourceKind::Credits => tr!("everyone who supported this stream"),
             SourceKind::Counter => tr!("games won and lost, and the win rate"),
             SourceKind::LolHistory => tr!("your last League of Legends games"),
+            SourceKind::Train => tr!("grows with every sub, against the clock"),
         }
     }
 
@@ -226,6 +234,7 @@ impl SourceKind {
                 | SourceKind::Credits
                 | SourceKind::Counter
                 | SourceKind::LolHistory
+                | SourceKind::Train
         )
     }
 
@@ -275,6 +284,7 @@ impl SourceKind {
             SourceKind::Credits => CREDITS_SOURCE,
             SourceKind::Counter => COUNTER_SOURCE,
             SourceKind::LolHistory => LOL_SOURCE,
+            SourceKind::Train => TRAIN_SOURCE,
         }
     }
 
@@ -331,7 +341,8 @@ impl SourceKind {
             | SourceKind::Timer
             | SourceKind::Label
             | SourceKind::Counter
-            | SourceKind::LolHistory => Data::new(),
+            | SourceKind::LolHistory
+            | SourceKind::Train => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

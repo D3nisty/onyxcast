@@ -366,6 +366,20 @@ fn guide(kind: SourceKind) -> Guide {
             ],
             crate::lol_source::RIOT_NOTICE,
         ),
+        K::Train => (
+            C::Stream,
+            tr!(
+                "Every sub adds a wagon, and a bar shows how long the train waits for the next one. If nobody comes, it is gone."
+            ),
+            [
+                tr!(
+                    "Add it where it may show up now and then; without a train there is nothing to see."
+                ),
+                tr!("Choose what makes it longer: subs, followers or every kind of support."),
+                tr!("Choose how long it waits, and from which length on it shows."),
+            ],
+            tr!("Try it with “Show an example”, so you see how it will look."),
+        ),
         K::VTubeStudio => (
             C::Camera,
             tr!(
