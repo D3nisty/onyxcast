@@ -61,6 +61,7 @@ mod lol_moments;
 mod lol_source;
 mod look;
 mod media;
+mod missing;
 mod moderation;
 mod multiview;
 mod names;
@@ -190,6 +191,7 @@ pub(crate) struct Shell {
     chat_bot: chat_bot::State,
     /// What a League of Legends game sets off (`docs/concept.md` §5.41).
     convert: convert::State,
+    missing: missing::State,
     lol_auto: lol_auto::State,
     tray: tray::State,
     /// The setup wizard (`docs/concept.md` §5.28).
@@ -438,6 +440,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         channel_points: channel_points::State::default(),
         chat_bot: chat_bot::State::default(),
         convert: convert::State::default(),
+        missing: missing::State::default(),
         lol_auto: lol_auto::State::default(),
         tray: tray::State::default(),
         wizard: wizard::State::default(),
@@ -607,6 +610,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         chat_bot::stop(shell);
         tray::stop(shell);
         convert::stop(shell);
+        missing::stop(shell);
         lol_auto::stop(shell);
         moderation::stop(shell);
         watch::stop(shell);
@@ -665,6 +669,7 @@ app_window!(
     ChannelPointsWindow,
     ChatBotWindow,
     LolAutoWindow,
+    MissingWindow,
     ConvertWindow,
     AlertWindow,
     WizardWindow,
@@ -704,6 +709,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.convert.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.missing.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.lol_auto.window.borrow() {
@@ -798,6 +806,7 @@ impl Shell {
         settings_window::refresh_texts(self);
         alert_window::refresh_texts(self);
         convert::refresh_texts(self);
+        missing::refresh_texts(self);
         lol_auto::refresh_texts(self);
         tray::update(self);
         wizard::refresh_texts(self);
@@ -1378,6 +1387,7 @@ fn apply(shell: &Shell, event: Event) {
             lol_auto::collection_changed(shell, &name);
             settings_window::collection_changed(shell, name);
         }
+        Event::UsedFiles { files, opened } => missing::used(shell, files, opened),
         Event::Selected(item) => {
             shell.selected.set(item);
             let id = item.map_or(-1, |id| id as i32);

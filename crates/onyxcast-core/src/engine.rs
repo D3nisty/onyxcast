@@ -961,6 +961,8 @@ impl<'a> Engine<'a> {
                 }
             }
             C::DeleteCollection(name) => self.delete_collection(&name),
+            C::ListUsedFiles => self.publish_used_files(false),
+            C::ExchangeFiles(moved) => self.exchange_files(&moved),
             C::ShowAlert(alert) => self.show_alert(alert),
             C::SetGoal(goal) => self.set_goal(goal),
             C::SelectSource(id) => self.select(id),
@@ -2135,6 +2137,7 @@ impl<'a> Engine<'a> {
             self.add_scene();
         }
         self.emit(Event::Collection(self.collection.clone()));
+        self.publish_used_files(true);
         self.save_collection();
     }
 
@@ -2913,6 +2916,7 @@ mod isolated;
 mod item_hotkeys;
 mod item_transitions;
 mod media;
+mod missing;
 mod monitoring;
 mod multiview;
 mod projectors;

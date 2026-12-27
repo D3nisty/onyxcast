@@ -1,5 +1,5 @@
 // The entry file of crates/onyxcast-ui-live: the dialogs around a stream (Twitch, chat,
-// alerts, guests, highlights, converting recordings, watching).
+// alerts, guests, highlights, converting recordings, missing files, watching).
 
 import { Acts, App, CameraUi, Destinations, Theme, UiLanguage, UpdatesUi } from "@OnyxBase";
 import { AlertWindow, AlertStepRow } from "alerts.slint";
@@ -9,6 +9,7 @@ import { ChatSettingsWindow } from "moderation.slint";
 import { ConvertWindow, ConvertRow } from "convert.slint";
 import { GuestWindow } from "guests.slint";
 import { LolAutoWindow, MomentRow } from "lol_auto.slint";
+import { MissingWindow, MissingRow } from "missing.slint";
 import { TrimWindow } from "highlights.slint";
 import { TwitchWindow } from "twitch.slint";
 import { WatchFullWindow } from "watch.slint";
@@ -16,6 +17,6 @@ import { WatchFullWindow } from "watch.slint";
 export {
     Acts, App, CameraUi, Destinations, Theme, UiLanguage, UpdatesUi,
     ConvertWindow, ConvertRow, AlertWindow, AlertStepRow, ChannelPointsWindow, RewardRow, ChatBotWindow,
-    BotRow, ChatSettingsWindow, GuestWindow, LolAutoWindow, MomentRow,
+    BotRow, ChatSettingsWindow, GuestWindow, LolAutoWindow, MomentRow, MissingWindow, MissingRow,
     TrimWindow, TwitchWindow, WatchFullWindow,
 }

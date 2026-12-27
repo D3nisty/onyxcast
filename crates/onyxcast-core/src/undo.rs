@@ -553,6 +553,7 @@ pub(crate) enum What {
     Look,
     Deinterlace,
     Multiview,
+    Files,
 }
 
 /// What a step did, and to what. Put into words only when it is shown, so
@@ -611,6 +612,7 @@ impl Label {
             What::Look => tr!("Change how “{0}” is mixed and scaled", name),
             What::Deinterlace => tr!("Change the deinterlacing of “{0}”", name),
             What::Multiview => tr!("Change the multiview").into(),
+            What::Files => tr!("Use moved files").into(),
         }
     }
 }

@@ -331,8 +331,11 @@ impl Engine<'_> {
             | C::SwitchCollection(_)
             | C::DeleteCollection(_) => Plan::Apart,
 
+            C::ExchangeFiles(_) => Record::new(What::Files, "").outside().into(),
+
             // Views, windows and what is asked for.
-            C::AttachPreview { .. }
+            C::ListUsedFiles
+            | C::AttachPreview { .. }
             | C::ResizePreview { .. }
             | C::SetPreviewBackground(_)
             | C::SetPreviewView(_)

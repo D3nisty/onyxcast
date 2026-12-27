@@ -1,0 +1,185 @@
+// The window for files a scene collection needs but that are gone
+// (docs/concept.md §5.48). Rust (src/missing.rs) looks for them.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, ListFrame } from "widgets.slint";
+import { Hint } from "acts.slint";
+
+export struct MissingRow {
+    name: string,
+    // The folder it was in.
+    folder: string,
+    // The sources that need it.
+    used-by: string,
+    // Where it is now; empty while that isn't known.
+    found: string,
+}
+
+component MissingLine inherits Rectangle {
+    in property <MissingRow> item;
+    in property <bool> busy;
+    callback choose();
+
+    accessible-role: list-item;
+    accessible-label: root.item.name + ", " + root.item.used-by;
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        spacing: Theme.space-sm;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.item.found != "" ? Icons.check : Icons.warning;
+                font-family: Theme.family-icon;
+                font-size: Theme.size-md;
+                color: root.item.found != "" ? Theme.accent : Theme.live;
+                accessible-role: none;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                min-width: 0px;
+                text: root.item.name;
+                color: Theme.fg-primary;
+                font-size: Theme.size-md;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Text {
+                min-width: 0px;
+                text: root.item.used-by;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Text {
+                min-width: 0px;
+                text: root.item.found != "" ? @tr("Now: {}", root.item.found) : @tr("Was in: {}", root.item.folder);
+                color: root.item.found != "" ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: Icons.folder;
+                text: @tr("Choose the file…");
+                tooltip: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    root.choose();
+                }
+            }
+        }
+    }
+}
+
+export component MissingWindow inherits Window {
+    in property <[MissingRow]> files;
+    // How many have a new place, and the button's text for them.
+    in property <int> found;
+    in property <string> action;
+    // The disk is being looked at.
+    in property <bool> busy;
+    // What the last search came to.
+    in property <string> result;
+    callback choose(int);
+    callback search();
+    callback check();
+    callback exchange();
+    callback close-window();
+
+    title: @tr("Missing files");
+    preferred-width: 600px;
+    preferred-height: 480px;
+    min-width: 340px;
+    min-height: 300px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            if root.files.length > 0: Hint {
+                text: @tr("Sources of this scene collection need these files, but they were moved, renamed or deleted. Choose where one is now, or a folder to look through: others that lie there are found too.");
+            }
+
+            if root.files.length > 0: ListFrame {
+                vertical-stretch: 1;
+                for item[i] in root.files: MissingLine {
+                    item: item;
+                    busy: root.busy;
+                    choose => {
+                        root.choose(i);
+                    }
+                }
+            }
+            if root.files.length == 0: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                Hint {
+                    text: root.busy ? @tr("Looking…") : @tr("All files this scene collection needs are there.");
+                    horizontal-alignment: center;
+                }
+            }
+
+            if root.files.length > 0 && (root.busy || root.result != ""): Hint {
+                text: root.busy ? @tr("Looking…") : root.result;
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    icon: Icons.search;
+                    text: @tr("Look through a folder…");
+                    tooltip: self.text;
+                    enabled: !root.busy && root.files.length > 0;
+                    clicked => {
+                        root.search();
+                    }
+                }
+                Button {
+                    icon: Icons.reset;
+                    text: @tr("Check again");
+                    tooltip: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.check();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if root.files.length > 0: Button {
+                    text: root.action;
+                    primary: true;
+                    enabled: !root.busy && root.found > 0;
+                    clicked => {
+                        root.exchange();
+                    }
+                }
+            }
+        }
+    }
+}

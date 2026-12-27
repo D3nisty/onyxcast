@@ -598,6 +598,7 @@ export component SettingsWindow inherits Window {
     callback add-collection(string);
     callback delete-collection();
     callback import-obs(int);
+    callback open-missing();
     callback open-wizard();
     callback measure-servers();
     callback clear-key();
@@ -703,6 +704,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "collection" {
             return { top: collection-heading.y, height: collection-row.y + collection-row.height - collection-heading.y };
+        }
+        if anchor == "missing-files" {
+            return { top: missing-row.y, height: missing-row.height };
         }
         if anchor == "import-obs" {
             return { top: obs-import.y, height: obs-import.height };
@@ -1165,6 +1169,16 @@ export component SettingsWindow inherits Window {
                             enabled: root.collections.length > 1;
                             clicked => {
                                 root.delete-collection();
+                            }
+                        }
+                    }
+                    missing-row := HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Missing files…");
+                            tooltip: @tr("Finds files the sources need that were moved, renamed or deleted");
+                            clicked => {
+                                root.open-missing();
                             }
                         }
                     }

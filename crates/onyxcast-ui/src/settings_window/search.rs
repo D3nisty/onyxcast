@@ -159,6 +159,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::General, PROFILE, tr_noop!("Profile"), "profile", &["profiles", "new profile", "add profile", "delete profile", "copy"]),
     entry(Tab::General, COLLECTION, tr_noop!("Scene collection"), "collection", &["scenes", "sources", "collections", "new collection", "delete collection"]),
     entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
+    entry(Tab::General, COLLECTION, tr_noop!("Missing files"), "missing-files", &["missing", "moved files", "lost", "relink", "relocate", "broken", "path", "folder", "verschoben", "verloren", "fehlende", "pfad", "ordner"]),
     // The languages by their own names too, so either finds the row.
     entry(Tab::General, LANGUAGE, tr_noop!("Language"), "language", &["sprache", "english", "englisch", "deutsch", "german", "translation", "locale", "system language"]),
     entry(Tab::General, TRAY, tr_noop!("Icon beside the clock"), "tray", &["tray", "system tray", "systray", "notification area", "taskbar", "minimise", "minimize", "hide", "background", "infobereich", "taskleiste", "minimieren", "verstecken", "symbol", "hintergrund"]),

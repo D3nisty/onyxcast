@@ -1021,6 +1021,15 @@ An icon beside the clock (`ui/tray.slint`, `onyxcast-ui/src/tray.rs`), there unl
 
 **Testing:** a unit test for the second start (`onyxcast-obs/src/instance.rs`) and for the icon's dot.
 
+### 5.48 Missing files
+**Settings → General → Scene collection → Missing files…** opens a window (`ui/missing.slint`, `onyxcast-ui/src/missing.rs`) with the files the scene collection needs that were moved, renamed or deleted, as OBS' "Missing Files". When a collection is opened and some are missing, a notice says so; the window doesn't open by itself.
+
+- *Which files:* every full path in the settings of the sources, their filters, the transitions and the items' own transitions (`onyxcast-core/src/missing.rs`), whatever plugin they are from. libobs' own list (`obs_source_get_missing_files`) leaves out sources that don't take part, Onyxcast's among them. The core only lists them (`Event::UsedFiles`); whether they are there is asked on a thread of the UI, as a sleeping network drive answers after seconds. A path nobody can tell about isn't called missing.
+- *Finding them:* choose where one is now, or a folder to look through (8 folders deep, at most 200,000 entries). Beside a chosen file the others are looked for too. Of several of the same name the one whose folders are most like the old ones wins.
+- *Using them* (`Command::ExchangeFiles`) gives every source that named the old path the new one, as one step that can be undone.
+
+**Testing:** `cargo test -p onyxcast-core --test missing_files -- --ignored` lists, exchanges and undoes with an image, a playlist and a filter.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

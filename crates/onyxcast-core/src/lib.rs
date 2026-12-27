@@ -36,6 +36,7 @@ mod guests;
 mod item_hotkeys;
 pub use engine::{Handle, handle_at};
 mod highlights;
+mod missing;
 mod mixer;
 mod multiview;
 mod overlay;
@@ -50,6 +51,7 @@ mod switcher;
 mod undo;
 mod vertical;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
@@ -98,6 +100,7 @@ pub use guests::{
 };
 pub use highlights::{Clip, ClipLook, ClipPart, ClipPlace, ClipTime, SavedReplay, saved_replays};
 pub use item_hotkeys::ItemHotkeys;
+pub use missing::{UsedFile, find_moved};
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, BALANCE_MIDDLE, FADER_MIN_DB, GATE_MAX_DB,
     GATE_MIN_DB, Gate, GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter,
@@ -616,6 +619,11 @@ pub enum Command {
     /// Deletes a scene collection's file. Deleting the current one first
     /// switches to another (without saving the deleted one).
     DeleteCollection(String),
+    /// Asks for [`Event::UsedFiles`].
+    ListUsedFiles,
+    /// Gives every source, filter and transition of the collection the new
+    /// paths for old ones (`docs/concept.md` §5.48).
+    ExchangeFiles(HashMap<String, String>),
     /// Shows an on-stream alert over every scene, replacing the one shown;
     /// `None` hides it (`docs/concept.md` §5.7). The UI times and queues them.
     ShowAlert(Option<AlertView>),
@@ -1286,6 +1294,7 @@ impl Command {
             Self::RewardActions(RewardsChange::Save(actions)) => {
                 format!("RewardActions(Save({} actions))", actions.acts.len())
             }
+            Self::ExchangeFiles(moved) => format!("ExchangeFiles({} files)", moved.len()),
             other => format!("{other:?}"),
         }
     }
@@ -1441,6 +1450,12 @@ pub enum Event {
     Stats(Stats),
     /// The scene collection now in use.
     Collection(String),
+    /// The files the scene collection needs, whether they are there or not;
+    /// `opened`: because it was opened just now.
+    UsedFiles {
+        files: Vec<UsedFile>,
+        opened: bool,
+    },
     /// Something to tell the user: a failure or a finished recording.
     Notice(String),
     /// The selected source changed (by the UI or a click in the preview).
