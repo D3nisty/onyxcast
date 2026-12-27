@@ -14,12 +14,12 @@ use std::sync::OnceLock;
 
 use onyxcast_core::{
     AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
-    DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, GoalKind, GoalSettings, HotkeyAction,
-    ItemId, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection, OverlayPosition,
-    OwnServer, Profile, RecordingFormat, RecordingSettings, SplitMode, StreamService,
-    StreamSettings, StreamState, Tracks, VerticalSettings, VideoEncoder, check_collection_name,
-    check_name, load_stream_key, load_stream_services, obs_audio_devices, obs_collections,
-    services_file, store_stream_key, with_builtin_services,
+    DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, FileCodec, GoalKind, GoalSettings,
+    HotkeyAction, ItemId, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection,
+    OverlayPosition, OwnServer, Profile, RecordingFormat, RecordingSettings, SplitMode,
+    StreamService, StreamSettings, StreamState, Tracks, VerticalSettings, VideoEncoder,
+    check_collection_name, check_name, load_stream_key, load_stream_services, obs_audio_devices,
+    obs_collections, services_file, store_stream_key, with_builtin_services,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Service;
@@ -1215,6 +1215,17 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     );
     w.set_rec_folder_default(shell.recordings_dir.display().to_string().into());
     w.set_rec_format(p.recording.format.extension().into());
+    w.set_rec_codec(
+        match p.recording.codec {
+            FileCodec::H264 => "h264",
+            FileCodec::Hevc => "hevc",
+            FileCodec::Av1 => "av1",
+        }
+        .into(),
+    );
+    let (hevc, av1) = shell.file_codecs.get();
+    w.set_hevc_available(hevc);
+    w.set_av1_available(av1);
     w.set_rec_quality(p.recording.quality.to_string().into());
     w.set_rec_replay(p.recording.replay_secs.to_string().into());
     w.set_rec_split(split_name(p.recording.split).into());
@@ -1342,6 +1353,11 @@ fn read_form(w: &SettingsWindow, bad: &mut Problems) -> Profile {
         RecordingFormat::Mp4
     } else {
         RecordingFormat::Mkv
+    };
+    p.recording.codec = match w.get_rec_codec().as_str() {
+        "hevc" => FileCodec::Hevc,
+        "av1" => FileCodec::Av1,
+        _ => FileCodec::H264,
     };
     p.recording.tracks = Tracks::from_mask(u32::try_from(w.get_rec_tracks()).unwrap_or(0));
     p.stream.track = stream_track(w.get_stream_track());

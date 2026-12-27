@@ -151,6 +151,19 @@ pub enum RecordingFormat {
     Mp4,
 }
 
+/// The video codec of the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileCodec {
+    /// Plays everywhere.
+    #[default]
+    H264,
+    /// Smaller at the same quality, on newer graphics cards.
+    Hevc,
+    /// Smaller still, on the newest ones.
+    Av1,
+}
+
 impl RecordingFormat {
     pub fn extension(self) -> &'static str {
         match self {
@@ -166,6 +179,9 @@ pub struct RecordingSettings {
     /// Folder for recordings; `None` uses the Videos folder.
     pub folder: Option<PathBuf>,
     pub format: RecordingFormat,
+    /// H.264 with the encoder of [`EncoderSettings`], or another codec with
+    /// the graphics card's.
+    pub codec: FileCodec,
     /// Constant quality, 1 (best) to 51; 18–23 looks good.
     pub quality: u32,
     /// How many seconds the replay buffer keeps (saved into the same
@@ -273,6 +289,7 @@ impl Default for RecordingSettings {
         Self {
             folder: None,
             format: RecordingFormat::Mkv,
+            codec: FileCodec::H264,
             quality: 20,
             replay_secs: DEFAULT_REPLAY_SECS,
             tracks: Tracks::FIRST,

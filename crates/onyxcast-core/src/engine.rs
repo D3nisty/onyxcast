@@ -16,12 +16,13 @@ use onyxcast_obs::{
 };
 
 use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
+use crate::file_codec::{self, FileEncoders};
 use crate::item_hotkeys::{ItemHotkeys, with_item_hotkeys};
 use crate::mixer::{
     Push, balance_within, fader_to_multiplier, multiplier_to_fader, sync_offset_within,
 };
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
-use crate::profile::{self, Profile, VideoEncoder, VideoProfile};
+use crate::profile::{self, FileCodec, Profile, VideoEncoder, VideoProfile};
 use crate::vertical::{Picture, Placement};
 use crate::{
     AUDIO_DISABLED, Arrange, AudioChannel, AudioId, AudioInfo, AudioState, CoreConfig, Event,
@@ -298,6 +299,7 @@ struct Engine<'a> {
     /// The video settings libobs runs with now.
     video: VideoSettings,
     nvenc: bool,
+    file_encoders: FileEncoders,
     preview: Option<Display>,
     preview_enabled: bool,
     preview_background: [u8; 3],
@@ -492,7 +494,10 @@ impl<'a> Engine<'a> {
             .map_err(|e| log::warn!("no alerts or goal bar: {e}"))
             .ok();
 
-        let nvenc = ctx.encoder_types().iter().any(|id| id == NVENC);
+        let encoders = ctx.encoder_types();
+        let nvenc = encoders.iter().any(|id| id == NVENC);
+        let file_encoders = FileEncoders::among(&encoders);
+        log::info!("besides H.264, files can be written with {file_encoders:?}");
         if !nvenc {
             log::warn!("NVENC not available, encoding uses x264");
         }
@@ -508,6 +513,7 @@ impl<'a> Engine<'a> {
             profile,
             video,
             nvenc,
+            file_encoders,
             preview: None,
             preview_enabled: true,
             preview_background: DEFAULT_PREVIEW_BACKGROUND,
@@ -587,6 +593,8 @@ impl<'a> Engine<'a> {
         engine.emit(Event::Ready {
             encoder: encoder_label(engine.video_encoder_id()).into(),
             nvenc,
+            hevc: file_encoders.of(FileCodec::Hevc).is_some(),
+            av1: file_encoders.of(FileCodec::Av1).is_some(),
         });
         engine.emit(Event::Canvas {
             width: video.base_width,
@@ -1225,6 +1233,16 @@ impl<'a> Engine<'a> {
             && !self.nvenc
         {
             self.notice(tr!("NVENC is not available on this PC; using x264"));
+        }
+        let codec = profile.recording.codec;
+        if self.profile.recording.codec != codec
+            && codec != FileCodec::H264
+            && self.file_encoders.of(codec).is_none()
+        {
+            self.notice(tr!(
+                "This PC's graphics card can't encode {0}; recordings stay H.264",
+                file_codec::label(codec)
+            ));
         }
         if self.stream.is_some() && delay_changed(&self.profile.stream, &profile.stream) {
             self.notice(tr!(
@@ -2578,12 +2596,14 @@ impl<'a> Engine<'a> {
         Ok((video, audio))
     }
 
-    /// The video encoder and its settings for files: constant quality from
-    /// the profile; with x264 whatever that says if `software`.
+    /// The video encoder and its settings for files: constant quality and
+    /// the codec from the profile; with x264 whatever that says if `software`.
     fn file_video_settings(&self, picture: Picture, software: bool) -> (&'static str, Data) {
         let quality = i64::from(self.profile.recording.quality);
         let encoder_id = if software {
             X264
+        } else if let Some(id) = self.file_encoders.of(self.profile.recording.codec) {
+            return (id, file_codec::settings(id, quality));
         } else {
             self.encoder_id_for(picture)
         };

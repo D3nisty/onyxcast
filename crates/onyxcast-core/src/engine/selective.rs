@@ -189,7 +189,10 @@ impl Engine<'_> {
             Ok(canvas) => (canvas, None),
             Err(err) => (None, Some(err)),
         };
-        let hardware = self.video_encoder_id() != super::X264;
+        let hardware = self
+            .file_video_settings(crate::Picture::Horizontal, false)
+            .0
+            != super::X264;
         let ways = attempts(canvas.is_some(), hardware);
         let (way, started, why) = first_working(ways, |way: Attempt| {
             let canvas = canvas.as_ref().filter(|_| way.own_picture);

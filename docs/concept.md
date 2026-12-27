@@ -484,6 +484,7 @@ Decided after v1 (2026-12-17), from a comparison with Streamlabs Desktop. Twitch
 
 ### 5.11 Replay buffer
 - **Controls panel:** **Start replay buffer** (a mode button: stays on until clicked again) and **Save replay**. Global hotkeys for both (Settings → Hotkeys).
+- **Codec** (`onyxcast-core/src/file_codec.rs`, `[recording] codec`): files are H.264 with the profile's encoder, or HEVC or AV1 with the graphics card's (NVIDIA, AMD or Intel, the first that has it; never on the processor). It holds for recordings, replays, the vertical file and separately recorded sources; streams stay H.264. The settings mark what this PC can't do, and a profile that wants it anyway records H.264 with a notice.
 - **libobs `replay_buffer` output** with its own encoders, like a recording (the profile's quality and format, and an AAC 192 kbit/s encoder for each of the recording's audio tracks). It keeps **Settings → Output → Replay buffer** seconds (default 30, 5–21600) in memory, capped at about 128 Mbit/s for that length (256 MB–4 GB).
 - **Save replay** writes the buffer to the recordings folder as `Replay YYYY-MM-DD hh-mm-ss.<ext>`; a notice names the file once it is written (the output's `get_last_replay` changes). Saves wait while one is being written.
 - New video settings wait until the buffer stops, as for recording and streaming. Shutting down stops it without saving.

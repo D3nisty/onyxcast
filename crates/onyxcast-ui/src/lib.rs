@@ -141,6 +141,8 @@ pub(crate) struct Shell {
     /// Where recordings go when the profile sets no folder.
     recordings_dir: PathBuf,
     nvenc: Cell<bool>,
+    /// Whether its graphics card writes files in HEVC and AV1.
+    file_codecs: Cell<(bool, bool)>,
     settings_window: RefCell<Option<SettingsWindow>>,
     hotkey_rows: Rc<VecModel<HotkeyRow>>,
     hotkeys: RefCell<Option<GlobalHotkeys>>,
@@ -393,6 +395,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         profile: RefCell::new(profile),
         recordings_dir,
         nvenc: Cell::new(false),
+        file_codecs: Cell::new((false, false)),
         settings_window: RefCell::new(None),
         hotkey_rows: Rc::new(VecModel::default()),
         hotkeys: RefCell::new(None),
@@ -1160,9 +1163,15 @@ fn watch_themes(shell: &Shell) {
 /// Applies a core event to every window.
 fn apply(shell: &Shell, event: Event) {
     match event {
-        Event::Ready { encoder, nvenc } => {
+        Event::Ready {
+            encoder,
+            nvenc,
+            hevc,
+            av1,
+        } => {
             shell.engine_ready.set(true);
             shell.nvenc.set(nvenc);
+            shell.file_codecs.set((hevc, av1));
             shell.each_app(|app| {
                 app.set_engine_ready(true);
                 app.set_encoder(encoder.as_str().into());

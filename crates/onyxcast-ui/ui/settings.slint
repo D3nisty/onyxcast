@@ -400,6 +400,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> rec-folder;
     in property <string> rec-folder-default;
     in-out property <string> rec-format: "mkv";
+    in-out property <string> rec-codec: "h264";
+    in property <bool> hevc-available;
+    in property <bool> av1-available;
     in-out property <string> rec-quality;
     in-out property <string> rec-replay;
     // Automatic file splitting: "off", "time" or "size".
@@ -761,6 +764,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "rec-format" {
             return { top: rec-format-row.y, height: rec-format-row.height };
+        }
+        if anchor == "rec-codec" {
+            return { top: rec-codec-row.y, height: rec-codec-row.height };
         }
         if anchor == "rec-quality" {
             return { top: rec-quality-row.y, height: rec-quality-row.height };
@@ -1934,6 +1940,17 @@ export component SettingsWindow inherits Window {
                             labels: [@tr("MKV (safe)"), @tr("MP4")];
                             value <=> root.rec-format;
                         }
+                    }
+                    rec-codec-row := FormRow {
+                        label: @tr("Codec");
+                        Choice {
+                            options: ["h264", "hevc", "av1"];
+                            labels: [@tr("H.264"), root.hevc-available ? @tr("HEVC") : @tr("HEVC (n/a)"), root.av1-available ? @tr("AV1") : @tr("AV1 (n/a)")];
+                            value <=> root.rec-codec;
+                        }
+                    }
+                    if root.rec-codec != "h264": Hint {
+                        text: @tr("Smaller files at the same quality, made by the graphics card. Older players and some editing programs can't open them, and neither can everyone you send them to. The stream isn't changed.");
                     }
                     rec-quality-row := FormRow {
                         label: @tr("Quality");

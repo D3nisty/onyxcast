@@ -30,6 +30,7 @@ mod collections;
 mod destinations;
 mod engine;
 mod enhanced;
+mod file_codec;
 mod guests;
 mod item_hotkeys;
 pub use engine::{Handle, handle_at};
@@ -131,9 +132,10 @@ pub use onyxcast_obs::{MediaState, PLAYLIST_SOURCE};
 use onyxcast_remote::{Action, Failure, Reply, Sink, status};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
-    DEFAULT_PROFILE, EncoderSettings, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile, Profiles,
-    RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings, VideoEncoder,
-    VideoProfile, check_name, delete_stream_key, load_stream_key, recordings_dir, store_stream_key,
+    DEFAULT_PROFILE, EncoderSettings, FileCodec, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile,
+    Profiles, RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings,
+    VideoEncoder, VideoProfile, check_name, delete_stream_key, load_stream_key, recordings_dir,
+    store_stream_key,
 };
 pub use recommend::{Advised, Choice, Facts, Purpose, Recommendation, recommend};
 pub use rewards::{
@@ -1367,6 +1369,9 @@ pub enum Event {
         encoder: String,
         /// Whether this PC can encode with NVENC.
         nvenc: bool,
+        /// Whether its graphics card can write files in HEVC and AV1.
+        hevc: bool,
+        av1: bool,
     },
     /// The video encoder changed with a new profile.
     Encoder(String),
