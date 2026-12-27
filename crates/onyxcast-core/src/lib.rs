@@ -46,6 +46,7 @@ mod rewards;
 mod selective;
 mod settings;
 mod sources;
+mod speech;
 mod stream_services;
 mod switcher;
 mod undo;
@@ -161,6 +162,7 @@ pub use sources::{
     LOL_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind, TIMER_SOURCE, TRAIN_SOURCE,
     WHEEL_SOURCE,
 };
+pub use speech::{SpeechSettings, SpeechText};
 pub use stream_services::{
     OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
     load_stream_services, parse_stream_services, services_file, with_builtin_services,
@@ -628,6 +630,9 @@ pub enum Command {
     /// Shows an on-stream alert over every scene, replacing the one shown;
     /// `None` hides it (`docs/concept.md` §5.7). The UI times and queues them.
     ShowAlert(Option<AlertView>),
+    /// Plays a file along with the alert that shows, if one does: what is
+    /// read of it, 0 to 1 loud.
+    SpeakAlert(PathBuf, f32),
     /// Shows or updates the goal bar; `None` hides it.
     SetGoal(Option<GoalView>),
     /// Selects a source of the current scene, or none: it is outlined in

@@ -11,7 +11,7 @@
 //! shows what it is told. The vertical picture and the recording's own have
 //! another one each, without the sound.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use onyxcast_obs::{ActiveSource, Canvas, Context, Data, Scene, SceneItem, Source, align};
 
@@ -179,6 +179,16 @@ impl Overlay {
             return;
         };
         self.put(ctx, alert, seen, false);
+    }
+
+    /// Plays a file along with the alert that shows.
+    pub(crate) fn speak(&mut self, ctx: &Context, file: &Path, volume: f32) {
+        let screen = screen(ctx, &self.scene, self.canvas);
+        if let Some(card) = &mut self.card
+            && !card.is_leaving()
+        {
+            card.speak(screen, file, volume);
+        }
     }
 
     /// Shows what already shows elsewhere, without coming in.

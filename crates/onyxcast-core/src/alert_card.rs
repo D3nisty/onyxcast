@@ -57,6 +57,7 @@ pub(crate) struct Card {
     message: Option<Part>,
     /// Only there to be heard.
     _sound: Option<Part>,
+    _speech: Option<Part>,
     /// Since when it is going.
     leaving: Option<Instant>,
 }
@@ -69,19 +70,32 @@ pub(crate) struct Screen<'a> {
     pub canvas: (u32, u32),
 }
 
+impl Screen<'_> {
+    /// Makes a source of an alert, still out of sight.
+    fn part(
+        self,
+        id: &str,
+        name: &str,
+        settings: &Data,
+        prepare: &dyn Fn(&Source),
+    ) -> Option<Part> {
+        let source = (self.ctx.create_private_source(id, name, settings))
+            .map_err(|e| log::warn!("alert: no {name}: {e}"))
+            .ok()?;
+        prepare(&source);
+        let item = (self.scene.add_out_of_sight(&source))
+            .map_err(|e| log::warn!("alert: cannot add {name}: {e}"))
+            .ok()?;
+        Some(Part { source, item })
+    }
+}
+
 impl Card {
     /// Shows an alert. Not `seen`, it is only heard; `settled`, it is just
     /// there, as in a picture made while it already shows elsewhere.
     pub(crate) fn new(screen: Screen, view: &AlertView, seen: bool, settled: bool) -> Self {
         let part = |id: &str, name: &str, settings: Data, prepare: &dyn Fn(&Source)| {
-            let source = (screen.ctx.create_private_source(id, name, &settings))
-                .map_err(|e| log::warn!("alert: no {name}: {e}"))
-                .ok()?;
-            prepare(&source);
-            let item = (screen.scene.add_out_of_sight(&source))
-                .map_err(|e| log::warn!("alert: cannot add {name}: {e}"))
-                .ok()?;
-            Some(Part { source, item })
+            screen.part(id, name, &settings, prepare)
         };
         let look = &view.look;
         let sounds = |source: &Source| {
@@ -149,12 +163,22 @@ impl Card {
             texts,
             message,
             _sound: sound,
+            _speech: None,
             leaving: None,
         };
         if seen {
             card.enter(screen, settled);
         }
         card
+    }
+
+    /// Plays a file besides everything else, until the alert goes.
+    pub(crate) fn speak(&mut self, screen: Screen, file: &Path, volume: f32) {
+        let monitor = self.view.monitor;
+        self._speech = screen.part("ffmpeg_source", "alert speech", &media(file), &|source| {
+            source.set_volume(volume.clamp(0.0, 1.0));
+            source.set_monitoring(monitor);
+        });
     }
 
     fn enter(&mut self, screen: Screen, settled: bool) {

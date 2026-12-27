@@ -30,8 +30,16 @@ fontdue = "0.9"
 # Which characters a font has, without loading it; fontdue brings it.
 ttf-parser = "0.25"
 # Now Playing: what Spotify, YouTube Music, Apple Music, … play, from
-# Windows' media sessions (GSMTC). WinRT calls need no unsafe code.
-windows = { version = "0.62.2", features = ["Media_Control", "Storage_Streams", "Foundation"] }
+# Windows' media sessions (GSMTC). Its voices read alerts aloud. WinRT calls
+# need no unsafe code.
+windows = { version = "0.62.2", features = [
+    "Media_Control",
+    "Media_Core",
+    "Media_SpeechSynthesis",
+    "Storage_Streams",
+    "Foundation",
+    "Foundation_Collections",
+] }
 
 [lints]
 workspace = true

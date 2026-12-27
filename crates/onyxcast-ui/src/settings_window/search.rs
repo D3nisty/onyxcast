@@ -221,6 +221,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Accounts, ALERTS, tr_noop!("Alert picture or video"), "alert-events", &["alert image", "Picture or video", "gif", "png", "webm", "picture", "animation"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alert sound"), "alert-events", &["Sound", "Sound volume", "mp3", "wav", "ogg", "audio", "chime", "Default chime", "default sound", "no sound", "alert volume", "loudness"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Play alert sounds on my speakers"), "alert-monitor", &["Hear it", "monitoring", "monitor", "hear", "speakers", "headphones", "listen", "locally"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Read alerts aloud"), "speech", &["text to speech", "tts", "Read aloud", "voice", "messages", "speak", "speech", "vorlesen", "sprachausgabe", "stimme"]),
     entry(Tab::Accounts, GOAL, tr_noop!("Goal bar"), "goal", &["goal", "progress", "target", "follower goal", "sub goal", "bits", "tips", "selective recording"]),
     // Hotkeys
     entry(Tab::Hotkeys, HOTKEYS, tr_noop!("Global hotkeys"), "hotkeys", &["shortcuts", "keyboard", "keys", "bindings", "key bindings"]),

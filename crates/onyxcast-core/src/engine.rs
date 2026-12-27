@@ -964,6 +964,7 @@ impl<'a> Engine<'a> {
             C::ListUsedFiles => self.publish_used_files(false),
             C::ExchangeFiles(moved) => self.exchange_files(&moved),
             C::ShowAlert(alert) => self.show_alert(alert),
+            C::SpeakAlert(file, volume) => self.speak_alert(&file, volume),
             C::SetGoal(goal) => self.set_goal(goal),
             C::SelectSource(id) => self.select(id),
             C::ShowFilters(owner) => self.show_filters(owner),

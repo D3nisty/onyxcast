@@ -9,6 +9,7 @@
 //! that the feature costs nothing otherwise.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::time::Duration;
 
 use onyxcast_i18n::tr;
@@ -477,6 +478,13 @@ impl Engine<'_> {
             overlay.show_alert(&self.ctx, alert, streamed);
         }
         self.poll_alerts();
+    }
+
+    /// [`crate::Command::SpeakAlert`]; heard once, like the alert's sound.
+    pub(super) fn speak_alert(&mut self, file: &Path, volume: f32) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.speak(&self.ctx, file, volume);
+        }
     }
 
     fn overlays(&mut self) -> impl Iterator<Item = &mut Overlay> {

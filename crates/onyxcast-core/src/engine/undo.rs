@@ -438,6 +438,7 @@ impl Engine<'_> {
             | C::SetAudioListen(..)
             | C::SetOverlayShownIn { .. }
             | C::ShowAlert(_)
+            | C::SpeakAlert(..)
             | C::SetGoal(_)
             | C::SetCaptions(_)
             | C::StartBandwidthTest(_)

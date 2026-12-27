@@ -4,8 +4,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use onyxcast_core::{
     ALERT_FONT, AlertEvent, AlertSettings, AlertView, AlertWords, Command, GoalKind, GoalSettings,
@@ -15,23 +15,51 @@ use onyxcast_i18n::tr;
 use onyxcast_services::{Activity, ActivityKind};
 use slint::Timer;
 
+use crate::speech::{self, Say};
 use crate::{Shell, current_shell};
 
 /// Alerts waiting beyond this are dropped (a raid of gift bombs).
 const MAX_QUEUED: usize = 30;
 /// A pause between two alerts, in which the first one goes.
 const GAP: Duration = Duration::from_millis(600);
+/// When the speech begins: after the usual sound, or at once without one.
+const AFTER_SOUND: Duration = Duration::from_millis(1200);
+const WITHOUT_SOUND: Duration = Duration::from_millis(300);
+/// How long an alert stays after its last word.
+const AFTER_SPEECH: Duration = Duration::from_millis(700);
 /// Longest title of the goal, in characters.
 const MAX_TITLE: usize = 80;
 
+/// An alert, and what is read with it.
+struct Next {
+    view: AlertView,
+    say: Option<Say>,
+}
+
+/// The alert that shows.
+#[derive(Clone, Copy)]
+struct Shown {
+    /// Its number, so a speech that comes too late isn't another's.
+    number: u32,
+    since: Instant,
+    until: Instant,
+    has_sound: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Alerts {
-    queue: RefCell<VecDeque<AlertView>>,
+    queue: RefCell<VecDeque<Next>>,
+    shown: Cell<Option<Shown>>,
+    count: Cell<u32>,
     /// An alert is on screen (or in the pause after one).
     busy: Cell<bool>,
     /// The alert on screen is a test one.
     testing: Cell<bool>,
     timer: Timer,
+    /// Begins the speech.
+    speech: Timer,
+    /// The names of the voices the settings window lists.
+    voices: RefCell<Vec<String>>,
     /// Files and fonts the user was told are gone.
     told: RefCell<HashSet<String>>,
     /// The fonts alerts can have, once they were needed.
@@ -54,7 +82,9 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
         let alerts = &settings.alerts;
         alerts.wants(event, amount).then(|| {
             let step = alerts.events.get(event).step_at(amount);
-            view(shell, alerts, Some(event), step, &words)
+            let view = view(shell, alerts, Some(event), step, &words);
+            let say = say(alerts, Some(event), amount, &view, &words);
+            Next { view, say }
         })
     };
     if let Some(alert) = alert {
@@ -70,7 +100,11 @@ pub(crate) fn test(
     event: Option<AlertEvent>,
     step: Option<usize>,
 ) {
-    let alert = view(shell, settings, event, step, &sample(settings, event, step));
+    let words = sample(settings, event, step);
+    let view = view(shell, settings, event, step, &words);
+    // However little it is: that's what is tried out.
+    let say = say(settings, event, f64::INFINITY, &view, &words);
+    let alert = Next { view, say };
     // Testing again replaces the test on screen (its sound starts over);
     // a real alert on screen finishes first, then the test comes next.
     if shell.alerts.testing.get() {
@@ -112,7 +146,20 @@ fn sample(settings: &AlertSettings, event: Option<AlertEvent>, step: Option<usiz
     }
 }
 
-fn enqueue(shell: &Shell, alert: AlertView) {
+/// What is read with an alert.
+fn say(
+    settings: &AlertSettings,
+    event: Option<AlertEvent>,
+    amount: f64,
+    view: &AlertView,
+    words: &AlertWords,
+) -> Option<Say> {
+    let title: String = view.title.iter().map(|run| run.text.as_str()).collect();
+    let message = (words.message.as_str(), view.message.is_empty());
+    speech::say(&settings.speech, event, amount, &title, message)
+}
+
+fn enqueue(shell: &Shell, alert: Next) {
     {
         let mut queue = shell.alerts.queue.borrow_mut();
         if queue.len() >= MAX_QUEUED {
@@ -136,30 +183,142 @@ fn show_next(shell: &Shell) {
 }
 
 /// Puts `alert` on screen for the set time, then shows the next.
-fn show(shell: &Shell, alert: AlertView, test: bool) {
-    shell.alerts.busy.set(true);
-    shell.alerts.testing.set(test);
-    let seconds = alert.look.duration_secs.clamp(1, 60);
-    shell.commands.send(Command::ShowAlert(Some(alert)));
-    shell.alerts.timer.start(
+fn show(shell: &Shell, alert: Next, test: bool) {
+    let alerts = &shell.alerts;
+    alerts.speech.stop();
+    alerts.busy.set(true);
+    alerts.testing.set(test);
+    let number = alerts.count.get().wrapping_add(1);
+    alerts.count.set(number);
+    let seconds = alert.view.look.duration_secs.clamp(1, 60);
+    let since = Instant::now();
+    let shown = Shown {
+        number,
+        since,
+        until: since + Duration::from_secs(u64::from(seconds)),
+        has_sound: alert.view.sound.is_some(),
+    };
+    shell.commands.send(Command::ShowAlert(Some(alert.view)));
+    stay(shell, shown);
+    if let Some(say) = alert.say {
+        prepare(number, say);
+    }
+}
+
+/// Lets the alert that shows go at its time.
+fn stay(shell: &Shell, shown: Shown) {
+    shell.alerts.shown.set(Some(shown));
+    let left = shown.until.saturating_duration_since(Instant::now());
+    let end = || {
+        if let Some(shell) = current_shell() {
+            hide(&shell);
+        }
+    };
+    (shell.alerts.timer).start(slint::TimerMode::SingleShot, left, end);
+}
+
+/// Takes the alert away, and shows the next after a pause.
+fn hide(shell: &Shell) {
+    let alerts = &shell.alerts;
+    alerts.speech.stop();
+    alerts.shown.set(None);
+    alerts.testing.set(false);
+    shell.commands.send(Command::ShowAlert(None));
+    alerts.timer.start(slint::TimerMode::SingleShot, GAP, || {
+        if let Some(shell) = current_shell() {
+            speech::tidy();
+            show_next(&shell);
+        }
+    });
+}
+
+/// The hotkey: the alert that shows goes at once, with all that is heard.
+pub(crate) fn skip(shell: &Shell) {
+    if shell.alerts.shown.get().is_some() {
+        hide(shell);
+    }
+}
+
+/// Has the words for an alert spoken into a file, which takes a moment.
+fn prepare(number: u32, say: Say) {
+    let work = move || {
+        let made = speech::make(&say);
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(shell) = current_shell() {
+                speak(&shell, number, say.volume, made);
+            }
+        });
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("Speech".into())
+        .spawn(work)
+    {
+        log::warn!("no thread for reading an alert: {e}");
+    }
+}
+
+/// Plays the speech with its alert, which stays until it is over.
+fn speak(shell: &Shell, number: u32, volume: f32, made: Result<(PathBuf, Duration), String>) {
+    let (file, long) = match made {
+        Ok(made) => made,
+        Err(why) => {
+            log::warn!("an alert can't be read: {why}");
+            if (shell.alerts.told.borrow_mut()).insert("speech".into()) {
+                shell.notice(&tr!("Windows can't read the alerts aloud: {0}", why));
+            }
+            return;
+        }
+    };
+    let Some(shown) = shell.alerts.shown.get().filter(|s| s.number == number) else {
+        return;
+    };
+    let begin = shown.since
+        + if shown.has_sound {
+            AFTER_SOUND
+        } else {
+            WITHOUT_SOUND
+        };
+    let begin = begin.max(Instant::now());
+    let until = shown.until.max(begin + long + AFTER_SPEECH);
+    stay(shell, Shown { until, ..shown });
+    (shell.alerts.speech).start(
         slint::TimerMode::SingleShot,
-        Duration::from_secs(u64::from(seconds)),
-        || {
-            let Some(shell) = current_shell() else {
-                return;
-            };
-            shell.commands.send(Command::ShowAlert(None));
-            shell.alerts.testing.set(false);
-            shell
-                .alerts
-                .timer
-                .start(slint::TimerMode::SingleShot, GAP, || {
-                    if let Some(shell) = current_shell() {
-                        show_next(&shell);
-                    }
-                });
+        begin.saturating_duration_since(Instant::now()),
+        move || {
+            if let Some(shell) = current_shell() {
+                (shell.commands).send(Command::SpeakAlert(file.clone(), volume));
+            }
         },
     );
+}
+
+/// What the settings list as voices, and which of them `chosen` is. The
+/// first is the one Windows uses.
+pub(crate) fn voices(shell: &Shell, chosen: &str) -> (Vec<slint::SharedString>, usize) {
+    let found = speech::voices();
+    let mut names: Vec<String> = found.iter().map(|(name, _)| name.clone()).collect();
+    let mut labels: Vec<slint::SharedString> = vec![tr!("The voice Windows uses").into()];
+    labels.extend((found.iter()).map(|(name, language)| format!("{name} ({language})").into()));
+    let at = if chosen.is_empty() {
+        0
+    } else {
+        let known = names.iter().position(|name| name == chosen);
+        known.unwrap_or_else(|| {
+            labels.push(tr!("{0} (not on this PC)", chosen).into());
+            names.push(chosen.to_owned());
+            names.len() - 1
+        }) + 1
+    };
+    shell.alerts.voices.replace(names);
+    (labels, at)
+}
+
+/// The voice at a place in that list; empty for the first.
+pub(crate) fn voice_at(shell: &Shell, index: i32) -> Option<String> {
+    match usize::try_from(index).ok()? {
+        0 => Some(String::new()),
+        at => shell.alerts.voices.borrow().get(at - 1).cloned(),
+    }
 }
 
 /// Which alert an event can show, what its text says, and the amount that

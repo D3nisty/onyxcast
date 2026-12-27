@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    ClipLook, GuestSettings, MultiviewSettings, ShownIn, alert_look,
+    ClipLook, GuestSettings, MultiviewSettings, ShownIn, SpeechSettings, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -568,6 +568,9 @@ pub struct AlertSettings {
     /// Play the sound on the streamer's own speakers too (audio
     /// monitoring), not only into the stream.
     pub monitor_sound: bool,
+    /// Reading them aloud.
+    #[serde(skip_serializing_if = "alert_look::is_default")]
+    pub speech: SpeechSettings,
     // The switch of each event; see `is_on` and `set_on`.
     pub follows: bool,
     /// New subs, and resubs if they have no switch of their own.
@@ -591,6 +594,7 @@ impl Default for AlertSettings {
             look: AlertLook::default(),
             shown_in: ShownIn::Both,
             monitor_sound: true,
+            speech: SpeechSettings::default(),
             follows: true,
             subs: true,
             resubs: None,
@@ -811,6 +815,7 @@ pub struct HotkeySettings {
     pub projector_multiview: Option<String>,
     pub close_projectors: Option<String>,
     pub spin_wheel: Option<String>,
+    pub skip_alert: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -867,6 +872,8 @@ pub enum HotkeyAction {
     CloseProjectors,
     /// Spins the wheel on the program.
     SpinWheel,
+    /// Takes the alert that shows away, and what is read of it.
+    SkipAlert,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -901,7 +908,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -936,6 +943,7 @@ impl HotkeyAction {
         Self::ProjectorMultiview,
         Self::CloseProjectors,
         Self::SpinWheel,
+        Self::SkipAlert,
     ];
 
     pub fn label(self) -> &'static str {
@@ -976,6 +984,7 @@ impl HotkeyAction {
             Self::ProjectorMultiview => tr!("Open/close the multiview projector"),
             Self::CloseProjectors => tr!("Close all projectors"),
             Self::SpinWheel => tr!("Spin the wheel"),
+            Self::SkipAlert => tr!("Skip the alert that shows"),
         }
     }
 
@@ -1019,6 +1028,7 @@ impl HotkeyAction {
             Self::ProjectorMultiview => "projector_multiview",
             Self::CloseProjectors => "close_projectors",
             Self::SpinWheel => "spin_wheel",
+            Self::SkipAlert => "skip_alert",
         }
     }
 
@@ -1072,6 +1082,7 @@ impl HotkeySettings {
             HotkeyAction::ProjectorMultiview => &self.projector_multiview,
             HotkeyAction::CloseProjectors => &self.close_projectors,
             HotkeyAction::SpinWheel => &self.spin_wheel,
+            HotkeyAction::SkipAlert => &self.skip_alert,
         }
     }
 
@@ -1106,6 +1117,7 @@ impl HotkeySettings {
             HotkeyAction::ProjectorMultiview => &mut self.projector_multiview,
             HotkeyAction::CloseProjectors => &mut self.close_projectors,
             HotkeyAction::SpinWheel => &mut self.spin_wheel,
+            HotkeyAction::SkipAlert => &mut self.skip_alert,
         }
     }
 

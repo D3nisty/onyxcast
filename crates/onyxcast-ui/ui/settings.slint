@@ -529,6 +529,15 @@ export component SettingsWindow inherits Window {
     callback theme-flag-changed(string, bool);
     // Play alert sounds on the streamer's speakers too (audio monitoring).
     in-out property <bool> alert-monitor: true;
+    // Reading alerts aloud: "off", "message" or "all".
+    in-out property <string> speech-read: "off";
+    in property <[string]> speech-voices;
+    in-out property <int> speech-voice;
+    // In percent of the usual speed, 50 to 200.
+    in-out property <int> speech-speed: 100;
+    in-out property <int> speech-volume: 90;
+    in-out property <string> speech-bits;
+    in-out property <string> speech-tips;
     // Shows a sample alert with the form's settings (not saved).
     callback test-alert();
     // Lets the user pick the recordings' folder.
@@ -865,6 +874,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "alert-monitor" {
             return { top: alert-monitor-row.y, height: alert-monitor-row.height };
+        }
+        if anchor == "speech" {
+            return { top: speech-row.y, height: speech-hint.y + speech-hint.height - speech-row.y };
         }
         if anchor == "goal" {
             return { top: goal-heading.y, height: goal-shown-in-row.y + goal-shown-in-row.height - goal-heading.y };
@@ -2494,6 +2506,90 @@ export component SettingsWindow inherits Window {
                             text: @tr("Play alert sounds on my speakers");
                             checked <=> root.alert-monitor;
                         }
+                    }
+                    speech-row := StackingRow {
+                        label: @tr("Read aloud");
+                        stacked: root.language-stacked;
+                        Choice {
+                            options: ["off", "message", "all"];
+                            labels: [@tr("Off"), @tr("Viewers' messages"), @tr("Alerts and messages")];
+                            value <=> root.speech-read;
+                        }
+                    }
+                    if root.speech-read != "off": VerticalLayout {
+                        spacing: Theme.space-sm;
+                        PickerRow {
+                            label: @tr("Voice");
+                            DropDown {
+                                horizontal-stretch: 1;
+                                label: @tr("Voice");
+                                options: root.speech-voices;
+                                current: root.speech-voice;
+                                chosen(i) => {
+                                    root.speech-voice = i;
+                                }
+                            }
+                        }
+                        FormRow {
+                            label: @tr("Speed");
+                            Slider {
+                                label: @tr("Speed");
+                                // 50 to 200 % in 5 % steps.
+                                value: (root.speech-speed - 50) / 150;
+                                value-text: @tr("{} %", root.speech-speed);
+                                changed(v) => {
+                                    root.speech-speed = 50 + Math.round(v * 30) * 5;
+                                }
+                            }
+                            Text {
+                                min-width: 48px;
+                                text: @tr("{} %", root.speech-speed);
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+                        }
+                        FormRow {
+                            label: @tr("Volume");
+                            Slider {
+                                label: @tr("Volume");
+                                value: root.speech-volume / 100;
+                                value-text: @tr("{} %", root.speech-volume);
+                                changed(v) => {
+                                    root.speech-volume = Math.round(v * 100);
+                                }
+                            }
+                            Text {
+                                min-width: 48px;
+                                text: @tr("{} %", root.speech-volume);
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+                        }
+                        FormRow {
+                            label: @tr("Messages from");
+                            TextField {
+                                accessible-label: @tr("Read aloud from so many bits");
+                                text <=> root.speech-bits;
+                            }
+                            Text {
+                                text: @tr("bits, tips from");
+                                color: Theme.fg-muted;
+                                vertical-alignment: center;
+                            }
+                            TextField {
+                                accessible-label: @tr("Read aloud from a tip of");
+                                text <=> root.speech-tips;
+                            }
+                        }
+                    }
+                    speech-hint := Hint {
+                        text: @tr("Voices of Windows read on this PC, after the alert's sound; the alert stays until they are done. A link is read as “link”, symbols are left out. More voices: Windows' settings, Time & language, Speech. A hotkey can skip an alert.");
                     }
 
                     Gap { }

@@ -17,9 +17,10 @@ use onyxcast_core::{
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, FileCodec, GoalKind, GoalSettings,
     HotkeyAction, ItemId, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection,
     OverlayPosition, OwnServer, Profile, ProjectorTarget, RecordingFormat, RecordingSettings,
-    SplitMode, StreamService, StreamSettings, StreamState, Tracks, VerticalSettings, VideoEncoder,
-    check_collection_name, check_name, load_stream_key, load_stream_services, obs_audio_devices,
-    obs_collections, services_file, store_stream_key, with_builtin_services,
+    SpeechSettings, SpeechText, SplitMode, StreamService, StreamSettings, StreamState, Tracks,
+    VerticalSettings, VideoEncoder, check_collection_name, check_name, load_stream_key,
+    load_stream_services, obs_audio_devices, obs_collections, services_file, store_stream_key,
+    with_builtin_services,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Service;
@@ -811,6 +812,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
             with_window(shell, |w| {
                 let mut alerts = shell.settings.borrow().alerts.clone();
                 alerts.monitor_sound = w.get_alert_monitor();
+                read_speech(shell, w, &mut alerts.speech, &mut Problems::default());
                 crate::alerts::test(shell, &alerts, None, None);
                 say(w, tr!("Test alert sent"), false);
             });
@@ -1087,6 +1089,15 @@ fn fill_overlay(shell: &Shell, w: &SettingsWindow) {
     w.set_alert_shown_in(crate::selective::name(a.shown_in).into());
     w.set_alert_events(crate::alert_window::rows(a));
     w.set_alert_monitor(a.monitor_sound);
+    let speech = &a.speech;
+    w.set_speech_read(speech.read.key().into());
+    let (voices, at) = crate::alerts::voices(shell, &speech.voice);
+    w.set_speech_voices(ModelRc::from(Rc::new(VecModel::from(voices))));
+    w.set_speech_voice(at as i32);
+    w.set_speech_speed(speech.speed as i32);
+    w.set_speech_volume((speech.volume * 100.0).round() as i32);
+    w.set_speech_bits(speech.bits.to_string().into());
+    w.set_speech_tips(speech.tips.to_string().into());
 
     let g = &settings.goal;
     w.set_goal_kind(
@@ -1114,9 +1125,33 @@ pub(crate) fn alert_looks_changed(shell: &Shell) {
     });
 }
 
+fn amount(text: &str, what: &str) -> Result<f64, String> {
+    let text = text.trim().replace(',', ".");
+    match text.parse::<f64>() {
+        Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
+        Ok(n) if n < 0.0 => Err(tr!("{0}: “{1}” can't be negative", what, text)),
+        _ => Err(tr!("{0}: “{1}” is not a number", what, text)),
+    }
+}
+
+/// Reads how alerts are read aloud.
+fn read_speech(shell: &Shell, w: &SettingsWindow, speech: &mut SpeechSettings, bad: &mut Problems) {
+    speech.read = SpeechText::from_key(&w.get_speech_read());
+    if let Some(voice) = crate::alerts::voice_at(shell, w.get_speech_voice()) {
+        speech.voice = voice;
+    }
+    speech.speed = w.get_speech_speed().max(0) as u32;
+    speech.volume = w.get_speech_volume().clamp(0, 100) as f32 / 100.0;
+    let bits = amount(&w.get_speech_bits(), tr!("Read aloud from so many bits"));
+    speech.bits = bad.take(bits, f64::from(speech.bits)).ceil() as u32;
+    let tips = amount(&w.get_speech_tips(), tr!("Read aloud from a tip of"));
+    speech.tips = bad.take(tips, speech.tips);
+}
+
 /// Reads the alert and goal fields, noting each wrong one in `bad`. What
 /// the page doesn't show stays as in `alerts`.
 fn read_overlay(
+    shell: &Shell,
     w: &SettingsWindow,
     mut alerts: AlertSettings,
     bad: &mut Problems,
@@ -1124,15 +1159,8 @@ fn read_overlay(
     alerts.enabled = w.get_alerts_enabled() == "on";
     alerts.shown_in = crate::selective::from_name(&w.get_alert_shown_in()).unwrap_or_default();
     alerts.monitor_sound = w.get_alert_monitor();
+    read_speech(shell, w, &mut alerts.speech, bad);
     crate::alert_window::read_rows(&w.get_alert_events(), &mut alerts);
-    let amount = |text: slint::SharedString, what: &str| -> Result<f64, String> {
-        let text = text.trim().replace(',', ".");
-        match text.parse::<f64>() {
-            Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
-            Ok(n) if n < 0.0 => Err(tr!("{0}: “{1}” can't be negative", what, text)),
-            _ => Err(tr!("{0}: “{1}” is not a number", what, text)),
-        }
-    };
     let kind = match w.get_goal_kind().as_str() {
         "follows" => GoalKind::Follows,
         "subs" => GoalKind::Subs,
@@ -1140,9 +1168,9 @@ fn read_overlay(
         "tips" => GoalKind::Tips,
         _ => GoalKind::Off,
     };
-    let current = bad.take(amount(w.get_goal_current(), tr!("Goal progress")), 0.0);
+    let current = bad.take(amount(&w.get_goal_current(), tr!("Goal progress")), 0.0);
     let what = tr!("Goal target");
-    let target = match amount(w.get_goal_target(), what) {
+    let target = match amount(&w.get_goal_target(), what) {
         Ok(target) if kind != GoalKind::Off && target <= 0.0 => {
             bad.note(tr!("Goal target must be more than 0").into());
             target
@@ -1517,7 +1545,7 @@ fn save(shell: &Shell) {
     let mut bad = Problems::default();
     let profile = read_form(w, &mut bad);
     let alerts = shell.settings.borrow().alerts.clone();
-    let (alerts, goal) = read_overlay(w, alerts, &mut bad);
+    let (alerts, goal) = read_overlay(shell, w, alerts, &mut bad);
     let port = bad.take(crate::remote::parse_port(&w.get_remote_port()), 0);
     if let Err(why) = bad.check() {
         return say(w, &why, true);
@@ -1772,6 +1800,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         }
         HotkeyAction::CloseProjectors => crate::projectors::close_all(shell),
         HotkeyAction::SpinWheel => crate::widgets::spin(shell),
+        HotkeyAction::SkipAlert => crate::alerts::skip(shell),
         HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),
         HotkeyAction::TimerReset => crate::widgets::timers(shell, Timers::reset),
         HotkeyAction::CounterWin => crate::widgets::count(shell, Change::Win),

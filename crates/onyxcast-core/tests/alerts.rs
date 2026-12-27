@@ -459,8 +459,22 @@ fn sounds(app: &App, plain: &AlertView, folder: &Path) {
     assert!(heard, "the sound of an alert that isn't seen");
     assert_eq!(area(&picture, |p| p != GRAY), None);
 
+    // What is read of an alert is heard too, and only of one that shows.
+    let tone = alert.sound.take().unwrap();
+    let spoken = |volume| {
+        app.show(&alert);
+        app.core.send(Command::SpeakAlert(tone.clone(), volume));
+        let file = app.record(Duration::from_millis(1500));
+        app.hide();
+        app.level(&file) > -40.0
+    };
+    assert!(spoken(1.0), "the speech");
+    assert!(!spoken(0.0), "a speech without volume");
+    app.core.send(Command::SpeakAlert(tone.clone(), 1.0));
+    let file = app.record(Duration::from_millis(1000));
+    assert!(app.level(&file) < -40.0, "a speech without an alert");
+
     // A video's own sound, if it is wanted.
-    alert.sound = None;
     alert.look.image = Some(video);
     alert.look.video_repeat = true;
     for shown_in in [ShownIn::Both, ShownIn::Recording] {

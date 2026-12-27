@@ -200,7 +200,7 @@ msgstr "{0}: Gib den Server ein oder schalte das Ziel aus"
 #: crates/onyxcast-core/src/destinations.rs:107
 #: crates/onyxcast-ui/src/camera.rs:291
 #: crates/onyxcast-ui/src/settings_window/destinations.rs:399
-#: crates/onyxcast-ui/ui/settings.slint:1499
+#: crates/onyxcast-ui/ui/settings.slint:1511
 #: crates/onyxcast-ui/ui/widgets.slint:1083
 msgid "{0}: {1}"
 msgstr "{0}: {1}"
@@ -468,6 +468,8 @@ msgstr "Die Audiodatei ist nicht mehr da."
 #: crates/onyxcast-core/src/engine/file_transitions.rs:130
 #: crates/onyxcast-ui/ui/acts.slint:172
 #: crates/onyxcast-ui/ui/acts.slint:176
+#: crates/onyxcast-ui/ui/settings.slint:2555
+#: crates/onyxcast-ui/ui/settings.slint:2557
 msgid "Volume"
 msgstr "Lautstärke"
 
@@ -582,7 +584,7 @@ msgstr "Es ist noch kein Replay gespeichert"
 
 #: crates/onyxcast-core/src/engine/highlights.rs:334
 #: crates/onyxcast-core/src/engine/vertical.rs:361
-#: crates/onyxcast-core/src/engine.rs:1223
+#: crates/onyxcast-core/src/engine.rs:1224
 #: crates/onyxcast-ui/src/docking.rs:1529
 #: crates/onyxcast-ui/src/highlights.rs:440
 msgid "Preview unavailable: {0}"
@@ -719,7 +721,7 @@ msgid "Start recording first"
 msgstr "Zuerst die Aufnahme starten"
 
 #: crates/onyxcast-core/src/engine/recording.rs:279
-#: crates/onyxcast-ui/src/settings_window.rs:1805
+#: crates/onyxcast-ui/src/settings_window.rs:1834
 msgid "Resume the recording first, then split"
 msgstr "Zuerst die Aufnahme fortsetzen, dann teilen"
 
@@ -737,7 +739,7 @@ msgid "The replay buffer failed to start: {0}"
 msgstr "Der Wiederholungspuffer konnte nicht gestartet werden: {0}"
 
 #: crates/onyxcast-core/src/engine/replay.rs:81
-#: crates/onyxcast-core/src/engine.rs:2530
+#: crates/onyxcast-core/src/engine.rs:2531
 msgid "cannot create {0}: {1}"
 msgstr "{0} kann nicht erstellt werden: {1}"
 
@@ -770,27 +772,27 @@ msgstr "Screenshot gespeichert unter {0}"
 msgid "The screenshot failed: {0}"
 msgstr "Der Screenshot ist fehlgeschlagen: {0}"
 
-#: crates/onyxcast-core/src/engine/selective.rs:136
+#: crates/onyxcast-core/src/engine/selective.rs:137
 msgid "“{0}” stays in the recording or replay buffer that runs now: it started with the stream's picture. It is left out from the next one on."
 msgstr "„{0}“ bleibt in der Aufnahme oder dem Wiederholungspuffer, der gerade läuft: Gestartet wurde mit dem Bild des Streams. Ab dem nächsten Mal fehlt die Quelle dort."
 
-#: crates/onyxcast-core/src/engine/selective.rs:140
+#: crates/onyxcast-core/src/engine/selective.rs:141
 msgid "“{0}” is gone from the stream. The recording or replay buffer that runs now started with the stream's picture, so it is missing there too until the next one."
 msgstr "„{0}“ ist aus dem Stream verschwunden. Die laufende Aufnahme oder der Wiederholungspuffer wurde mit dem Bild des Streams gestartet, deshalb fehlt die Quelle bis zum nächsten Mal auch dort."
 
-#: crates/onyxcast-core/src/engine/selective.rs:147
+#: crates/onyxcast-core/src/engine/selective.rs:148
 msgid "The recording gets a picture of its own now, encoded separately from the stream. That takes some more of the graphics card. The sound is the same in both."
 msgstr "Die Aufnahme bekommt jetzt ein eigenes Bild, das getrennt vom Stream kodiert wird. Das belastet die Grafikkarte etwas mehr. Der Ton ist in beiden gleich."
 
-#: crates/onyxcast-core/src/engine/selective.rs:204
+#: crates/onyxcast-core/src/engine/selective.rs:205
 msgid "The graphics card can't encode the recording's own picture as well ({0}); the processor does it with x264 instead"
 msgstr "Die Grafikkarte kann das eigene Bild der Aufnahme nicht zusätzlich kodieren ({0}); das übernimmt der Prozessor mit x264"
 
-#: crates/onyxcast-core/src/engine/selective.rs:209
+#: crates/onyxcast-core/src/engine/selective.rs:210
 msgid "The recording can't get a picture of its own ({0}), so it shows what the stream shows"
 msgstr "Die Aufnahme kann kein eigenes Bild bekommen ({0}) und zeigt deshalb dasselbe wie der Stream"
 
-#: crates/onyxcast-core/src/engine/selective.rs:283
+#: crates/onyxcast-core/src/engine/selective.rs:284
 msgid "The recording's picture can't be shown: {0}"
 msgstr "Das Bild der Aufnahme kann nicht angezeigt werden: {0}"
 
@@ -910,17 +912,17 @@ msgid "Slide over the nearest edge"
 msgstr "Über den nächsten Rand schieben"
 
 #: crates/onyxcast-core/src/engine/transitions.rs:429
-#: crates/onyxcast-core/src/engine.rs:1470
+#: crates/onyxcast-core/src/engine.rs:1471
 msgid "A name can't be empty"
 msgstr "Ein Name darf nicht leer sein"
 
 #: crates/onyxcast-core/src/engine/transitions.rs:432
-#: crates/onyxcast-core/src/engine.rs:1473
+#: crates/onyxcast-core/src/engine.rs:1474
 msgid "A name can have at most {0} characters"
 msgstr "Ein Name darf höchstens {0} Zeichen lang sein"
 
 #: crates/onyxcast-core/src/engine/transitions.rs:438
-#: crates/onyxcast-core/src/engine.rs:1479
+#: crates/onyxcast-core/src/engine.rs:1480
 msgid "A name can't contain control characters"
 msgstr "Ein Name darf keine Steuerzeichen enthalten"
 
@@ -928,19 +930,19 @@ msgstr "Ein Name darf keine Steuerzeichen enthalten"
 msgid "There is already a transition called “{0}”"
 msgstr "Es gibt bereits einen Übergang namens „{0}“"
 
-#: crates/onyxcast-core/src/engine/undo.rs:750
+#: crates/onyxcast-core/src/engine/undo.rs:751
 msgid "Nothing is left to undo here: {0}"
 msgstr "Hier gibt es nichts mehr rückgängig zu machen: {0}"
 
-#: crates/onyxcast-core/src/engine/undo.rs:752
+#: crates/onyxcast-core/src/engine/undo.rs:753
 msgid "Nothing is left to redo here: {0}"
 msgstr "Hier gibt es nichts mehr zu wiederholen: {0}"
 
-#: crates/onyxcast-core/src/engine/undo.rs:777
+#: crates/onyxcast-core/src/engine/undo.rs:778
 msgid "Undone in the scene “{0}”: {1}"
 msgstr "In der Szene „{0}“ rückgängig gemacht: {1}"
 
-#: crates/onyxcast-core/src/engine/undo.rs:779
+#: crates/onyxcast-core/src/engine/undo.rs:780
 msgid "Redone in the scene “{0}”: {1}"
 msgstr "In der Szene „{0}“ wiederholt: {1}"
 
@@ -981,7 +983,7 @@ msgid "The virtual camera was not installed: {0}"
 msgstr "Die virtuelle Kamera wurde nicht installiert: {0}"
 
 #: crates/onyxcast-core/src/engine.rs:222
-#: crates/onyxcast-core/src/engine.rs:1355
+#: crates/onyxcast-core/src/engine.rs:1356
 #: crates/onyxcast-core/src/settings.rs:326
 #: crates/onyxcast-ui/src/add_source.rs:488
 #: crates/onyxcast-ui/ui/acts.slint:102
@@ -998,167 +1000,167 @@ msgid "The profile's video settings failed ({0}); using 1920×1080 at 60 fps"
 msgstr "Die Videoeinstellungen des Profils sind fehlgeschlagen ({0}); 1920×1080 bei 60 FPS wird verwendet"
 
 #: crates/onyxcast-core/src/engine.rs:478
-#: crates/onyxcast-core/src/engine.rs:2333
+#: crates/onyxcast-core/src/engine.rs:2334
 msgid "Voice activation"
 msgstr "Sprachaktivierung"
 
-#: crates/onyxcast-core/src/engine.rs:1109
+#: crates/onyxcast-core/src/engine.rs:1110
 msgid "“{0}” is damaged and can't be shown; choose another file"
 msgstr "„{0}“ ist beschädigt und kann nicht angezeigt werden; wähle eine andere Datei"
 
-#: crates/onyxcast-core/src/engine.rs:1113
+#: crates/onyxcast-core/src/engine.rs:1114
 msgid "“{0}” is an animated WebP, which can't be shown here; save it as a GIF"
 msgstr "„{0}“ ist ein animiertes WebP, das hier nicht angezeigt werden kann; speichere es als GIF"
 
-#: crates/onyxcast-core/src/engine.rs:1162
+#: crates/onyxcast-core/src/engine.rs:1163
 msgid "{0} runs as administrator, so Game Capture can't reach it. Start Onyxcast as administrator too (right-click, Run as administrator), or use Window Capture instead."
 msgstr "{0} läuft als Administrator, daher kann die Spielaufnahme nicht darauf zugreifen. Onyxcast ebenfalls als Administrator starten (Rechtsklick, Als Administrator ausführen) oder stattdessen die Fensteraufnahme verwenden."
 
-#: crates/onyxcast-core/src/engine.rs:1237
+#: crates/onyxcast-core/src/engine.rs:1238
 msgid "NVENC is not available on this PC; using x264"
 msgstr "NVENC ist auf diesem PC nicht verfügbar; x264 wird verwendet"
 
-#: crates/onyxcast-core/src/engine.rs:1244
+#: crates/onyxcast-core/src/engine.rs:1245
 msgid "This PC's graphics card can't encode {0}; recordings stay H.264"
 msgstr "Die Grafikkarte in diesem PC kann kein {0}; Aufnahmen bleiben H.264"
 
-#: crates/onyxcast-core/src/engine.rs:1250
+#: crates/onyxcast-core/src/engine.rs:1251
 msgid "The new stream delay applies the next time the stream starts"
 msgstr "Die neue Streamverzögerung gilt beim nächsten Streamstart"
 
-#: crates/onyxcast-core/src/engine.rs:1278
+#: crates/onyxcast-core/src/engine.rs:1279
 msgid "New video settings apply when streaming, recording, the replay buffer and the virtual camera have stopped"
 msgstr "Neue Videoeinstellungen gelten, sobald Stream, Aufnahme, Wiederholungspuffer und virtuelle Kamera beendet sind"
 
-#: crates/onyxcast-core/src/engine.rs:1320
+#: crates/onyxcast-core/src/engine.rs:1321
 msgid "Video settings could not be applied: {0}"
 msgstr "Videoeinstellungen konnten nicht übernommen werden: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:1366
+#: crates/onyxcast-core/src/engine.rs:1367
 msgid "Could not add a scene: {0}"
 msgstr "Szene konnte nicht hinzugefügt werden: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:1385
+#: crates/onyxcast-core/src/engine.rs:1386
 msgid "The last scene can't be removed"
 msgstr "Die letzte Szene kann nicht entfernt werden"
 
-#: crates/onyxcast-core/src/engine.rs:1485
-#: crates/onyxcast-core/src/engine.rs:1621
+#: crates/onyxcast-core/src/engine.rs:1486
+#: crates/onyxcast-core/src/engine.rs:1622
 msgid "\"{0}\" is already the name of a scene or source"
 msgstr "„{0}“ ist bereits der Name einer Szene oder Quelle"
 
-#: crates/onyxcast-core/src/engine.rs:1522
+#: crates/onyxcast-core/src/engine.rs:1523
 msgid "Could not rename the scene: {0}"
 msgstr "Szene konnte nicht umbenannt werden: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:1559
+#: crates/onyxcast-core/src/engine.rs:1560
 msgid "Could not rename {0}: {1}"
 msgstr "{0} konnte nicht umbenannt werden: {1}"
 
-#: crates/onyxcast-core/src/engine.rs:1618
+#: crates/onyxcast-core/src/engine.rs:1619
 msgid "Could not add {0}: invalid name"
 msgstr "{0} konnte nicht hinzugefügt werden: ungültiger Name"
 
-#: crates/onyxcast-core/src/engine.rs:1631
+#: crates/onyxcast-core/src/engine.rs:1632
 msgid "Could not add {0}: invalid settings"
 msgstr "{0} konnte nicht hinzugefügt werden: ungültige Einstellungen"
 
-#: crates/onyxcast-core/src/engine.rs:1649
-#: crates/onyxcast-core/src/engine.rs:1693
+#: crates/onyxcast-core/src/engine.rs:1650
+#: crates/onyxcast-core/src/engine.rs:1694
 msgid "Could not add {0}: {1}"
 msgstr "{0} konnte nicht hinzugefügt werden: {1}"
 
-#: crates/onyxcast-core/src/engine.rs:2121
+#: crates/onyxcast-core/src/engine.rs:2122
 msgid "Scene collection “{0}” could not be loaded ({1}); starting it anew. The old file is kept as {2}"
 msgstr "Szenensammlung „{0}“ konnte nicht geladen werden ({1}); sie wird neu begonnen. Die alte Datei bleibt als {2} erhalten"
 
-#: crates/onyxcast-core/src/engine.rs:2157
+#: crates/onyxcast-core/src/engine.rs:2158
 msgid "it has no scenes"
 msgstr "sie enthält keine Szenen"
 
-#: crates/onyxcast-core/src/engine.rs:2216
+#: crates/onyxcast-core/src/engine.rs:2217
 msgid "Some sources need plugins that aren't installed and show nothing: {0}"
 msgstr "Einige Quellen benötigen Plugins, die nicht installiert sind, und zeigen nichts an: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2240
-#: crates/onyxcast-ui/src/settings_window.rs:114
+#: crates/onyxcast-core/src/engine.rs:2241
+#: crates/onyxcast-ui/src/settings_window.rs:115
 msgid "The only scene collection can't be deleted"
 msgstr "Die einzige Szenensammlung kann nicht gelöscht werden"
 
-#: crates/onyxcast-core/src/engine.rs:2248
-#: crates/onyxcast-ui/src/settings_window.rs:97
+#: crates/onyxcast-core/src/engine.rs:2249
+#: crates/onyxcast-ui/src/settings_window.rs:98
 msgid "Scene collection “{0}” deleted"
 msgstr "Szenensammlung „{0}“ gelöscht"
 
-#: crates/onyxcast-core/src/engine.rs:2249
+#: crates/onyxcast-core/src/engine.rs:2250
 msgid "Could not delete “{0}”: {1}"
 msgstr "„{0}“ konnte nicht gelöscht werden: {1}"
 
-#: crates/onyxcast-core/src/engine.rs:2518
+#: crates/onyxcast-core/src/engine.rs:2519
 msgid "Recording failed to start: {0}"
 msgstr "Aufnahme konnte nicht gestartet werden: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2670
+#: crates/onyxcast-core/src/engine.rs:2671
 msgid "Recording saved to {0}, the vertical picture to {1}"
 msgstr "Aufnahme gespeichert in {0}, das Hochformat in {1}"
 
-#: crates/onyxcast-core/src/engine.rs:2675
+#: crates/onyxcast-core/src/engine.rs:2676
 msgid "Recording saved to {0}"
 msgstr "Aufnahme gespeichert unter {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2678
+#: crates/onyxcast-core/src/engine.rs:2679
 msgid "Recording stopped with an error: {0}"
 msgstr "Aufnahme mit einem Fehler beendet: {0}"
 
-#: crates/onyxcast-core/src/engine.rs:2682
+#: crates/onyxcast-core/src/engine.rs:2683
 msgid "The recording did not finish in time; the file may be cut short"
 msgstr "Die Aufnahme wurde nicht rechtzeitig abgeschlossen; die Datei ist möglicherweise unvollständig"
 
-#: crates/onyxcast-core/src/engine.rs:2819
+#: crates/onyxcast-core/src/engine.rs:2820
 msgid "unknown encoder"
 msgstr "unbekannter Encoder"
 
-#: crates/onyxcast-core/src/engine.rs:2826
+#: crates/onyxcast-core/src/engine.rs:2827
 msgid "it ended normally"
 msgstr "normal beendet"
 
-#: crates/onyxcast-core/src/engine.rs:2827
+#: crates/onyxcast-core/src/engine.rs:2828
 msgid "the server address is invalid"
 msgstr "die Serveradresse ist ungültig"
 
-#: crates/onyxcast-core/src/engine.rs:2828
+#: crates/onyxcast-core/src/engine.rs:2829
 msgid "could not connect to the server (check the address and your connection)"
 msgstr "keine Verbindung zum Server möglich (Adresse und Internetverbindung prüfen)"
 
-#: crates/onyxcast-core/src/engine.rs:2829
+#: crates/onyxcast-core/src/engine.rs:2830
 msgid "the server rejected the stream (check the stream key)"
 msgstr "der Server hat den Stream abgelehnt (Streamschlüssel prüfen)"
 
-#: crates/onyxcast-core/src/engine.rs:2830
+#: crates/onyxcast-core/src/engine.rs:2831
 msgid "the connection to the server was lost"
 msgstr "die Verbindung zum Server wurde unterbrochen"
 
-#: crates/onyxcast-core/src/engine.rs:2831
+#: crates/onyxcast-core/src/engine.rs:2832
 msgid "the server doesn't support these settings"
 msgstr "der Server unterstützt diese Einstellungen nicht"
 
-#: crates/onyxcast-core/src/engine.rs:2832
+#: crates/onyxcast-core/src/engine.rs:2833
 msgid "the disk is full"
 msgstr "der Datenträger ist voll"
 
-#: crates/onyxcast-core/src/engine.rs:2833
+#: crates/onyxcast-core/src/engine.rs:2834
 msgid "the encoder failed"
 msgstr "der Encoder ist fehlgeschlagen"
 
-#: crates/onyxcast-core/src/engine.rs:2834
+#: crates/onyxcast-core/src/engine.rs:2835
 msgid "an error occurred"
 msgstr "ein Fehler ist aufgetreten"
 
-#: crates/onyxcast-core/src/engine.rs:2946
+#: crates/onyxcast-core/src/engine.rs:2947
 msgid "Background removal"
 msgstr "Hintergrund entfernen"
 
-#: crates/onyxcast-core/src/engine.rs:2947
+#: crates/onyxcast-core/src/engine.rs:2948
 #: crates/onyxcast-ui/src/caption_source.rs:95
 #: crates/onyxcast-ui/src/chat_overlay.rs:164
 #: crates/onyxcast-ui/src/look.rs:123
@@ -1166,50 +1168,50 @@ msgstr "Hintergrund entfernen"
 msgid "Background"
 msgstr "Hintergrund"
 
-#: crates/onyxcast-core/src/engine.rs:2948
+#: crates/onyxcast-core/src/engine.rs:2949
 msgctxt "background"
 msgid "Transparent"
 msgstr "Durchsichtig"
 
-#: crates/onyxcast-core/src/engine.rs:2949
+#: crates/onyxcast-core/src/engine.rs:2950
 msgctxt "background"
 msgid "Blurred"
 msgstr "Unscharf"
 
-#: crates/onyxcast-core/src/engine.rs:2950
+#: crates/onyxcast-core/src/engine.rs:2951
 msgid "Blur strength"
 msgstr "Stärke der Unschärfe"
 
-#: crates/onyxcast-core/src/engine.rs:2951
+#: crates/onyxcast-core/src/engine.rs:2952
 msgid "Cut closer to the person"
 msgstr "Näher an der Person ausschneiden"
 
-#: crates/onyxcast-core/src/engine.rs:2952
+#: crates/onyxcast-core/src/engine.rs:2953
 msgid "Edge softness"
 msgstr "Weiche Kanten"
 
-#: crates/onyxcast-core/src/engine.rs:2953
+#: crates/onyxcast-core/src/engine.rs:2954
 msgid "Smooth out flicker"
 msgstr "Flackern glätten"
 
-#: crates/onyxcast-core/src/engine.rs:2954
+#: crates/onyxcast-core/src/engine.rs:2955
 msgid "Updates per second"
 msgstr "Aktualisierungen pro Sekunde"
 
-#: crates/onyxcast-core/src/engine.rs:2955
+#: crates/onyxcast-core/src/engine.rs:2956
 msgid "Keeps who is in front of the camera and hides what is behind them, without a green screen. Good light helps. More updates per second follow movement better but take more of the processor."
 msgstr "Zeigt nur, wer vor der Kamera ist, und versteckt, was dahinter ist, ganz ohne Greenscreen. Gutes Licht hilft. Mehr Aktualisierungen pro Sekunde folgen Bewegungen besser, brauchen aber mehr Prozessorleistung."
 
-#: crates/onyxcast-core/src/engine.rs:2964
+#: crates/onyxcast-core/src/engine.rs:2965
 #: crates/onyxcast-core/src/sources.rs:147
 msgid "VTube Studio"
 msgstr "VTube Studio"
 
-#: crates/onyxcast-core/src/engine.rs:2965
+#: crates/onyxcast-core/src/engine.rs:2966
 msgid "Sender"
 msgstr "Sender"
 
-#: crates/onyxcast-core/src/engine.rs:2966
+#: crates/onyxcast-core/src/engine.rs:2967
 msgid "Automatic (VTube Studio first)"
 msgstr "Automatisch (VTube Studio zuerst)"
 
@@ -1383,8 +1385,8 @@ msgstr "Profilnamen bestehen aus Buchstaben, Ziffern, Leerzeichen, - _ . (bis zu
 
 #: crates/onyxcast-core/src/recommend.rs:64
 #: crates/onyxcast-ui/src/settings_window/search.rs:195
-#: crates/onyxcast-ui/src/settings_window.rs:1339
-#: crates/onyxcast-ui/ui/settings.slint:2106
+#: crates/onyxcast-ui/src/settings_window.rs:1367
+#: crates/onyxcast-ui/ui/settings.slint:2118
 msgid "Canvas"
 msgstr "Leinwand"
 
@@ -1400,7 +1402,7 @@ msgid "Encoder"
 msgstr "Encoder"
 
 #: crates/onyxcast-core/src/recommend.rs:67
-#: crates/onyxcast-ui/src/settings_window.rs:407
+#: crates/onyxcast-ui/src/settings_window.rs:408
 msgid "Video bitrate"
 msgstr "Videobitrate"
 
@@ -1409,12 +1411,12 @@ msgid "Keyframes"
 msgstr "Keyframes"
 
 #: crates/onyxcast-core/src/recommend.rs:69
-#: crates/onyxcast-ui/src/settings_window.rs:408
+#: crates/onyxcast-ui/src/settings_window.rs:409
 msgid "Audio bitrate"
 msgstr "Audiobitrate"
 
 #: crates/onyxcast-core/src/recommend.rs:70
-#: crates/onyxcast-ui/src/settings_window.rs:1334
+#: crates/onyxcast-ui/src/settings_window.rs:1362
 msgid "Recording quality"
 msgstr "Aufnahmequalität"
 
@@ -1600,24 +1602,24 @@ msgstr "Quelle"
 msgid "Multiview"
 msgstr "Multiview"
 
-#: crates/onyxcast-core/src/settings.rs:895
+#: crates/onyxcast-core/src/settings.rs:902
 #: crates/onyxcast-ui/src/settings_window/search.rs:85
 #: crates/onyxcast-ui/ui/settings.slint:291
 msgid "General"
 msgstr "Allgemein"
 
-#: crates/onyxcast-core/src/settings.rs:896
+#: crates/onyxcast-core/src/settings.rs:903
 #: crates/onyxcast-ui/src/dock.rs:425
 #: crates/onyxcast-ui/src/wizard.rs:935
 msgid "Scenes"
 msgstr "Szenen"
 
-#: crates/onyxcast-core/src/settings.rs:897
+#: crates/onyxcast-core/src/settings.rs:904
 #: crates/onyxcast-ui/src/dock.rs:433
 msgid "Transitions"
 msgstr "Szenenübergänge"
 
-#: crates/onyxcast-core/src/settings.rs:898
+#: crates/onyxcast-core/src/settings.rs:905
 #: crates/onyxcast-ui/src/library.rs:18
 #: crates/onyxcast-ui/src/settings_window/search.rs:90
 #: crates/onyxcast-ui/src/settings_window/search.rs:144
@@ -1625,144 +1627,148 @@ msgstr "Szenenübergänge"
 msgid "Audio"
 msgstr "Audio"
 
-#: crates/onyxcast-core/src/settings.rs:943
+#: crates/onyxcast-core/src/settings.rs:951
 msgid "Start/stop streaming"
 msgstr "Stream starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:944
+#: crates/onyxcast-core/src/settings.rs:952
 msgid "Start/stop recording"
 msgstr "Aufnahme starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:945
+#: crates/onyxcast-core/src/settings.rs:953
 msgid "Pause/resume recording"
 msgstr "Aufnahme pausieren/fortsetzen"
 
-#: crates/onyxcast-core/src/settings.rs:946
+#: crates/onyxcast-core/src/settings.rs:954
 #: crates/onyxcast-ui/ui/panels.slint:1055
 msgid "Split recording"
 msgstr "Aufnahme teilen"
 
-#: crates/onyxcast-core/src/settings.rs:947
+#: crates/onyxcast-core/src/settings.rs:955
 msgid "Start/stop the replay buffer"
 msgstr "Wiederholungspuffer starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:948
+#: crates/onyxcast-core/src/settings.rs:956
 #: crates/onyxcast-ui/ui/panels.slint:1089
 #: crates/onyxcast-ui/ui/tray.slint:64
 msgid "Save replay"
 msgstr "Replay speichern"
 
-#: crates/onyxcast-core/src/settings.rs:949
+#: crates/onyxcast-core/src/settings.rs:957
 msgid "Play the last replay in the stream, or stop it"
 msgstr "Letztes Replay im Stream abspielen oder stoppen"
 
-#: crates/onyxcast-core/src/settings.rs:950
+#: crates/onyxcast-core/src/settings.rs:958
 msgid "Start/stop the virtual camera"
 msgstr "Virtuelle Kamera starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:952
+#: crates/onyxcast-core/src/settings.rs:960
 msgid "Mute/unmute Desktop Audio"
 msgstr "Desktop-Audio stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:953
+#: crates/onyxcast-core/src/settings.rs:961
 msgid "Mute/unmute Desktop Audio 2"
 msgstr "Desktop-Audio 2 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:954
+#: crates/onyxcast-core/src/settings.rs:962
 msgid "Mute/unmute Mic/Aux"
 msgstr "Mikrofon/AUX stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:955
+#: crates/onyxcast-core/src/settings.rs:963
 msgid "Mute/unmute Mic/Aux 2"
 msgstr "Mikrofon/AUX 2 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:956
+#: crates/onyxcast-core/src/settings.rs:964
 msgid "Mute/unmute Mic/Aux 3"
 msgstr "Mikrofon/AUX 3 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:957
+#: crates/onyxcast-core/src/settings.rs:965
 msgid "Mute/unmute Mic/Aux 4"
 msgstr "Mikrofon/AUX 4 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:959
+#: crates/onyxcast-core/src/settings.rs:967
 msgid "Mini mode on/off"
 msgstr "Mini-Modus ein/aus"
 
-#: crates/onyxcast-core/src/settings.rs:960
+#: crates/onyxcast-core/src/settings.rs:968
 msgid "Transition (studio mode)"
 msgstr "Übergang (Studio-Modus)"
 
-#: crates/onyxcast-core/src/settings.rs:961
+#: crates/onyxcast-core/src/settings.rs:969
 msgid "Screenshot of the program"
 msgstr "Screenshot des Programms"
 
-#: crates/onyxcast-core/src/settings.rs:962
+#: crates/onyxcast-core/src/settings.rs:970
 msgid "Set a Twitch stream marker"
 msgstr "Twitch-Stream-Markierung setzen"
 
-#: crates/onyxcast-core/src/settings.rs:963
+#: crates/onyxcast-core/src/settings.rs:971
 msgid "Create a Twitch clip"
 msgstr "Twitch-Clip erstellen"
 
-#: crates/onyxcast-core/src/settings.rs:964
+#: crates/onyxcast-core/src/settings.rs:972
 msgid "Shoutout to the last raider"
 msgstr "Shoutout für den letzten Raider"
 
-#: crates/onyxcast-core/src/settings.rs:965
+#: crates/onyxcast-core/src/settings.rs:973
 msgid "Automatic scene switching on/off"
 msgstr "Automatischer Szenenwechsel an/aus"
 
-#: crates/onyxcast-core/src/settings.rs:966
+#: crates/onyxcast-core/src/settings.rs:974
 msgid "Camera: hold/release autofocus"
 msgstr "Kamera: Autofokus halten/loslassen"
 
-#: crates/onyxcast-core/src/settings.rs:967
+#: crates/onyxcast-core/src/settings.rs:975
 msgid "Camera: start/stop recording in the camera"
 msgstr "Kamera: Aufnahme in der Kamera starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:968
+#: crates/onyxcast-core/src/settings.rs:976
 msgid "Live captions on/off"
 msgstr "Live-Untertitel ein/aus"
 
-#: crates/onyxcast-core/src/settings.rs:969
+#: crates/onyxcast-core/src/settings.rs:977
 msgid "Start/pause the countdown or stopwatch"
 msgstr "Countdown oder Stoppuhr starten/anhalten"
 
-#: crates/onyxcast-core/src/settings.rs:970
+#: crates/onyxcast-core/src/settings.rs:978
 msgid "Reset the countdown or stopwatch"
 msgstr "Countdown oder Stoppuhr zurücksetzen"
 
-#: crates/onyxcast-core/src/settings.rs:971
+#: crates/onyxcast-core/src/settings.rs:979
 msgid "Win/loss counter: a win"
 msgstr "Sieg/Niederlage-Zähler: ein Sieg"
 
-#: crates/onyxcast-core/src/settings.rs:972
+#: crates/onyxcast-core/src/settings.rs:980
 msgid "Win/loss counter: a loss"
 msgstr "Sieg/Niederlage-Zähler: eine Niederlage"
 
-#: crates/onyxcast-core/src/settings.rs:973
+#: crates/onyxcast-core/src/settings.rs:981
 msgid "Win/loss counter: reset"
 msgstr "Sieg/Niederlage-Zähler: zurücksetzen"
 
-#: crates/onyxcast-core/src/settings.rs:974
+#: crates/onyxcast-core/src/settings.rs:982
 msgid "Open/close the program projector"
 msgstr "Programm-Projektor öffnen/schließen"
 
-#: crates/onyxcast-core/src/settings.rs:975
+#: crates/onyxcast-core/src/settings.rs:983
 msgid "Open/close the preview projector"
 msgstr "Vorschau-Projektor öffnen/schließen"
 
-#: crates/onyxcast-core/src/settings.rs:976
+#: crates/onyxcast-core/src/settings.rs:984
 msgid "Open/close the multiview projector"
 msgstr "Multiview-Projektor öffnen/schließen"
 
-#: crates/onyxcast-core/src/settings.rs:977
+#: crates/onyxcast-core/src/settings.rs:985
 msgid "Close all projectors"
 msgstr "Alle Projektoren schließen"
 
-#: crates/onyxcast-core/src/settings.rs:978
+#: crates/onyxcast-core/src/settings.rs:986
 msgid "Spin the wheel"
 msgstr "Glücksrad drehen"
+
+#: crates/onyxcast-core/src/settings.rs:987
+msgid "Skip the alert that shows"
+msgstr "Gezeigten Alert überspringen"
 
 #: crates/onyxcast-core/src/sources.rs:129
 msgid "Display Capture"
@@ -2269,7 +2275,7 @@ msgstr "Die Anmeldung wurde abgelehnt. Du kannst diese Seite schließen."
 
 #: crates/onyxcast-services/src/lib.rs:357
 #: crates/onyxcast-services/src/twitch/notes.rs:66
-#: crates/onyxcast-ui/src/alerts.rs:170
+#: crates/onyxcast-ui/src/alerts.rs:329
 #: crates/onyxcast-ui/src/names.rs:120
 #: crates/onyxcast-ui/src/train_source.rs:317
 msgid "Anonymous"
@@ -3591,7 +3597,7 @@ msgid "Recently used"
 msgstr "Zuletzt verwendet"
 
 #: crates/onyxcast-ui/src/alert_window.rs:73
-#: crates/onyxcast-ui/ui/settings.slint:2510
+#: crates/onyxcast-ui/ui/settings.slint:2606
 msgid "Follows"
 msgstr "Follower"
 
@@ -3619,7 +3625,7 @@ msgstr "Raids"
 
 #: crates/onyxcast-ui/src/alert_window.rs:79
 #: crates/onyxcast-ui/src/credits_source.rs:34
-#: crates/onyxcast-ui/ui/settings.slint:2510
+#: crates/onyxcast-ui/ui/settings.slint:2606
 msgid "Tips"
 msgstr "Spenden"
 
@@ -3627,7 +3633,7 @@ msgstr "Spenden"
 #: crates/onyxcast-ui/src/channel_points.rs:289
 #: crates/onyxcast-ui/src/settings_window/search.rs:211
 #: crates/onyxcast-ui/ui/channel_points.slint:190
-#: crates/onyxcast-ui/ui/settings.slint:2329
+#: crates/onyxcast-ui/ui/settings.slint:2341
 #: crates/onyxcast-ui/ui/watch.slint:516
 msgid "Channel points"
 msgstr "Kanalpunkte"
@@ -3686,19 +3692,19 @@ msgid "amount"
 msgstr "Betrag"
 
 #: crates/onyxcast-ui/src/alert_window.rs:379
-#: crates/onyxcast-ui/src/settings_window.rs:1487
+#: crates/onyxcast-ui/src/settings_window.rs:1515
 msgid "{0}: enter a number"
 msgstr "{0}: eine Zahl eingeben"
 
 #: crates/onyxcast-ui/src/alert_window.rs:381
 #: crates/onyxcast-ui/src/settings_window.rs:1132
-#: crates/onyxcast-ui/src/settings_window.rs:1489
+#: crates/onyxcast-ui/src/settings_window.rs:1517
 msgid "{0}: “{1}” can't be negative"
 msgstr "{0}: „{1}“ darf nicht negativ sein"
 
 #: crates/onyxcast-ui/src/alert_window.rs:382
 #: crates/onyxcast-ui/src/settings_window.rs:1133
-#: crates/onyxcast-ui/src/settings_window.rs:1499
+#: crates/onyxcast-ui/src/settings_window.rs:1527
 msgid "{0}: “{1}” is not a number"
 msgstr "{0}: „{1}“ ist keine Zahl"
 
@@ -3731,7 +3737,7 @@ msgid "{0}: another step begins at {1} too"
 msgstr "{0}: Eine andere Stufe beginnt auch bei {1}"
 
 #: crates/onyxcast-ui/src/alert_window.rs:591
-#: crates/onyxcast-ui/src/settings_window.rs:815
+#: crates/onyxcast-ui/src/settings_window.rs:817
 msgid "Test alert sent"
 msgstr "Test-Alert gesendet"
 
@@ -3749,23 +3755,35 @@ msgstr "Alert-Ton"
 msgid "Alert picture or video"
 msgstr "Bild oder Video für Alerts"
 
-#: crates/onyxcast-ui/src/alerts.rs:106
+#: crates/onyxcast-ui/src/alerts.rs:140
 msgid "Drink some water"
 msgstr "Trink etwas Wasser"
 
-#: crates/onyxcast-ui/src/alerts.rs:108
+#: crates/onyxcast-ui/src/alerts.rs:142
 msgid "This is a test alert"
 msgstr "Dies ist ein Test-Alert"
 
-#: crates/onyxcast-ui/src/alerts.rs:226
+#: crates/onyxcast-ui/src/alerts.rs:267
+msgid "Windows can't read the alerts aloud: {0}"
+msgstr "Windows kann die Alerts nicht vorlesen: {0}"
+
+#: crates/onyxcast-ui/src/alerts.rs:300
+msgid "The voice Windows uses"
+msgstr "Die Stimme, die Windows verwendet"
+
+#: crates/onyxcast-ui/src/alerts.rs:307
+msgid "{0} (not on this PC)"
+msgstr "{0} (nicht auf diesem PC)"
+
+#: crates/onyxcast-ui/src/alerts.rs:385
 msgid "The font “{0}” isn't on this PC, so the alerts use {1}"
 msgstr "Die Schrift „{0}“ gibt es auf diesem PC nicht, darum nehmen die Alerts {1}"
 
-#: crates/onyxcast-ui/src/alerts.rs:253
+#: crates/onyxcast-ui/src/alerts.rs:412
 msgid "“{0}” is missing, so the alerts come without it"
 msgstr "„{0}“ fehlt, darum kommen die Alerts ohne diese Datei"
 
-#: crates/onyxcast-ui/src/alerts.rs:255
+#: crates/onyxcast-ui/src/alerts.rs:414
 msgid "“{0}” is missing, so its alerts use the default look's instead"
 msgstr "„{0}“ fehlt, darum nehmen diese Alerts die Datei des Standard-Aussehens"
 
@@ -4032,8 +4050,8 @@ msgstr "Geschlossen"
 #: crates/onyxcast-ui/src/camera_texts.rs:85
 #: crates/onyxcast-ui/src/camera_texts.rs:117
 #: crates/onyxcast-ui/src/camera_texts.rs:130
-#: crates/onyxcast-ui/ui/settings.slint:1918
-#: crates/onyxcast-ui/ui/settings.slint:2160
+#: crates/onyxcast-ui/ui/settings.slint:1930
+#: crates/onyxcast-ui/ui/settings.slint:2172
 #: crates/onyxcast-ui/ui/widgets.slint:526
 msgid "Auto"
 msgstr "Auto"
@@ -4197,11 +4215,12 @@ msgstr "Spot {0}"
 #: crates/onyxcast-ui/src/remote.rs:509
 #: crates/onyxcast-ui/ui/audio_push.slint:99
 #: crates/onyxcast-ui/ui/guests.slint:278
-#: crates/onyxcast-ui/ui/settings.slint:2046
-#: crates/onyxcast-ui/ui/settings.slint:2250
-#: crates/onyxcast-ui/ui/settings.slint:2320
-#: crates/onyxcast-ui/ui/settings.slint:2458
-#: crates/onyxcast-ui/ui/settings.slint:2510
+#: crates/onyxcast-ui/ui/settings.slint:2058
+#: crates/onyxcast-ui/ui/settings.slint:2262
+#: crates/onyxcast-ui/ui/settings.slint:2332
+#: crates/onyxcast-ui/ui/settings.slint:2470
+#: crates/onyxcast-ui/ui/settings.slint:2515
+#: crates/onyxcast-ui/ui/settings.slint:2606
 #: crates/onyxcast-ui/ui/widgets.slint:526
 msgid "Off"
 msgstr "Aus"
@@ -4421,9 +4440,9 @@ msgstr "„{0}“ entfernen?"
 #: crates/onyxcast-ui/ui/destinations.slint:208
 #: crates/onyxcast-ui/ui/panels.slint:557
 #: crates/onyxcast-ui/ui/panels.slint:813
-#: crates/onyxcast-ui/ui/settings.slint:1777
-#: crates/onyxcast-ui/ui/settings.slint:2418
-#: crates/onyxcast-ui/ui/settings.slint:2436
+#: crates/onyxcast-ui/ui/settings.slint:1789
+#: crates/onyxcast-ui/ui/settings.slint:2430
+#: crates/onyxcast-ui/ui/settings.slint:2448
 msgid "Remove"
 msgstr "Entfernen"
 
@@ -5000,8 +5019,8 @@ msgstr "Ohne sRGB, wie altes OBS"
 
 #: crates/onyxcast-ui/src/context_menu.rs:479
 #: crates/onyxcast-ui/src/context_menu.rs:748
-#: crates/onyxcast-ui/ui/settings.slint:1861
-#: crates/onyxcast-ui/ui/settings.slint:1870
+#: crates/onyxcast-ui/ui/settings.slint:1873
+#: crates/onyxcast-ui/ui/settings.slint:1882
 #: crates/onyxcast-ui/ui/widgets.slint:531
 msgid "Automatic"
 msgstr "Automatisch"
@@ -5112,8 +5131,8 @@ msgid "Record separately"
 msgstr "Separat aufnehmen"
 
 #: crates/onyxcast-ui/src/context_menu.rs:590
-#: crates/onyxcast-ui/ui/settings.slint:2480
-#: crates/onyxcast-ui/ui/settings.slint:2550
+#: crates/onyxcast-ui/ui/settings.slint:2492
+#: crates/onyxcast-ui/ui/settings.slint:2646
 msgid "Shown in"
 msgstr "Zu sehen in"
 
@@ -5238,7 +5257,7 @@ msgid "Double click goes live in studio mode"
 msgstr "Doppelklick schaltet im Studio-Modus live"
 
 #: crates/onyxcast-ui/src/context_menu.rs:806
-#: crates/onyxcast-ui/ui/settings.slint:1455
+#: crates/onyxcast-ui/ui/settings.slint:1467
 msgid "Duplicate"
 msgstr "Duplizieren"
 
@@ -5325,7 +5344,7 @@ msgstr "Immer im Vordergrund"
 #: crates/onyxcast-ui/ui/moderation.slint:446
 #: crates/onyxcast-ui/ui/properties.slint:1041
 #: crates/onyxcast-ui/ui/scene_switch.slint:347
-#: crates/onyxcast-ui/ui/settings.slint:3061
+#: crates/onyxcast-ui/ui/settings.slint:3157
 #: crates/onyxcast-ui/ui/transition.slint:99
 msgid "Close"
 msgstr "Schließen"
@@ -5504,7 +5523,7 @@ msgid "Subscribers"
 msgstr "Abonnenten"
 
 #: crates/onyxcast-ui/src/credits_source.rs:33
-#: crates/onyxcast-ui/ui/settings.slint:2510
+#: crates/onyxcast-ui/ui/settings.slint:2606
 msgid "Bits"
 msgstr "Bits"
 
@@ -5518,7 +5537,7 @@ msgstr "Mit Beispielnamen abspielen"
 
 #: crates/onyxcast-ui/src/credits_source.rs:52
 #: crates/onyxcast-ui/ui/channel_points.slint:369
-#: crates/onyxcast-ui/ui/settings.slint:2515
+#: crates/onyxcast-ui/ui/settings.slint:2611
 #: crates/onyxcast-ui/ui/twitch.slint:833
 msgid "Title"
 msgstr "Titel"
@@ -5544,6 +5563,8 @@ msgid "Start again at the end"
 msgstr "Am Ende wieder von vorn"
 
 #: crates/onyxcast-ui/src/credits_source.rs:81
+#: crates/onyxcast-ui/ui/settings.slint:2534
+#: crates/onyxcast-ui/ui/settings.slint:2536
 msgid "Speed"
 msgstr "Tempo"
 
@@ -6128,15 +6149,15 @@ msgstr "Layout-Datei {0} ist ungültig: {1}"
 msgid "Layout “{0}” not found"
 msgstr "Layout „{0}“ nicht gefunden"
 
-#: crates/onyxcast-ui/src/lib.rs:487
+#: crates/onyxcast-ui/src/lib.rs:488
 msgid "Plugins not loaded: {0}"
 msgstr "Plugins nicht geladen: {0}"
 
-#: crates/onyxcast-ui/src/lib.rs:1189
+#: crates/onyxcast-ui/src/lib.rs:1191
 msgid "Theme “{0}” reloaded"
 msgstr "Design „{0}“ neu geladen"
 
-#: crates/onyxcast-ui/src/lib.rs:1194
+#: crates/onyxcast-ui/src/lib.rs:1196
 msgid "Theme not reloaded: {0}"
 msgstr "Design nicht neu geladen: {0}"
 
@@ -6392,8 +6413,8 @@ msgid "For: {0}"
 msgstr "Für: {0}"
 
 #: crates/onyxcast-ui/src/missing.rs:73
-#: crates/onyxcast-ui/ui/settings.slint:2418
-#: crates/onyxcast-ui/ui/settings.slint:2436
+#: crates/onyxcast-ui/ui/settings.slint:2430
+#: crates/onyxcast-ui/ui/settings.slint:2448
 msgid "Use"
 msgstr "Verwenden"
 
@@ -7152,13 +7173,13 @@ msgid "{0}: reconnecting ({1})"
 msgstr "{0}: Verbindung wird wiederhergestellt ({1})"
 
 #: crates/onyxcast-ui/src/settings_window/destinations.rs:145
-#: crates/onyxcast-ui/src/settings_window.rs:278
+#: crates/onyxcast-ui/src/settings_window.rs:279
 #: crates/onyxcast-ui/src/wizard.rs:1153
 msgid "Custom…"
 msgstr "Benutzerdefiniert…"
 
 #: crates/onyxcast-ui/src/settings_window/destinations.rs:158
-#: crates/onyxcast-ui/src/settings_window.rs:315
+#: crates/onyxcast-ui/src/settings_window.rs:316
 #: crates/onyxcast-ui/src/wizard.rs:1180
 msgid "Server and stream key: {0}"
 msgstr "Server und Streamschlüssel: {0}"
@@ -7174,8 +7195,8 @@ msgstr "Noch kein Streamschlüssel"
 #: crates/onyxcast-ui/src/settings_window/destinations.rs:215
 #: crates/onyxcast-ui/src/settings_window/search.rs:143
 #: crates/onyxcast-ui/src/settings_window/search.rs:198
-#: crates/onyxcast-ui/ui/settings.slint:2137
-#: crates/onyxcast-ui/ui/settings.slint:2140
+#: crates/onyxcast-ui/ui/settings.slint:2149
+#: crates/onyxcast-ui/ui/settings.slint:2152
 msgid "Vertical picture"
 msgstr "Hochformat"
 
@@ -7188,12 +7209,12 @@ msgid "“{0}” and its stream key are removed when you save"
 msgstr "„{0}“ und der Streamschlüssel dazu werden beim Speichern entfernt"
 
 #: crates/onyxcast-ui/src/settings_window/destinations.rs:378
-#: crates/onyxcast-ui/src/settings_window.rs:847
+#: crates/onyxcast-ui/src/settings_window.rs:849
 msgid "Stream key removed"
 msgstr "Streamschlüssel entfernt"
 
 #: crates/onyxcast-ui/src/settings_window/destinations.rs:381
-#: crates/onyxcast-ui/src/settings_window.rs:849
+#: crates/onyxcast-ui/src/settings_window.rs:851
 msgid "Could not remove the key: {0}"
 msgstr "Der Schlüssel konnte nicht entfernt werden: {0}"
 
@@ -7203,7 +7224,7 @@ msgstr "Die Streamschlüssel der Ziele konnten nicht gespeichert werden: {0}"
 
 #: crates/onyxcast-ui/src/settings_window/enhanced.rs:25
 #: crates/onyxcast-ui/src/settings_window/search.rs:179
-#: crates/onyxcast-ui/ui/settings.slint:1844
+#: crates/onyxcast-ui/ui/settings.slint:1856
 msgid "Enhanced Broadcasting"
 msgstr "Enhanced Broadcasting"
 
@@ -7266,7 +7287,7 @@ msgstr "Tastenkürzel"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:93
 #: crates/onyxcast-ui/src/settings_window/search.rs:151
-#: crates/onyxcast-ui/src/settings_window/search.rs:229
+#: crates/onyxcast-ui/src/settings_window/search.rs:230
 #: crates/onyxcast-ui/ui/settings.slint:299
 msgid "Remote control"
 msgstr "Fernsteuerung"
@@ -7287,8 +7308,8 @@ msgstr "Szenensammlung"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:132
 #: crates/onyxcast-ui/src/settings_window/search.rs:164
-#: crates/onyxcast-ui/ui/settings.slint:1211
-#: crates/onyxcast-ui/ui/settings.slint:1217
+#: crates/onyxcast-ui/ui/settings.slint:1223
+#: crates/onyxcast-ui/ui/settings.slint:1229
 msgid "Language"
 msgstr "Sprache"
 
@@ -7306,8 +7327,8 @@ msgstr "Oberfläche"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:137
 #: crates/onyxcast-ui/src/settings_window/search.rs:170
-#: crates/onyxcast-ui/ui/settings.slint:1403
-#: crates/onyxcast-ui/ui/settings.slint:1406
+#: crates/onyxcast-ui/ui/settings.slint:1415
+#: crates/onyxcast-ui/ui/settings.slint:1418
 msgid "Theme"
 msgstr "Design"
 
@@ -7331,24 +7352,24 @@ msgstr "Konten"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:148
 #: crates/onyxcast-ui/src/settings_window/search.rs:217
-#: crates/onyxcast-ui/ui/settings.slint:2455
+#: crates/onyxcast-ui/ui/settings.slint:2467
 msgid "Alerts"
 msgstr "Alerts"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:149
-#: crates/onyxcast-ui/src/settings_window/search.rs:224
+#: crates/onyxcast-ui/src/settings_window/search.rs:225
 msgid "Goal bar"
 msgstr "Zielleiste"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:150
-#: crates/onyxcast-ui/src/settings_window/search.rs:226
+#: crates/onyxcast-ui/src/settings_window/search.rs:227
 msgid "Global hotkeys"
 msgstr "Globale Tastenkürzel"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:152
-#: crates/onyxcast-ui/src/settings_window/search.rs:234
+#: crates/onyxcast-ui/src/settings_window/search.rs:235
 #: crates/onyxcast-ui/ui/captions.slint:15
-#: crates/onyxcast-ui/ui/settings.slint:2823
+#: crates/onyxcast-ui/ui/settings.slint:2919
 msgid "Live captions"
 msgstr "Live-Untertitel"
 
@@ -7382,14 +7403,14 @@ msgid "Look for a new version once a day"
 msgstr "Täglich nach einer neuen Version sehen"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:169
-#: crates/onyxcast-ui/ui/settings.slint:1323
-#: crates/onyxcast-ui/ui/settings.slint:1327
+#: crates/onyxcast-ui/ui/settings.slint:1335
+#: crates/onyxcast-ui/ui/settings.slint:1339
 msgid "Interface size"
 msgstr "Größe der Oberfläche"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:171
-#: crates/onyxcast-ui/ui/settings.slint:1357
-#: crates/onyxcast-ui/ui/settings.slint:1361
+#: crates/onyxcast-ui/ui/settings.slint:1369
+#: crates/onyxcast-ui/ui/settings.slint:1373
 msgid "Chat text size"
 msgstr "Chat-Schriftgröße"
 
@@ -7397,15 +7418,15 @@ msgstr "Chat-Schriftgröße"
 #: crates/onyxcast-ui/src/wizard.rs:946
 #: crates/onyxcast-ui/ui/destinations.slint:47
 #: crates/onyxcast-ui/ui/destinations.slint:56
-#: crates/onyxcast-ui/ui/settings.slint:1670
-#: crates/onyxcast-ui/ui/settings.slint:1673
+#: crates/onyxcast-ui/ui/settings.slint:1682
+#: crates/onyxcast-ui/ui/settings.slint:1685
 #: crates/onyxcast-ui/ui/wizard.slint:271
 #: crates/onyxcast-ui/ui/wizard.slint:273
 msgid "Service"
 msgstr "Dienst"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:174
-#: crates/onyxcast-ui/ui/settings.slint:1685
+#: crates/onyxcast-ui/ui/settings.slint:1697
 #: crates/onyxcast-ui/ui/wizard.slint:282
 msgid "Show all services"
 msgstr "Alle Dienste anzeigen"
@@ -7416,10 +7437,10 @@ msgstr "Alle Dienste anzeigen"
 #: crates/onyxcast-ui/ui/destinations.slint:80
 #: crates/onyxcast-ui/ui/destinations.slint:89
 #: crates/onyxcast-ui/ui/destinations.slint:92
-#: crates/onyxcast-ui/ui/settings.slint:1696
-#: crates/onyxcast-ui/ui/settings.slint:1699
-#: crates/onyxcast-ui/ui/settings.slint:1731
-#: crates/onyxcast-ui/ui/settings.slint:1739
+#: crates/onyxcast-ui/ui/settings.slint:1708
+#: crates/onyxcast-ui/ui/settings.slint:1711
+#: crates/onyxcast-ui/ui/settings.slint:1743
+#: crates/onyxcast-ui/ui/settings.slint:1751
 #: crates/onyxcast-ui/ui/wizard.slint:290
 #: crates/onyxcast-ui/ui/wizard.slint:295
 #: crates/onyxcast-ui/ui/wizard.slint:317
@@ -7430,54 +7451,54 @@ msgstr "Server"
 #: crates/onyxcast-ui/src/settings_window/search.rs:176
 #: crates/onyxcast-ui/ui/destinations.slint:104
 #: crates/onyxcast-ui/ui/destinations.slint:108
-#: crates/onyxcast-ui/ui/settings.slint:1770
+#: crates/onyxcast-ui/ui/settings.slint:1782
 #: crates/onyxcast-ui/ui/wizard.slint:328
 #: crates/onyxcast-ui/ui/wizard.slint:330
 msgid "Stream key / token"
 msgstr "Streamschlüssel / Token"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:177
-#: crates/onyxcast-ui/ui/settings.slint:1788
+#: crates/onyxcast-ui/ui/settings.slint:1800
 msgid "Reconnect"
 msgstr "Neu verbinden"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:178
-#: crates/onyxcast-ui/src/settings_window.rs:1471
-#: crates/onyxcast-ui/ui/settings.slint:1812
+#: crates/onyxcast-ui/src/settings_window.rs:1499
+#: crates/onyxcast-ui/ui/settings.slint:1824
 msgid "Stream delay"
 msgstr "Streamverzögerung"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:182
-#: crates/onyxcast-ui/ui/settings.slint:1915
+#: crates/onyxcast-ui/ui/settings.slint:1927
 msgid "Video encoder"
 msgstr "Video-Encoder"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:183
-#: crates/onyxcast-ui/ui/settings.slint:1923
+#: crates/onyxcast-ui/ui/settings.slint:1935
 msgid "Stream bitrate"
 msgstr "Streambitrate"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:184
-#: crates/onyxcast-ui/ui/settings.slint:1942
-#: crates/onyxcast-ui/ui/settings.slint:1944
+#: crates/onyxcast-ui/ui/settings.slint:1954
+#: crates/onyxcast-ui/ui/settings.slint:1956
 msgid "Stream audio track"
 msgstr "Audiospur des Streams"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:185
-#: crates/onyxcast-ui/src/settings_window.rs:409
-#: crates/onyxcast-ui/src/settings_window.rs:1332
-#: crates/onyxcast-ui/ui/settings.slint:1953
+#: crates/onyxcast-ui/src/settings_window.rs:410
+#: crates/onyxcast-ui/src/settings_window.rs:1360
+#: crates/onyxcast-ui/ui/settings.slint:1965
 msgid "Keyframe interval"
 msgstr "Keyframe-Intervall"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:186
 #: crates/onyxcast-ui/ui/properties.slint:534
-#: crates/onyxcast-ui/ui/settings.slint:1969
+#: crates/onyxcast-ui/ui/settings.slint:1981
 msgid "Folder"
 msgstr "Ordner"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:187
-#: crates/onyxcast-ui/ui/settings.slint:1985
+#: crates/onyxcast-ui/ui/settings.slint:1997
 msgid "Format"
 msgstr "Format"
 
@@ -7487,64 +7508,64 @@ msgid "Convert recordings to MP4"
 msgstr "Aufnahmen in MP4 umwandeln"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:189
-#: crates/onyxcast-ui/ui/settings.slint:2008
+#: crates/onyxcast-ui/ui/settings.slint:2020
 msgid "Codec"
 msgstr "Codec"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:190
-#: crates/onyxcast-ui/ui/settings.slint:2019
+#: crates/onyxcast-ui/ui/settings.slint:2031
 msgid "Quality"
 msgstr "Qualität"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:191
-#: crates/onyxcast-ui/src/settings_window.rs:1335
-#: crates/onyxcast-ui/ui/settings.slint:2030
+#: crates/onyxcast-ui/src/settings_window.rs:1363
+#: crates/onyxcast-ui/ui/settings.slint:2042
 msgid "Replay buffer"
 msgstr "Wiederholungspuffer"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:192
-#: crates/onyxcast-ui/ui/settings.slint:2043
+#: crates/onyxcast-ui/ui/settings.slint:2055
 msgid "File splitting"
 msgstr "Dateiaufteilung"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:193
-#: crates/onyxcast-ui/ui/settings.slint:2077
+#: crates/onyxcast-ui/ui/settings.slint:2089
 msgid "Audio tracks"
 msgstr "Audiospuren"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:196
-#: crates/onyxcast-ui/src/settings_window.rs:1343
-#: crates/onyxcast-ui/ui/settings.slint:2113
+#: crates/onyxcast-ui/src/settings_window.rs:1371
+#: crates/onyxcast-ui/ui/settings.slint:2125
 msgid "Output (scaled)"
 msgstr "Ausgabe (skaliert)"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:197
-#: crates/onyxcast-ui/src/settings_window.rs:1346
-#: crates/onyxcast-ui/ui/settings.slint:2120
+#: crates/onyxcast-ui/src/settings_window.rs:1374
+#: crates/onyxcast-ui/ui/settings.slint:2132
 msgid "FPS"
 msgstr "FPS"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:199
-#: crates/onyxcast-ui/src/settings_window.rs:1385
-#: crates/onyxcast-ui/ui/settings.slint:2149
-#: crates/onyxcast-ui/ui/settings.slint:2151
+#: crates/onyxcast-ui/src/settings_window.rs:1413
+#: crates/onyxcast-ui/ui/settings.slint:2161
+#: crates/onyxcast-ui/ui/settings.slint:2163
 msgid "Vertical size"
 msgstr "Hochformat-Größe"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:200
-#: crates/onyxcast-ui/ui/settings.slint:2157
+#: crates/onyxcast-ui/ui/settings.slint:2169
 msgid "Vertical encoder"
 msgstr "Hochformat-Encoder"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:201
-#: crates/onyxcast-ui/src/settings_window.rs:1394
-#: crates/onyxcast-ui/ui/settings.slint:2165
-#: crates/onyxcast-ui/ui/settings.slint:2167
+#: crates/onyxcast-ui/src/settings_window.rs:1422
+#: crates/onyxcast-ui/ui/settings.slint:2177
+#: crates/onyxcast-ui/ui/settings.slint:2179
 msgid "Vertical bitrate"
 msgstr "Hochformat-Bitrate"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:202
-#: crates/onyxcast-ui/ui/settings.slint:2177
+#: crates/onyxcast-ui/ui/settings.slint:2189
 msgid "Vertical recording"
 msgstr "Hochformat-Aufnahme"
 
@@ -7553,36 +7574,36 @@ msgid "Audio devices"
 msgstr "Audiogeräte"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:205
-#: crates/onyxcast-ui/ui/settings.slint:2229
-#: crates/onyxcast-ui/ui/settings.slint:2232
+#: crates/onyxcast-ui/ui/settings.slint:2241
+#: crates/onyxcast-ui/ui/settings.slint:2244
 msgid "Monitoring device"
 msgstr "Mithörgerät"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:209
-#: crates/onyxcast-ui/ui/settings.slint:2274
+#: crates/onyxcast-ui/ui/settings.slint:2286
 msgid "Twitch Client ID"
 msgstr "Twitch-Client-ID"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:210
-#: crates/onyxcast-ui/ui/settings.slint:2317
+#: crates/onyxcast-ui/ui/settings.slint:2329
 msgid "Shoutout after raids"
 msgstr "Shoutout bei Raids"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:212
 #: crates/onyxcast-ui/ui/chat_bot.slint:164
 #: crates/onyxcast-ui/ui/chat_bot.slint:186
-#: crates/onyxcast-ui/ui/settings.slint:2352
-#: crates/onyxcast-ui/ui/settings.slint:2360
+#: crates/onyxcast-ui/ui/settings.slint:2364
+#: crates/onyxcast-ui/ui/settings.slint:2372
 msgid "Chat bot"
 msgstr "Chatbot"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:215
-#: crates/onyxcast-ui/ui/settings.slint:2411
+#: crates/onyxcast-ui/ui/settings.slint:2423
 msgid "Streamlabs token"
 msgstr "Streamlabs-Token"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:216
-#: crates/onyxcast-ui/ui/settings.slint:2429
+#: crates/onyxcast-ui/ui/settings.slint:2441
 msgid "StreamElements JWT"
 msgstr "StreamElements-JWT"
 
@@ -7600,68 +7621,72 @@ msgid "Alerts shown in"
 msgstr "Alerts zu sehen in"
 
 #: crates/onyxcast-ui/src/settings_window/search.rs:223
-#: crates/onyxcast-ui/ui/settings.slint:2494
+#: crates/onyxcast-ui/ui/settings.slint:2506
 msgid "Play alert sounds on my speakers"
 msgstr "Alert-Töne auch über die eigenen Lautsprecher abspielen"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:227
-#: crates/onyxcast-ui/ui/settings.slint:2604
+#: crates/onyxcast-ui/src/settings_window/search.rs:224
+msgid "Read alerts aloud"
+msgstr "Alerts vorlesen"
+
+#: crates/onyxcast-ui/src/settings_window/search.rs:228
+#: crates/onyxcast-ui/ui/settings.slint:2700
 msgid "In studio mode, go live at once"
 msgstr "Im Studio-Modus sofort live schalten"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:230
-#: crates/onyxcast-ui/ui/settings.slint:2717
-#: crates/onyxcast-ui/ui/settings.slint:2719
+#: crates/onyxcast-ui/src/settings_window/search.rs:231
+#: crates/onyxcast-ui/ui/settings.slint:2813
+#: crates/onyxcast-ui/ui/settings.slint:2815
 msgid "Port"
 msgstr "Port"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:231
-#: crates/onyxcast-ui/ui/settings.slint:2734
+#: crates/onyxcast-ui/src/settings_window/search.rs:232
+#: crates/onyxcast-ui/ui/settings.slint:2830
 msgid "Who may connect"
 msgstr "Wer sich verbinden darf"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:232
+#: crates/onyxcast-ui/src/settings_window/search.rs:233
 #: crates/onyxcast-ui/ui/camera.slint:772
 #: crates/onyxcast-ui/ui/camera.slint:775
-#: crates/onyxcast-ui/ui/settings.slint:2746
-#: crates/onyxcast-ui/ui/settings.slint:2756
+#: crates/onyxcast-ui/ui/settings.slint:2842
+#: crates/onyxcast-ui/ui/settings.slint:2852
 msgid "Password"
 msgstr "Passwort"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:235
-#: crates/onyxcast-ui/ui/settings.slint:2853
+#: crates/onyxcast-ui/src/settings_window/search.rs:236
+#: crates/onyxcast-ui/ui/settings.slint:2949
 msgid "Speech"
 msgstr "Gesprochene Sprache"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:236
-#: crates/onyxcast-ui/ui/settings.slint:2863
-#: crates/onyxcast-ui/ui/settings.slint:2879
+#: crates/onyxcast-ui/src/settings_window/search.rs:237
+#: crates/onyxcast-ui/ui/settings.slint:2959
+#: crates/onyxcast-ui/ui/settings.slint:2975
 msgid "Speech model"
 msgstr "Sprachmodell"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:237
-#: crates/onyxcast-ui/ui/settings.slint:2941
-#: crates/onyxcast-ui/ui/settings.slint:2944
+#: crates/onyxcast-ui/src/settings_window/search.rs:238
+#: crates/onyxcast-ui/ui/settings.slint:3037
+#: crates/onyxcast-ui/ui/settings.slint:3040
 msgid "Listen to"
 msgstr "Zuhören bei"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:238
-#: crates/onyxcast-ui/ui/settings.slint:2956
-#: crates/onyxcast-ui/ui/settings.slint:2958
+#: crates/onyxcast-ui/src/settings_window/search.rs:239
+#: crates/onyxcast-ui/ui/settings.slint:3052
+#: crates/onyxcast-ui/ui/settings.slint:3054
 msgid "Hidden words"
 msgstr "Verborgene Wörter"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:239
-#: crates/onyxcast-ui/ui/settings.slint:2978
+#: crates/onyxcast-ui/src/settings_window/search.rs:240
+#: crates/onyxcast-ui/ui/settings.slint:3074
 msgid "Send with the stream as closed captions"
 msgstr "Als zuschaltbare Untertitel mit dem Stream senden"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:240
-#: crates/onyxcast-ui/ui/settings.slint:2988
+#: crates/onyxcast-ui/src/settings_window/search.rs:241
+#: crates/onyxcast-ui/ui/settings.slint:3084
 msgid "Save next to the recording as subtitles"
 msgstr "Als Untertiteldatei neben der Aufnahme speichern"
 
-#: crates/onyxcast-ui/src/settings_window/search.rs:251
+#: crates/onyxcast-ui/src/settings_window/search.rs:252
 msgid "{0} › {1}"
 msgstr "{0} › {1}"
 
@@ -7840,184 +7865,194 @@ msgstr "Das Design „{0}“ löschen? Das lässt sich nicht rückgängig machen
 msgid "Theme not deleted: {0}"
 msgstr "Design nicht gelöscht: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:62
+#: crates/onyxcast-ui/src/settings_window.rs:63
 msgid "Profile “{0}” is active"
 msgstr "Profil „{0}“ ist aktiv"
 
-#: crates/onyxcast-ui/src/settings_window.rs:152
+#: crates/onyxcast-ui/src/settings_window.rs:153
 msgid "Collection “{0}” created with one scene"
 msgstr "Sammlung „{0}“ mit einer Szene erstellt"
 
-#: crates/onyxcast-ui/src/settings_window.rs:163
+#: crates/onyxcast-ui/src/settings_window.rs:164
 msgid "A collection called “{0}” already exists"
 msgstr "Eine Sammlung namens „{0}“ existiert bereits"
 
-#: crates/onyxcast-ui/src/settings_window.rs:190
+#: crates/onyxcast-ui/src/settings_window.rs:191
 msgid "Imported “{0}” as “{1}”"
 msgstr "„{0}“ als „{1}“ importiert"
 
-#: crates/onyxcast-ui/src/settings_window.rs:192
+#: crates/onyxcast-ui/src/settings_window.rs:193
 msgid "Imported “{0}” as “{1}” with {n} audio device"
 msgid_plural "Imported “{0}” as “{1}” with {n} audio devices"
 msgstr[0] "„{0}“ als „{1}“ mit {n} Audiogerät importiert"
 msgstr[1] "„{0}“ als „{1}“ mit {n} Audiogeräten importiert"
 
-#: crates/onyxcast-ui/src/settings_window.rs:349
+#: crates/onyxcast-ui/src/settings_window.rs:350
 msgid "Server set to {0} for {1}; change it above"
 msgstr "Server für {1} auf {0} gesetzt; oben änderbar"
 
-#: crates/onyxcast-ui/src/settings_window.rs:369
+#: crates/onyxcast-ui/src/settings_window.rs:370
 msgid "Server set to the usual address for {0}; check it against your dashboard"
 msgstr "Server auf die übliche Adresse für {0} gesetzt; mit dem Dashboard abgleichen"
 
-#: crates/onyxcast-ui/src/settings_window.rs:373
+#: crates/onyxcast-ui/src/settings_window.rs:374
 msgid "{0} gives each streamer their own server: enter it above"
 msgstr "{0} vergibt jedem Streamer einen eigenen Server: oben eingeben"
 
-#: crates/onyxcast-ui/src/settings_window.rs:377
+#: crates/onyxcast-ui/src/settings_window.rs:378
 msgid "Check that the server above is the one {0} shows you"
 msgstr "Prüfen, ob der Server oben dem von {0} angezeigten entspricht"
 
-#: crates/onyxcast-ui/src/settings_window.rs:423
+#: crates/onyxcast-ui/src/settings_window.rs:424
 msgid "Applied the recommended settings for {0}; Save keeps them"
 msgstr "Empfohlene Einstellungen für {0} übernommen; „Speichern“ behält sie bei"
 
-#: crates/onyxcast-ui/src/settings_window.rs:447
+#: crates/onyxcast-ui/src/settings_window.rs:448
 msgid "Disabled"
 msgstr "Deaktiviert"
 
-#: crates/onyxcast-ui/src/settings_window.rs:459
+#: crates/onyxcast-ui/src/settings_window.rs:460
 msgid "Default"
 msgstr "Standard"
 
-#: crates/onyxcast-ui/src/settings_window.rs:466
+#: crates/onyxcast-ui/src/settings_window.rs:467
 msgid "Unavailable device"
 msgstr "Nicht verfügbares Gerät"
 
-#: crates/onyxcast-ui/src/settings_window.rs:692
+#: crates/onyxcast-ui/src/settings_window.rs:693
 msgid "Deleting scene collection “{0}”…"
 msgstr "Szenensammlung „{0}“ wird gelöscht…"
 
-#: crates/onyxcast-ui/src/settings_window.rs:771
+#: crates/onyxcast-ui/src/settings_window.rs:772
 msgid "Token removed"
 msgstr "Token entfernt"
 
-#: crates/onyxcast-ui/src/settings_window.rs:773
+#: crates/onyxcast-ui/src/settings_window.rs:774
 msgid "Token stored; connecting"
 msgstr "Token gespeichert; Verbindung wird hergestellt"
 
-#: crates/onyxcast-ui/src/settings_window.rs:928
+#: crates/onyxcast-ui/src/settings_window.rs:930
 msgid "Recording folder"
 msgstr "Aufnahmeordner"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1143
+#: crates/onyxcast-ui/src/settings_window.rs:1145
+#: crates/onyxcast-ui/ui/settings.slint:2577
+msgid "Read aloud from so many bits"
+msgstr "Vorlesen ab so vielen Bits"
+
+#: crates/onyxcast-ui/src/settings_window.rs:1147
+#: crates/onyxcast-ui/ui/settings.slint:2586
+msgid "Read aloud from a tip of"
+msgstr "Vorlesen ab einer Spende von"
+
+#: crates/onyxcast-ui/src/settings_window.rs:1171
 msgid "Goal progress"
 msgstr "Zielfortschritt"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1144
+#: crates/onyxcast-ui/src/settings_window.rs:1172
 msgid "Goal target"
 msgstr "Zielwert"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1147
+#: crates/onyxcast-ui/src/settings_window.rs:1175
 msgid "Goal target must be more than 0"
 msgstr "Der Zielwert muss größer als 0 sein"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1310
+#: crates/onyxcast-ui/src/settings_window.rs:1338
 msgid "Reconnect tries"
 msgstr "Verbindungsversuche"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1315
+#: crates/onyxcast-ui/src/settings_window.rs:1343
 msgid "Reconnect delay"
 msgstr "Wartezeit zwischen Verbindungsversuchen"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1324
+#: crates/onyxcast-ui/src/settings_window.rs:1352
 msgid "Stream bitrate (video)"
 msgstr "Streambitrate (Video)"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1329
+#: crates/onyxcast-ui/src/settings_window.rs:1357
 msgid "Stream bitrate (audio)"
 msgstr "Streambitrate (Audio)"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1460
+#: crates/onyxcast-ui/src/settings_window.rs:1488
 msgid "File splitting by time"
 msgstr "Dateiaufteilung nach Zeit"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1464
+#: crates/onyxcast-ui/src/settings_window.rs:1492
 msgid "File splitting by size"
 msgstr "Dateiaufteilung nach Größe"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1475
+#: crates/onyxcast-ui/src/settings_window.rs:1503
 msgid "Stream delay must be 1–{0} s"
 msgstr "Die Streamverzögerung muss 1–{0} s betragen"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1491
+#: crates/onyxcast-ui/src/settings_window.rs:1519
 msgid "{0}: “{1}” is too large"
 msgstr "{0}: „{1}“ ist zu groß"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1497
+#: crates/onyxcast-ui/src/settings_window.rs:1525
 msgid "{0}: “{1}” must be a whole number"
 msgstr "{0}: „{1}“ muss eine ganze Zahl sein"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1509
+#: crates/onyxcast-ui/src/settings_window.rs:1537
 msgid "{0}: write the size like 1920x1080"
 msgstr "{0}: die Größe wie 1920x1080 angeben"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1527
-#: crates/onyxcast-ui/src/settings_window.rs:1583
+#: crates/onyxcast-ui/src/settings_window.rs:1555
+#: crates/onyxcast-ui/src/settings_window.rs:1611
 #: crates/onyxcast-ui/src/wizard.rs:1030
 msgid "Could not save the profile: {0}"
 msgstr "Das Profil konnte nicht gespeichert werden: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1532
+#: crates/onyxcast-ui/src/settings_window.rs:1560
 #: crates/onyxcast-ui/src/wizard.rs:1018
 msgid "Could not store the stream key: {0}"
 msgstr "Der Streamschlüssel konnte nicht gespeichert werden: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1555
+#: crates/onyxcast-ui/src/settings_window.rs:1583
 msgid "Saved profile “{0}”. Stream changes apply to the next stream."
 msgstr "Profil „{0}“ gespeichert. Änderungen am Stream gelten ab dem nächsten Stream."
 
-#: crates/onyxcast-ui/src/settings_window.rs:1560
+#: crates/onyxcast-ui/src/settings_window.rs:1588
 msgid "Saved profile “{0}”."
 msgstr "Profil „{0}“ gespeichert."
 
-#: crates/onyxcast-ui/src/settings_window.rs:1572
+#: crates/onyxcast-ui/src/settings_window.rs:1600
 msgid "A profile “{0}” already exists"
 msgstr "Ein Profil „{0}“ existiert bereits"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1592
+#: crates/onyxcast-ui/src/settings_window.rs:1620
 msgid "Added profile “{0}” (set its stream key)"
 msgstr "Profil „{0}“ hinzugefügt (Streamschlüssel dafür festlegen)"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1608
+#: crates/onyxcast-ui/src/settings_window.rs:1636
 msgid "Deleted profile “{0}”"
 msgstr "Profil „{0}“ gelöscht"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1612
+#: crates/onyxcast-ui/src/settings_window.rs:1640
 msgid "Could not delete: {0}"
 msgstr "Löschen nicht möglich: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1660
+#: crates/onyxcast-ui/src/settings_window.rs:1688
 msgid "That key can't be a hotkey"
 msgstr "Diese Taste kann kein Tastenkürzel sein"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1669
+#: crates/onyxcast-ui/src/settings_window.rs:1697
 msgid "Use letters, digits, F-keys or navigation keys for hotkeys"
 msgstr "Für Tastenkürzel Buchstaben, Ziffern, F-Tasten oder Navigationstasten verwenden"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1679
+#: crates/onyxcast-ui/src/settings_window.rs:1707
 msgid "Add Ctrl, Alt or Win: a plain key would be taken from your game"
 msgstr "Strg, Alt oder Win dazunehmen: Eine Taste allein ginge dem Spiel verloren"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1699
+#: crates/onyxcast-ui/src/settings_window.rs:1727
 msgid "Not a valid hotkey: {0}"
 msgstr "Kein gültiges Tastenkürzel: {0}"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1753
+#: crates/onyxcast-ui/src/settings_window.rs:1781
 msgid "Transition works in studio mode"
 msgstr "Übergang nur im Studio-Modus möglich"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1792
+#: crates/onyxcast-ui/src/settings_window.rs:1821
 #: crates/onyxcast-ui/ui/main.slint:1452
 msgid "Not recording"
 msgstr "Keine Aufnahme"
@@ -8029,6 +8064,10 @@ msgstr "Twitch nimmt den nächsten Shoutout in {0} an"
 #: crates/onyxcast-ui/src/shoutouts.rs:42
 msgid "This channel just had a shoutout; the next one is possible in {0}"
 msgstr "Dieser Kanal hatte gerade einen Shoutout; der nächste geht in {0}"
+
+#: crates/onyxcast-ui/src/speech.rs:80
+msgid "Link"
+msgstr "Link"
 
 #: crates/onyxcast-ui/src/sync_offset.rs:29
 msgid "{0} to {1} ms"
@@ -8109,7 +8148,7 @@ msgstr "Starten oder anhalten"
 #: crates/onyxcast-ui/src/timer_source.rs:113
 #: crates/onyxcast-ui/src/vertical_preview.rs:319
 #: crates/onyxcast-ui/ui/properties.slint:856
-#: crates/onyxcast-ui/ui/settings.slint:2535
+#: crates/onyxcast-ui/ui/settings.slint:2631
 msgid "Reset"
 msgstr "Zurücksetzen"
 
@@ -8852,8 +8891,8 @@ msgstr "Keine Quelle passt zu „{}“."
 #: crates/onyxcast-ui/ui/panels.slint:650
 #: crates/onyxcast-ui/ui/platforms.slint:196
 #: crates/onyxcast-ui/ui/scene_switch.slint:655
-#: crates/onyxcast-ui/ui/settings.slint:2310
-#: crates/onyxcast-ui/ui/settings.slint:2892
+#: crates/onyxcast-ui/ui/settings.slint:2322
+#: crates/onyxcast-ui/ui/settings.slint:2988
 #: crates/onyxcast-ui/ui/twitch.slint:919
 #: crates/onyxcast-ui/ui/wizard.slint:484
 msgid "Cancel"
@@ -8907,7 +8946,7 @@ msgstr "Alerts bearbeiten: {}"
 #: crates/onyxcast-ui/ui/alerts.slint:113
 #: crates/onyxcast-ui/ui/camera.slint:692
 #: crates/onyxcast-ui/ui/properties.slint:542
-#: crates/onyxcast-ui/ui/settings.slint:1977
+#: crates/onyxcast-ui/ui/settings.slint:1989
 msgid "Browse…"
 msgstr "Durchsuchen…"
 
@@ -8998,8 +9037,12 @@ msgstr "Lautstärke"
 #: crates/onyxcast-ui/ui/alerts.slint:430
 #: crates/onyxcast-ui/ui/alerts.slint:435
 #: crates/onyxcast-ui/ui/panels.slint:177
-#: crates/onyxcast-ui/ui/settings.slint:1330
-#: crates/onyxcast-ui/ui/settings.slint:1340
+#: crates/onyxcast-ui/ui/settings.slint:1342
+#: crates/onyxcast-ui/ui/settings.slint:1352
+#: crates/onyxcast-ui/ui/settings.slint:2539
+#: crates/onyxcast-ui/ui/settings.slint:2546
+#: crates/onyxcast-ui/ui/settings.slint:2559
+#: crates/onyxcast-ui/ui/settings.slint:2566
 #: crates/onyxcast-ui/ui/vertical.slint:86
 msgid "{} %"
 msgstr "{} %"
@@ -9014,7 +9057,7 @@ msgstr "Dauer"
 #: crates/onyxcast-ui/ui/alerts.slint:459
 #: crates/onyxcast-ui/ui/alerts.slint:461
 #: crates/onyxcast-ui/ui/properties.slint:828
-#: crates/onyxcast-ui/ui/settings.slint:2542
+#: crates/onyxcast-ui/ui/settings.slint:2638
 msgid "Position"
 msgstr "Position"
 
@@ -9203,7 +9246,7 @@ msgstr "Eine Webseite als Panel, z. B. ein Chat-Popout oder ein Aktivitäts-Feed
 #: crates/onyxcast-ui/ui/properties.slint:750
 #: crates/onyxcast-ui/ui/properties.slint:757
 #: crates/onyxcast-ui/ui/properties.slint:758
-#: crates/onyxcast-ui/ui/settings.slint:1416
+#: crates/onyxcast-ui/ui/settings.slint:1428
 msgid "Name"
 msgstr "Name"
 
@@ -9413,7 +9456,7 @@ msgstr "Hinzugefügt"
 #: crates/onyxcast-ui/ui/panels.slint:541
 #: crates/onyxcast-ui/ui/panels.slint:812
 #: crates/onyxcast-ui/ui/scene_switch.slint:661
-#: crates/onyxcast-ui/ui/settings.slint:1161
+#: crates/onyxcast-ui/ui/settings.slint:1173
 msgid "Add"
 msgstr "Hinzufügen"
 
@@ -9471,16 +9514,16 @@ msgstr "Benutzername"
 #: crates/onyxcast-ui/ui/camera.slint:777
 #: crates/onyxcast-ui/ui/destinations.slint:110
 #: crates/onyxcast-ui/ui/platforms.slint:133
-#: crates/onyxcast-ui/ui/settings.slint:1773
-#: crates/onyxcast-ui/ui/settings.slint:2414
-#: crates/onyxcast-ui/ui/settings.slint:2432
+#: crates/onyxcast-ui/ui/settings.slint:1785
+#: crates/onyxcast-ui/ui/settings.slint:2426
+#: crates/onyxcast-ui/ui/settings.slint:2444
 #: crates/onyxcast-ui/ui/wizard.slint:332
 msgid "•••••••• (stored; type to replace)"
 msgstr "•••••••• (gespeichert; zum Ersetzen eintippen)"
 
 #: crates/onyxcast-ui/ui/camera.slint:777
 #: crates/onyxcast-ui/ui/destinations.slint:110
-#: crates/onyxcast-ui/ui/settings.slint:1773
+#: crates/onyxcast-ui/ui/settings.slint:1785
 #: crates/onyxcast-ui/ui/widgets.slint:1083
 #: crates/onyxcast-ui/ui/widgets.slint:1083
 #: crates/onyxcast-ui/ui/widgets.slint:1146
@@ -9534,13 +9577,13 @@ msgstr "Kamera wird gefragt…"
 #: crates/onyxcast-ui/ui/chat_bot.slint:412
 #: crates/onyxcast-ui/ui/lol_auto.slint:245
 #: crates/onyxcast-ui/ui/scene_switch.slint:661
-#: crates/onyxcast-ui/ui/settings.slint:3054
+#: crates/onyxcast-ui/ui/settings.slint:3150
 msgid "Save"
 msgstr "Speichern"
 
 #: crates/onyxcast-ui/ui/camera.slint:902
 #: crates/onyxcast-ui/ui/platforms.slint:188
-#: crates/onyxcast-ui/ui/settings.slint:2304
+#: crates/onyxcast-ui/ui/settings.slint:2316
 msgid "Connect"
 msgstr "Verbinden"
 
@@ -9577,7 +9620,7 @@ msgid "Made on Twitch: it can only be changed there"
 msgstr "Auf Twitch angelegt: Sie lässt sich nur dort ändern"
 
 #: crates/onyxcast-ui/ui/channel_points.slint:212
-#: crates/onyxcast-ui/ui/settings.slint:2337
+#: crates/onyxcast-ui/ui/settings.slint:2349
 #: crates/onyxcast-ui/ui/twitch.slint:266
 msgid "Actions of channel points"
 msgstr "Aktionen der Kanalpunkte"
@@ -9593,7 +9636,7 @@ msgstr "Erneut anmelden"
 #: crates/onyxcast-ui/ui/channel_points.slint:239
 #: crates/onyxcast-ui/ui/chat.slint:348
 #: crates/onyxcast-ui/ui/moderation.slint:324
-#: crates/onyxcast-ui/ui/settings.slint:2297
+#: crates/onyxcast-ui/ui/settings.slint:2309
 #: crates/onyxcast-ui/ui/twitch.slint:169
 #: crates/onyxcast-ui/ui/watch.slint:336
 msgid "Open twitch.tv/activate"
@@ -9913,13 +9956,13 @@ msgid "Open the folder"
 msgstr "Ordner öffnen"
 
 #: crates/onyxcast-ui/ui/destinations.slint:93
-#: crates/onyxcast-ui/ui/settings.slint:1741
+#: crates/onyxcast-ui/ui/settings.slint:1753
 #: crates/onyxcast-ui/ui/wizard.slint:320
 msgid "rtmps://… from your dashboard"
 msgstr "rtmps://… aus dem Dashboard"
 
 #: crates/onyxcast-ui/ui/destinations.slint:93
-#: crates/onyxcast-ui/ui/settings.slint:1733
+#: crates/onyxcast-ui/ui/settings.slint:1745
 msgid "rtmp://…, srt://…, rist://… or a WHIP https://… URL"
 msgstr "rtmp://…, srt://…, rist://… oder eine WHIP-URL https://…"
 
@@ -10253,7 +10296,7 @@ msgid "Over the whole picture"
 msgstr "Über das ganze Bild"
 
 #: crates/onyxcast-ui/ui/highlights.slint:155
-#: crates/onyxcast-ui/ui/settings.slint:2545
+#: crates/onyxcast-ui/ui/settings.slint:2641
 msgid "Top left"
 msgstr "Oben links"
 
@@ -10262,7 +10305,7 @@ msgid "Top right"
 msgstr "Oben rechts"
 
 #: crates/onyxcast-ui/ui/highlights.slint:155
-#: crates/onyxcast-ui/ui/settings.slint:2545
+#: crates/onyxcast-ui/ui/settings.slint:2641
 msgid "Bottom left"
 msgstr "Unten links"
 
@@ -10404,7 +10447,7 @@ msgid "Transition length in milliseconds"
 msgstr "Übergangsdauer in Millisekunden"
 
 #: crates/onyxcast-ui/ui/lol_auto.slint:114
-#: crates/onyxcast-ui/ui/settings.slint:1268
+#: crates/onyxcast-ui/ui/settings.slint:1280
 msgid "Watch my game"
 msgstr "Mein Spiel beobachten"
 
@@ -11276,9 +11319,9 @@ msgid "Client secret"
 msgstr "Client-Secret"
 
 #: crates/onyxcast-ui/ui/platforms.slint:140
-#: crates/onyxcast-ui/ui/settings.slint:2280
-#: crates/onyxcast-ui/ui/settings.slint:2726
-#: crates/onyxcast-ui/ui/settings.slint:2966
+#: crates/onyxcast-ui/ui/settings.slint:2292
+#: crates/onyxcast-ui/ui/settings.slint:2822
+#: crates/onyxcast-ui/ui/settings.slint:3062
 #: crates/onyxcast-ui/ui/wizard.slint:520
 msgid "Apply"
 msgstr "Übernehmen"
@@ -11296,7 +11339,7 @@ msgid "Apply a Client ID and client secret first"
 msgstr "Übernimm zuerst Client-ID und Client-Secret"
 
 #: crates/onyxcast-ui/ui/platforms.slint:196
-#: crates/onyxcast-ui/ui/settings.slint:2310
+#: crates/onyxcast-ui/ui/settings.slint:2322
 msgid "Disconnect"
 msgstr "Trennen"
 
@@ -11660,727 +11703,756 @@ msgstr "Zu dieser Szene wechseln"
 msgid "Onyxcast · Settings"
 msgstr "Onyxcast · Einstellungen"
 
-#: crates/onyxcast-ui/ui/settings.slint:963
-#: crates/onyxcast-ui/ui/settings.slint:964
+#: crates/onyxcast-ui/ui/settings.slint:975
+#: crates/onyxcast-ui/ui/settings.slint:976
 msgid "Search settings"
 msgstr "Einstellungen durchsuchen"
 
-#: crates/onyxcast-ui/ui/settings.slint:978
+#: crates/onyxcast-ui/ui/settings.slint:990
 msgid "Clear search"
 msgstr "Suche leeren"
 
-#: crates/onyxcast-ui/ui/settings.slint:1078
+#: crates/onyxcast-ui/ui/settings.slint:1090
 msgid "SETUP"
 msgstr "EINRICHTUNG"
 
-#: crates/onyxcast-ui/ui/settings.slint:1081
+#: crates/onyxcast-ui/ui/settings.slint:1093
 msgid "A few questions and an upload test, then good settings for this PC. Nothing changes before you agree."
 msgstr "Ein paar Fragen und ein Upload-Test, dann gute Einstellungen für diesen PC. Nichts ändert sich, bevor du zustimmst."
 
-#: crates/onyxcast-ui/ui/settings.slint:1086
+#: crates/onyxcast-ui/ui/settings.slint:1098
 msgid "Setup wizard…"
 msgstr "Einrichtungsassistent…"
 
-#: crates/onyxcast-ui/ui/settings.slint:1095
+#: crates/onyxcast-ui/ui/settings.slint:1107
 msgid "PROFILE"
 msgstr "PROFIL"
 
-#: crates/onyxcast-ui/ui/settings.slint:1111
+#: crates/onyxcast-ui/ui/settings.slint:1123
 msgid "New profile name"
 msgstr "Name des neuen Profils"
 
-#: crates/onyxcast-ui/ui/settings.slint:1118
+#: crates/onyxcast-ui/ui/settings.slint:1130
 msgid "Add (copy of this)"
 msgstr "Hinzufügen (als Kopie)"
 
-#: crates/onyxcast-ui/ui/settings.slint:1125
-#: crates/onyxcast-ui/ui/settings.slint:1168
+#: crates/onyxcast-ui/ui/settings.slint:1137
+#: crates/onyxcast-ui/ui/settings.slint:1180
 msgid "Delete {}"
 msgstr "{} löschen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1135
+#: crates/onyxcast-ui/ui/settings.slint:1147
 msgid "SCENE COLLECTION"
 msgstr "SZENENSAMMLUNG"
 
-#: crates/onyxcast-ui/ui/settings.slint:1138
+#: crates/onyxcast-ui/ui/settings.slint:1150
 msgid "Scenes and sources are saved as you change them. Switching takes effect at once."
 msgstr "Szenen und Quellen werden bei jeder Änderung gespeichert. Ein Wechsel wirkt sofort."
 
-#: crates/onyxcast-ui/ui/settings.slint:1154
+#: crates/onyxcast-ui/ui/settings.slint:1166
 msgid "New collection name"
 msgstr "Name der neuen Sammlung"
 
-#: crates/onyxcast-ui/ui/settings.slint:1178
+#: crates/onyxcast-ui/ui/settings.slint:1190
 msgid "Missing files…"
 msgstr "Fehlende Dateien…"
 
-#: crates/onyxcast-ui/ui/settings.slint:1179
+#: crates/onyxcast-ui/ui/settings.slint:1191
 msgid "Finds files the sources need that were moved, renamed or deleted"
 msgstr "Findet Dateien, die Quellen brauchen und die verschoben, umbenannt oder gelöscht wurden"
 
-#: crates/onyxcast-ui/ui/settings.slint:1188
+#: crates/onyxcast-ui/ui/settings.slint:1200
 msgid "Import a copy of an OBS Studio collection (OBS itself is not changed):"
 msgstr "Eine Kopie einer OBS-Studio-Sammlung importieren (OBS selbst bleibt unverändert):"
 
-#: crates/onyxcast-ui/ui/settings.slint:1194
+#: crates/onyxcast-ui/ui/settings.slint:1206
 msgid "Import {}"
 msgstr "{} importieren"
 
-#: crates/onyxcast-ui/ui/settings.slint:1205
+#: crates/onyxcast-ui/ui/settings.slint:1217
 msgid "LANGUAGE"
 msgstr "SPRACHE"
 
-#: crates/onyxcast-ui/ui/settings.slint:1231
+#: crates/onyxcast-ui/ui/settings.slint:1243
 msgid "NOTIFICATION AREA"
 msgstr "INFOBEREICH"
 
-#: crates/onyxcast-ui/ui/settings.slint:1234
+#: crates/onyxcast-ui/ui/settings.slint:1246
 msgid "Show an icon beside the clock"
 msgstr "Symbol neben der Uhr zeigen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1242
+#: crates/onyxcast-ui/ui/settings.slint:1254
 msgid "Minimise to the icon instead of the taskbar"
 msgstr "Zum Symbol statt in die Taskleiste minimieren"
 
-#: crates/onyxcast-ui/ui/settings.slint:1251
+#: crates/onyxcast-ui/ui/settings.slint:1263
 msgid "The icon has a dot while you are live or recording. A click brings Onyxcast back; a right click opens a menu to start and stop the stream, the recording and the replay buffer."
 msgstr "Das Symbol hat einen Punkt, während du live bist oder aufnimmst. Ein Klick holt Onyxcast zurück; ein Rechtsklick öffnet ein Menü, mit dem du Stream, Aufnahme und Wiederholungspuffer startest und beendest."
 
-#: crates/onyxcast-ui/ui/settings.slint:1256
+#: crates/onyxcast-ui/ui/settings.slint:1268
 msgid "GAMES"
 msgstr "SPIELE"
 
-#: crates/onyxcast-ui/ui/settings.slint:1262
+#: crates/onyxcast-ui/ui/settings.slint:1274
 msgid "Automation…"
 msgstr "Automatik…"
 
-#: crates/onyxcast-ui/ui/settings.slint:1279
+#: crates/onyxcast-ui/ui/settings.slint:1291
 msgid "What happens in your own game can save the replay, show a source, go to a scene or play a sound, for example after a pentakill."
 msgstr "Was in deinem eigenen Spiel passiert, kann das Replay speichern, eine Quelle zeigen, zu einer Szene wechseln oder einen Sound abspielen, zum Beispiel nach einem Pentakill."
 
-#: crates/onyxcast-ui/ui/settings.slint:1289
+#: crates/onyxcast-ui/ui/settings.slint:1301
 msgid "ABOUT"
 msgstr "ÜBER"
 
-#: crates/onyxcast-ui/ui/settings.slint:1292
+#: crates/onyxcast-ui/ui/settings.slint:1304
 msgid "Onyxcast {} · made by D3nisty"
 msgstr "Onyxcast {} · von D3nisty"
 
-#: crates/onyxcast-ui/ui/settings.slint:1297
+#: crates/onyxcast-ui/ui/settings.slint:1309
 msgid "Copyright (C) 2026 D3nisty. Free software under the GNU GPL 3.0 or later. Contains libobs from OBS Studio; not affiliated with the OBS Project."
 msgstr "Copyright (C) 2026 D3nisty. Freie Software unter der GNU GPL 3.0 oder neuer. Enthält libobs aus OBS Studio; nicht mit dem OBS-Projekt verbunden."
 
-#: crates/onyxcast-ui/ui/settings.slint:1318
+#: crates/onyxcast-ui/ui/settings.slint:1330
 msgid "INTERFACE"
 msgstr "OBERFLÄCHE"
 
-#: crates/onyxcast-ui/ui/settings.slint:1350
+#: crates/onyxcast-ui/ui/settings.slint:1362
 msgid "Makes text, buttons and everything else bigger or smaller in every window. A small window shrinks it again so the layout fits."
 msgstr "Macht Text, Schaltflächen und alles andere in jedem Fenster größer oder kleiner. Ein kleines Fenster verkleinert es wieder, damit das Layout passt."
 
-#: crates/onyxcast-ui/ui/settings.slint:1363
-#: crates/onyxcast-ui/ui/settings.slint:1373
-#: crates/onyxcast-ui/ui/settings.slint:1593
-#: crates/onyxcast-ui/ui/settings.slint:1603
+#: crates/onyxcast-ui/ui/settings.slint:1375
+#: crates/onyxcast-ui/ui/settings.slint:1385
+#: crates/onyxcast-ui/ui/settings.slint:1605
+#: crates/onyxcast-ui/ui/settings.slint:1615
 msgid "{} px"
 msgstr "{} px"
 
-#: crates/onyxcast-ui/ui/settings.slint:1381
+#: crates/onyxcast-ui/ui/settings.slint:1393
 msgid "Theme size"
 msgstr "Wie im Design"
 
-#: crates/onyxcast-ui/ui/settings.slint:1382
+#: crates/onyxcast-ui/ui/settings.slint:1394
 msgid "Use the theme's text size again"
 msgstr "Wieder die Schriftgröße des Designs verwenden"
 
-#: crates/onyxcast-ui/ui/settings.slint:1392
+#: crates/onyxcast-ui/ui/settings.slint:1404
 msgid "Only the Chat panel's messages, on top of the interface size. The chat on stream has its own size in the Chat source's properties."
 msgstr "Nur die Nachrichten im Chat-Panel, zusätzlich zur Oberflächengröße. Der Chat im Stream hat seine eigene Größe in den Eigenschaften der Chat-Quelle."
 
-#: crates/onyxcast-ui/ui/settings.slint:1398
+#: crates/onyxcast-ui/ui/settings.slint:1410
 msgid "THEME"
 msgstr "DESIGN"
 
-#: crates/onyxcast-ui/ui/settings.slint:1421
+#: crates/onyxcast-ui/ui/settings.slint:1433
 msgid "Theme name"
 msgstr "Name des Designs"
 
-#: crates/onyxcast-ui/ui/settings.slint:1455
+#: crates/onyxcast-ui/ui/settings.slint:1467
 msgid "Customize"
 msgstr "Anpassen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1463
+#: crates/onyxcast-ui/ui/settings.slint:1475
 msgid "Delete theme"
 msgstr "Design löschen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1473
+#: crates/onyxcast-ui/ui/settings.slint:1485
 msgid "Your own theme: every change shows at once and is saved."
 msgstr "Dein eigenes Design: jede Änderung wird sofort angezeigt und gespeichert."
 
-#: crates/onyxcast-ui/ui/settings.slint:1474
+#: crates/onyxcast-ui/ui/settings.slint:1486
 msgid "Built-in themes can't be changed. Customize makes your own copy to design: colours, fonts, sizes and more."
 msgstr "Eingebaute Designs lassen sich nicht ändern. Anpassen erstellt eine eigene Kopie zum Gestalten: Farben, Schriften, Größen und mehr."
 
-#: crates/onyxcast-ui/ui/settings.slint:1480
+#: crates/onyxcast-ui/ui/settings.slint:1492
 msgid "COLOURS"
 msgstr "FARBEN"
 
-#: crates/onyxcast-ui/ui/settings.slint:1539
+#: crates/onyxcast-ui/ui/settings.slint:1551
 msgid "FONTS"
 msgstr "SCHRIFTEN"
 
-#: crates/onyxcast-ui/ui/settings.slint:1544
-#: crates/onyxcast-ui/ui/settings.slint:1547
+#: crates/onyxcast-ui/ui/settings.slint:1556
+#: crates/onyxcast-ui/ui/settings.slint:1559
 msgid "Text font"
 msgstr "Textschrift"
 
-#: crates/onyxcast-ui/ui/settings.slint:1556
-#: crates/onyxcast-ui/ui/settings.slint:1559
+#: crates/onyxcast-ui/ui/settings.slint:1568
+#: crates/onyxcast-ui/ui/settings.slint:1571
 msgid "Monospace font"
 msgstr "Festbreitenschrift"
 
-#: crates/onyxcast-ui/ui/settings.slint:1571
+#: crates/onyxcast-ui/ui/settings.slint:1583
 msgid "SIZES"
 msgstr "GRÖSSEN"
 
-#: crates/onyxcast-ui/ui/settings.slint:1616
+#: crates/onyxcast-ui/ui/settings.slint:1628
 msgid "STYLE"
 msgstr "STIL"
 
-#: crates/onyxcast-ui/ui/settings.slint:1621
+#: crates/onyxcast-ui/ui/settings.slint:1633
 msgid "Light theme"
 msgstr "Helles Design"
 
-#: crates/onyxcast-ui/ui/settings.slint:1623
+#: crates/onyxcast-ui/ui/settings.slint:1635
 msgid "Light scroll bars and standard parts"
 msgstr "Helle Bildlaufleisten und Standardelemente"
 
-#: crates/onyxcast-ui/ui/settings.slint:1631
+#: crates/onyxcast-ui/ui/settings.slint:1643
 msgid "Audio meters"
 msgstr "Pegelanzeigen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1633
+#: crates/onyxcast-ui/ui/settings.slint:1645
 msgid "Smooth instead of segmented"
 msgstr "Durchgehend statt in Segmenten"
 
-#: crates/onyxcast-ui/ui/settings.slint:1641
+#: crates/onyxcast-ui/ui/settings.slint:1653
 msgid "Peak hold"
 msgstr "Spitzenwert halten"
 
-#: crates/onyxcast-ui/ui/settings.slint:1643
+#: crates/onyxcast-ui/ui/settings.slint:1655
 msgid "Keep the loudest moment visible on meters"
 msgstr "Den lautesten Moment auf den Pegeln sichtbar halten"
 
-#: crates/onyxcast-ui/ui/settings.slint:1665
+#: crates/onyxcast-ui/ui/settings.slint:1677
 msgid "STREAM"
 msgstr "STREAM"
 
-#: crates/onyxcast-ui/ui/settings.slint:1710
+#: crates/onyxcast-ui/ui/settings.slint:1722
 #: crates/onyxcast-ui/ui/wizard.slint:306
 msgid "Measure servers"
 msgstr "Server messen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1711
+#: crates/onyxcast-ui/ui/settings.slint:1723
 #: crates/onyxcast-ui/ui/wizard.slint:307
 msgid "Measure how far away the servers are, nearest first"
 msgstr "Messen, wie weit die Server weg sind; der nächste zuerst"
 
-#: crates/onyxcast-ui/ui/settings.slint:1761
+#: crates/onyxcast-ui/ui/settings.slint:1773
 msgid "Apply recommended"
 msgstr "Empfohlene übernehmen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1784
+#: crates/onyxcast-ui/ui/settings.slint:1796
 msgid "The key is kept in the Windows Credential Manager, never in a file or log. For WHIP it is the bearer token."
 msgstr "Der Schlüssel liegt in der Windows-Anmeldeinformationsverwaltung, nie in einer Datei oder einem Log. Bei WHIP ist er das Bearer-Token."
 
-#: crates/onyxcast-ui/ui/settings.slint:1793
+#: crates/onyxcast-ui/ui/settings.slint:1805
 msgid "tries, every"
 msgstr "Versuche, alle"
 
-#: crates/onyxcast-ui/ui/settings.slint:1801
-#: crates/onyxcast-ui/ui/settings.slint:1822
-#: crates/onyxcast-ui/ui/settings.slint:1958
+#: crates/onyxcast-ui/ui/settings.slint:1813
+#: crates/onyxcast-ui/ui/settings.slint:1834
+#: crates/onyxcast-ui/ui/settings.slint:1970
 msgid "s"
 msgstr "s"
 
-#: crates/onyxcast-ui/ui/settings.slint:1814
+#: crates/onyxcast-ui/ui/settings.slint:1826
 msgid "Enable stream delay"
 msgstr "Streamverzögerung aktivieren"
 
-#: crates/onyxcast-ui/ui/settings.slint:1831
+#: crates/onyxcast-ui/ui/settings.slint:1843
 msgid "Preserve cut point when reconnecting"
 msgstr "Schnittpunkt beim Neuverbinden beibehalten"
 
-#: crates/onyxcast-ui/ui/settings.slint:1836
+#: crates/onyxcast-ui/ui/settings.slint:1848
 msgid "Viewers see everything this many seconds late (1–1800). Stopping waits until the delayed part is sent."
 msgstr "Zuschauer sehen alles um so viele Sekunden später (1–1800). Beim Beenden wird gewartet, bis der verzögerte Teil gesendet ist."
 
-#: crates/onyxcast-ui/ui/settings.slint:1847
+#: crates/onyxcast-ui/ui/settings.slint:1859
 msgid "Send several qualities at once"
 msgstr "Mehrere Qualitäten gleichzeitig senden"
 
-#: crates/onyxcast-ui/ui/settings.slint:1855
+#: crates/onyxcast-ui/ui/settings.slint:1867
 msgid "Every viewer can then pick a quality, also without Twitch making them. This PC encodes all of them, so it needs a strong graphics card and more upload. Twitch decides which ones when you go live and gets a description of this PC for that: graphics cards, processor, memory and Windows. If it doesn't work, you stream in one quality as usual."
 msgstr "Alle Zuschauer können dann eine Qualität wählen, auch wenn Twitch keine erzeugt. Dieser PC encodiert alle selbst und braucht dafür eine starke Grafikkarte und mehr Upload. Twitch entscheidet beim Livegehen, welche es sind, und bekommt dafür eine Beschreibung dieses PCs: Grafikkarten, Prozessor, Arbeitsspeicher und Windows. Klappt es nicht, streamst du wie gewohnt in einer Qualität."
 
-#: crates/onyxcast-ui/ui/settings.slint:1859
+#: crates/onyxcast-ui/ui/settings.slint:1871
 msgid "At most"
 msgstr "Höchstens"
 
-#: crates/onyxcast-ui/ui/settings.slint:1865
+#: crates/onyxcast-ui/ui/settings.slint:1877
 msgid "qualities,"
 msgstr "Qualitäten,"
 
-#: crates/onyxcast-ui/ui/settings.slint:1874
+#: crates/onyxcast-ui/ui/settings.slint:1886
 msgid "kb/s in total"
 msgstr "kb/s insgesamt"
 
-#: crates/onyxcast-ui/ui/settings.slint:1880
+#: crates/onyxcast-ui/ui/settings.slint:1892
 msgid "Resolution and FPS come from Video, the bitrates from Twitch instead of Output. Recording and replay buffer work as before; further destinations get one quality, which needs one more encoder. With a stream delay, Twitch gets one quality too."
 msgstr "Auflösung und FPS kommen aus Video, die Bitraten von Twitch statt aus Ausgabe. Aufnahme und Wiederholungspuffer laufen wie bisher; weitere Ziele bekommen eine Qualität, was einen Encoder mehr braucht. Mit Streamverzögerung bekommt auch Twitch nur eine Qualität."
 
-#: crates/onyxcast-ui/ui/settings.slint:1886
+#: crates/onyxcast-ui/ui/settings.slint:1898
 msgid "FURTHER DESTINATIONS"
 msgstr "WEITERE ZIELE"
 
-#: crates/onyxcast-ui/ui/settings.slint:1912
+#: crates/onyxcast-ui/ui/settings.slint:1924
 msgid "ENCODER"
 msgstr "ENCODER"
 
-#: crates/onyxcast-ui/ui/settings.slint:1918
-#: crates/onyxcast-ui/ui/settings.slint:2160
+#: crates/onyxcast-ui/ui/settings.slint:1930
+#: crates/onyxcast-ui/ui/settings.slint:2172
 msgid "NVENC"
 msgstr "NVENC"
 
-#: crates/onyxcast-ui/ui/settings.slint:1918
-#: crates/onyxcast-ui/ui/settings.slint:2160
+#: crates/onyxcast-ui/ui/settings.slint:1930
+#: crates/onyxcast-ui/ui/settings.slint:2172
 msgid "NVENC (n/a)"
 msgstr "NVENC (n. v.)"
 
-#: crates/onyxcast-ui/ui/settings.slint:1918
-#: crates/onyxcast-ui/ui/settings.slint:2160
+#: crates/onyxcast-ui/ui/settings.slint:1930
+#: crates/onyxcast-ui/ui/settings.slint:2172
 msgid "x264 (CPU)"
 msgstr "x264 (CPU)"
 
-#: crates/onyxcast-ui/ui/settings.slint:1928
+#: crates/onyxcast-ui/ui/settings.slint:1940
 msgid "kb/s video,"
 msgstr "kb/s Video,"
 
-#: crates/onyxcast-ui/ui/settings.slint:1936
+#: crates/onyxcast-ui/ui/settings.slint:1948
 msgid "kb/s audio"
 msgstr "kb/s Audio"
 
-#: crates/onyxcast-ui/ui/settings.slint:1966
+#: crates/onyxcast-ui/ui/settings.slint:1978
 msgid "RECORDING"
 msgstr "AUFNAHME"
 
-#: crates/onyxcast-ui/ui/settings.slint:1988
+#: crates/onyxcast-ui/ui/settings.slint:2000
 msgid "MKV"
 msgstr "MKV"
 
-#: crates/onyxcast-ui/ui/settings.slint:1988
+#: crates/onyxcast-ui/ui/settings.slint:2000
 msgid "MP4"
 msgstr "MP4"
 
-#: crates/onyxcast-ui/ui/settings.slint:1993
+#: crates/onyxcast-ui/ui/settings.slint:2005
 msgid "After a crash both can still be opened. MP4 also opens on phones, in browsers and in most editing programs."
 msgstr "Nach einem Absturz lassen sich beide noch öffnen. MP4 läuft auch auf Handys, in Browsern und in den meisten Schnittprogrammen."
 
-#: crates/onyxcast-ui/ui/settings.slint:1996
+#: crates/onyxcast-ui/ui/settings.slint:2008
 msgid "Older recordings"
 msgstr "Ältere Aufnahmen"
 
-#: crates/onyxcast-ui/ui/settings.slint:1998
+#: crates/onyxcast-ui/ui/settings.slint:2010
 msgid "Convert to MP4…"
 msgstr "In MP4 umwandeln…"
 
-#: crates/onyxcast-ui/ui/settings.slint:2011
+#: crates/onyxcast-ui/ui/settings.slint:2023
 msgid "H.264"
 msgstr "H.264"
 
-#: crates/onyxcast-ui/ui/settings.slint:2011
+#: crates/onyxcast-ui/ui/settings.slint:2023
 msgid "HEVC"
 msgstr "HEVC"
 
-#: crates/onyxcast-ui/ui/settings.slint:2011
+#: crates/onyxcast-ui/ui/settings.slint:2023
 msgid "HEVC (n/a)"
 msgstr "HEVC (n. v.)"
 
-#: crates/onyxcast-ui/ui/settings.slint:2011
+#: crates/onyxcast-ui/ui/settings.slint:2023
 msgid "AV1"
 msgstr "AV1"
 
-#: crates/onyxcast-ui/ui/settings.slint:2011
+#: crates/onyxcast-ui/ui/settings.slint:2023
 msgid "AV1 (n/a)"
 msgstr "AV1 (n. v.)"
 
-#: crates/onyxcast-ui/ui/settings.slint:2016
+#: crates/onyxcast-ui/ui/settings.slint:2028
 msgid "Smaller files at the same quality, made by the graphics card. Older players and some editing programs can't open them, and neither can everyone you send them to. The stream isn't changed."
 msgstr "Kleinere Dateien bei gleicher Qualität, erstellt von der Grafikkarte. Ältere Player und manche Schnittprogramme können sie nicht öffnen, und auch nicht jeder, dem du sie schickst. Der Stream bleibt unverändert."
 
-#: crates/onyxcast-ui/ui/settings.slint:2024
+#: crates/onyxcast-ui/ui/settings.slint:2036
 msgid "1 best … 51 smallest (18–23 is good)"
 msgstr "1 beste … 51 kleinste (18–23 ist gut)"
 
-#: crates/onyxcast-ui/ui/settings.slint:2035
+#: crates/onyxcast-ui/ui/settings.slint:2047
 msgid "seconds kept for Save replay"
 msgstr "Sekunden für „Replay speichern“"
 
-#: crates/onyxcast-ui/ui/settings.slint:2046
+#: crates/onyxcast-ui/ui/settings.slint:2058
 msgid "By time"
 msgstr "Nach Zeit"
 
-#: crates/onyxcast-ui/ui/settings.slint:2046
+#: crates/onyxcast-ui/ui/settings.slint:2058
 msgid "By size"
 msgstr "Nach Größe"
 
-#: crates/onyxcast-ui/ui/settings.slint:2051
+#: crates/onyxcast-ui/ui/settings.slint:2063
 msgid "Split every"
 msgstr "Teilen alle"
 
-#: crates/onyxcast-ui/ui/settings.slint:2056
+#: crates/onyxcast-ui/ui/settings.slint:2068
 msgid "minutes (1–1440)"
 msgstr "Minuten (1–1440)"
 
-#: crates/onyxcast-ui/ui/settings.slint:2062
+#: crates/onyxcast-ui/ui/settings.slint:2074
 msgid "Split at"
 msgstr "Teilen bei"
 
-#: crates/onyxcast-ui/ui/settings.slint:2067
+#: crates/onyxcast-ui/ui/settings.slint:2079
 msgid "MB per file"
 msgstr "MB pro Datei"
 
-#: crates/onyxcast-ui/ui/settings.slint:2073
+#: crates/onyxcast-ui/ui/settings.slint:2085
 msgid "Each part is a file of its own, named by the time it starts. Split recording in the Controls panel starts a new file at any time."
 msgstr "Jeder Teil ist eine eigene Datei, benannt nach seiner Startzeit. „Aufnahme teilen“ im Panel „Steuerung“ beginnt jederzeit eine neue Datei."
 
-#: crates/onyxcast-ui/ui/settings.slint:2079
+#: crates/onyxcast-ui/ui/settings.slint:2091
 msgid "Recorded audio tracks"
 msgstr "Aufgenommene Audiospuren"
 
-#: crates/onyxcast-ui/ui/settings.slint:2087
+#: crates/onyxcast-ui/ui/settings.slint:2099
 msgid "Each track becomes an audio stream of the recording and the replay; the mixer's Tracks button picks a source's tracks."
 msgstr "Jede Spur wird zu einem Audiostream der Aufnahme und des Replays; die Schaltfläche „Spuren“ im Audiomixer wählt die Spuren einer Quelle."
 
-#: crates/onyxcast-ui/ui/settings.slint:2103
+#: crates/onyxcast-ui/ui/settings.slint:2115
 msgid "VIDEO"
 msgstr "VIDEO"
 
-#: crates/onyxcast-ui/ui/settings.slint:2126
+#: crates/onyxcast-ui/ui/settings.slint:2138
 msgid "Video changes apply when nothing is streaming or recording."
 msgstr "Videoänderungen gelten, sobald weder gestreamt noch aufgenommen wird."
 
-#: crates/onyxcast-ui/ui/settings.slint:2131
+#: crates/onyxcast-ui/ui/settings.slint:2143
 msgid "VERTICAL PICTURE"
 msgstr "HOCHFORMAT"
 
-#: crates/onyxcast-ui/ui/settings.slint:2134
+#: crates/onyxcast-ui/ui/settings.slint:2146
 msgid "A second, upright picture for TikTok, Shorts or Reels at the same time as the normal one. Its sources are those of the scenes, with a place and size of their own: arrange them in the Vertical preview panel."
 msgstr "Ein zweites Bild im Hochformat für TikTok, Shorts oder Reels, gleichzeitig mit dem normalen. Es zeigt die Quellen deiner Szenen, mit eigenem Platz und eigener Größe: Ordne sie im Panel „Hochformat-Vorschau“ an."
 
-#: crates/onyxcast-ui/ui/settings.slint:2139
-#: crates/onyxcast-ui/ui/settings.slint:2458
+#: crates/onyxcast-ui/ui/settings.slint:2151
+#: crates/onyxcast-ui/ui/settings.slint:2470
 msgid "On"
 msgstr "An"
 
-#: crates/onyxcast-ui/ui/settings.slint:2160
+#: crates/onyxcast-ui/ui/settings.slint:2172
 msgid "As main"
 msgstr "Wie Hauptbild"
 
-#: crates/onyxcast-ui/ui/settings.slint:2171
+#: crates/onyxcast-ui/ui/settings.slint:2183
 msgid "kb/s video"
 msgstr "kb/s Video"
 
-#: crates/onyxcast-ui/ui/settings.slint:2179
+#: crates/onyxcast-ui/ui/settings.slint:2191
 msgid "Record it too, to a file of its own"
 msgstr "Auch aufnehmen, in eine eigene Datei"
 
-#: crates/onyxcast-ui/ui/settings.slint:2184
+#: crates/onyxcast-ui/ui/settings.slint:2196
 msgid "Under Stream, each further destination can get the vertical picture instead of the horizontal one. Both have the same frame rate and sound. While it is on, the PC draws a second picture; it is only encoded while it is streamed or recorded."
 msgstr "Unter Stream kann jedes weitere Ziel das Hochformat statt des Querformats bekommen. Beide haben dieselbe Bildrate und denselben Ton. Solange es an ist, zeichnet der PC ein zweites Bild; encodiert wird es nur beim Streamen oder Aufnehmen."
 
-#: crates/onyxcast-ui/ui/settings.slint:2200
+#: crates/onyxcast-ui/ui/settings.slint:2212
 msgid "AUDIO"
 msgstr "AUDIO"
 
-#: crates/onyxcast-ui/ui/settings.slint:2203
+#: crates/onyxcast-ui/ui/settings.slint:2215
 msgid "The mixer's global devices, for this PC (not per profile). Changes apply at once; Disabled takes the channel out of the mixer."
 msgstr "Die globalen Geräte des Audiomixers für diesen PC (nicht pro Profil). Änderungen gelten sofort; „Deaktiviert“ nimmt den Kanal aus dem Mixer."
 
-#: crates/onyxcast-ui/ui/settings.slint:2223
+#: crates/onyxcast-ui/ui/settings.slint:2235
 msgid "MONITORING"
 msgstr "MITHÖREN"
 
-#: crates/onyxcast-ui/ui/settings.slint:2226
+#: crates/onyxcast-ui/ui/settings.slint:2238
 msgid "Where you hear mixer channels with audio monitoring on (in their right-click menu), alert sounds and “Hear yourself”. If Desktop Audio records this device too, the stream hears them through it. To hear a channel without streaming it, choose two different devices and turn off the channel's tracks."
 msgstr "Hier hörst du Mixerkanäle, bei denen Mithören an ist (im Rechtsklickmenü), Alert-Töne und „Dich selbst hören“. Nimmt Desktop-Audio dieses Gerät auch auf, hört der Stream sie darüber. Um einen Kanal zu hören, ohne ihn zu streamen, wähle zwei verschiedene Geräte und schalte die Spuren des Kanals aus."
 
-#: crates/onyxcast-ui/ui/settings.slint:2243
+#: crates/onyxcast-ui/ui/settings.slint:2255
 msgid "MIXER METERS"
 msgstr "PEGELANZEIGEN"
 
-#: crates/onyxcast-ui/ui/settings.slint:2246
+#: crates/onyxcast-ui/ui/settings.slint:2258
 msgid "Updates a second while the mixer can be seen. Each update redraws part of the window, so fewer updates use less CPU."
 msgstr "Aktualisierungen pro Sekunde, solange der Audiomixer sichtbar ist. Jede Aktualisierung zeichnet einen Teil des Fensters neu; weniger Aktualisierungen brauchen also weniger CPU."
 
-#: crates/onyxcast-ui/ui/settings.slint:2267
+#: crates/onyxcast-ui/ui/settings.slint:2279
 msgid "ACCOUNTS"
 msgstr "KONTEN"
 
-#: crates/onyxcast-ui/ui/settings.slint:2270
+#: crates/onyxcast-ui/ui/settings.slint:2282
 msgid "Twitch: chat, activity and the stream title. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log."
 msgstr "Twitch: Chat, Aktivität und Streamtitel. Auf dev.twitch.tv eine App registrieren (Client-Typ „Public“, Weiterleitungs-URL http://localhost) und ihre Client-ID hier einfügen. Anmeldungen und Tokens liegen in der Windows-Anmeldeinformationsverwaltung, nie in einer Datei oder einem Log."
 
-#: crates/onyxcast-ui/ui/settings.slint:2276
+#: crates/onyxcast-ui/ui/settings.slint:2288
 msgid "Not set: Twitch is off"
 msgstr "Nicht gesetzt: Twitch ist aus"
 
-#: crates/onyxcast-ui/ui/settings.slint:2288
+#: crates/onyxcast-ui/ui/settings.slint:2300
 msgid "Twitch"
 msgstr "Twitch"
 
-#: crates/onyxcast-ui/ui/settings.slint:2325
+#: crates/onyxcast-ui/ui/settings.slint:2337
 msgid "Automatic shoutout after raids: a channel that raids you with at least this many viewers gets a Twitch shoutout at once. Twitch takes one every 2 minutes, so others wait their turn, for 10 minutes at most."
 msgstr "Automatischer Shoutout bei Raids: Ein Kanal, der dich mit mindestens so vielen Zuschauern raidet, bekommt sofort einen Twitch-Shoutout. Twitch nimmt nur alle 2 Minuten einen an, weitere warten also, höchstens 10 Minuten."
 
-#: crates/onyxcast-ui/ui/settings.slint:2331
+#: crates/onyxcast-ui/ui/settings.slint:2343
 msgid "Rewards…"
 msgstr "Belohnungen…"
 
-#: crates/onyxcast-ui/ui/settings.slint:2348
+#: crates/onyxcast-ui/ui/settings.slint:2360
 msgid "What viewers redeem on Twitch can show a source, go to a scene, play a sound or save the replay. Only for Twitch affiliates and partners. The actions are saved with the scene collection."
 msgstr "Was Zuschauer auf Twitch einlösen, kann eine Quelle zeigen, zu einer Szene wechseln, einen Ton abspielen oder das Replay speichern. Nur für Twitch-Affiliates und -Partner. Die Aktionen werden mit der Szenensammlung gespeichert."
 
-#: crates/onyxcast-ui/ui/settings.slint:2354
+#: crates/onyxcast-ui/ui/settings.slint:2366
 msgid "Commands and messages…"
 msgstr "Befehle und Nachrichten…"
 
-#: crates/onyxcast-ui/ui/settings.slint:2371
+#: crates/onyxcast-ui/ui/settings.slint:2383
 msgid "Answers commands such as !discord in your Twitch chat and sends regular messages while you stream, with your name."
 msgstr "Antwortet in deinem Twitch-Chat auf Befehle wie !discord und schickt regelmäßige Nachrichten, während du streamst, mit deinem Namen."
 
-#: crates/onyxcast-ui/ui/settings.slint:2380
+#: crates/onyxcast-ui/ui/settings.slint:2392
 msgid "Open google.com/device"
 msgstr "google.com/device öffnen"
 
-#: crates/onyxcast-ui/ui/settings.slint:2381
+#: crates/onyxcast-ui/ui/settings.slint:2393
 msgid "YouTube: make a project at console.cloud.google.com, turn on “YouTube Data API v3” there, set up the consent screen and publish it (while it is in “Testing”, Google ends the login after 7 days; later it warns of an unverified app, which is your own), and make an OAuth client of the type “TVs and Limited Input devices”. Paste its client ID and secret here. Google calls the permission “Manage your YouTube account”; Onyxcast only reads your live chat and sends what you type. YouTube's Terms of Service apply. The chat is read while you stream, because Google limits the requests per day. Disconnect deletes the login and the secret."
 msgstr "YouTube: Leg auf console.cloud.google.com ein Projekt an, schalte dort „YouTube Data API v3“ ein, richte den Zustimmungsbildschirm ein und veröffentliche ihn (solange er auf „Test“ steht, beendet Google die Anmeldung nach 7 Tagen; danach warnt es vor einer nicht überprüften App, das ist deine eigene), und leg einen OAuth-Client vom Typ „Fernseher und Geräte mit begrenzter Eingabe“ an. Füge Client-ID und Secret hier ein. Google nennt die Berechtigung „YouTube-Konto verwalten“; Onyxcast liest nur deinen Livechat und sendet, was du tippst. Es gelten die Nutzungsbedingungen von YouTube. Gelesen wird der Chat, während du streamst, denn Google begrenzt die Anfragen pro Tag. Trennen löscht die Anmeldung und das Secret."
 
-#: crates/onyxcast-ui/ui/settings.slint:2393
+#: crates/onyxcast-ui/ui/settings.slint:2405
 msgid "Open the Kick login"
 msgstr "Kick-Anmeldung öffnen"
 
-#: crates/onyxcast-ui/ui/settings.slint:2394
+#: crates/onyxcast-ui/ui/settings.slint:2406
 msgid "Kick: make an app on kick.com under Settings → Developer (Kick wants two-factor login for that) with the redirect URL http://localhost:41990/kick/callback, and paste its Client ID and secret here. Then you can write in your Kick chat. Disconnect deletes the login and the secret."
 msgstr "Kick: Leg auf kick.com unter Einstellungen → Entwickler eine App an (Kick verlangt dafür die Zwei-Faktor-Anmeldung), mit der Weiterleitungs-URL http://localhost:41990/kick/callback, und füge ihre Client-ID und das Secret hier ein. Dann kannst du in deinem Kick-Chat schreiben. Trennen löscht die Anmeldung und das Secret."
 
-#: crates/onyxcast-ui/ui/settings.slint:2399
+#: crates/onyxcast-ui/ui/settings.slint:2411
 msgid "Read the Kick chat through my own tunnel"
 msgstr "Kick-Chat über meinen eigenen Tunnel lesen"
 
-#: crates/onyxcast-ui/ui/settings.slint:2406
+#: crates/onyxcast-ui/ui/settings.slint:2418
 msgid "Kick sends chat and events only to a public web address. If you run a tunnel (such as Cloudflare Tunnel or ngrok) to http://127.0.0.1:41990, turn on webhooks in your Kick app and enter the tunnel's address with /kick/webhook at the end. Onyxcast checks Kick's signature on everything that comes in."
 msgstr "Kick schickt Chat und Ereignisse nur an eine öffentliche Webadresse. Wenn du einen Tunnel (z. B. Cloudflare Tunnel oder ngrok) zu http://127.0.0.1:41990 betreibst, schalte in deiner Kick-App Webhooks ein und trag dort die Adresse des Tunnels mit /kick/webhook am Ende ein. Onyxcast prüft bei allem, was ankommt, die Signatur von Kick."
 
-#: crates/onyxcast-ui/ui/settings.slint:2414
+#: crates/onyxcast-ui/ui/settings.slint:2426
 msgid "Socket API token"
 msgstr "Socket-API-Token"
 
-#: crates/onyxcast-ui/ui/settings.slint:2426
+#: crates/onyxcast-ui/ui/settings.slint:2438
 msgid "{}. The token is under Settings → API Settings → API Tokens → Your Socket API Token on streamlabs.com."
 msgstr "{}. Das Token steht auf streamlabs.com unter Settings → API Settings → API Tokens → Your Socket API Token."
 
-#: crates/onyxcast-ui/ui/settings.slint:2432
+#: crates/onyxcast-ui/ui/settings.slint:2444
 msgid "JWT token"
 msgstr "JWT-Token"
 
-#: crates/onyxcast-ui/ui/settings.slint:2444
+#: crates/onyxcast-ui/ui/settings.slint:2456
 msgid "{}. The JWT is on your StreamElements account page under Channels → Show secrets."
 msgstr "{}. Das JWT steht auf der Kontoseite von StreamElements unter Channels → Show secrets."
 
-#: crates/onyxcast-ui/ui/settings.slint:2449
+#: crates/onyxcast-ui/ui/settings.slint:2461
 msgid "ALERTS"
 msgstr "ALERTS"
 
-#: crates/onyxcast-ui/ui/settings.slint:2452
+#: crates/onyxcast-ui/ui/settings.slint:2464
 msgid "Shown over every scene, on stream and in recordings, for the events of the Activity panel. Test alert shows the default look; each event can have its own look, sound and text (the pen)."
 msgstr "Über jeder Szene zu sehen, im Stream und in Aufnahmen, für die Ereignisse des Panels „Aktivität“. „Test-Alert“ zeigt das Standard-Aussehen; jedes Ereignis kann ein eigenes Aussehen, einen eigenen Ton und einen eigenen Text haben (der Stift)."
 
-#: crates/onyxcast-ui/ui/settings.slint:2465
+#: crates/onyxcast-ui/ui/settings.slint:2477
 msgid "Test alert"
 msgstr "Test-Alert"
 
-#: crates/onyxcast-ui/ui/settings.slint:2484
-#: crates/onyxcast-ui/ui/settings.slint:2554
+#: crates/onyxcast-ui/ui/settings.slint:2496
+#: crates/onyxcast-ui/ui/settings.slint:2650
 msgid "Both"
 msgstr "Beides"
 
-#: crates/onyxcast-ui/ui/settings.slint:2484
-#: crates/onyxcast-ui/ui/settings.slint:2554
+#: crates/onyxcast-ui/ui/settings.slint:2496
+#: crates/onyxcast-ui/ui/settings.slint:2650
 msgid "Only the stream"
 msgstr "Nur Stream"
 
-#: crates/onyxcast-ui/ui/settings.slint:2484
-#: crates/onyxcast-ui/ui/settings.slint:2554
+#: crates/onyxcast-ui/ui/settings.slint:2496
+#: crates/onyxcast-ui/ui/settings.slint:2650
 msgid "Only the recording"
 msgstr "Nur Aufnahme"
 
-#: crates/onyxcast-ui/ui/settings.slint:2489
+#: crates/onyxcast-ui/ui/settings.slint:2501
 msgid "With “only”, the recording gets a picture of its own, encoded separately from the stream. That takes some more of the graphics card. The alerts' sound is in both. For sources: right-click one."
 msgstr "Mit „Nur“ bekommt die Aufnahme ein eigenes Bild, das getrennt vom Stream kodiert wird. Das belastet die Grafikkarte etwas mehr. Der Ton der Alerts ist in beiden. Bei Quellen: Rechtsklick auf die Quelle."
 
-#: crates/onyxcast-ui/ui/settings.slint:2492
+#: crates/onyxcast-ui/ui/settings.slint:2504
 msgid "Hear it"
 msgstr "Mithören"
 
-#: crates/onyxcast-ui/ui/settings.slint:2501
+#: crates/onyxcast-ui/ui/settings.slint:2511
+msgid "Read aloud"
+msgstr "Vorlesen"
+
+#: crates/onyxcast-ui/ui/settings.slint:2515
+msgid "Viewers' messages"
+msgstr "Nachrichten der Zuschauer"
+
+#: crates/onyxcast-ui/ui/settings.slint:2515
+msgid "Alerts and messages"
+msgstr "Alerts und Nachrichten"
+
+#: crates/onyxcast-ui/ui/settings.slint:2522
+#: crates/onyxcast-ui/ui/settings.slint:2525
+msgid "Voice"
+msgstr "Stimme"
+
+#: crates/onyxcast-ui/ui/settings.slint:2575
+msgid "Messages from"
+msgstr "Nachrichten ab"
+
+#: crates/onyxcast-ui/ui/settings.slint:2581
+msgid "bits, tips from"
+msgstr "Bits, Spenden ab"
+
+#: crates/onyxcast-ui/ui/settings.slint:2592
+msgid "Voices of Windows read on this PC, after the alert's sound; the alert stays until they are done. A link is read as “link”, symbols are left out. More voices: Windows' settings, Time & language, Speech. A hotkey can skip an alert."
+msgstr "Stimmen von Windows lesen auf diesem PC vor, nach dem Ton des Alerts; der Alert bleibt, bis sie fertig sind. Statt eines Links hört man „Link“, Symbole werden ausgelassen. Mehr Stimmen: Windows-Einstellungen, Zeit und Sprache, Sprache. Ein Tastenkürzel kann einen Alert überspringen."
+
+#: crates/onyxcast-ui/ui/settings.slint:2597
 msgid "GOAL BAR"
 msgstr "ZIELLEISTE"
 
-#: crates/onyxcast-ui/ui/settings.slint:2504
+#: crates/onyxcast-ui/ui/settings.slint:2600
 msgid "A bar on stream that fills up with follows, subs (gifted ones count), bits or tips. Tips of different currencies are added as they come."
 msgstr "Eine Leiste im Stream, die sich mit Followern, Abos (geschenkte zählen mit), Bits oder Spenden füllt. Spenden in verschiedenen Währungen werden so addiert, wie sie eingehen."
 
-#: crates/onyxcast-ui/ui/settings.slint:2507
+#: crates/onyxcast-ui/ui/settings.slint:2603
 msgid "Counts"
 msgstr "Zählt"
 
-#: crates/onyxcast-ui/ui/settings.slint:2510
+#: crates/onyxcast-ui/ui/settings.slint:2606
 msgid "Subs"
 msgstr "Abos"
 
-#: crates/onyxcast-ui/ui/settings.slint:2517
+#: crates/onyxcast-ui/ui/settings.slint:2613
 msgid "e.g. Follower goal"
 msgstr "z. B. Follower-Ziel"
 
-#: crates/onyxcast-ui/ui/settings.slint:2522
+#: crates/onyxcast-ui/ui/settings.slint:2618
 msgid "Progress"
 msgstr "Fortschritt"
 
-#: crates/onyxcast-ui/ui/settings.slint:2527
+#: crates/onyxcast-ui/ui/settings.slint:2623
 msgid "of"
 msgstr "von"
 
-#: crates/onyxcast-ui/ui/settings.slint:2573
+#: crates/onyxcast-ui/ui/settings.slint:2669
 msgid "GLOBAL HOTKEYS"
 msgstr "GLOBALE TASTENKÜRZEL"
 
-#: crates/onyxcast-ui/ui/settings.slint:2576
+#: crates/onyxcast-ui/ui/settings.slint:2672
 msgid "These work while a game has focus. Click a field, then press the keys. Hotkeys of scenes, their sources and quick transitions belong to the scene collection."
 msgstr "Sie funktionieren auch, während ein Spiel den Fokus hat. Ein Feld anklicken, dann die Tasten drücken. Tastenkürzel für Szenen, ihre Quellen und Schnellübergänge gehören zur Szenensammlung."
 
-#: crates/onyxcast-ui/ui/settings.slint:2579
+#: crates/onyxcast-ui/ui/settings.slint:2675
 msgid "Filter hotkeys"
 msgstr "Tastenkürzel filtern"
 
-#: crates/onyxcast-ui/ui/settings.slint:2586
+#: crates/onyxcast-ui/ui/settings.slint:2682
 msgid "No hotkeys match “{}”"
 msgstr "Keine Tastenkürzel passen zu „{}“"
 
-#: crates/onyxcast-ui/ui/settings.slint:2621
+#: crates/onyxcast-ui/ui/settings.slint:2717
 msgid "Hotkeys that show or hide this scene's sources"
 msgstr "Tastenkürzel zum Ein- und Ausblenden der Quellen dieser Szene"
 
-#: crates/onyxcast-ui/ui/settings.slint:2681
+#: crates/onyxcast-ui/ui/settings.slint:2777
 msgid "REMOTE CONTROL"
 msgstr "FERNSTEUERUNG"
 
-#: crates/onyxcast-ui/ui/settings.slint:2684
+#: crates/onyxcast-ui/ui/settings.slint:2780
 msgid "Lets programs made for OBS control Onyxcast: Companion, Touch Portal, Streamer.bot, phone apps and Stream Deck plugins that use obs-websocket 5. Choose OBS there and enter the address, port and password from here. Everything on this page applies at once."
 msgstr "Damit steuern Programme für OBS auch Onyxcast: Companion, Touch Portal, Streamer.bot, Handy-Apps und Stream-Deck-Plugins, die obs-websocket 5 benutzen. Wähle dort OBS und gib Adresse, Port und Passwort von hier ein. Alles auf dieser Seite gilt sofort."
 
-#: crates/onyxcast-ui/ui/settings.slint:2687
+#: crates/onyxcast-ui/ui/settings.slint:2783
 msgid "Allow remote control"
 msgstr "Fernsteuerung erlauben"
 
-#: crates/onyxcast-ui/ui/settings.slint:2707
-#: crates/onyxcast-ui/ui/settings.slint:2842
+#: crates/onyxcast-ui/ui/settings.slint:2803
+#: crates/onyxcast-ui/ui/settings.slint:2938
 msgid "Try again"
 msgstr "Erneut versuchen"
 
-#: crates/onyxcast-ui/ui/settings.slint:2737
+#: crates/onyxcast-ui/ui/settings.slint:2833
 msgid "This PC only"
 msgstr "Nur dieser PC"
 
-#: crates/onyxcast-ui/ui/settings.slint:2737
+#: crates/onyxcast-ui/ui/settings.slint:2833
 msgid "Local network"
 msgstr "Lokales Netzwerk"
 
-#: crates/onyxcast-ui/ui/settings.slint:2742
+#: crates/onyxcast-ui/ui/settings.slint:2838
 msgid "Other devices in your network can connect with the password. Windows may ask whether Onyxcast may use the network: allow private networks. The connection isn't encrypted, so don't use this in a public network."
 msgstr "Andere Geräte in deinem Netzwerk können sich mit dem Passwort verbinden. Windows fragt vielleicht, ob Onyxcast das Netzwerk benutzen darf: Erlaube private Netzwerke. Die Verbindung ist nicht verschlüsselt, benutze das also nicht in öffentlichen Netzwerken."
 
-#: crates/onyxcast-ui/ui/settings.slint:2742
+#: crates/onyxcast-ui/ui/settings.slint:2838
 msgid "Only programs on this PC can connect. Choose the local network for a phone or tablet."
 msgstr "Nur Programme auf diesem PC können sich verbinden. Für Handy oder Tablet wähle das lokale Netzwerk."
 
-#: crates/onyxcast-ui/ui/settings.slint:2762
+#: crates/onyxcast-ui/ui/settings.slint:2858
 msgid "Created when you turn remote control on"
 msgstr "Wird beim Einschalten erstellt"
 
-#: crates/onyxcast-ui/ui/settings.slint:2772
+#: crates/onyxcast-ui/ui/settings.slint:2868
 msgid "Show or hide the password"
 msgstr "Passwort ein- oder ausblenden"
 
-#: crates/onyxcast-ui/ui/settings.slint:2783
+#: crates/onyxcast-ui/ui/settings.slint:2879
 msgid "Copy the password"
 msgstr "Passwort kopieren"
 
-#: crates/onyxcast-ui/ui/settings.slint:2792
+#: crates/onyxcast-ui/ui/settings.slint:2888
 msgid "New password…"
 msgstr "Neues Passwort…"
 
-#: crates/onyxcast-ui/ui/settings.slint:2801
+#: crates/onyxcast-ui/ui/settings.slint:2897
 msgid "A password is always needed. It is kept in the Windows Credential Manager, never in a file or log."
 msgstr "Ein Passwort ist immer nötig. Es liegt in der Windows-Anmeldeinformationsverwaltung, nie in einer Datei oder einem Log."
 
-#: crates/onyxcast-ui/ui/settings.slint:2817
+#: crates/onyxcast-ui/ui/settings.slint:2913
 msgid "LIVE CAPTIONS"
 msgstr "LIVE-UNTERTITEL"
 
-#: crates/onyxcast-ui/ui/settings.slint:2820
+#: crates/onyxcast-ui/ui/settings.slint:2916
 msgid "Writes down what you say while you stream or record. Your PC does it by itself: nothing you say is sent anywhere, and it costs nothing. To show the text in the picture, add the source “Live Captions” to your scenes. Everything on this page applies at once."
 msgstr "Schreibt mit, was du beim Streamen oder Aufnehmen sagst. Das macht dein PC selbst: Nichts davon wird irgendwohin gesendet, und es kostet nichts. Damit der Text im Bild erscheint, füge deinen Szenen die Quelle „Live-Untertitel“ hinzu. Alles auf dieser Seite gilt sofort."
 
-#: crates/onyxcast-ui/ui/settings.slint:2900
+#: crates/onyxcast-ui/ui/settings.slint:2996
 msgid "Download"
 msgstr "Herunterladen"
 
-#: crates/onyxcast-ui/ui/settings.slint:2908
+#: crates/onyxcast-ui/ui/settings.slint:3004
 msgid "Delete the speech model"
 msgstr "Sprachmodell löschen"
 
-#: crates/onyxcast-ui/ui/settings.slint:2921
-#: crates/onyxcast-ui/ui/settings.slint:2929
+#: crates/onyxcast-ui/ui/settings.slint:3017
+#: crates/onyxcast-ui/ui/settings.slint:3025
 msgid "Page of {}"
 msgstr "Seite von {}"
 
-#: crates/onyxcast-ui/ui/settings.slint:2936
+#: crates/onyxcast-ui/ui/settings.slint:3032
 msgid "Recognises speech on your PC, on the processor. It comes from the projects that make it: sherpa-onnx (Apache 2.0 licence) and the Kroko speech models by Banafo (CC BY-SA licence). Each language has a model of its own."
 msgstr "Erkennt Sprache auf deinem PC, mit dem Prozessor. Es kommt direkt von den Projekten, die es machen: sherpa-onnx (Lizenz Apache 2.0) und die Kroko-Sprachmodelle von Banafo (Lizenz CC BY-SA). Jede Sprache hat ihr eigenes Modell."
 
-#: crates/onyxcast-ui/ui/settings.slint:2953
+#: crates/onyxcast-ui/ui/settings.slint:3049
 msgid "After its filters, and only while it isn't muted."
 msgstr "Nach seinen Filtern, und nur solange er nicht stumm ist."
 
-#: crates/onyxcast-ui/ui/settings.slint:2959
+#: crates/onyxcast-ui/ui/settings.slint:3055
 msgid "Separated by commas"
 msgstr "Mit Kommas getrennt"
 
-#: crates/onyxcast-ui/ui/settings.slint:2973
+#: crates/onyxcast-ui/ui/settings.slint:3069
 msgid "Shown as *** everywhere. A * stands for any letters: “dam*” also hides “damned”."
 msgstr "Erscheinen überall als ***. Ein * steht für beliebige Buchstaben: „verdammt*“ verbirgt auch „verdammter“."
 
-#: crates/onyxcast-ui/ui/settings.slint:2985
+#: crates/onyxcast-ui/ui/settings.slint:3081
 msgid "Viewers turn them on with CC in the player, where the platform offers it. Works with RTMP and SRT, not with WHIP. They need no source in the picture."
 msgstr "Zuschauer schalten sie im Player mit CC ein, wo die Plattform das anbietet. Geht mit RTMP und SRT, nicht mit WHIP. Dafür brauchst du keine Quelle im Bild."
 
-#: crates/onyxcast-ui/ui/settings.slint:2995
+#: crates/onyxcast-ui/ui/settings.slint:3091
 msgid "An .srt file with the recording's name, for players and video editors."
 msgstr "Eine .srt-Datei mit dem Namen der Aufnahme, für Player und Videoschnitt."
 
-#: crates/onyxcast-ui/ui/settings.slint:3009
+#: crates/onyxcast-ui/ui/settings.slint:3105
 msgid "No settings match “{}”"
 msgstr "Keine Einstellungen passen zu „{}“"
 

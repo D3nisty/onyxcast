@@ -82,6 +82,7 @@ mod selective;
 mod services;
 mod settings_window;
 mod shoutouts;
+mod speech;
 mod sync_offset;
 mod theming;
 mod timer_source;
@@ -560,6 +561,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
             shell.captions.stop();
         }
         core.shutdown();
+        speech::tidy();
     }
     // Only now that the display is gone may its window go, then the others.
     if let Some(shell) = &shell {
