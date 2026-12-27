@@ -16,8 +16,8 @@ use onyxcast_core::{
     AUDIO_DEFAULT, AUDIO_DISABLED, Accelerator, AlertSettings, AudioChannel, Command,
     DEFAULT_COLLECTION, DEFAULT_PROFILE, EncoderSettings, FileCodec, GoalKind, GoalSettings,
     HotkeyAction, ItemId, ListItem, MAX_STREAM_DELAY_SECS, ObsAudioDevice, ObsCollection,
-    OverlayPosition, OwnServer, Profile, RecordingFormat, RecordingSettings, SplitMode,
-    StreamService, StreamSettings, StreamState, Tracks, VerticalSettings, VideoEncoder,
+    OverlayPosition, OwnServer, Profile, ProjectorTarget, RecordingFormat, RecordingSettings,
+    SplitMode, StreamService, StreamSettings, StreamState, Tracks, VerticalSettings, VideoEncoder,
     check_collection_name, check_name, load_stream_key, load_stream_services, obs_audio_devices,
     obs_collections, services_file, store_stream_key, with_builtin_services,
 };
@@ -1761,6 +1761,16 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::CameraAutofocus => crate::camera::hold_autofocus(shell),
         HotkeyAction::CameraRecord => crate::camera::record(shell),
         HotkeyAction::ToggleCaptions => crate::captions::toggle(shell),
+        HotkeyAction::ProjectorProgram => {
+            crate::projectors::toggle(shell, ProjectorTarget::Program);
+        }
+        HotkeyAction::ProjectorPreview => {
+            crate::projectors::toggle(shell, ProjectorTarget::Preview);
+        }
+        HotkeyAction::ProjectorMultiview => {
+            crate::projectors::toggle(shell, ProjectorTarget::Multiview);
+        }
+        HotkeyAction::CloseProjectors => crate::projectors::close_all(shell),
         HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),
         HotkeyAction::TimerReset => crate::widgets::timers(shell, Timers::reset),
         HotkeyAction::CounterWin => crate::widgets::count(shell, Change::Win),

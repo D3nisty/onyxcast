@@ -155,6 +155,39 @@ pub(crate) fn choose_monitor(monitors: &[Monitor], index: u32, device: &str) -> 
     )
 }
 
+/// Where a hotkey opens the projector that was last at `place`: fullscreen
+/// only on the very monitor it was on. When that is gone it opens in a
+/// window, so a hotkey never covers the game on another one.
+fn hotkey_placement(monitors: &[Monitor], place: &ProjectorSettings) -> Placement {
+    let found = (place.monitor.is_some() && !place.monitor_device.is_empty())
+        .then(|| (monitors.iter()).position(|m| m.device == place.monitor_device))
+        .flatten();
+    match found {
+        Some(monitor) => Placement::Fullscreen {
+            monitor,
+            device: place.monitor_device.clone(),
+        },
+        None => Placement::Windowed,
+    }
+}
+
+/// `places` with where the projectors of `open` are: one for the program,
+/// the preview and the multiview each, which have a hotkey.
+fn remember(places: &[ProjectorSettings], open: &[ProjectorSettings]) -> Vec<ProjectorSettings> {
+    let mut places = places.to_vec();
+    for entry in open {
+        let target = entry.target();
+        if !(target.as_ref()).is_some_and(|t| t.name().is_none()) {
+            continue;
+        }
+        match places.iter_mut().find(|p| p.target() == target) {
+            Some(place) => *place = entry.clone(),
+            None => places.push(entry.clone()),
+        }
+    }
+    places
+}
+
 /// The point whose monitor a new projector window opens on: the click that
 /// opened the menu it was picked in, else (restored at start) the main
 /// window's centre (`main`: x, y, width, height), else the primary monitor.
@@ -219,6 +252,46 @@ pub(crate) fn open(shell: &Shell, target: ProjectorTarget, monitor: Option<usize
     };
     create(shell, target, placement, None, false);
     save(shell);
+}
+
+/// The hotkey of `target`'s projector: closes every one that is open, else
+/// opens it where it last was (the first time in a window).
+pub(crate) fn toggle(shell: &Shell, target: ProjectorTarget) {
+    let ids: Vec<u64> = (shell.projectors.open.borrow().iter())
+        .filter(|p| p.target == target)
+        .map(|p| p.id)
+        .collect();
+    if !ids.is_empty() {
+        for id in ids {
+            close(shell, id);
+        }
+        return;
+    }
+    let place = (shell.settings.borrow().projector_places.iter())
+        .find(|p| p.target().as_ref() == Some(&target))
+        .cloned();
+    if place.is_none() {
+        shell.notice(tr!(
+            "The hotkey opens the projector where it last was: right-click it to put it on a display"
+        ));
+    }
+    let place = place.unwrap_or_default();
+    let placement = hotkey_placement(&monitors(), &place);
+    let rect = (place.rect)
+        .map(|[x, y, w, h]| (x, y, w, h))
+        .filter(|&r| usable_rect(r, is_on_a_monitor));
+    create(shell, target, placement, rect, place.always_on_top);
+    save(shell);
+}
+
+/// Closes every open projector.
+pub(crate) fn close_all(shell: &Shell) {
+    let ids: Vec<u64> = (shell.projectors.open.borrow().iter())
+        .map(|p| p.id)
+        .collect();
+    for id in ids {
+        close(shell, id);
+    }
 }
 
 /// Opens the projectors saved at the last exit.
@@ -498,7 +571,8 @@ fn resized(shell: &Shell, id: u64, size: (u32, u32), enabled: bool) {
     }
 }
 
-/// Writes the open projectors to `settings.toml`.
+/// Writes the open projectors, and where those with a hotkey last were, to
+/// `settings.toml`.
 pub(crate) fn save(shell: &Shell) {
     let entries: Vec<ProjectorSettings> = (shell.projectors.open.borrow().iter())
         .map(|p| {
@@ -521,8 +595,15 @@ pub(crate) fn save(shell: &Shell) {
             }
         })
         .collect();
-    if shell.settings.borrow().projectors != entries {
-        shell.settings.borrow_mut().projectors = entries;
+    let places = remember(&shell.settings.borrow().projector_places, &entries);
+    let changed = {
+        let settings = &mut *shell.settings.borrow_mut();
+        let changed = settings.projectors != entries || settings.projector_places != places;
+        settings.projectors = entries;
+        settings.projector_places = places;
+        changed
+    };
+    if changed {
         shell.save_settings();
     }
 }
@@ -631,6 +712,43 @@ mod tests {
         let none = [monitor("a", (0, 0, 10, 10), false)];
         assert_eq!(choose_monitor(&none, 3, "b"), Some(0));
         assert_eq!(choose_monitor(&[], 0, r"\\.\DISPLAY1"), None);
+    }
+
+    #[test]
+    fn a_hotkey_opens_a_projector_where_it_was() {
+        let on = |device: &str| ProjectorSettings {
+            monitor: Some(1),
+            monitor_device: device.into(),
+            ..ProjectorSettings::for_target(&ProjectorTarget::Multiview)
+        };
+        let list = [
+            monitor(r"\\.\DISPLAY1", (0, 0, 1920, 1080), true),
+            monitor(r"\\.\DISPLAY2", (1920, 0, 4480, 1440), false),
+        ];
+        assert_eq!(
+            hotkey_placement(&list, &on(r"\\.\DISPLAY2")),
+            Placement::Fullscreen {
+                monitor: 1,
+                device: r"\\.\DISPLAY2".into()
+            }
+        );
+        // Its monitor is gone: a window, never fullscreen over another one.
+        assert_eq!(
+            hotkey_placement(&list, &on(r"\\.\DISPLAY5")),
+            Placement::Windowed
+        );
+        assert_eq!(
+            hotkey_placement(&list, &ProjectorSettings::default()),
+            Placement::Windowed
+        );
+
+        // The last place stays when the projector closes, one for each.
+        let program = ProjectorSettings::for_target(&ProjectorTarget::Program);
+        let scene = ProjectorSettings::for_target(&ProjectorTarget::Scene("A".into()));
+        let places = remember(&[], &[program.clone(), scene, on("a")]);
+        assert_eq!(places, [program.clone(), on("a")]);
+        assert_eq!(remember(&places, &[]), places);
+        assert_eq!(remember(&places, &[on("b")]), [program, on("b")]);
     }
 
     #[test]

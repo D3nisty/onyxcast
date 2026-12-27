@@ -141,6 +141,10 @@ pub struct Settings {
     /// (`docs/concept.md` §5.16).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub projectors: Vec<ProjectorSettings>,
+    /// Where the program's, the preview's and the multiview's projector last
+    /// was: their hotkeys open them there again (`[[projector_places]]`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projector_places: Vec<ProjectorSettings>,
     /// The multiview, in its panel and in projectors.
     #[serde(skip_serializing_if = "MultiviewSettings::is_default")]
     pub multiview: MultiviewSettings,
@@ -802,6 +806,10 @@ pub struct HotkeySettings {
     pub counter_win: Option<String>,
     pub counter_loss: Option<String>,
     pub counter_reset: Option<String>,
+    pub projector_program: Option<String>,
+    pub projector_preview: Option<String>,
+    pub projector_multiview: Option<String>,
+    pub close_projectors: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -850,6 +858,12 @@ pub enum HotkeyAction {
     CounterLoss,
     /// Counts from 0 again.
     CounterReset,
+    /// Opens the projector where it last was, or closes it.
+    ProjectorProgram,
+    ProjectorPreview,
+    ProjectorMultiview,
+    /// Closes every open projector.
+    CloseProjectors,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -884,7 +898,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 33] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -914,6 +928,10 @@ impl HotkeyAction {
         Self::CounterWin,
         Self::CounterLoss,
         Self::CounterReset,
+        Self::ProjectorProgram,
+        Self::ProjectorPreview,
+        Self::ProjectorMultiview,
+        Self::CloseProjectors,
     ];
 
     pub fn label(self) -> &'static str {
@@ -949,6 +967,10 @@ impl HotkeyAction {
             Self::CounterWin => tr!("Win/loss counter: a win"),
             Self::CounterLoss => tr!("Win/loss counter: a loss"),
             Self::CounterReset => tr!("Win/loss counter: reset"),
+            Self::ProjectorProgram => tr!("Open/close the program projector"),
+            Self::ProjectorPreview => tr!("Open/close the preview projector"),
+            Self::ProjectorMultiview => tr!("Open/close the multiview projector"),
+            Self::CloseProjectors => tr!("Close all projectors"),
         }
     }
 
@@ -987,6 +1009,10 @@ impl HotkeyAction {
             Self::CounterWin => "counter_win",
             Self::CounterLoss => "counter_loss",
             Self::CounterReset => "counter_reset",
+            Self::ProjectorProgram => "projector_program",
+            Self::ProjectorPreview => "projector_preview",
+            Self::ProjectorMultiview => "projector_multiview",
+            Self::CloseProjectors => "close_projectors",
         }
     }
 
@@ -1035,6 +1061,10 @@ impl HotkeySettings {
             HotkeyAction::CounterWin => &self.counter_win,
             HotkeyAction::CounterLoss => &self.counter_loss,
             HotkeyAction::CounterReset => &self.counter_reset,
+            HotkeyAction::ProjectorProgram => &self.projector_program,
+            HotkeyAction::ProjectorPreview => &self.projector_preview,
+            HotkeyAction::ProjectorMultiview => &self.projector_multiview,
+            HotkeyAction::CloseProjectors => &self.close_projectors,
         }
     }
 
@@ -1064,6 +1094,10 @@ impl HotkeySettings {
             HotkeyAction::CounterWin => &mut self.counter_win,
             HotkeyAction::CounterLoss => &mut self.counter_loss,
             HotkeyAction::CounterReset => &mut self.counter_reset,
+            HotkeyAction::ProjectorProgram => &mut self.projector_program,
+            HotkeyAction::ProjectorPreview => &mut self.projector_preview,
+            HotkeyAction::ProjectorMultiview => &mut self.projector_multiview,
+            HotkeyAction::CloseProjectors => &mut self.close_projectors,
         }
     }
 
@@ -1130,6 +1164,7 @@ impl Default for Settings {
             recent_sources: Vec::new(),
             browser_docks: Vec::new(),
             projectors: Vec::new(),
+            projector_places: Vec::new(),
             multiview: MultiviewSettings::default(),
             guests: GuestSettings::default(),
             watch: WatchSettings::default(),

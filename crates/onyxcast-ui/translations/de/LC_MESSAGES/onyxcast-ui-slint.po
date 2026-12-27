@@ -658,14 +658,14 @@ msgid "The monitoring device is not available; monitored sound plays on the defa
 msgstr "Das Mithörgerät ist nicht verfügbar; bis es wieder da ist, hörst du über das Standardgerät mit"
 
 #: crates/onyxcast-core/src/engine/multiview.rs:152
-#: crates/onyxcast-core/src/settings.rs:320
+#: crates/onyxcast-core/src/settings.rs:324
 #: crates/onyxcast-ui/ui/scene_switch.slint:432
 #: crates/onyxcast-ui/ui/scene_switch.slint:437
 msgid "Program"
 msgstr "Programm"
 
 #: crates/onyxcast-core/src/engine/multiview.rs:153
-#: crates/onyxcast-core/src/settings.rs:321
+#: crates/onyxcast-core/src/settings.rs:325
 #: crates/onyxcast-ui/src/dock.rs:424
 #: crates/onyxcast-ui/ui/panels.slint:253
 msgid "Preview"
@@ -676,7 +676,7 @@ msgid "Projector not opened: \"{0}\" doesn't exist"
 msgstr "Projektor nicht geöffnet: „{0}“ existiert nicht"
 
 #: crates/onyxcast-core/src/engine/projectors.rs:78
-#: crates/onyxcast-ui/src/projectors.rs:272
+#: crates/onyxcast-ui/src/projectors.rs:345
 msgid "Projector unavailable: {0}"
 msgstr "Projektor nicht verfügbar: {0}"
 
@@ -717,7 +717,7 @@ msgid "Start recording first"
 msgstr "Zuerst die Aufnahme starten"
 
 #: crates/onyxcast-core/src/engine/recording.rs:279
-#: crates/onyxcast-ui/src/settings_window.rs:1794
+#: crates/onyxcast-ui/src/settings_window.rs:1804
 msgid "Resume the recording first, then split"
 msgstr "Zuerst die Aufnahme fortsetzen, dann teilen"
 
@@ -980,7 +980,7 @@ msgstr "Die virtuelle Kamera wurde nicht installiert: {0}"
 
 #: crates/onyxcast-core/src/engine.rs:222
 #: crates/onyxcast-core/src/engine.rs:1355
-#: crates/onyxcast-core/src/settings.rs:322
+#: crates/onyxcast-core/src/settings.rs:326
 #: crates/onyxcast-ui/src/add_source.rs:444
 #: crates/onyxcast-ui/ui/acts.slint:102
 #: crates/onyxcast-ui/ui/acts.slint:108
@@ -1585,37 +1585,37 @@ msgstr "inzwischen wurde eine andere Szene gewählt"
 msgid "another scene collection was opened"
 msgstr "eine andere Szenensammlung wurde geöffnet"
 
-#: crates/onyxcast-core/src/settings.rs:323
+#: crates/onyxcast-core/src/settings.rs:327
 #: crates/onyxcast-ui/ui/acts.slint:116
 #: crates/onyxcast-ui/ui/acts.slint:122
 msgid "Source"
 msgstr "Quelle"
 
-#: crates/onyxcast-core/src/settings.rs:324
+#: crates/onyxcast-core/src/settings.rs:328
 #: crates/onyxcast-ui/src/dock.rs:437
 #: crates/onyxcast-ui/ui/multiview.slint:30
 #: crates/onyxcast-ui/ui/multiview.slint:54
 msgid "Multiview"
 msgstr "Multiview"
 
-#: crates/onyxcast-core/src/settings.rs:878
+#: crates/onyxcast-core/src/settings.rs:892
 #: crates/onyxcast-ui/src/settings_window/search.rs:85
 #: crates/onyxcast-ui/ui/settings.slint:291
 msgid "General"
 msgstr "Allgemein"
 
-#: crates/onyxcast-core/src/settings.rs:879
+#: crates/onyxcast-core/src/settings.rs:893
 #: crates/onyxcast-ui/src/dock.rs:425
 #: crates/onyxcast-ui/src/wizard.rs:935
 msgid "Scenes"
 msgstr "Szenen"
 
-#: crates/onyxcast-core/src/settings.rs:880
+#: crates/onyxcast-core/src/settings.rs:894
 #: crates/onyxcast-ui/src/dock.rs:433
 msgid "Transitions"
 msgstr "Szenenübergänge"
 
-#: crates/onyxcast-core/src/settings.rs:881
+#: crates/onyxcast-core/src/settings.rs:895
 #: crates/onyxcast-ui/src/library.rs:18
 #: crates/onyxcast-ui/src/settings_window/search.rs:90
 #: crates/onyxcast-ui/src/settings_window/search.rs:144
@@ -1623,124 +1623,140 @@ msgstr "Szenenübergänge"
 msgid "Audio"
 msgstr "Audio"
 
-#: crates/onyxcast-core/src/settings.rs:921
+#: crates/onyxcast-core/src/settings.rs:939
 msgid "Start/stop streaming"
 msgstr "Stream starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:922
+#: crates/onyxcast-core/src/settings.rs:940
 msgid "Start/stop recording"
 msgstr "Aufnahme starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:923
+#: crates/onyxcast-core/src/settings.rs:941
 msgid "Pause/resume recording"
 msgstr "Aufnahme pausieren/fortsetzen"
 
-#: crates/onyxcast-core/src/settings.rs:924
+#: crates/onyxcast-core/src/settings.rs:942
 #: crates/onyxcast-ui/ui/panels.slint:1055
 msgid "Split recording"
 msgstr "Aufnahme teilen"
 
-#: crates/onyxcast-core/src/settings.rs:925
+#: crates/onyxcast-core/src/settings.rs:943
 msgid "Start/stop the replay buffer"
 msgstr "Wiederholungspuffer starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:926
+#: crates/onyxcast-core/src/settings.rs:944
 #: crates/onyxcast-ui/ui/panels.slint:1089
 #: crates/onyxcast-ui/ui/tray.slint:64
 msgid "Save replay"
 msgstr "Replay speichern"
 
-#: crates/onyxcast-core/src/settings.rs:927
+#: crates/onyxcast-core/src/settings.rs:945
 msgid "Play the last replay in the stream, or stop it"
 msgstr "Letztes Replay im Stream abspielen oder stoppen"
 
-#: crates/onyxcast-core/src/settings.rs:928
+#: crates/onyxcast-core/src/settings.rs:946
 msgid "Start/stop the virtual camera"
 msgstr "Virtuelle Kamera starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:930
+#: crates/onyxcast-core/src/settings.rs:948
 msgid "Mute/unmute Desktop Audio"
 msgstr "Desktop-Audio stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:931
+#: crates/onyxcast-core/src/settings.rs:949
 msgid "Mute/unmute Desktop Audio 2"
 msgstr "Desktop-Audio 2 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:932
+#: crates/onyxcast-core/src/settings.rs:950
 msgid "Mute/unmute Mic/Aux"
 msgstr "Mikrofon/AUX stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:933
+#: crates/onyxcast-core/src/settings.rs:951
 msgid "Mute/unmute Mic/Aux 2"
 msgstr "Mikrofon/AUX 2 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:934
+#: crates/onyxcast-core/src/settings.rs:952
 msgid "Mute/unmute Mic/Aux 3"
 msgstr "Mikrofon/AUX 3 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:935
+#: crates/onyxcast-core/src/settings.rs:953
 msgid "Mute/unmute Mic/Aux 4"
 msgstr "Mikrofon/AUX 4 stummschalten/Stummschaltung aufheben"
 
-#: crates/onyxcast-core/src/settings.rs:937
+#: crates/onyxcast-core/src/settings.rs:955
 msgid "Mini mode on/off"
 msgstr "Mini-Modus ein/aus"
 
-#: crates/onyxcast-core/src/settings.rs:938
+#: crates/onyxcast-core/src/settings.rs:956
 msgid "Transition (studio mode)"
 msgstr "Übergang (Studio-Modus)"
 
-#: crates/onyxcast-core/src/settings.rs:939
+#: crates/onyxcast-core/src/settings.rs:957
 msgid "Screenshot of the program"
 msgstr "Screenshot des Programms"
 
-#: crates/onyxcast-core/src/settings.rs:940
+#: crates/onyxcast-core/src/settings.rs:958
 msgid "Set a Twitch stream marker"
 msgstr "Twitch-Stream-Markierung setzen"
 
-#: crates/onyxcast-core/src/settings.rs:941
+#: crates/onyxcast-core/src/settings.rs:959
 msgid "Create a Twitch clip"
 msgstr "Twitch-Clip erstellen"
 
-#: crates/onyxcast-core/src/settings.rs:942
+#: crates/onyxcast-core/src/settings.rs:960
 msgid "Shoutout to the last raider"
 msgstr "Shoutout für den letzten Raider"
 
-#: crates/onyxcast-core/src/settings.rs:943
+#: crates/onyxcast-core/src/settings.rs:961
 msgid "Automatic scene switching on/off"
 msgstr "Automatischer Szenenwechsel an/aus"
 
-#: crates/onyxcast-core/src/settings.rs:944
+#: crates/onyxcast-core/src/settings.rs:962
 msgid "Camera: hold/release autofocus"
 msgstr "Kamera: Autofokus halten/loslassen"
 
-#: crates/onyxcast-core/src/settings.rs:945
+#: crates/onyxcast-core/src/settings.rs:963
 msgid "Camera: start/stop recording in the camera"
 msgstr "Kamera: Aufnahme in der Kamera starten/beenden"
 
-#: crates/onyxcast-core/src/settings.rs:946
+#: crates/onyxcast-core/src/settings.rs:964
 msgid "Live captions on/off"
 msgstr "Live-Untertitel ein/aus"
 
-#: crates/onyxcast-core/src/settings.rs:947
+#: crates/onyxcast-core/src/settings.rs:965
 msgid "Start/pause the countdown or stopwatch"
 msgstr "Countdown oder Stoppuhr starten/anhalten"
 
-#: crates/onyxcast-core/src/settings.rs:948
+#: crates/onyxcast-core/src/settings.rs:966
 msgid "Reset the countdown or stopwatch"
 msgstr "Countdown oder Stoppuhr zurücksetzen"
 
-#: crates/onyxcast-core/src/settings.rs:949
+#: crates/onyxcast-core/src/settings.rs:967
 msgid "Win/loss counter: a win"
 msgstr "Sieg/Niederlage-Zähler: ein Sieg"
 
-#: crates/onyxcast-core/src/settings.rs:950
+#: crates/onyxcast-core/src/settings.rs:968
 msgid "Win/loss counter: a loss"
 msgstr "Sieg/Niederlage-Zähler: eine Niederlage"
 
-#: crates/onyxcast-core/src/settings.rs:951
+#: crates/onyxcast-core/src/settings.rs:969
 msgid "Win/loss counter: reset"
 msgstr "Sieg/Niederlage-Zähler: zurücksetzen"
+
+#: crates/onyxcast-core/src/settings.rs:970
+msgid "Open/close the program projector"
+msgstr "Programm-Projektor öffnen/schließen"
+
+#: crates/onyxcast-core/src/settings.rs:971
+msgid "Open/close the preview projector"
+msgstr "Vorschau-Projektor öffnen/schließen"
+
+#: crates/onyxcast-core/src/settings.rs:972
+msgid "Open/close the multiview projector"
+msgstr "Multiview-Projektor öffnen/schließen"
+
+#: crates/onyxcast-core/src/settings.rs:973
+msgid "Close all projectors"
+msgstr "Alle Projektoren schließen"
 
 #: crates/onyxcast-core/src/sources.rs:114
 msgid "Display Capture"
@@ -6613,6 +6629,10 @@ msgstr "Bildschirm {0}: {1}×{2} @ {3},{4} (Hauptbildschirm)"
 msgid "Display {0}: {1}×{2} @ {3},{4}"
 msgstr "Bildschirm {0}: {1}×{2} @ {3},{4}"
 
+#: crates/onyxcast-ui/src/projectors.rs:274
+msgid "The hotkey opens the projector where it last was: right-click it to put it on a display"
+msgstr "Das Tastenkürzel öffnet den Projektor dort, wo er zuletzt war: Mit Rechtsklick legst du ihn auf einen Bildschirm"
+
 #: crates/onyxcast-ui/src/raid_history.rs:406
 msgid "{n} raid"
 msgid_plural "{n} raids"
@@ -7847,7 +7867,7 @@ msgstr "Kein gültiges Tastenkürzel: {0}"
 msgid "Transition works in studio mode"
 msgstr "Übergang nur im Studio-Modus möglich"
 
-#: crates/onyxcast-ui/src/settings_window.rs:1781
+#: crates/onyxcast-ui/src/settings_window.rs:1791
 #: crates/onyxcast-ui/ui/main.slint:1452
 msgid "Not recording"
 msgstr "Keine Aufnahme"
