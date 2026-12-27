@@ -454,6 +454,60 @@ impl Canvas {
         }
     }
 
+    /// The colour (0–255) and alpha (0–1) at a point, between the pixels;
+    /// outside there is nothing.
+    pub(crate) fn sample(&self, x: f32, y: f32) -> [f32; 4] {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let (w, h) = (self.width as i32, self.height as i32);
+        if x <= -1.0 || y <= -1.0 || x >= w as f32 || y >= h as f32 {
+            return [0.0; 4];
+        }
+        let (left, top) = (x.floor(), y.floor());
+        let (tx, ty) = (x - left, y - top);
+        let mut sum = [0.0; 4];
+        for (ox, oy, weight) in [
+            (0, 0, (1.0 - tx) * (1.0 - ty)),
+            (1, 0, tx * (1.0 - ty)),
+            (0, 1, (1.0 - tx) * ty),
+            (1, 1, tx * ty),
+        ] {
+            let (px, py) = (left as i32 + ox, top as i32 + oy);
+            if px < 0 || py < 0 || px >= w || py >= h {
+                continue;
+            }
+            let i = (py * w + px) as usize * 4;
+            let a = f32::from(self.pixels[i + 3]) / 255.0 * weight;
+            for (sum, c) in sum.iter_mut().zip(&self.pixels[i..i + 3]) {
+                *sum += f32::from(*c) * a;
+            }
+            sum[3] += a;
+        }
+        if sum[3] > 0.0 {
+            for c in 0..3 {
+                sum[c] /= sum[3];
+            }
+        }
+        sum
+    }
+
+    /// The round picture `disc`, as wide as high, at the top left, turned
+    /// clockwise by so many whole turns.
+    pub(crate) fn turned(&mut self, disc: &Self, turns: f32) {
+        let (sin, cos) = (turns.rem_euclid(1.0) * std::f32::consts::TAU).sin_cos();
+        let middle = disc.width as f32 / 2.0;
+        for y in 0..disc.height {
+            for x in 0..disc.width {
+                let (dx, dy) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - middle);
+                if dx * dx + dy * dy > middle * middle {
+                    continue;
+                }
+                let (fx, fy) = (dx * cos + dy * sin, dy * cos - dx * sin);
+                let [r, g, b, a] = disc.sample(fx + middle, fy + middle);
+                self.blend(x as i32, y as i32, [r, g, b], a);
+            }
+        }
+    }
+
     /// A picture (straight RGBA, `size`) scaled into the box `x, y, w, h`.
     pub(crate) fn picture(
         &mut self,

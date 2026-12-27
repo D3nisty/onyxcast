@@ -810,6 +810,7 @@ pub struct HotkeySettings {
     pub projector_preview: Option<String>,
     pub projector_multiview: Option<String>,
     pub close_projectors: Option<String>,
+    pub spin_wheel: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -864,6 +865,8 @@ pub enum HotkeyAction {
     ProjectorMultiview,
     /// Closes every open projector.
     CloseProjectors,
+    /// Spins the wheel on the program.
+    SpinWheel,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -898,7 +901,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -932,6 +935,7 @@ impl HotkeyAction {
         Self::ProjectorPreview,
         Self::ProjectorMultiview,
         Self::CloseProjectors,
+        Self::SpinWheel,
     ];
 
     pub fn label(self) -> &'static str {
@@ -971,6 +975,7 @@ impl HotkeyAction {
             Self::ProjectorPreview => tr!("Open/close the preview projector"),
             Self::ProjectorMultiview => tr!("Open/close the multiview projector"),
             Self::CloseProjectors => tr!("Close all projectors"),
+            Self::SpinWheel => tr!("Spin the wheel"),
         }
     }
 
@@ -1013,6 +1018,7 @@ impl HotkeyAction {
             Self::ProjectorPreview => "projector_preview",
             Self::ProjectorMultiview => "projector_multiview",
             Self::CloseProjectors => "close_projectors",
+            Self::SpinWheel => "spin_wheel",
         }
     }
 
@@ -1065,6 +1071,7 @@ impl HotkeySettings {
             HotkeyAction::ProjectorPreview => &self.projector_preview,
             HotkeyAction::ProjectorMultiview => &self.projector_multiview,
             HotkeyAction::CloseProjectors => &self.close_projectors,
+            HotkeyAction::SpinWheel => &self.spin_wheel,
         }
     }
 
@@ -1098,6 +1105,7 @@ impl HotkeySettings {
             HotkeyAction::ProjectorPreview => &mut self.projector_preview,
             HotkeyAction::ProjectorMultiview => &mut self.projector_multiview,
             HotkeyAction::CloseProjectors => &mut self.close_projectors,
+            HotkeyAction::SpinWheel => &mut self.spin_wheel,
         }
     }
 

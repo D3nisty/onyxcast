@@ -1041,6 +1041,17 @@ A source (`train`, `train_source.rs`) in the style of the widgets of §5.37, as 
 - **An example** shows for 15 seconds in a new source (not while streaming) and with its button, and for 4 after a setting was changed.
 - **Cost:** a picture whenever the bar gets a pixel shorter (at most 10 a second), and only while a train runs.
 
+### 5.50 Spin wheel
+
+A source (`wheel`, `wheel_source.rs`) in the style of the widgets of §5.37, as Streamlabs' "Spin Wheel": up to 40 fields of the user's own, one per line; `*3` at the end of a line makes a field three times as wide.
+
+- **What spins it:** a button in Properties, the hotkey `spin_wheel` (also for the remote control), and, if set, a channel point reward by its title, gifted subs, bits or a tip from an amount on (in the tip's own currency). All of these are off at first. What viewers on YouTube and Kick do stays out of the picture here too (§5.7).
+- **Chance:** the place where it stops is drawn before it turns, evenly over the whole wheel, so a field twice as wide wins twice as often. It never stops on a line. The random numbers come from the system's keys that Rust's hash maps start with.
+- **One after another:** up to 20 spins wait. A viewer's waits until the wheel is on the program; with the wheel in several scenes, those on the program turn, or else one keeps the spin, so it doesn't come again in every scene. The streamer's own spin (button, hotkey) turns at once. Changing the fields ends the turn.
+- **The result** stands below for 10 seconds, 4 if somebody waits: "Ada: Sing a song", or a text with `{result}` and `{name}` (never read as placeholders themselves). The wheel can be hidden except while it turns; the picture stays as big.
+- **Cost:** the wheel is painted once and then only turned, 60 pictures a second for as long as it turns; nothing after that.
+- The log has neither names nor fields.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

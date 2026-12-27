@@ -380,6 +380,22 @@ fn guide(kind: SourceKind) -> Guide {
             ],
             tr!("Try it with “Show an example”, so you see how it will look."),
         ),
+        K::Wheel => (
+            C::Stream,
+            tr!(
+                "A wheel with fields of your own: challenges, prizes, the next game. Chance alone decides where it stops."
+            ),
+            [
+                tr!("Add it and write its fields, one per line."),
+                tr!("Spin it with the button in its properties or a hotkey."),
+                tr!(
+                    "Or let viewers spin it: with a channel point reward, gifted subs, bits or tips."
+                ),
+            ],
+            tr!(
+                "Each spin waits its turn, and until the wheel is on stream, so nobody's spin is lost."
+            ),
+        ),
         K::VTubeStudio => (
             C::Camera,
             tr!(

@@ -13,12 +13,14 @@ use crate::lol_history::LolHistory;
 use crate::names::NamesFeed;
 use crate::raid_history::now;
 use crate::timer_source::Timers;
+use crate::wheel_source::Wheels;
 
 pub(crate) struct Widgets {
     pub names: Arc<NamesFeed>,
     pub timers: Arc<Timers>,
     pub score: Arc<Score>,
     pub lol: Arc<LolHistory>,
+    pub wheels: Arc<Wheels>,
 }
 
 impl Widgets {
@@ -30,6 +32,7 @@ impl Widgets {
             timers: Arc::default(),
             score,
             lol: Arc::new(lol),
+            wheels: Arc::default(),
         }
     }
 
@@ -47,6 +50,13 @@ pub(crate) fn timers(shell: &Shell, what: fn(&Timers) -> bool) {
         shell.notice(tr!(
             "Add the source “Countdown & Stopwatch” first; one that counts down to a time of day runs by itself"
         ));
+    }
+}
+
+/// The hotkey that spins the wheel.
+pub(crate) fn spin(shell: &Shell) {
+    if !shell.widgets.wheels.spin() {
+        shell.notice(tr!("Add the source “Spin Wheel” first"));
     }
 }
 

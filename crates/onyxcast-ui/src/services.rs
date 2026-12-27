@@ -544,6 +544,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             );
             crate::alerts::activity(shell, &activity);
             shell.widgets.names.activity(&activity, now());
+            shell.widgets.wheels.activity(&activity);
             services.activity.insert(0, activity_line(&activity));
             while services.activity.row_count() > MAX_ACTIVITY {
                 services.activity.remove(MAX_ACTIVITY);

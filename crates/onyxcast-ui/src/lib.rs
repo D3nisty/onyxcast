@@ -93,6 +93,7 @@ mod updates;
 mod vertical_preview;
 mod viewers;
 mod watch;
+mod wheel_source;
 mod widgets;
 mod window_places;
 mod wizard;
@@ -833,6 +834,7 @@ pub(crate) fn frame_sources(
         counter_source::source_type(widgets.score.clone()),
         lol_source::source_type(widgets.lol.clone()),
         train_source::source_type(widgets.names.clone()),
+        wheel_source::source_type(widgets.wheels.clone()),
     ]
 }
 

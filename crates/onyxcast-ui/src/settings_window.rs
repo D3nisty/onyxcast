@@ -1771,6 +1771,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
             crate::projectors::toggle(shell, ProjectorTarget::Multiview);
         }
         HotkeyAction::CloseProjectors => crate::projectors::close_all(shell),
+        HotkeyAction::SpinWheel => crate::widgets::spin(shell),
         HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),
         HotkeyAction::TimerReset => crate::widgets::timers(shell, Timers::reset),
         HotkeyAction::CounterWin => crate::widgets::count(shell, Change::Win),
