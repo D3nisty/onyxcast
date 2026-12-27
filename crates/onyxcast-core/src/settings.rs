@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    ClipLook, GuestSettings, MultiviewSettings, ShownIn, SpeechSettings, alert_look,
+    ClipLook, GuestSettings, MultiviewSettings, ShownIn, SpeechSettings, VideoRequestSettings,
+    alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -109,6 +110,9 @@ pub struct Settings {
     /// How saved replays play in the stream (`docs/concept.md` §5.42).
     #[serde(skip_serializing_if = "ClipLook::is_default")]
     pub highlights: ClipLook,
+    /// Videos viewers ask for (`docs/concept.md` §5.52).
+    #[serde(skip_serializing_if = "VideoRequestSettings::is_default")]
+    pub video_requests: VideoRequestSettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -816,6 +820,7 @@ pub struct HotkeySettings {
     pub close_projectors: Option<String>,
     pub spin_wheel: Option<String>,
     pub skip_alert: Option<String>,
+    pub skip_video: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -874,6 +879,8 @@ pub enum HotkeyAction {
     SpinWheel,
     /// Takes the alert that shows away, and what is read of it.
     SkipAlert,
+    /// Ends the video viewers asked for; the next one comes.
+    SkipVideo,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -908,7 +915,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -944,6 +951,7 @@ impl HotkeyAction {
         Self::CloseProjectors,
         Self::SpinWheel,
         Self::SkipAlert,
+        Self::SkipVideo,
     ];
 
     pub fn label(self) -> &'static str {
@@ -985,6 +993,7 @@ impl HotkeyAction {
             Self::CloseProjectors => tr!("Close all projectors"),
             Self::SpinWheel => tr!("Spin the wheel"),
             Self::SkipAlert => tr!("Skip the alert that shows"),
+            Self::SkipVideo => tr!("End the video viewers asked for"),
         }
     }
 
@@ -1029,6 +1038,7 @@ impl HotkeyAction {
             Self::CloseProjectors => "close_projectors",
             Self::SpinWheel => "spin_wheel",
             Self::SkipAlert => "skip_alert",
+            Self::SkipVideo => "skip_video",
         }
     }
 
@@ -1083,6 +1093,7 @@ impl HotkeySettings {
             HotkeyAction::CloseProjectors => &self.close_projectors,
             HotkeyAction::SpinWheel => &self.spin_wheel,
             HotkeyAction::SkipAlert => &self.skip_alert,
+            HotkeyAction::SkipVideo => &self.skip_video,
         }
     }
 
@@ -1118,6 +1129,7 @@ impl HotkeySettings {
             HotkeyAction::CloseProjectors => &mut self.close_projectors,
             HotkeyAction::SpinWheel => &mut self.spin_wheel,
             HotkeyAction::SkipAlert => &mut self.skip_alert,
+            HotkeyAction::SkipVideo => &mut self.skip_video,
         }
     }
 
@@ -1175,6 +1187,7 @@ impl Default for Settings {
             games: GameSettings::default(),
             tray: TraySettings::default(),
             highlights: ClipLook::default(),
+            video_requests: VideoRequestSettings::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

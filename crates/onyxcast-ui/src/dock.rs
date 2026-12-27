@@ -208,6 +208,8 @@ pub enum PanelId {
     Captions,
     /// Saved replays (`crate::highlights`).
     Highlights,
+    /// Videos viewers ask for (`crate::video_requests`).
+    VideoRequests,
     /// Other people's channels (`crate::watch`): the list, the player and
     /// their chats.
     WatchChannels,
@@ -293,7 +295,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -311,12 +313,13 @@ impl PanelId {
         Self::Guests,
         Self::Captions,
         Self::Highlights,
+        Self::VideoRequests,
         Self::WatchChannels,
         Self::WatchPlayer,
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 20] = [
+    const NAMES: [&'static str; 21] = [
         "preview",
         "scenes",
         "sources",
@@ -334,6 +337,7 @@ impl PanelId {
         "guests",
         "captions",
         "highlights",
+        "video-requests",
         "watch-channels",
         "watch-player",
         "watch-chat",
@@ -438,6 +442,7 @@ impl PanelId {
             Self::Guests => tr!("Guests").into(),
             Self::Captions => tr!("Captions").into(),
             Self::Highlights => tr!("Highlights").into(),
+            Self::VideoRequests => tr!("Video Requests").into(),
             Self::WatchChannels => tr!("Channels").into(),
             Self::WatchPlayer => tr!("Player").into(),
             Self::WatchChat => tr!("Channel Chat").into(),
@@ -491,6 +496,7 @@ impl PanelId {
             | Self::Activity
             | Self::StreamInfo
             | Self::TwitchActions
+            | Self::VideoRequests
             | Self::WatchChannels
             | Self::WatchPlayer
             | Self::WatchChat => "Community",

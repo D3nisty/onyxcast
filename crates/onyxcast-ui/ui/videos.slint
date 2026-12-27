@@ -1,0 +1,322 @@
+// The Video Requests panel (docs/concept.md §5.52): videos viewers ask for,
+// to be agreed to and played in the stream. Rust (src/video_requests.rs)
+// has the list; the settings are saved as they are changed.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Heading, Hint, Label, Problem } from "acts.slint";
+import { App, VideoRow } from "app.slint";
+
+component VideoLine inherits Rectangle {
+    in property <VideoRow> item;
+    // In the stream right now.
+    in property <bool> plays;
+    border-radius: Theme.radius-sm;
+    border-width: root.plays ? 1px : 0px;
+    border-color: Theme.accent;
+    background: Theme.bg-app;
+    accessible-role: list-item;
+    accessible-label: root.item.title + ", " + root.item.detail;
+
+    // The title has the whole width: panels are narrow.
+    VerticalLayout {
+        padding: Theme.space-xs;
+        padding-left: Theme.space-sm;
+        Text {
+            min-width: 0px;
+            text: root.item.title;
+            color: Theme.fg-primary;
+            font-size: Theme.size-md;
+            overflow: elide;
+            accessible-role: none;
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.item.detail;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+            if root.item.waits: Button {
+                icon: Icons.check;
+                text: @tr("Allow {}", root.item.title);
+                tooltip: @tr("Allow: it plays when its turn comes");
+                clicked => {
+                    App.video-ok(root.item.number);
+                }
+            }
+            if !root.plays: Button {
+                icon: Icons.play;
+                text: @tr("Play {} now", root.item.title);
+                tooltip: @tr("Play it now");
+                flat: true;
+                enabled: App.engine-ready;
+                clicked => {
+                    App.video-play(root.item.number);
+                }
+            }
+            if !root.plays: Button {
+                icon: Icons.globe;
+                text: @tr("Look at {} in the browser", root.item.title);
+                tooltip: @tr("Look at it in your browser");
+                flat: true;
+                clicked => {
+                    App.video-watch(root.item.number);
+                }
+            }
+            if !root.plays: Button {
+                icon: Icons.remove;
+                text: root.item.waits ? @tr("Refuse {}", root.item.title) : @tr("Remove {}", root.item.title);
+                tooltip: root.item.waits ? @tr("Refuse: channel points go back") : @tr("Remove: channel points go back");
+                flat: true;
+                clicked => {
+                    App.video-drop(root.item.number);
+                }
+            }
+            if root.plays: Button {
+                icon: Icons.next;
+                text: @tr("End the video");
+                tooltip: @tr("End it; the next one comes");
+                clicked => {
+                    App.video-skip();
+                }
+            }
+        }
+    }
+}
+
+export component VideoRequestsPanel inherits Panel {
+    property <bool> options;
+    title: @tr("VIDEO REQUESTS");
+
+    function add() {
+        if App.video-add(link.text) {
+            link.text = "";
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Toggle {
+            horizontal-stretch: 1;
+            text: @tr("Viewers can ask");
+            checked: App.video-on;
+            controlled: true;
+            toggled => {
+                App.set-video-flag("on", !App.video-on);
+                // The first time there is something to set up.
+                if !App.video-on && App.video-reward == "" && App.video-bits == "" && App.video-tips == "" {
+                    root.options = true;
+                }
+            }
+        }
+        Button {
+            icon: Icons.settings;
+            text: @tr("How viewers ask, and how videos play");
+            tooltip: self.text;
+            toggle: true;
+            checked: root.options;
+            clicked => {
+                root.options = !root.options;
+            }
+        }
+    }
+    // With the options open it is next to what it is about, so that nothing
+    // moves away under the cursor while somebody types.
+    if App.video-problem != "" && !root.options: Problem {
+        text: App.video-problem;
+    }
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        // An open list is scrolled into view.
+        function reveal(top: length, height: length) {
+            self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+        }
+
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            if root.options: VerticalLayout {
+                spacing: Theme.space-xs;
+                padding-bottom: Theme.space-sm;
+                Heading {
+                    text: @tr("How viewers ask");
+                }
+                Label {
+                    text: @tr("With this channel point reward (its title)");
+                }
+                TextField {
+                    label: @tr("With this channel point reward (its title)");
+                    text <=> App.video-reward;
+                    edited(text) => {
+                        App.set-video-text("reward", text);
+                    }
+                }
+                if App.video-problem != "": Problem {
+                    text: App.video-problem;
+                }
+                Label {
+                    text: @tr("With so many bits or more (empty: not with bits)");
+                }
+                TextField {
+                    label: @tr("With so many bits or more (empty: not with bits)");
+                    text <=> App.video-bits;
+                    edited(text) => {
+                        App.set-video-text("bits", text);
+                    }
+                }
+                Label {
+                    text: @tr("With a tip of so much or more (empty: not with tips)");
+                }
+                TextField {
+                    label: @tr("With a tip of so much or more (empty: not with tips)");
+                    text <=> App.video-tips;
+                    edited(text) => {
+                        App.set-video-text("tips", text);
+                    }
+                }
+                Hint {
+                    text: @tr("They write the link into the message. The reward has to let them type something.");
+                }
+                Toggle {
+                    text: @tr("YouTube videos");
+                    checked: App.video-youtube;
+                    controlled: true;
+                    toggled => {
+                        App.set-video-flag("youtube", !App.video-youtube);
+                    }
+                }
+                Toggle {
+                    text: @tr("Twitch clips");
+                    checked: App.video-clips;
+                    controlled: true;
+                    toggled => {
+                        App.set-video-flag("clips", !App.video-clips);
+                    }
+                }
+                Toggle {
+                    text: @tr("I allow every video first");
+                    checked: App.video-approve;
+                    controlled: true;
+                    toggled => {
+                        App.set-video-flag("approve", !App.video-approve);
+                    }
+                }
+                if !App.video-approve: Problem {
+                    text: @tr("Everything plays unseen. You answer for what your stream shows, music included.");
+                }
+
+                Heading {
+                    text: @tr("How videos play");
+                }
+                Label {
+                    text: @tr("Longest time");
+                }
+                Choice {
+                    label: @tr("Longest time");
+                    options: [@tr("30 seconds"), @tr("1 minute"), @tr("2 minutes"), @tr("3 minutes"), @tr("5 minutes"), @tr("10 minutes")];
+                    current: App.video-longest;
+                    chosen(i) => {
+                        App.set-video-longest(i);
+                    }
+                    opened(top, height) => {
+                        scroll.reveal(top, height);
+                    }
+                }
+                Label {
+                    text: @tr("Where on the picture");
+                }
+                Choice {
+                    label: @tr("Where on the picture");
+                    options: [@tr("Over the whole picture"), @tr("Top left"), @tr("Top right"), @tr("Bottom left"), @tr("Bottom right")];
+                    current: App.video-place;
+                    chosen(i) => {
+                        App.set-video-place(i);
+                    }
+                    opened(top, height) => {
+                        scroll.reveal(top, height);
+                    }
+                }
+                Label {
+                    text: @tr("Volume in the stream");
+                }
+                Slider {
+                    label: @tr("Volume in the stream");
+                    value <=> App.video-volume;
+                    changed(value) => {
+                        App.set-video-volume(value, false);
+                    }
+                    released => {
+                        App.set-video-volume(App.video-volume, true);
+                    }
+                }
+                Toggle {
+                    text: @tr("I hear videos too");
+                    checked: App.video-heard;
+                    controlled: true;
+                    toggled => {
+                        App.set-video-flag("heard", !App.video-heard);
+                    }
+                }
+                Toggle {
+                    text: @tr("Show below the video who picked it");
+                    checked: App.video-names;
+                    controlled: true;
+                    toggled => {
+                        App.set-video-flag("names", !App.video-names);
+                    }
+                }
+                Hint {
+                    text: @tr("YouTube's and Twitch's own players play the videos, so their terms (youtube.com/t/terms, twitch.tv/p/legal) and privacy policies apply.");
+                }
+            }
+
+            if App.video-plays: VideoLine {
+                item: App.video-now;
+                plays: true;
+            }
+            for video in App.videos: VideoLine {
+                item: video;
+            }
+            if App.videos.length == 0 && !App.video-plays: Hint {
+                text: @tr("Videos your viewers ask for appear here: YouTube and Twitch clips. You can also add one yourself.");
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        link := TextField {
+            label: @tr("Address of a video");
+            placeholder: @tr("Address of a video");
+            accepted => {
+                root.add();
+            }
+        }
+        Button {
+            icon: Icons.add;
+            text: @tr("Add the video");
+            tooltip: self.text;
+            enabled: link.text != "" && App.engine-ready;
+            clicked => {
+                root.add();
+            }
+        }
+    }
+}

@@ -1062,6 +1062,21 @@ A source (`jar`, `jar_source.rs`) as Streamlabs' "The Jar": a glass jar that som
 - What viewers on YouTube and Kick do stays out of it (§5.7). It shows no names.
 - **Cost:** each kind is painted once; a picture 60 times a second while something moves, nothing once everything rests (at the latest 10 seconds after the last one fell).
 
+### 5.52 Video requests
+
+Viewers ask for a video and it plays in the stream, as Streamlabs' "Media Share". The panel **Video Requests** (`ui/videos.slint`, `src/video_requests.rs`; in the library only) has the switch, the settings, the list and what plays. Off at first.
+
+- **How viewers ask:** with a channel point reward (by its title; it has to let them type something, and the panel says so if it doesn't), with bits or with a tip from an amount on. The link stands in their message. Each way is off until it is filled in. What viewers on YouTube and Kick do stays out of the picture (§5.7). The streamer can add an address too.
+- **Only YouTube videos and Twitch clips.** An address a viewer wrote is never opened: only the video's id is taken from it, if it looks like one, and the address is made anew.
+- **The streamer says yes first** (can be turned off, with a warning): allow, play now, look at it in the browser, or refuse. What is called how comes from YouTube's oEmbed interface, without a login, and from Twitch's `/clips` with the user's.
+- **Points:** a request without a usable link, one that can't be played or is refused gets its points back, one that was played is marked as done; both only for rewards made in Onyxcast (§5.35).
+- **Limits:** 50 wait at most, 3 per viewer, none twice. A video ends after a time to choose (3 minutes at first). The list is in memory only.
+- **How it plays:** the sites' own players, on a page of ours in a private browser source on output channel 8: over the scenes, under clips and alerts, also in the vertical picture and the recording's own. Its sound goes through OBS, to the stream and, if wanted, the monitoring device. There is a browser process only while a video plays. It is in a corner at first: YouTube's rules allow nothing in front of its player, so who asked stands below the video, and alerts are elsewhere.
+- **The page** (`onyxcast-services/src/video_page.rs`) comes from a small server in Onyxcast, as both players want to be on a page with an address. It listens on this PC only, while a video plays, on a random port and an address nobody can guess, and refuses other names for this PC. The page may load nothing but the two players. It tells when the video begins, ends or fails; Twitch's player tells nothing, so a clip ends after the length Twitch gave. What doesn't begin within 25 seconds is skipped.
+- The hotkey `skip_video` ends the video. The log has neither names nor titles nor links.
+
+**Testing:** `tools/video-mock.mjs` stands in for both sites (`ONYXCAST_VIDEO_MOCK`, debug builds only; its head lists the made-up videos); `cargo test -p onyxcast-core --test video_page -- --ignored` plays a page with libobs.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

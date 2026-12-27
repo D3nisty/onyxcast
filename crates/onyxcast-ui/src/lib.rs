@@ -93,6 +93,7 @@ mod twitch_actions;
 mod undo;
 mod updates;
 mod vertical_preview;
+mod video_requests;
 mod viewers;
 mod watch;
 mod wheel_source;
@@ -218,6 +219,8 @@ pub(crate) struct Shell {
     guests: guests::State,
     /// The Highlights panel and the Trim window.
     highlights: highlights::State,
+    /// Videos viewers ask for.
+    video_requests: video_requests::State,
     captions: captions::Captions,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
@@ -457,6 +460,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         groups: groups::State::default(),
         guests: guests::State::default(),
         highlights: highlights::State::default(),
+        video_requests: video_requests::State::default(),
         captions,
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
@@ -495,6 +499,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     chat_bot::update(&shell);
     lol_auto::start(&shell);
     highlights::start(&shell);
+    video_requests::start(&shell);
     watch::start(&shell);
     services::start(&shell);
     remote::update(&shell);
@@ -559,6 +564,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(shell) = &shell {
             remote::stop(shell);
             shell.captions.stop();
+            video_requests::shut_down(shell);
         }
         core.shutdown();
         speech::tidy();
@@ -800,6 +806,7 @@ impl Shell {
         scene_switch::refresh_texts(self);
         guests::refresh_texts(self);
         highlights::refresh_texts(self);
+        video_requests::refresh_texts(self);
         captions::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
@@ -957,6 +964,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     groups::bind_app(shell, app);
     guests::bind_app(shell, app);
     highlights::bind_app(shell, app);
+    video_requests::bind_app(shell, app);
     captions::bind_app(app);
     undo::bind_app(shell, app);
     properties::bind_app(shell, app);

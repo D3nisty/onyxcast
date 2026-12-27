@@ -419,6 +419,8 @@ impl Engine<'_> {
             | C::PlayLastReplay { .. }
             | C::StopClip
             | C::SetClipLook(_)
+            | C::ShowVideoPage(_)
+            | C::SetVideoLook(_)
             | C::OpenClip(_)
             | C::AttachClipView { .. }
             | C::ResizeClipView { .. }

@@ -414,6 +414,7 @@ struct Engine<'a> {
     /// What channel points do, and what runs of it.
     rewarding: rewards::Rewarding,
     highlights: highlights::Highlights,
+    video_request: video::Video,
     history: undo::History,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -585,6 +586,7 @@ impl<'a> Engine<'a> {
             switching: Default::default(),
             rewarding: Default::default(),
             highlights: Default::default(),
+            video_request: Default::default(),
             history: Default::default(),
             overlay,
             alerts_leave: false,
@@ -917,6 +919,8 @@ impl<'a> Engine<'a> {
             C::PlayLastReplay { secs } => self.play_last_replay(secs),
             C::StopClip => self.stop_clip(),
             C::SetClipLook(look) => self.set_clip_look(look),
+            C::ShowVideoPage(page) => self.show_video_page(page.as_deref()),
+            C::SetVideoLook(look) => self.set_video_look(look),
             C::OpenClip(file) => self.open_clip(file.as_deref()),
             C::AttachClipView {
                 window,
@@ -1306,6 +1310,7 @@ impl<'a> Engine<'a> {
                         overlay.set_canvas(&self.ctx, (wanted.base_width, wanted.base_height));
                     }
                     self.place_clip();
+                    self.place_video();
                     self.resize_transitions();
                     // Items that filled the old canvas fill the new one;
                     // anything placed otherwise stays where it is.
@@ -2749,6 +2754,7 @@ impl<'a> Engine<'a> {
         }
         self.end_subtitles();
         self.shut_down_captions();
+        self.end_video();
         self.vertical_view = None;
         self.vertical = None;
         self.drop_selective();
@@ -2939,6 +2945,7 @@ mod transitions;
 mod turning;
 mod undo;
 mod vertical;
+mod video;
 mod virtualcam;
 
 /// The background removal filter's texts in the UI language.

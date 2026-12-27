@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::api::{ApiError, Session};
 use super::rewards::RewardNews;
 use crate::net::encode;
+use crate::shared_video::{AboutVideo, line};
 
 /// The ad lengths offered, in seconds.
 pub const AD_LENGTHS: [u32; 6] = [30, 60, 90, 120, 150, 180];
@@ -203,6 +204,9 @@ pub enum TwitchRequest {
     /// A marker at this moment, with a description (may be empty).
     Marker(String),
     Clip,
+    /// Reads what somebody's clip is called, by its id
+    /// ([`TwitchUpdate::ClipAbout`]).
+    AboutClip(String),
     /// An ad of so many seconds (one of [`AD_LENGTHS`]).
     AdBreak(u32),
     Snooze,
@@ -235,9 +239,11 @@ impl TwitchRequest {
     /// The user's action behind it; `None` for reading the state.
     pub fn action(&self) -> Option<TwitchAction> {
         Some(match self {
-            Self::Refresh | Self::RefreshAds | Self::Viewers | Self::LiveChannels(_) => {
-                return None;
-            }
+            Self::Refresh
+            | Self::RefreshAds
+            | Self::Viewers
+            | Self::AboutClip(_)
+            | Self::LiveChannels(_) => return None,
             Self::Marker(_) => TwitchAction::Marker,
             Self::Clip => TwitchAction::Clip,
             Self::AdBreak(_) => TwitchAction::AdBreak,
@@ -431,6 +437,11 @@ pub enum TwitchUpdate {
     RaidEvents(bool),
     /// The live ones of the channels asked for, by id, with their viewers.
     LiveChannels(Vec<(String, u32)>),
+    /// What a clip asked for is called; `None`: there is no such clip.
+    ClipAbout {
+        id: String,
+        about: Option<AboutVideo>,
+    },
     /// A shoutout was just sent, wherever that was.
     ShoutoutSent {
         /// The channel it was for.
@@ -651,6 +662,14 @@ impl Session {
                 ));
             }
             TwitchRequest::Clip => {}
+            TwitchRequest::AboutClip(id) => {
+                let path = format!("/clips?id={}", encode(id));
+                let reply = self.call(A::Clip, "GET", &path, None)?;
+                news(TwitchUpdate::ClipAbout {
+                    id: id.clone(),
+                    about: about_clip(&reply["data"][0]),
+                });
+            }
             TwitchRequest::Marker(description) => {
                 let mut body = json!({ "user_id": me });
                 let description: String =
@@ -947,6 +966,16 @@ impl Session {
 
 impl ClipWait {
     pub(crate) const TWITCH: Self = CLIP_WAIT;
+}
+
+/// What Twitch says about a clip; `None` if that is nothing.
+fn about_clip(clip: &Value) -> Option<AboutVideo> {
+    clip["id"].as_str()?;
+    Some(AboutVideo {
+        title: line(&clip["title"]),
+        by: line(&clip["broadcaster_name"]),
+        seconds: (clip["duration"].as_f64()).map(|s| s.clamp(1.0, 600.0).ceil() as u32),
+    })
 }
 
 /// The clip's page: Twitch's own URL, else the one its id gives.
@@ -1324,6 +1353,11 @@ mod tests {
             pause: Duration::from_millis(1),
             tries: 3,
         };
+        let clip =
+            json!({ "id": "a", "title": "A\nfox", "broadcaster_name": "Ada", "duration": 12.3 });
+        let about = about_clip(&clip).unwrap();
+        assert_eq!((about.title.as_str(), about.seconds), ("A fox", Some(13)));
+        assert_eq!(about_clip(&json!(null)), None);
         let page = "https://clips.twitch.tv/AbC-1_x";
         let server = Server::start(vec![
             (

@@ -551,6 +551,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             }
             crate::twitch_actions::raided_by(shell, &activity);
             crate::channel_points::activity(shell, &activity);
+            crate::video_requests::activity(shell, &activity);
         }
         ServiceEvent::ChannelInfo { title, category } => {
             let mut state = services.state.borrow_mut();
@@ -576,6 +577,10 @@ fn apply(shell: &Shell, event: ServiceEvent) {
         }
         ServiceEvent::Twitch(TwitchUpdate::Rewards(news)) => {
             crate::channel_points::apply(shell, news);
+            crate::video_requests::refresh_problem(shell);
+        }
+        ServiceEvent::Twitch(TwitchUpdate::ClipAbout { id, about }) => {
+            crate::video_requests::clip_found(shell, &id, about);
         }
         ServiceEvent::Twitch(update) => {
             if let TwitchUpdate::Access(access) = &update {

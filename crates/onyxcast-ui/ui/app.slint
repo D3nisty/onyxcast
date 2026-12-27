@@ -77,6 +77,16 @@ export struct ClipRow {
     playing: bool,
 }
 
+// A video a viewer asked for (docs/concept.md §5.52).
+export struct VideoRow {
+    number: int,
+    title: string,
+    // "Ada · 3:12 · Mock Channel (YouTube)".
+    detail: string,
+    // The streamer has to allow it first.
+    waits: bool,
+}
+
 // One property of the selected source (docs/concept.md §5.2). `kind`:
 // "bool", "int", "float", "text", "multiline", "password", "info", "path",
 // "list", "color", "font" or "button".
@@ -163,7 +173,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, watch-channels, watch-player, watch-chat, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -1000,6 +1010,40 @@ export global App {
     // true: the slider was let go.
     callback set-clip-volume(float, bool);
     callback set-clip-heard(bool);
+    // The Video Requests panel (src/video_requests.rs), by VideoRow.number.
+    in property <[VideoRow]> videos;
+    // The one in the stream.
+    in property <bool> video-plays;
+    in property <VideoRow> video-now;
+    // What is missing for viewers to ask, if anything.
+    in property <string> video-problem;
+    in property <bool> video-on;
+    in property <bool> video-approve;
+    in property <bool> video-youtube;
+    in property <bool> video-clips;
+    in property <bool> video-names;
+    in property <bool> video-heard;
+    in-out property <string> video-reward;
+    in-out property <string> video-bits;
+    in-out property <string> video-tips;
+    // Places in Rust's lists, and 0 to 1.
+    in property <int> video-longest;
+    in property <int> video-place;
+    in-out property <float> video-volume;
+    callback video-ok(int);
+    callback video-play(int);
+    callback video-drop(int);
+    callback video-watch(int);
+    callback video-skip();
+    // Whether the text has the address of a video.
+    callback video-add(string) -> bool;
+    // The settings above, by their names without "video-".
+    callback set-video-flag(string, bool);
+    callback set-video-text(string, string);
+    callback set-video-longest(int);
+    callback set-video-place(int);
+    // true: the slider was let go.
+    callback set-video-volume(float, bool);
     callback set-source-visible(int, bool);
     // OBS's padlock: a locked source can't be moved or resized in the preview.
     callback set-source-locked(int, bool);

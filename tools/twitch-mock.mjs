@@ -1202,6 +1202,10 @@ const helix = {
   },
   "GET /clips": (query) => {
     const id = query.get("id");
+    // A clip viewers ask for (docs/concept.md §5.52): any id that begins so.
+    if (id?.startsWith("Mock")) {
+      return page([{ id, url: `https://clips.twitch.tv/${id}`, title: `A clip called ${id}`, broadcaster_name: "Wild_Fox", duration: 8.4 }]);
+    }
     const ready = (state.clips.get(id) ?? Infinity) <= Date.now();
     return page(ready ? [{ id, url: `https://clips.twitch.tv/${id}`, title: state.title, duration: 30 }] : []);
   },

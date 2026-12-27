@@ -193,6 +193,7 @@ mod tests {
                     | PanelId::Guests
                     | PanelId::Captions
                     | PanelId::Highlights
+                    | PanelId::VideoRequests
                     | PanelId::WatchChannels
                     | PanelId::WatchPlayer
                     | PanelId::WatchChat

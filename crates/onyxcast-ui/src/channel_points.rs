@@ -330,6 +330,28 @@ fn settle(shell: &Shell, reward: &str, redemption: &str, done: bool, by_hand: bo
     refresh_activity(shell);
 }
 
+/// Marks a redemption as done, or gives the points back, if Twitch lets us;
+/// says whether it does.
+pub(crate) fn finish(shell: &Shell, reward: &str, redemption: &str, done: bool) -> bool {
+    let can = shell.channel_points.can_settle(reward);
+    if can {
+        settle(shell, reward, redemption, done, false);
+    }
+    can
+}
+
+/// Whether viewers type something with the reward of this title: `None` if
+/// the rewards aren't known, `Some(None)` if there is none like it.
+pub(crate) fn asks_for_text(shell: &Shell, title: &str) -> Option<Option<bool>> {
+    let state = &shell.channel_points;
+    let title = title.trim().to_lowercase();
+    state.loaded.get().then(|| {
+        (state.rewards.borrow().iter())
+            .find(|r| r.parts.title.trim().to_lowercase() == title)
+            .map(|r| r.parts.needs_text)
+    })
+}
+
 fn send_settling(shell: &Shell) {
     let settling = shell.channel_points.settling.take();
     shell.services.with_twitch(|twitch| {

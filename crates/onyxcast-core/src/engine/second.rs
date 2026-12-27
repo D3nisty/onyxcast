@@ -11,6 +11,7 @@ use onyxcast_obs::{
 
 use super::ItemEntry;
 use super::highlights::{CLIP_CHANNEL, put_clip};
+use super::video::VIDEO_CHANNEL;
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::{ClipLook, ItemId, SceneId};
 
@@ -27,6 +28,8 @@ pub(super) struct SecondPicture {
     overlay: Option<Overlay>,
     /// A clip that plays (`highlights`), over the scenes.
     clip: Option<(Scene, SceneItem)>,
+    /// A video viewers asked for (`video`), under clips.
+    video: Option<(Scene, SceneItem)>,
     pub(super) scenes: Vec<SecondScene>,
     /// What the scenes here show for the groups.
     views: Vec<GroupView>,
@@ -107,6 +110,7 @@ impl Drop for SecondPicture {
         // The canvas may live on for a moment in a display or an output.
         self.clear();
         self.end_clip();
+        self.end_video();
         self.canvas.set_channel(OVERLAY_CHANNEL, None);
     }
 }
@@ -119,6 +123,7 @@ impl SecondPicture {
             transition: None,
             overlay,
             clip: None,
+            video: None,
             scenes: Vec::new(),
             views: Vec::new(),
             canvas,
@@ -137,15 +142,23 @@ impl SecondPicture {
     /// Shows a clip that plays on the main picture here too.
     pub(super) fn show_clip(&mut self, source: &Source, look: &ClipLook) {
         self.end_clip();
-        let shown = (self.canvas.create_scene("Onyxcast highlights"))
+        self.clip = self.show_above("Onyxcast highlights", CLIP_CHANNEL, source);
+        self.place_clip(look);
+    }
+
+    /// Shows `source` over the scenes, in a scene of its own.
+    fn show_above(&self, name: &str, channel: u32, source: &Source) -> Option<(Scene, SceneItem)> {
+        let shown = (self.canvas.create_scene(name))
             .and_then(|scene| scene.add(source).map(|item| (scene, item)));
         match shown {
-            Ok(clip) => {
-                self.canvas.set_channel(CLIP_CHANNEL, Some(&clip.0));
-                self.clip = Some(clip);
-                self.place_clip(look);
+            Ok(shown) => {
+                self.canvas.set_channel(channel, Some(&shown.0));
+                Some(shown)
             }
-            Err(err) => log::warn!("a clip is missing in a second picture: {err}"),
+            Err(err) => {
+                log::warn!("a video is missing in a second picture: {err}");
+                None
+            }
         }
     }
 
@@ -158,6 +171,26 @@ impl SecondPicture {
     pub(super) fn end_clip(&mut self) {
         if let Some((_scene, item)) = self.clip.take() {
             self.canvas.set_channel(CLIP_CHANNEL, None);
+            item.remove();
+        }
+    }
+
+    /// Shows a video that plays on the main picture here too.
+    pub(super) fn show_video(&mut self, source: &Source, look: &ClipLook) {
+        self.end_video();
+        self.video = self.show_above("Onyxcast video", VIDEO_CHANNEL, source);
+        self.place_video(look);
+    }
+
+    pub(super) fn place_video(&self, look: &ClipLook) {
+        if let Some((_, item)) = &self.video {
+            put_clip(item, look, self.size);
+        }
+    }
+
+    pub(super) fn end_video(&mut self) {
+        if let Some((_scene, item)) = self.video.take() {
+            self.canvas.set_channel(VIDEO_CHANNEL, None);
             item.remove();
         }
     }

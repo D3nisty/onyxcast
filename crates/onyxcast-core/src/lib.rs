@@ -51,6 +51,7 @@ mod stream_services;
 mod switcher;
 mod undo;
 mod vertical;
+mod video_requests;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -167,6 +168,7 @@ pub use stream_services::{
     OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
     load_stream_services, parse_stream_services, services_file, with_builtin_services,
 };
+pub use video_requests::VideoRequestSettings;
 
 pub use switcher::{
     Fired, MAX_RULE_SECS, Otherwise, RuleId, RuleProblem, SwitchRule, SwitchWhen, SwitcherChange,
@@ -516,6 +518,12 @@ pub enum Command {
     StopClip,
     /// How clips play, also the one that does.
     SetClipLook(ClipLook),
+    /// Shows a page of ours with a video viewers asked for, over the scenes
+    /// and under clips and alerts (`docs/concept.md` §5.52), or takes it
+    /// away.
+    ShowVideoPage(Option<String>),
+    /// How it plays, also the one that does.
+    SetVideoLook(ClipLook),
     /// Opens a file in the Trim window's view, or lets go of it. Told about
     /// with [`Event::ClipTime`].
     OpenClip(Option<PathBuf>),

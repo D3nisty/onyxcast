@@ -16,6 +16,7 @@ import { SyncRow, SyncSign } from "sync_offset.slint";
 import { BalanceRow, PushRow, PushSign } from "audio_push.slint";
 import { GuestsPanel } from "guests.slint";
 import { HighlightsPanel } from "highlights.slint";
+import { VideoRequestsPanel } from "videos.slint";
 import { MediaBar } from "media.slint";
 import { CaptionsPanel } from "captions.slint";
 import { ViewerCount } from "viewers.slint";
@@ -2462,6 +2463,11 @@ export component PanelContent inherits Rectangle {
         chrome: false;
     }
     if root.panel.kind == PanelKind.highlights: HighlightsPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+    }
+    if root.panel.kind == PanelKind.video-requests: VideoRequestsPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;
