@@ -5,40 +5,13 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Lamp, MeterBar } from "widgets.slint";
-import { ChatNoteKind, WatchPage, WatchPlaying, WatchRow, WatchTab, App, AudioRow, BrowserDockData, ClipRow, EntryRow, GroupItem, GuestRow, MediaRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, QuickTransitionRow, RaidRow, SceneRow, SourceKindRow, SourceRow, SplitterItem, StatLine, TabItem, TwitchChoice, TwitchPanelData } from "app.slint";
+import { App, AudioRow, GroupItem, PanelEntry, PanelRef, PresetItem, SceneRow, SplitterItem, TabItem } from "app.slint";
 import { DockGroup } from "dock.slint";
 import { Splitter } from "splitter.slint";
-import { WatchFullWindow } from "watch.slint";
 import { PauseRecordingButton } from "panels.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
-import { AudioDeviceRow, HotkeyRow, SettingsWindow } from "settings.slint";
-import { PropertiesWindow } from "properties.slint";
-import { AddSourceWindow } from "add_source.slint";
-import { FilterChoiceRow, FilterRow, FiltersWindow } from "filters.slint";
-import { InteractWindow } from "interact.slint";
-import { BrowserDockWindow } from "browser_dock.slint";
-import { GuestWindow } from "guests.slint";
-import { TrimWindow } from "highlights.slint";
-import { TransitionWindow } from "transition.slint";
-import { ItemTransitionsWindow } from "item_transitions.slint";
-import { WizardRow, WizardWindow } from "wizard.slint";
-import { ContextMenu, MenuRow, RenameWindow } from "context_menu.slint";
-import { ConfirmWindow } from "confirm.slint";
-import { TwitchWindow } from "twitch.slint";
-import { ChatSettingsWindow } from "moderation.slint";
-import { CameraPresetRow, CameraRow, CameraSetting, CameraUi, CameraWindow } from "camera.slint";
-import { SceneSwitchWindow, SwitchRuleRow, TurnRow } from "scene_switch.slint";
-import { Acts, RewardActRow } from "acts.slint";
-import { ChannelPointsWindow, RewardRow } from "channel_points.slint";
-import { LolAutoWindow, MomentRow } from "lol_auto.slint";
-import { BotRow, ChatBotWindow } from "chat_bot.slint";
-import { UiLanguage } from "language.slint";
-import { DestinationRow, Destinations } from "destinations.slint";
-import { UpdatesUi } from "updates.slint";
 import { ViewerCount } from "viewers.slint";
-import { AlertEventRow, AlertStepRow, AlertWindow } from "alerts.slint";
-
-export { EntryRow, MediaRow, ChatNoteKind, WatchFullWindow, WatchPage, ClipRow, TrimWindow, Acts, LolAutoWindow, MomentRow, BotRow, ChatBotWindow, AlertEventRow, AlertStepRow, AlertWindow, Theme, UpdatesUi, CameraPresetRow, CameraRow, CameraSetting, CameraUi, CameraWindow, App, AddSourceWindow, AudioDeviceRow, AudioRow, BrowserDockData, BrowserDockWindow, ConfirmWindow, ContextMenu, DestinationRow, Destinations, MenuRow, RenameWindow, FilterChoiceRow, FilterRow, FiltersWindow, GroupItem, InteractWindow, ItemTransitionsWindow, HotkeyRow, PanelEntry, PanelKind, PanelRef, PluginPanelData, PluginWidget, PresetItem, PropertiesWindow, QuickTransitionRow, RaidRow, SceneRow, SceneSwitchWindow, SettingsWindow, SourceKindRow, SourceRow, SplitterItem, StatLine, SwitchRuleRow, TabItem, TransitionWindow, TurnRow, TwitchChoice, TwitchPanelData, TwitchWindow, UiLanguage, WizardRow, WizardWindow, GuestRow, GuestWindow, ChannelPointsWindow, RewardActRow, RewardRow, ChatSettingsWindow, WatchPlaying, WatchRow, WatchTab }
+import { UpdatesUi } from "shared.slint";
 
 // The thin line between the parts of the stream path in the top bar.
 component PathLine inherits VerticalLayout {

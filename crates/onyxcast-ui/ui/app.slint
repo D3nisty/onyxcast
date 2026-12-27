@@ -711,7 +711,8 @@ export global App {
     // Twitch is connected: chat can be sent, the channel changed.
     in property <bool> twitch-connected;
     // One line about the Twitch connection, e.g. "Connected as Ada".
-    in property <string> twitch-status: @tr("Twitch is not connected");
+    // No @tr(…) in this file: the base crate has no catalog.
+    in property <string> twitch-status;
     // While logging in: the code to enter on twitch.tv/activate.
     in property <string> twitch-code;
     in property <string> streamlabs-status;
@@ -720,7 +721,7 @@ export global App {
     in property <[ChatLine]> chat;
     // The chats that are set up, and what there is to say about them.
     in property <[ChatPlatform]> chat-platforms;
-    in property <string> chat-notes: @tr("Twitch is not connected");
+    in property <string> chat-notes;
     in property <bool> chat-needs-settings: true;
     // Where a typed message goes, and whether it can now.
     in property <string> chat-target: "twitch";

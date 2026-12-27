@@ -13,21 +13,14 @@ test = false
 doctest = false
 
 [dependencies]
-# The same features as in onyxcast-ui, which says why: with others, cargo
-# would build the windows twice.
-slint = { version = "1.19.1", default-features = false, features = [
-    "std",
-    "compat-1-2",
-    "accessibility",
-    "backend-winit",
-    "renderer-software",
-    "raw-window-handle-06",
-    "unstable-fontique-012",
-    "unstable-winit-030",
-] }
+onyxcast-ui-base.workspace = true
+onyxcast-ui-live.workspace = true
+onyxcast-ui-settings.workspace = true
+onyxcast-ui-sources.workspace = true
+slint.workspace = true
 
 [build-dependencies]
-slint-build = "1.19.1"
+slint-build.workspace = true
 
 [lints]
 workspace = true

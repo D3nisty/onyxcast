@@ -17,13 +17,36 @@ onyxcast-obs-sys = { path = "crates/onyxcast-obs-sys" }
 onyxcast-obs = { path = "crates/onyxcast-obs" }
 onyxcast-core = { path = "crates/onyxcast-core" }
 onyxcast-ui = { path = "crates/onyxcast-ui" }
+onyxcast-ui-base = { path = "crates/onyxcast-ui-base" }
+onyxcast-ui-live = { path = "crates/onyxcast-ui-live" }
+onyxcast-ui-settings = { path = "crates/onyxcast-ui-settings" }
 onyxcast-ui-slint = { path = "crates/onyxcast-ui-slint" }
+onyxcast-ui-sources = { path = "crates/onyxcast-ui-sources" }
 onyxcast-themes = { path = "crates/onyxcast-themes" }
 onyxcast-plugins = { path = "crates/onyxcast-plugins" }
 onyxcast-services = { path = "crates/onyxcast-services" }
 onyxcast-i18n = { path = "crates/onyxcast-i18n" }
 onyxcast-remote = { path = "crates/onyxcast-remote" }
 onyxcast-camera = { path = "crates/onyxcast-camera" }
+# Slint under GPLv3 (docs/concept.md §9). Winit with the software renderer:
+# no GPU context next to libobs' Direct3D device, the smallest footprint,
+# and it presents with GDI, which respects the preview's child window.
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "accessibility",
+    "backend-winit",
+    "renderer-software",
+    "raw-window-handle-06",
+    # CJK fallback fonts for the UI's text (QA F49, src/fonts.rs).
+    "unstable-fontique-012",
+    # Showing the main window without activating it when a fullscreen app
+    # is in front at start (src/window_places.rs).
+    "unstable-winit-030",
+] }
+# "experimental-module-builds": several crates with windows share one set of
+# types and globals (onyxcast-ui-base).
+slint-build = { version = "1.19.1", features = ["experimental-module-builds"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -36,7 +59,19 @@ undocumented_unsafe_blocks = "warn"
 opt-level = 2
 
 # Generated code nobody steps through; debug info costs gigabytes to compile.
+[profile.dev.package.onyxcast-ui-base]
+debug = false
+
+[profile.dev.package.onyxcast-ui-live]
+debug = false
+
+[profile.dev.package.onyxcast-ui-settings]
+debug = false
+
 [profile.dev.package.onyxcast-ui-slint]
+debug = false
+
+[profile.dev.package.onyxcast-ui-sources]
 debug = false
 
 [profile.release]

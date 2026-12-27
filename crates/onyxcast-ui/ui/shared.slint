@@ -1,0 +1,235 @@
+// Types and globals that windows of more than one crate use, besides those in
+// app.slint and theme.slint (docs/concept.md §3). No components here: a change
+// to this file compiles every window again.
+
+// The cameras, for their panel and window (src/camera.rs).
+
+// A saved camera, or one a search found.
+export struct CameraRow {
+    id: string,
+    name: string,
+    detail: string,
+    // It needs the user, e.g. a wrong password.
+    problem: bool,
+    // A found one that is saved already.
+    saved: bool,
+}
+
+// One of the camera's settings.
+export struct CameraSetting {
+    id: string,
+    label: string,
+    value: string,
+    // What the camera takes now, and which of it is set (-1: none of it).
+    options: [string],
+    current: int,
+    writable: bool,
+    // A range instead of a list; `fraction` is where the value is in it.
+    ranged: bool,
+    fraction: float,
+}
+
+export struct CameraPresetRow {
+    id: string,
+    name: string,
+    // When it is applied by itself; or empty.
+    detail: string,
+}
+
+// What the panel shows, in every window that has one.
+export global CameraUi {
+    // "setup": there is nothing to control yet.
+    in property <bool> setup: true;
+    in property <[string]> cameras;
+    in property <int> camera: -1;
+    // How the connection is, e.g. "Connected" or what is wrong.
+    in property <string> status;
+    // What to do about it.
+    in property <string> hint;
+    in property <bool> problem;
+    in property <bool> can-retry;
+    in property <bool> connected;
+    // Battery and cards.
+    in property <string> supplies;
+    in property <string> warning;
+
+    in property <bool> has-record;
+    in property <bool> recording;
+    in property <string> recording-text;
+    in property <bool> has-autofocus;
+    in property <bool> can-autofocus;
+    in property <bool> autofocus;
+    in property <bool> has-focus-drive;
+    in property <bool> can-focus;
+    in property <bool> has-zoom;
+    in property <bool> can-zoom;
+    // -1 out, 0 still, 1 in.
+    in property <int> zooming;
+
+    in property <[CameraSetting]> settings;
+    // Needed less often: folded until asked for.
+    in property <[CameraSetting]> more;
+    in property <bool> show-more;
+    in property <[CameraPresetRow]> presets;
+    in property <string> applying;
+    in property <bool> can-save;
+
+    callback select(int);
+    // Opens the dialog's list of cameras, or the first steps.
+    callback open();
+    callback retry();
+    callback step(string, int);
+    callback choose(string, int);
+    // While a slider moves, and where it was let go.
+    callback sliding(string, float);
+    callback slide(string, float);
+    callback record();
+    callback hold-autofocus();
+    callback focus-by(int);
+    callback zoom(int);
+    callback toggle-more();
+    callback apply-preset(string);
+    callback new-preset();
+    callback edit-preset(string);
+}
+
+// Where a stream goes, for the settings and the panels (src/destinations.rs).
+
+// A further destination in the settings' list.
+export struct DestinationRow {
+    // Its name, or its service's.
+    label: string,
+    // Its service, where the label doesn't say it already, and picture.
+    service: string,
+    enabled: bool,
+    // What is still missing, e.g. "No stream key yet"; or empty.
+    missing: string,
+}
+
+// The settings window's list and the form of the row that is open. A
+// global, so the window passes nothing through.
+export global Destinations {
+    in property <[DestinationRow]> rows;
+    in property <bool> can-add: true;
+    // The row whose form is open; -1 for none.
+    in property <int> open: -1;
+
+    // The open form.
+    in-out property <string> name;
+    // What it is called while the name is empty.
+    in property <string> default-name;
+    // "Custom…" and then the services, as in the main destination's list.
+    in property <[string]> services;
+    in property <int> service-index;
+    in property <[string]> servers;
+    in property <int> server-index: -1;
+    // A free Server field instead of the service's list.
+    in property <bool> own-server;
+    in-out property <string> server;
+    // Where the platform shows the server and key; or empty.
+    in property <string> server-help;
+    // A new key; empty keeps the stored one.
+    in-out property <string> key;
+    in property <bool> key-stored;
+    // The picture's encoder settings go beyond the service's limits; or
+    // empty.
+    in property <string> unsuitable;
+    // It gets the vertical picture, and whether that is switched off.
+    in property <bool> vertical;
+    in property <bool> vertical-off;
+
+    // What all of them together need of the connection; or empty.
+    in property <string> upload;
+    // One of the destinations is Twitch: its rules for simulcasts matter.
+    in property <bool> twitch;
+
+    callback add();
+    callback remove(int);
+    callback set-enabled(int, bool);
+    // Opens a row's form, or closes it.
+    callback show(int);
+    // The name, server or key of the open form was typed in.
+    callback edited();
+    callback choose-service(int);
+    callback choose-server(int);
+    // Whether it gets the vertical picture.
+    callback choose-picture(bool);
+    callback clear-key();
+}
+
+// One action in the form. `kind`: "scene", "show", "toggle", "sound" or
+// "replay"; the others' fields stay empty.
+export struct RewardActRow {
+    kind: string,
+    name: string,
+    // Places in the scenes and in `sources`, or -1.
+    scene: int,
+    sources: [string],
+    source: int,
+    secs: string,
+    file: string,
+    volume: float,
+    heard: bool,
+    problem: string,
+}
+
+// The actions being edited; once per window, like every global.
+export global Acts {
+    in property <[RewardActRow]> rows;
+    in property <[string]> scenes;
+    // What can be added.
+    in property <[string]> kinds;
+    in property <int> max;
+
+    callback add(int);
+    callback remove(int);
+    // true: up, false: down.
+    callback move(int, bool);
+    callback set-scene(int, int);
+    callback set-source(int, int);
+    callback set-secs(int, string);
+    callback set-file(int);
+    callback set-volume(int, float);
+    callback set-heard(int, bool);
+}
+
+// The Language setting, in the settings and the setup guide (src/i18n.rs).
+export global UiLanguage {
+    // "system", "en" or "de", as settings.toml has it.
+    in-out property <string> value: "system";
+    // Windows' display language by its own name, e.g. "Deutsch".
+    in property <string> system-name: "English";
+    callback changed(string);
+}
+
+// The notice about a new version, in the settings and the top bar
+// (src/updates.rs).
+export global UpdatesUi {
+    // Look for new versions once a day.
+    in-out property <bool> check: true;
+    in property <bool> checking;
+    // What "Check now" found out; empty before.
+    in property <string> result;
+    in property <bool> failed;
+    in property <string> current;
+    // The newest version, if it is newer than this one; and its notes.
+    in property <string> version;
+    in property <string> notes;
+    in property <bool> skipped;
+    // The top bar shows its button.
+    in property <bool> offered;
+    callback check-changed();
+    callback check-now();
+    callback open-page();
+    callback skip(bool);
+    // Shows the section in the settings.
+    callback show();
+}
+
+// A kind of event in the settings' list.
+export struct AlertEventRow {
+    name: string,
+    on: bool,
+    // "Like the default", or what is its own.
+    note: string,
+}

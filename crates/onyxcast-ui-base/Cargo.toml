@@ -1,0 +1,24 @@
+[package]
+name = "onyxcast-ui-base"
+description = "The types and globals Onyxcast's windows share, compiled from onyxcast-ui/ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+# Tells the crates with windows where the shared types are (see build.rs).
+links = "onyxbase"
+
+[lib]
+# Generated code only.
+test = false
+doctest = false
+
+[dependencies]
+slint.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints]
+workspace = true

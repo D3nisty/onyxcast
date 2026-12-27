@@ -5,42 +5,7 @@
 import { Theme } from "theme.slint";
 import { Button, Icons, Slider, TextField, Toggle } from "widgets.slint";
 import { Choice } from "properties.slint";
-
-// One action in the form. `kind`: "scene", "show", "toggle", "sound" or
-// "replay"; the others' fields stay empty.
-export struct RewardActRow {
-    kind: string,
-    name: string,
-    // Places in the scenes and in `sources`, or -1.
-    scene: int,
-    sources: [string],
-    source: int,
-    secs: string,
-    file: string,
-    volume: float,
-    heard: bool,
-    problem: string,
-}
-
-// The actions being edited; once per window, like every global.
-export global Acts {
-    in property <[RewardActRow]> rows;
-    in property <[string]> scenes;
-    // What can be added.
-    in property <[string]> kinds;
-    in property <int> max;
-
-    callback add(int);
-    callback remove(int);
-    // true: up, false: down.
-    callback move(int, bool);
-    callback set-scene(int, int);
-    callback set-source(int, int);
-    callback set-secs(int, string);
-    callback set-file(int);
-    callback set-volume(int, float);
-    callback set-heard(int, bool);
-}
+import { Acts } from "shared.slint";
 
 export component Label inherits Text {
     color: Theme.fg-muted;

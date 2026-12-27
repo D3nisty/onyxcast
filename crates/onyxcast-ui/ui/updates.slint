@@ -4,28 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Button, Icons, Toggle } from "widgets.slint";
-
-export global UpdatesUi {
-    // Look for new versions once a day.
-    in-out property <bool> check: true;
-    in property <bool> checking;
-    // What "Check now" found out; empty before.
-    in property <string> result;
-    in property <bool> failed;
-    in property <string> current;
-    // The newest version, if it is newer than this one; and its notes.
-    in property <string> version;
-    in property <string> notes;
-    in property <bool> skipped;
-    // The top bar shows its button.
-    in property <bool> offered;
-    callback check-changed();
-    callback check-now();
-    callback open-page();
-    callback skip(bool);
-    // Shows the section in the settings.
-    callback show();
-}
+import { UpdatesUi } from "shared.slint";
 
 component Note inherits Text {
     color: Theme.fg-muted;

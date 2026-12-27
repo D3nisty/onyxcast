@@ -5,14 +5,7 @@
 
 import { Theme } from "theme.slint";
 import { Button } from "widgets.slint";
-
-export global UiLanguage {
-    // "system", "en" or "de", as settings.toml has it.
-    in-out property <string> value: "system";
-    // Windows' display language by its own name, e.g. "Deutsch".
-    in property <string> system-name: "English";
-    callback changed(string);
-}
+import { UiLanguage } from "shared.slint";
 
 // One language's chip, never shortened: a language name has to stay
 // readable in any language (QA F53).

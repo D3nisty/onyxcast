@@ -1,0 +1,35 @@
+// The entry file of crates/onyxcast-ui-base: the types and globals every
+// window shares. All of them have to be listed here: what is missing, each
+// crate with windows makes its own of, and Rust can't set it for all alike.
+
+import {
+    ActivityLine, App, AudioRow, BrowserDockData, CategoryRow, ChatAccount,
+    ChatLine, ChatModeData, ChatNoteKind, ChatPlatform, ChatToken, ClipRow,
+    CropRow, DestinationStatus, EmoteCell, EmoteGroupCell, EmoteInsert,
+    EntryRow, GroupItem, GuestRow, HeldRow, MediaRow, PanelEntry, PanelKind,
+    PanelRef, PluginPanelData, PluginWidget, PresetItem, PropRow,
+    QuickTransitionRow, RaidRow, SceneRow, SourceKindRow, SourcePlace,
+    SourceRow, SplitterItem, StatLine, TabItem, TwitchChoice, TwitchPanelData,
+    WatchPage, WatchPlaying, WatchRow, WatchTab,
+} from "app.slint";
+import {
+    Acts, AlertEventRow, CameraPresetRow, CameraRow, CameraSetting, CameraUi,
+    DestinationRow, Destinations, RewardActRow, UiLanguage, UpdatesUi,
+} from "shared.slint";
+import { Theme } from "theme.slint";
+
+export {
+    ActivityLine, Acts, AlertEventRow, App, AudioRow, BrowserDockData,
+    CameraPresetRow, CameraRow, CameraSetting, CameraUi, CategoryRow,
+    ChatAccount, ChatLine, ChatModeData, ChatNoteKind, ChatPlatform,
+    ChatToken, ClipRow, CropRow, DestinationRow, DestinationStatus,
+    Destinations, EmoteCell, EmoteGroupCell, EmoteInsert, EntryRow, GroupItem,
+    GuestRow, HeldRow, MediaRow, PanelEntry, PanelKind, PanelRef,
+    PluginPanelData, PluginWidget, PresetItem, PropRow, QuickTransitionRow,
+    RaidRow, RewardActRow, SceneRow, SourceKindRow, SourcePlace, SourceRow,
+    SplitterItem, StatLine, TabItem, Theme, TwitchChoice, TwitchPanelData,
+    UiLanguage, UpdatesUi, WatchPage, WatchPlaying, WatchRow, WatchTab,
+}
+
+// Slint generates nothing at all without a component.
+export component SharedTypes { }

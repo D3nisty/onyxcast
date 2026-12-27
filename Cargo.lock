@@ -3668,9 +3668,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "onyxcast-ui-base"
+version = "0.2.0-beta.2"
+dependencies = [
+ "slint",
+ "slint-build",
+]
+
+[[package]]
+name = "onyxcast-ui-live"
+version = "0.2.0-beta.2"
+dependencies = [
+ "onyxcast-ui-base",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
+name = "onyxcast-ui-settings"
+version = "0.2.0-beta.2"
+dependencies = [
+ "onyxcast-ui-base",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
 name = "onyxcast-ui-slint"
 version = "0.2.0-beta.2"
 dependencies = [
+ "onyxcast-ui-base",
+ "onyxcast-ui-live",
+ "onyxcast-ui-settings",
+ "onyxcast-ui-sources",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
+name = "onyxcast-ui-sources"
+version = "0.2.0-beta.2"
+dependencies = [
+ "onyxcast-ui-base",
  "slint",
  "slint-build",
 ]

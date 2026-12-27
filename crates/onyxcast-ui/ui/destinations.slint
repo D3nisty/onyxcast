@@ -6,68 +6,7 @@ import { Theme } from "theme.slint";
 import { Button, FormRow, Icons, TextField, Toggle } from "widgets.slint";
 import { Choice as DropDown } from "properties.slint";
 import { App, DestinationStatus } from "app.slint";
-
-// A further destination in the settings' list.
-export struct DestinationRow {
-    // Its name, or its service's.
-    label: string,
-    // Its service, where the label doesn't say it already, and picture.
-    service: string,
-    enabled: bool,
-    // What is still missing, e.g. "No stream key yet"; or empty.
-    missing: string,
-}
-
-// The settings window's list and the form of the row that is open. A
-// global, so the window passes nothing through.
-export global Destinations {
-    in property <[DestinationRow]> rows;
-    in property <bool> can-add: true;
-    // The row whose form is open; -1 for none.
-    in property <int> open: -1;
-
-    // The open form.
-    in-out property <string> name;
-    // What it is called while the name is empty.
-    in property <string> default-name;
-    // "Custom…" and then the services, as in the main destination's list.
-    in property <[string]> services;
-    in property <int> service-index;
-    in property <[string]> servers;
-    in property <int> server-index: -1;
-    // A free Server field instead of the service's list.
-    in property <bool> own-server;
-    in-out property <string> server;
-    // Where the platform shows the server and key; or empty.
-    in property <string> server-help;
-    // A new key; empty keeps the stored one.
-    in-out property <string> key;
-    in property <bool> key-stored;
-    // The picture's encoder settings go beyond the service's limits; or
-    // empty.
-    in property <string> unsuitable;
-    // It gets the vertical picture, and whether that is switched off.
-    in property <bool> vertical;
-    in property <bool> vertical-off;
-
-    // What all of them together need of the connection; or empty.
-    in property <string> upload;
-    // One of the destinations is Twitch: its rules for simulcasts matter.
-    in property <bool> twitch;
-
-    callback add();
-    callback remove(int);
-    callback set-enabled(int, bool);
-    // Opens a row's form, or closes it.
-    callback show(int);
-    // The name, server or key of the open form was typed in.
-    callback edited();
-    callback choose-service(int);
-    callback choose-server(int);
-    // Whether it gets the vertical picture.
-    callback choose-picture(bool);
-    callback clear-key();
-}
+import { Destinations } from "shared.slint";
 
 component Note inherits Text {
     color: Theme.fg-muted;

@@ -7,14 +7,7 @@ import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Slider, TextField, Toggle } from "widgets.slint";
 import { Choice, PropEditor, SyncedField } from "properties.slint";
-
-// A kind of event in the settings' list.
-export struct AlertEventRow {
-    name: string,
-    on: bool,
-    // "Like the default", or what is its own.
-    note: string,
-}
+import { AlertEventRow } from "shared.slint";
 
 // From this amount on, another picture or sound.
 export struct AlertStepRow {

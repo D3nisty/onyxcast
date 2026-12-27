@@ -37,7 +37,7 @@ jobs:
 
       - name: Clippy
         # Not the windows' generated code: some 500,000 lines nobody wrote.
-        run: cargo clippy --workspace --exclude onyxcast-ui-slint --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude onyxcast-ui-base --exclude onyxcast-ui-live --exclude onyxcast-ui-settings --exclude onyxcast-ui-slint --exclude onyxcast-ui-sources --all-targets -- -D warnings
 
       # One crate at a time: the windows' generated code and the interface take
       # gigabytes each, and together the runner's memory could run out.

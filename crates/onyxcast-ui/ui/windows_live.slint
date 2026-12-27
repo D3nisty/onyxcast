@@ -1,0 +1,20 @@
+// The entry file of crates/onyxcast-ui-live: the dialogs around a stream (Twitch, chat,
+// alerts, guests, highlights, watching).
+
+import { Acts, App, CameraUi, Destinations, Theme, UiLanguage, UpdatesUi } from "@OnyxBase";
+import { AlertWindow, AlertStepRow } from "alerts.slint";
+import { ChannelPointsWindow, RewardRow } from "channel_points.slint";
+import { ChatBotWindow, BotRow } from "chat_bot.slint";
+import { ChatSettingsWindow } from "moderation.slint";
+import { GuestWindow } from "guests.slint";
+import { LolAutoWindow, MomentRow } from "lol_auto.slint";
+import { TrimWindow } from "highlights.slint";
+import { TwitchWindow } from "twitch.slint";
+import { WatchFullWindow } from "watch.slint";
+
+export {
+    Acts, App, CameraUi, Destinations, Theme, UiLanguage, UpdatesUi,
+    AlertWindow, AlertStepRow, ChannelPointsWindow, RewardRow, ChatBotWindow,
+    BotRow, ChatSettingsWindow, GuestWindow, LolAutoWindow, MomentRow,
+    TrimWindow, TwitchWindow, WatchFullWindow,
+}
