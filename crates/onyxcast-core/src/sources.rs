@@ -27,6 +27,8 @@ pub const LOL_SOURCE: &str = "onyxcast_lol_history";
 pub const TRAIN_SOURCE: &str = "onyxcast_train";
 /// The libobs type id of the spin wheel (registered by the UI).
 pub const WHEEL_SOURCE: &str = "onyxcast_wheel";
+/// The libobs type id of the jar (registered by the UI).
+pub const JAR_SOURCE: &str = "onyxcast_jar";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -85,11 +87,13 @@ pub enum SourceKind {
     Train,
     /// Fields of the user's own, and chance says which one.
     Wheel,
+    /// Something falls into it with every follower, sub or tip.
+    Jar,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 26] = [
+    pub const ALL: [SourceKind; 27] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -116,6 +120,7 @@ impl SourceKind {
         SourceKind::LolHistory,
         SourceKind::Train,
         SourceKind::Wheel,
+        SourceKind::Jar,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -147,6 +152,7 @@ impl SourceKind {
             SourceKind::LolHistory => tr!("LoL Match History"),
             SourceKind::Train => tr!("Sub Train"),
             SourceKind::Wheel => tr!("Spin Wheel"),
+            SourceKind::Jar => tr!("The Jar"),
         }
     }
 
@@ -179,6 +185,7 @@ impl SourceKind {
             SourceKind::LolHistory => "lol_history",
             SourceKind::Train => "train",
             SourceKind::Wheel => "wheel",
+            SourceKind::Jar => "jar",
         }
     }
 
@@ -216,6 +223,7 @@ impl SourceKind {
             SourceKind::LolHistory => tr!("your last League of Legends games"),
             SourceKind::Train => tr!("grows with every sub, against the clock"),
             SourceKind::Wheel => tr!("chance decides what you do next"),
+            SourceKind::Jar => tr!("fills up with every follower, sub and tip"),
         }
     }
 
@@ -244,6 +252,7 @@ impl SourceKind {
                 | SourceKind::LolHistory
                 | SourceKind::Train
                 | SourceKind::Wheel
+                | SourceKind::Jar
         )
     }
 
@@ -295,6 +304,7 @@ impl SourceKind {
             SourceKind::LolHistory => LOL_SOURCE,
             SourceKind::Train => TRAIN_SOURCE,
             SourceKind::Wheel => WHEEL_SOURCE,
+            SourceKind::Jar => JAR_SOURCE,
         }
     }
 
@@ -353,7 +363,8 @@ impl SourceKind {
             | SourceKind::Counter
             | SourceKind::LolHistory
             | SourceKind::Train
-            | SourceKind::Wheel => Data::new(),
+            | SourceKind::Wheel
+            | SourceKind::Jar => Data::new(),
         };
         let source = ctx
             .create_source(self.type_id(), name, &settings)

@@ -407,7 +407,7 @@ impl Drop for WheelSource {
 
 /// A number from 0 to under 1 nobody can foretell: the system's own random
 /// keys are in every [`RandomState`].
-fn chance() -> f32 {
+pub(crate) fn chance() -> f32 {
     let bits = RandomState::new().hash_one(Instant::now());
     (bits >> 40) as f32 / (1u64 << 24) as f32
 }

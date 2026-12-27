@@ -349,6 +349,13 @@ impl Canvas {
         let alpha = alpha.min(1.0);
         let i = (y as usize * self.width as usize + x as usize) * 4;
         let dst = &mut self.pixels[i..i + 4];
+        if alpha >= 1.0 {
+            for c in 0..3 {
+                dst[c] = (color[c] + 0.5) as u8;
+            }
+            dst[3] = 255;
+            return;
+        }
         let da = f32::from(dst[3]) / 255.0;
         let out = alpha + da * (1.0 - alpha);
         if out <= 0.0 {
@@ -356,9 +363,10 @@ impl Canvas {
         }
         for c in 0..3 {
             let mixed = (color[c] * alpha + f32::from(dst[c]) * da * (1.0 - alpha)) / out;
-            dst[c] = mixed.round().clamp(0.0, 255.0) as u8;
+            // Rounded; `round` itself is a call for every pixel.
+            dst[c] = (mixed + 0.5) as u8;
         }
-        dst[3] = (out * 255.0).round() as u8;
+        dst[3] = (out * 255.0 + 0.5) as u8;
     }
 
     /// A glyph's coverage bitmap at `x`, `y` in `color`, only between the
@@ -462,16 +470,34 @@ impl Canvas {
         if x <= -1.0 || y <= -1.0 || x >= w as f32 || y >= h as f32 {
             return [0.0; 4];
         }
-        let (left, top) = (x.floor(), y.floor());
-        let (tx, ty) = (x - left, y - top);
+        // Rounded down: neither is below -1.
+        let (left, top) = ((x + 1.0) as i32 - 1, (y + 1.0) as i32 - 1);
+        let (tx, ty) = (x - left as f32, y - top as f32);
         let mut sum = [0.0; 4];
+        // Between four points of one colour, as almost everywhere.
+        if x >= 0.0 && y >= 0.0 && left < w - 1 && top < h - 1 {
+            let at = (top * w + left) as usize * 4;
+            let below = at + w as usize * 4;
+            let first = &self.pixels[at..at + 4];
+            if first == &self.pixels[at + 4..at + 8]
+                && first == &self.pixels[below..below + 4]
+                && first == &self.pixels[below + 4..below + 8]
+            {
+                return [
+                    f32::from(first[0]),
+                    f32::from(first[1]),
+                    f32::from(first[2]),
+                    f32::from(first[3]) / 255.0,
+                ];
+            }
+        }
         for (ox, oy, weight) in [
             (0, 0, (1.0 - tx) * (1.0 - ty)),
             (1, 0, tx * (1.0 - ty)),
             (0, 1, (1.0 - tx) * ty),
             (1, 1, tx * ty),
         ] {
-            let (px, py) = (left as i32 + ox, top as i32 + oy);
+            let (px, py) = (left + ox, top + oy);
             if px < 0 || py < 0 || px >= w || py >= h {
                 continue;
             }
@@ -493,17 +519,42 @@ impl Canvas {
     /// The round picture `disc`, as wide as high, at the top left, turned
     /// clockwise by so many whole turns.
     pub(crate) fn turned(&mut self, disc: &Self, turns: f32) {
+        let size = disc.width as f32;
+        self.stamp(disc, (size / 2.0, size / 2.0), size, turns, 1.0);
+    }
+
+    /// The same around the point `x, y`, `size` wide.
+    pub(crate) fn stamp(
+        &mut self,
+        disc: &Self,
+        (x, y): (f32, f32),
+        size: f32,
+        turns: f32,
+        alpha: f32,
+    ) {
+        if size <= 0.0 || alpha <= 0.0 {
+            return;
+        }
+        let scale = disc.width as f32 / size;
         let (sin, cos) = (turns.rem_euclid(1.0) * std::f32::consts::TAU).sin_cos();
-        let middle = disc.width as f32 / 2.0;
-        for y in 0..disc.height {
-            for x in 0..disc.width {
-                let (dx, dy) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - middle);
-                if dx * dx + dy * dy > middle * middle {
+        let (sin, cos) = (sin * scale, cos * scale);
+        let (middle, radius) = (disc.width as f32 / 2.0, size / 2.0);
+        let rows = (y - radius).floor().max(0.0) as i32
+            ..((y + radius).ceil().max(0.0) as i32).min(self.height as i32);
+        for py in rows {
+            let dy = py as f32 + 0.5 - y;
+            // Only as far as the disc reaches in this row.
+            let half = (radius * radius - dy * dy).max(0.0).sqrt();
+            let columns = (x - half).floor().max(0.0) as i32
+                ..((x + half).ceil().max(0.0) as i32).min(self.width as i32);
+            for px in columns {
+                let dx = px as f32 + 0.5 - x;
+                if dx * dx + dy * dy > radius * radius {
                     continue;
                 }
                 let (fx, fy) = (dx * cos + dy * sin, dy * cos - dx * sin);
                 let [r, g, b, a] = disc.sample(fx + middle, fy + middle);
-                self.blend(x as i32, y as i32, [r, g, b], a);
+                self.blend(px, py, [r, g, b], a * alpha);
             }
         }
     }

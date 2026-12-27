@@ -1107,6 +1107,37 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "jar": Rectangle {
+        // One after another falls in.
+        property <length> tall: root.h * 0.62;
+        property <length> dot: root.h * 0.15;
+        property <length> left: (root.w - self.tall * 0.8) / 2;
+        property <length> floor: root.h * 0.92;
+        clip: true;
+        Rectangle {
+            x: parent.left;
+            y: parent.floor - self.height;
+            width: parent.tall * 0.8;
+            height: parent.tall;
+            border-radius: self.width * 0.16;
+            border-width: 2px;
+            border-color: white.with-alpha(0.8);
+            background: white.with-alpha(0.12);
+        }
+        for ball[i] in [
+            { c: #ff4d6d, x: 0.06, y: 0 }, { c: #9146ff, x: 0.38, y: 0 }, { c: #ffc833, x: 0.7, y: 0 },
+            { c: #3e8bff, x: 0.22, y: 0.85 }, { c: #ff4d6d, x: 0.54, y: 0.85 }, { c: #9146ff, x: 0.38, y: 1.7 },
+        ]: Rectangle {
+            property <float> fell: clamp(root.t * 7 - i, 0, 1);
+            x: parent.left + parent.tall * 0.06 + ball.x * parent.tall * 0.68;
+            y: -self.height + (parent.floor - 3px - ball.y * self.height) * self.fell * self.fell;
+            width: parent.dot;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: ball.c;
+        }
+    }
+
     if root.kind == "vtube_studio": Rectangle {
         // An avatar over the game, with a see-through background.
         for i in 48: Rectangle {

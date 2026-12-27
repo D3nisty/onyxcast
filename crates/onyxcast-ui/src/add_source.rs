@@ -396,6 +396,20 @@ fn guide(kind: SourceKind) -> Guide {
                 "Each spin waits its turn, and until the wheel is on stream, so nobody's spin is lost."
             ),
         ),
+        K::Jar => (
+            C::Stream,
+            tr!(
+                "A glass jar that fills up during the stream: hearts for followers, stars for subs, gems for bits, coins for tips."
+            ),
+            [
+                tr!("Add it, best at the edge of the picture."),
+                tr!("Choose what falls in, and how big it is."),
+                tr!("If you like, choose a picture of your own that falls in instead."),
+            ],
+            tr!(
+                "Once it is full, things roll over the rim. Every new stream starts with an empty jar."
+            ),
+        ),
         K::VTubeStudio => (
             C::Camera,
             tr!(

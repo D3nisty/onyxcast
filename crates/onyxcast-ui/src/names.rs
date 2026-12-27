@@ -286,18 +286,21 @@ impl Names {
         true
     }
 
-    fn stream_started(&mut self, now: i64) {
+    /// Says whether it is a new one.
+    fn stream_started(&mut self, now: i64) -> bool {
         let session = &mut self.session;
         let last = (session.people.iter().map(|p| p.at))
             .chain([session.started, session.ended])
             .max()
             .unwrap_or(0);
-        if !(0..SAME_STREAM).contains(&(now - last)) || session.started == 0 {
+        let new = !(0..SAME_STREAM).contains(&(now - last)) || session.started == 0;
+        if new {
             *session = Session {
                 started: now,
                 ..Session::default()
             };
         }
+        new
     }
 
     /// Takes this away from what is shown.
@@ -349,6 +352,9 @@ struct FeedState {
     live: bool,
     /// On this account, the oldest first.
     moments: Vec<Moment>,
+    /// When the stream started, if it did while Onyxcast runs; a lost
+    /// connection isn't a new one.
+    began: Option<Instant>,
 }
 
 impl NamesFeed {
@@ -435,7 +441,9 @@ impl NamesFeed {
             state.live = live;
             let names = state.file.current();
             if live {
-                names.stream_started(now);
+                if names.stream_started(now) {
+                    state.began = Some(Instant::now());
+                }
             } else {
                 names.session.ended = now;
             }
@@ -474,6 +482,11 @@ impl NamesFeed {
             |_| (0, false, Vec::new()),
             |s| (s.version, s.live, s.moments.clone()),
         )
+    }
+
+    /// When the stream started, if it did while Onyxcast runs.
+    pub(crate) fn began(&self) -> Option<Instant> {
+        self.state.lock().ok()?.began
     }
 
     /// Ends every [`Self::wait`] once.
@@ -607,8 +620,11 @@ mod tests {
         feed.activity(&did(Some("Ada"), ActivityKind::Follow), 2000);
         feed.set_live(false, 5000);
         // Back within minutes: the same stream.
+        let began = feed.began();
+        assert!(began.is_some());
         feed.set_live(true, 5000 + SAME_STREAM - 1);
         assert_eq!(feed.snapshot().1.session.follows, 1);
+        assert_eq!(feed.began(), began);
         feed.set_live(false, 10_000);
         // The credits still show after the stream.
         assert_eq!(feed.snapshot().1.session.people.len(), 1);

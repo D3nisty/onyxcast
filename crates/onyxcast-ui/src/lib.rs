@@ -50,6 +50,7 @@ mod i18n;
 mod ingests;
 mod interact;
 mod item_transitions;
+mod jar_source;
 mod label_source;
 mod layouts;
 mod levels;
@@ -835,6 +836,7 @@ pub(crate) fn frame_sources(
         lol_source::source_type(widgets.lol.clone()),
         train_source::source_type(widgets.names.clone()),
         wheel_source::source_type(widgets.wheels.clone()),
+        jar_source::source_type(widgets.names.clone()),
     ]
 }
 

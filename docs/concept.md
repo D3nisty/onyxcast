@@ -1052,6 +1052,15 @@ A source (`wheel`, `wheel_source.rs`) in the style of the widgets of §5.37, as 
 - **Cost:** the wheel is painted once and then only turned, 60 pictures a second for as long as it turns; nothing after that.
 - The log has neither names nor fields.
 
+### 5.51 The jar
+
+A source (`jar`, `jar_source.rs`) as Streamlabs' "The Jar": a glass jar that something falls into with every event: a heart for a follower, a star for a sub, a present for each gifted sub, a gem for every 100 bits in Twitch's colour for the amount (at least one, at most 30), a coin for a tip, a face for each viewer of a raid (at most 50). Each kind can be switched off, and a picture of the user's own can fall instead of all of them.
+
+- **How they fall:** a small physics of its own, for discs only: 60 ticks a second with 8 steps each, where two that touch push each other with a little bounce and friction, and lean against the jar's outline in the same way. Everything is measured in heights of the picture, so another size changes only the picture. Once the jar is full, new things roll over the rim and fall out of the picture; at most 400 are there at once.
+- **What is in it:** what happened since the stream started, or since Onyxcast did before that (the last 1,000 events of the names feed, §5.37). So a jar in another scene, or one added later, fills with the same. A new stream starts with an empty one, a lost connection doesn't; after a restart of Onyxcast it is empty too. A button empties it by hand, another shows an example that goes after 15 seconds.
+- What viewers on YouTube and Kick do stays out of it (§5.7). It shows no names.
+- **Cost:** each kind is painted once; a picture 60 times a second while something moves, nothing once everything rests (at the latest 10 seconds after the last one fell).
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

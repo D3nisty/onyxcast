@@ -31,7 +31,7 @@ const HOP: f32 = 0.28;
 const BLINK: f32 = 0.14;
 const BLINK_GAP: (f32, f32) = (2.5, 6.0);
 
-const IMAGE_FILTER: &str = "Images (*.png *.gif *.webp *.jpg *.jpeg);;All files (*.*)";
+pub(crate) const IMAGE_FILTER: &str = "Images (*.png *.gif *.webp *.jpg *.jpeg);;All files (*.*)";
 
 pub(crate) fn source_type() -> FrameSourceType {
     FrameSourceType {

@@ -157,8 +157,9 @@ pub use settings::{
     WatchedChannel, WindowSettings, app_dir, default_device,
 };
 pub use sources::{
-    CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, LABEL_SOURCE, LOL_SOURCE,
-    NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind, TIMER_SOURCE, TRAIN_SOURCE, WHEEL_SOURCE,
+    CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, JAR_SOURCE, LABEL_SOURCE,
+    LOL_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind, TIMER_SOURCE, TRAIN_SOURCE,
+    WHEEL_SOURCE,
 };
 pub use stream_services::{
     OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
