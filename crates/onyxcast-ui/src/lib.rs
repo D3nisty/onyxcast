@@ -68,6 +68,7 @@ mod now_playing;
 mod platforms;
 mod plugins;
 mod pngtuber;
+mod preview_zoom;
 mod projectors;
 mod properties;
 mod raid_history;
@@ -193,6 +194,8 @@ pub(crate) struct Shell {
     canvas: Cell<(u32, u32)>,
     /// Where the selected source is on the canvas, for the preview's cursor.
     selection: Cell<Option<onyxcast_core::ItemBox>>,
+    /// How large the previews show their canvas.
+    zoom: preview_zoom::State,
     /// The Vertical preview panel.
     vertical: vertical_preview::VerticalPreview,
     /// The Multiview panel.
@@ -426,6 +429,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         selected: Cell::new(None),
         canvas: Cell::new((1920, 1080)),
         selection: Cell::new(None),
+        zoom: preview_zoom::State::default(),
         vertical: vertical_preview::VerticalPreview::default(),
         multiview: multiview::Panel::default(),
         groups: groups::State::default(),
@@ -829,6 +833,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_switcher_status(main.get_switcher_status());
     captions::init_app(&main, &app);
     undo::init_app(&main, &app);
+    preview_zoom::init_app(&main, &app);
     app.set_hidden_audio(main.get_hidden_audio());
     app.set_chat_text_size(main.get_chat_text_size());
     app.set_program_scene(main.get_program_scene());
@@ -902,6 +907,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     services::bind_app(shell, app);
     browser_docks::bind_app(shell, app, host);
     vertical_preview::bind_app(app, host);
+    preview_zoom::bind_app(app);
     multiview::bind_app(app, host);
     groups::bind_app(shell, app);
     guests::bind_app(shell, app);

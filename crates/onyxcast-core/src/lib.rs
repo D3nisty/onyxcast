@@ -104,6 +104,7 @@ pub use mixer::{
 pub use multiview::{BigPictures, MULTIVIEW_COUNTS, MultiviewColors, MultiviewSettings};
 pub use onyxcast_i18n::{Language, LanguageSetting};
 pub use onyxcast_obs::ChildGuard;
+pub use onyxcast_obs::PreviewView;
 pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, LocalTime, Monitor, NativeView, NativeWindow,
@@ -191,6 +192,10 @@ pub enum Command {
     },
     /// The preview's colour around the letterboxed canvas (RGB), from the theme.
     SetPreviewBackground([u8; 3]),
+    /// How large the preview shows the canvas, and which part of it.
+    SetPreviewView(PreviewView),
+    /// The same for the vertical preview.
+    SetVerticalView(PreviewView),
     /// Shows or hides the safe-area guides over the preview's canvas
     /// (`docs/concept.md` §3.3). Never on studio mode's program view.
     SetSafeAreas(bool),

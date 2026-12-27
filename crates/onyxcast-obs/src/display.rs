@@ -15,6 +15,7 @@ use onyxcast_obs_sys as sys;
 use crate::context::{current_generation, release_if_alive};
 use crate::geometry::{HANDLE, ItemBox};
 use crate::objects::item_box;
+use crate::view::PreviewView;
 use crate::{AsSource, Canvas, SceneItem};
 
 /// A native window handle (`HWND`) as a plain number, so it can be sent to
@@ -45,6 +46,8 @@ struct Shared {
     canvas: Mutex<*mut sys::obs_canvas_t>,
     /// Show the source at its own size (letterboxed) instead of on the canvas.
     own_size: std::sync::atomic::AtomicBool,
+    /// How large the canvas is shown, and which part of it.
+    view: Mutex<PreviewView>,
     /// Draw the safe-area guides over the canvas.
     safe_areas: AtomicBool,
     /// Their colour, packed `0xRRGGBBAA`.
@@ -83,6 +86,7 @@ impl Display {
             source: Mutex::new(std::ptr::null_mut()),
             canvas: Mutex::new(std::ptr::null_mut()),
             own_size: AtomicBool::new(false),
+            view: Mutex::new(PreviewView::default()),
             safe_areas: AtomicBool::new(false),
             safe_area_color: AtomicU32::new(u32::from_be_bytes(DEFAULT_SAFE_AREA_COLOR)),
         }));
@@ -190,6 +194,14 @@ impl Display {
         unsafe { (*self.shared).own_size.store(own, Ordering::Relaxed) };
     }
 
+    /// How large the canvas is shown, and which part of it. A source shown
+    /// at its own size always fits.
+    pub fn set_view(&self, view: PreviewView) {
+        // SAFETY: the shared state lives as long as self.
+        let shared = unsafe { &*self.shared };
+        *shared.view.lock().unwrap_or_else(|e| e.into_inner()) = view;
+    }
+
     /// Shows or hides the safe-area guides over the canvas. They are never
     /// drawn over a source shown at its own size.
     pub fn set_safe_areas(&self, shown: bool) {
@@ -282,18 +294,6 @@ pub(crate) fn display_color(r: u8, g: u8, b: u8) -> u32 {
     0xFF00_0000 | (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r)
 }
 
-/// The largest `w`×`h` rectangle with the aspect ratio of `base` that fits
-/// in `area`, centred: `(x, y, w, h)`.
-pub(crate) fn letterbox(base: (u32, u32), area: (u32, u32)) -> (i32, i32, i32, i32) {
-    let (bw, bh) = (f64::from(base.0.max(1)), f64::from(base.1.max(1)));
-    let (aw, ah) = (f64::from(area.0), f64::from(area.1));
-    let scale = (aw / bw).min(ah / bh);
-    let (w, h) = ((bw * scale).round(), (bh * scale).round());
-    let x = ((aw - w) / 2.0).floor();
-    let y = ((ah - h) / 2.0).floor();
-    (x as i32, y as i32, w as i32, h as i32)
-}
-
 /// Draws the main view into the display, scaled to fit. Runs on libobs'
 /// graphics thread with the graphics context entered.
 unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
@@ -342,7 +342,12 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
     if bw == 0 || bh == 0 {
         return;
     }
-    let (x, y, w, h) = letterbox((bw, bh), (cx, cy));
+    let view = if own {
+        PreviewView::default()
+    } else {
+        *shared.view.lock().unwrap_or_else(|e| e.into_inner())
+    };
+    let placed = view.place((bw, bh), (cx, cy));
     // SAFETY: called by libobs inside the display's render pass, where the
     // graphics context is current and the viewport and projection stacks
     // may be pushed and popped. The source stays live: we hold its lock.
@@ -350,7 +355,7 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
         sys::gs_viewport_push();
         sys::gs_projection_push();
         sys::gs_ortho(0.0, bw as f32, 0.0, bh as f32, -100.0, 100.0);
-        sys::gs_set_viewport(x, y, w, h);
+        sys::gs_set_viewport(placed.x, placed.y, placed.width, placed.height);
         if own {
             crate::selective::render_revealed(source);
         } else if !source.is_null() {
@@ -362,7 +367,20 @@ unsafe extern "C" fn draw_main(param: *mut c_void, cx: u32, cy: u32) {
         }
         if !own {
             // One preview pixel in canvas pixels, for line widths.
-            let pixel = bw as f32 / w.max(1) as f32;
+            let pixel = placed.pixel((bw, bh)) as f32;
+            // The whole display in canvas pixels: what sticks out of the
+            // canvas is outlined too, and has its handles.
+            let (left, top) = placed.to_canvas((0.0, 0.0), (bw, bh));
+            let (right, bottom) = placed.to_canvas((f64::from(cx), f64::from(cy)), (bw, bh));
+            sys::gs_ortho(
+                left as f32,
+                right as f32,
+                top as f32,
+                bottom as f32,
+                -100.0,
+                100.0,
+            );
+            sys::gs_set_viewport(0, 0, cx as i32, cy as i32);
             if shared.safe_areas.load(Ordering::Relaxed) {
                 let rgba = shared.safe_area_color.load(Ordering::Relaxed).to_be_bytes();
                 draw_safe_areas((bw as f32, bh as f32), pixel, rgba);
@@ -508,6 +526,12 @@ unsafe fn draw_safe_areas(canvas: (f32, f32), pixel: f32, [r, g, b, a]: [u8; 4])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where the whole canvas goes.
+    fn letterbox(base: (u32, u32), area: (u32, u32)) -> (i32, i32, i32, i32) {
+        let placed = PreviewView::default().place(base, area);
+        (placed.x, placed.y, placed.width, placed.height)
+    }
 
     #[test]
     fn letterbox_fits_and_centres() {

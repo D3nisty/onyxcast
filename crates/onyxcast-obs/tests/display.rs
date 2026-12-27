@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use onyxcast_obs::{
-    AudioSettings, Context, NativeWindow, RuntimePaths, StartupOptions, VideoSettings,
+    AudioSettings, Context, NativeWindow, PreviewView, RuntimePaths, StartupOptions, VideoSettings,
     outstanding_allocations,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -85,6 +85,16 @@ fn display_with_safe_areas_drops_cleanly() {
     display.set_safe_area_color([0xFF, 0xFF, 0xFF, 0x99]);
     display.resize(200, 300);
     std::thread::sleep(Duration::from_millis(200));
+    // From the largest picture Direct3D takes to a tiny one.
+    for scale in [16.0, 1e9, 1.0, 0.0] {
+        let view = PreviewView {
+            scale: Some(scale),
+            middle: (1.0, 0.0),
+        };
+        display.set_view(view);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    display.set_view(PreviewView::default());
     display.set_safe_areas(false);
     std::thread::sleep(Duration::from_millis(100));
     drop(display);

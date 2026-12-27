@@ -80,6 +80,7 @@ mod sync_offset;
 mod system;
 mod transitions;
 mod upload_test;
+mod view;
 mod virtualcam;
 mod voice_gate;
 mod window;
@@ -151,6 +152,7 @@ pub use sys::PINNED_VERSION;
 pub use system::{cpu_name, refresh_rate};
 pub use transitions::TransitionType;
 pub use upload_test::{TEST_FLAG, UploadTest, is_test_key};
+pub use view::{Placed, PreviewView};
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use voice_gate::{
     AUTO_MARGIN_DB, GATE_MAX_DB, GATE_MIN_DB, GateLevels, GateMode, VOICE_GATE_FILTER, VoiceGate,

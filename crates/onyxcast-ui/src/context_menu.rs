@@ -41,6 +41,7 @@ use crate::dock::PanelId;
 use crate::docking::{Host, panel_visible};
 use crate::groups::{GroupAction, Target};
 use crate::moderation::ModAction;
+use crate::preview_zoom::{Preview, Zoom, with_zoom};
 use crate::projectors::ScreenLabel;
 use crate::watch::ChannelAction;
 use crate::{
@@ -63,8 +64,10 @@ pub(crate) mod icon {
     pub(super) const TRANSFORM: &str = "\u{E740}";
     /// "Colour", for how a source is mixed with what is below it.
     pub(super) const BLENDING: &str = "\u{E790}";
-    /// "Zoom", for how it is scaled.
-    pub(super) const SCALING: &str = "\u{E71E}";
+    /// "Fit page", for how it is scaled.
+    pub(super) const SCALING: &str = "\u{E9A6}";
+    /// "Zoom", for how large the preview shows the canvas.
+    pub(crate) const ZOOM: &str = "\u{E71E}";
     /// "Video", for how it is deinterlaced.
     pub(super) const VIDEO: &str = "\u{E714}";
     /// "Switch", for what happens when a source is shown or hidden.
@@ -136,6 +139,7 @@ pub(crate) enum Action {
     ItemHotkey(ItemId),
     StudioMode(bool),
     SafeAreas(bool),
+    Zoom(Preview, Zoom),
     /// Saves a PNG of the program.
     Screenshot,
     RenameScene(SceneId),
@@ -257,12 +261,12 @@ impl Entry {
         self
     }
 
-    fn checked(mut self, on: bool) -> Self {
+    pub(crate) fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
         self
     }
 
-    fn shortcut(mut self, text: &str) -> Self {
+    pub(crate) fn shortcut(mut self, text: &str) -> Self {
         self.shortcut = text.to_owned();
         self
     }
@@ -1322,6 +1326,7 @@ fn preview_clicked(shell: &Shell, on: Subject, point: (i32, i32), area: (i32, i3
         open(shell, on, at);
         return;
     }
+    crate::preview_zoom::menu_opened_at(shell, point, area);
     if on == Subject::Vertical {
         crate::vertical_preview::select_at(shell, point, area);
     } else {
@@ -1457,7 +1462,7 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
             let selected = (shell.selected.get()).and_then(|id| source_facts(shell, id, &groups));
             let app = shell.main.global::<App>();
             let studio = app.get_studio_mode();
-            with_projectors(
+            let entries = with_projectors(
                 with_cameras(
                     shell,
                     preview_menu(
@@ -1469,15 +1474,17 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
                     ),
                 ),
                 preview_projectors(studio, &monitor_labels()),
-            )
+            );
+            with_zoom(shell, Preview::Main, entries)
         }
         Subject::Vertical => {
             let selected = shell.selected.get();
             let app = shell.main.global::<App>();
-            vertical_menu(
+            let entries = vertical_menu(
                 selected.map(|id| (id, crate::vertical_preview::shows(shell, id))),
                 app.get_lock_preview(),
-            )
+            );
+            with_zoom(shell, Preview::Vertical, entries)
         }
         Subject::Multiview => with_projectors(
             multiview_entries(shell.settings.borrow().multiview),
@@ -2179,6 +2186,7 @@ fn run(shell: &Shell, action: Action) {
         Action::SceneInMultiview(id, on) => send(Command::SetSceneInMultiview(id, on)),
         Action::StudioMode(on) => crate::set_studio_mode(shell, on),
         Action::SafeAreas(on) => crate::set_safe_areas(shell, on),
+        Action::Zoom(preview, zoom) => crate::preview_zoom::chosen(shell, preview, zoom),
         Action::Screenshot => shell.commands.send(Command::Screenshot),
         Action::SetTransition(index) => {
             if let Ok(index) = i32::try_from(index) {

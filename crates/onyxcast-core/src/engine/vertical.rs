@@ -346,6 +346,7 @@ impl Engine<'_> {
         {
             Ok(view) => {
                 view.set_enabled(false);
+                view.set_view(self.vertical_zoom);
                 self.vertical_view = Some(VerticalView {
                     display: view,
                     canvas: false,

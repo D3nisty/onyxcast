@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use onyxcast_i18n::{tr, trc};
 use onyxcast_obs::{
     AsSource, AudioActivityWatch, AudioSettings, BackgroundTexts, Canvas, Context, CpuUsage, Data,
-    Display, Encoder, ItemBox, NativeWindow, Order, Output, PictureProblem, PropertyValue,
-    RuntimePaths, Scene, SceneItem, Source, StartupOptions, VideoSettings, VolMeter,
+    Display, Encoder, ItemBox, NativeWindow, Order, Output, PictureProblem, PreviewView,
+    PropertyValue, RuntimePaths, Scene, SceneItem, Source, StartupOptions, VideoSettings, VolMeter,
     outstanding_allocations,
 };
 
@@ -301,6 +301,9 @@ struct Engine<'a> {
     preview: Option<Display>,
     preview_enabled: bool,
     preview_background: [u8; 3],
+    /// How large the preview and the vertical one show their canvas.
+    preview_view: PreviewView,
+    vertical_zoom: PreviewView,
     /// Whether the preview shows the safe-area guides, and their colour
     /// (`None`: the display's default until the theme sends one).
     safe_areas: bool,
@@ -508,6 +511,8 @@ impl<'a> Engine<'a> {
             preview: None,
             preview_enabled: true,
             preview_background: DEFAULT_PREVIEW_BACKGROUND,
+            preview_view: PreviewView::default(),
+            vertical_zoom: PreviewView::default(),
             safe_areas: false,
             safe_area_color: None,
             preview_locked: false,
@@ -779,6 +784,18 @@ impl<'a> Engine<'a> {
                     view.display.set_background(rgb);
                 }
                 self.set_multiview_background(rgb);
+            }
+            C::SetPreviewView(view) => {
+                self.preview_view = view;
+                if let Some(preview) = &self.preview {
+                    preview.set_view(view);
+                }
+            }
+            C::SetVerticalView(view) => {
+                self.vertical_zoom = view;
+                if let Some(vertical) = &self.vertical_view {
+                    vertical.display.set_view(view);
+                }
             }
             C::SetSafeAreas(shown) => {
                 self.safe_areas = shown;
@@ -1183,6 +1200,7 @@ impl<'a> Engine<'a> {
         {
             Ok(display) => {
                 display.set_enabled(self.preview_enabled);
+                display.set_view(self.preview_view);
                 display.set_safe_areas(self.safe_areas);
                 if let Some(rgba) = self.safe_area_color {
                     display.set_safe_area_color(rgba);

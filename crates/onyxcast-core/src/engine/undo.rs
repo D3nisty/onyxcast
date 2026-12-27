@@ -335,6 +335,8 @@ impl Engine<'_> {
             C::AttachPreview { .. }
             | C::ResizePreview { .. }
             | C::SetPreviewBackground(_)
+            | C::SetPreviewView(_)
+            | C::SetVerticalView(_)
             | C::SetSafeAreas(_)
             | C::SetRecordingView(_)
             | C::SetPreviewLocked(_)

@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 
 use onyxcast_core::{
     Arrange, Command, Crop, Handle, ItemBox, ItemId, ItemTurn, ListFormat, MouseAction, Order,
-    Property, PropertyKind, PropertyValue, SourceProperties, handle_at,
+    PreviewView, Property, PropertyKind, PropertyValue, SourceProperties, handle_at,
 };
 use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::docking::{Host, place_near_main};
+use crate::preview_zoom::{Preview, view};
 use crate::{
     App, CropRow, EntryRow, PropRow, PropertiesWindow, Shell, current_shell, defer, init_window,
 };
@@ -856,7 +857,9 @@ fn preview_mouse(
         "move" => MouseAction::Move,
         _ => MouseAction::Release,
     };
-    let Some((cx, cy, pixel)) = to_canvas(shell.canvas.get(), area, (x, y)) else {
+    let Some((cx, cy, pixel)) =
+        to_canvas(shell.canvas.get(), view(shell, Preview::Main), area, (x, y))
+    else {
         return;
     };
     shell.commands.send(Command::PreviewMouse {
@@ -873,7 +876,9 @@ fn preview_mouse(
 /// area), or none, as a click there would, but without moving or cropping
 /// anything: for a right-click.
 pub(crate) fn select_at(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
-    let Some((x, y, pixel)) = to_canvas(shell.canvas.get(), area, point) else {
+    let Some((x, y, pixel)) =
+        to_canvas(shell.canvas.get(), view(shell, Preview::Main), area, point)
+    else {
         return;
     };
     for action in [MouseAction::Press, MouseAction::Release] {
@@ -893,7 +898,7 @@ pub(crate) fn select_at(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
 /// selected source, a move cross over the rest of it.
 fn preview_hover(shell: &Shell, (x, y): (i32, i32), area: (i32, i32)) {
     let canvas = shell.canvas.get();
-    let cursor = to_canvas(canvas, area, (x, y))
+    let cursor = to_canvas(canvas, view(shell, Preview::Main), area, (x, y))
         .and_then(|(cx, cy, pixel)| {
             Some(cursor_for(&shell.selection.get()?, canvas, (cx, cy), pixel))
         })
@@ -929,27 +934,19 @@ pub(crate) fn cursor_for(
 }
 
 /// A point in the preview area to canvas pixels, and one preview pixel in
-/// canvas pixels. Matches `letterbox` in onyxcast-obs' display.
+/// canvas pixels, for a preview that shows `view` of the canvas.
 pub(crate) fn to_canvas(
     canvas: (u32, u32),
+    view: PreviewView,
     area: (i32, i32),
     (x, y): (i32, i32),
 ) -> Option<(f32, f32, f32)> {
-    let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
-    let (aw, ah) = (f64::from(area.0), f64::from(area.1));
-    if cw <= 0.0 || ch <= 0.0 || aw <= 0.0 || ah <= 0.0 {
+    if canvas.0 == 0 || canvas.1 == 0 || area.0 <= 0 || area.1 <= 0 {
         return None;
     }
-    let scale = (aw / cw).min(ah / ch);
-    let (w, h) = ((cw * scale).round(), (ch * scale).round());
-    let ox = ((aw - w) / 2.0).floor();
-    let oy = ((ah - h) / 2.0).floor();
-    let px = cw / w.max(1.0);
-    Some((
-        ((f64::from(x) - ox) * px) as f32,
-        ((f64::from(y) - oy) * px) as f32,
-        px as f32,
-    ))
+    let placed = view.place(canvas, (area.0 as u32, area.1 as u32));
+    let (x, y) = placed.to_canvas((f64::from(x), f64::from(y)), canvas);
+    Some((x as f32, y as f32, placed.pixel(canvas) as f32))
 }
 
 fn preview_key(shell: &Shell, key: &str, shift: bool) {
@@ -1141,11 +1138,22 @@ mod tests {
     #[test]
     fn canvas_mapping() {
         // A 1920×1080 canvas in a 1000×360 area: 640×360, 180 px bars.
-        let (x, y, px) = to_canvas((1920, 1080), (1000, 360), (180, 0)).unwrap();
+        let (x, y, px) =
+            to_canvas((1920, 1080), PreviewView::default(), (1000, 360), (180, 0)).unwrap();
         assert_eq!((x, y), (0.0, 0.0));
         assert_eq!(px, 3.0);
-        let (x, y, _) = to_canvas((1920, 1080), (1000, 360), (820, 360)).unwrap();
+        let (x, y, _) = to_canvas(
+            (1920, 1080),
+            PreviewView::default(),
+            (1000, 360),
+            (820, 360),
+        )
+        .unwrap();
         assert_eq!((x, y), (1920.0, 1080.0));
-        assert!(to_canvas((1920, 1080), (0, 0), (0, 0)).is_none());
+        // At its own size, the middle in the middle.
+        let own = PreviewView::at_scale(1.0);
+        let (x, y, px) = to_canvas((1920, 1080), own, (1000, 360), (500, 180)).unwrap();
+        assert_eq!((x, y, px), (960.0, 540.0, 1.0));
+        assert!(to_canvas((1920, 1080), PreviewView::default(), (0, 0), (0, 0)).is_none());
     }
 }

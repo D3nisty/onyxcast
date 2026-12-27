@@ -79,6 +79,17 @@ export component VerticalPanel inherits Rectangle {
                     App.crop-mode = !App.crop-mode;
                 }
             }
+            // Only while zoomed: the size, and back to the whole canvas.
+            if App.vertical-zoom > 0: Button {
+                checked: true;
+                icon: Icons.zoom;
+                text: @tr("{} %", App.vertical-zoom);
+                show-text: true;
+                accessible-description: @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, Ctrl + wheel zooms");
+                clicked => {
+                    App.preview-fit(true);
+                }
+            }
             Rectangle {
                 horizontal-stretch: 1;
             }
@@ -104,6 +115,12 @@ export component VerticalPanel inherits Rectangle {
         crop-mode: App.crop-mode;
         keep-aspect: App.keep-aspect;
         cursor: App.vertical-cursor;
+        wheel(x, y, dx, dy, control, shift) => {
+            App.preview-wheel(true, x, y, self.px-width, self.px-height, dx, dy, control, shift);
+        }
+        pan(dx, dy) => {
+            App.preview-pan(true, dx, dy, self.px-width, self.px-height);
+        }
         geometry-changed => {
             App.vertical-geometry(self.px-x, self.px-y, self.px-width, self.px-height);
         }

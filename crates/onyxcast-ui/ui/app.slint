@@ -823,6 +823,10 @@ export global App {
     in property <string> properties-rotation;
     // The preview's mouse cursor (see PreviewPanel.cursor), set on hover.
     in property <string> preview-cursor;
+    // How large the previews show the canvas, in percent; 0 while all of it
+    // is fitted in.
+    in property <int> preview-zoom;
+    in property <int> vertical-zoom;
     // The vertical picture is on, the selected source shows in it, and the
     // mouse cursor over its preview.
     in property <bool> vertical-on;
@@ -932,6 +936,13 @@ export global App {
     callback preview-mouse(string, int, int, int, int, /* free */ bool, /* crop */ bool);
     // The mouse moved over the preview without a button: Rust sets the cursor.
     callback preview-hover(int, int, int, int);
+    // The wheel over a preview (the vertical one or the other): the mouse,
+    // the area's size, how far it went, and the keys held.
+    callback preview-wheel(/* vertical */ bool, int, int, int, int, float, float, /* control */ bool, /* shift */ bool);
+    // Moves its canvas by so many pixels; the area's size.
+    callback preview-pan(/* vertical */ bool, int, int, int, int);
+    // Shows the whole canvas again.
+    callback preview-fit(/* vertical */ bool);
     // Exact crop for a source, from the Properties window.
     callback crop-source(int, CropRow);
     // Turns a source to the degrees typed there; nothing if they are none.

@@ -14,6 +14,7 @@ use slint::{ComponentHandle, Model, Timer};
 use crate::confirm::{self, Kind};
 use crate::dock::PanelId;
 use crate::docking::{self, Host};
+use crate::preview_zoom::{Preview, view};
 use crate::properties::{cursor_for, to_canvas};
 use crate::settings_window::{self, Scroll};
 use crate::{App, Shell, current_shell, defer, native_handle};
@@ -53,6 +54,11 @@ pub(crate) fn picture_changed(shell: &Shell, picture: Option<VerticalPicture>) {
     shell.vertical.canvas.set(canvas);
     shell.each_app(|app| app.set_vertical_on(canvas.is_some()));
     update(shell);
+}
+
+/// The picture's size; `None` while it is off.
+pub(crate) fn canvas(shell: &Shell) -> Option<(u32, u32)> {
+    shell.vertical.canvas.get()
 }
 
 pub(crate) fn selection_rect(shell: &Shell, rect: Option<ItemBox>) {
@@ -248,7 +254,7 @@ fn mouse(
     (free, crop): (bool, bool),
 ) {
     let canvas = shell.vertical.canvas.get().unwrap_or_default();
-    let Some((x, y, pixel)) = to_canvas(canvas, area, point) else {
+    let Some((x, y, pixel)) = to_canvas(canvas, view(shell, Preview::Vertical), area, point) else {
         return;
     };
     shell.commands.send(Command::VerticalMouse {
@@ -272,7 +278,7 @@ pub(crate) fn select_at(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
 fn hover(shell: &Shell, point: (i32, i32), area: (i32, i32)) {
     let own = &shell.vertical;
     let canvas = own.canvas.get().unwrap_or_default();
-    let cursor = to_canvas(canvas, area, point)
+    let cursor = to_canvas(canvas, view(shell, Preview::Vertical), area, point)
         .and_then(|(x, y, pixel)| Some(cursor_for(&own.selection.get()?, canvas, (x, y), pixel)))
         .unwrap_or("");
     shell.each_app(|app| {
@@ -317,6 +323,8 @@ pub(crate) fn ask_reset(shell: &Shell) {
 
 #[cfg(test)]
 mod tests {
+    use onyxcast_core::PreviewView;
+
     use super::*;
 
     #[test]
@@ -340,11 +348,12 @@ mod tests {
     fn clicks_on_the_upright_canvas() {
         // A wide panel letterboxes it: 90×160 pixels in the middle.
         let canvas = (1080, 1920);
-        let (x, y, pixel) = to_canvas(canvas, (290, 160), (100, 0)).unwrap();
+        let (x, y, pixel) =
+            to_canvas(canvas, PreviewView::default(), (290, 160), (100, 0)).unwrap();
         assert_eq!((x, y, pixel), (0.0, 0.0, 12.0));
-        let (x, y, _) = to_canvas(canvas, (290, 160), (145, 80)).unwrap();
+        let (x, y, _) = to_canvas(canvas, PreviewView::default(), (290, 160), (145, 80)).unwrap();
         assert_eq!((x, y), (540.0, 960.0));
         // Off: nothing to click.
-        assert!(to_canvas((0, 0), (290, 160), (1, 1)).is_none());
+        assert!(to_canvas((0, 0), PreviewView::default(), (290, 160), (1, 1)).is_none());
     }
 }

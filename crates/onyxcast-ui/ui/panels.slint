@@ -65,6 +65,11 @@ export component PreviewPanel inherits Rectangle {
     // Lock Preview: sources can be selected but not moved or resized.
     in property <bool> lock-preview;
     callback set-lock-preview(bool);
+    // How large the canvas is shown, in percent; 0 while all of it is.
+    in property <int> zoom;
+    callback fit();
+    callback wheel <=> area.wheel;
+    callback pan <=> area.pan;
     out property <int> program-px-x: round(program.absolute-position.x / 1phx);
     out property <int> program-px-y: round(program.absolute-position.y / 1phx);
     out property <int> program-px-width: round(program.width / 1phx);
@@ -163,6 +168,17 @@ export component PreviewPanel inherits Rectangle {
                 accessible-description: @tr("Sources can be selected but not moved or resized in the preview");
                 clicked => {
                     root.set-lock-preview(!root.lock-preview);
+                }
+            }
+            // Only while zoomed: the size, and back to the whole canvas.
+            if root.zoom > 0: Button {
+                checked: true;
+                icon: Icons.zoom;
+                text: @tr("{} %", root.zoom);
+                show-text: true;
+                accessible-description: @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, Ctrl + wheel zooms");
+                clicked => {
+                    root.fit();
                 }
             }
             undo := HistoryButton {
@@ -2172,6 +2188,16 @@ export component PanelContent inherits Rectangle {
         crop-mode <=> App.crop-mode;
         keep-aspect <=> App.keep-aspect;
         cursor: App.preview-cursor;
+        zoom: App.preview-zoom;
+        fit => {
+            App.preview-fit(false);
+        }
+        wheel(x, y, dx, dy, control, shift) => {
+            App.preview-wheel(false, x, y, self.px-width, self.px-height, dx, dy, control, shift);
+        }
+        pan(dx, dy) => {
+            App.preview-pan(false, dx, dy, self.px-width, self.px-height);
+        }
         mouse(action, x, y, free, crop) => {
             App.preview-mouse(action, x, y, self.px-width, self.px-height, free, crop);
         }
