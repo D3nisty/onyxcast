@@ -39,6 +39,13 @@ fn wait_for<T>(rx: &mpsc::Receiver<Event>, what: impl Fn(Event) -> Option<T>) ->
 /// four letters of its video track.
 #[track_caller]
 fn holds(path: &Path, codec: FileCodec) {
+    // Replays are still written by FFmpeg, which doesn't use Apple's.
+    let replay = path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("Replay");
+    let hevc = if replay { "hev1" } else { "hvc1" };
     let bytes = std::fs::read(path).unwrap();
     let mkv = path.extension().unwrap() == "mkv";
     let marks: [(FileCodec, &str); 3] = if mkv {
@@ -50,8 +57,7 @@ fn holds(path: &Path, codec: FileCodec) {
     } else {
         [
             (FileCodec::H264, "avc1"),
-            // libobs' muxer writes this one, not Apple's "hvc1".
-            (FileCodec::Hevc, "hev1"),
+            (FileCodec::Hevc, hevc),
             (FileCodec::Av1, "av01"),
         ]
     };

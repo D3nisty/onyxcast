@@ -1,0 +1,204 @@
+// The window that makes older recordings into MP4s (docs/concept.md §5.46),
+// opened from Settings → Output → Recording. Rust (src/convert.rs) reads the
+// folder and does the work.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, ListFrame, Toggle } from "widgets.slint";
+import { Hint } from "acts.slint";
+
+export struct ConvertRow {
+    name: string,
+    // Its size, or what became of it.
+    detail: string,
+    chosen: bool,
+    // It is being converted, so much of it (0 to 1).
+    running: bool,
+    part: float,
+    // It is an MP4 now, or couldn't become one.
+    done: bool,
+    failed: bool,
+}
+
+component ConvertLine inherits Rectangle {
+    in property <ConvertRow> item;
+    in property <bool> busy;
+    callback choose(bool);
+
+    accessible-role: list-item;
+    accessible-label: root.item.name + ", " + root.item.detail;
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        spacing: Theme.space-sm;
+        VerticalLayout {
+            alignment: center;
+            Toggle {
+                hint: root.item.name;
+                controlled: true;
+                checked: root.item.chosen;
+                enabled: !root.busy && !root.item.done;
+                toggled => {
+                    root.choose(!root.item.chosen);
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                min-width: 0px;
+                text: root.item.name;
+                color: Theme.fg-primary;
+                font-size: Theme.size-md;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Text {
+                min-width: 0px;
+                text: root.item.detail;
+                color: root.item.failed ? Theme.live : root.item.done ? Theme.fg-primary : Theme.fg-muted;
+                font-size: Theme.size-sm;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if root.item.running: Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.bg-raised;
+                accessible-role: progress-indicator;
+                accessible-label: root.item.name;
+                accessible-value-minimum: 0;
+                accessible-value-maximum: 100;
+                accessible-value: round(root.item.part * 100);
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * clamp(root.item.part, 0, 1);
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+            }
+        }
+    }
+}
+
+export component ConvertWindow inherits Window {
+    in property <[ConvertRow]> files;
+    // How many are chosen and still to do, and the button's text for them.
+    in property <int> chosen;
+    in property <bool> all-chosen;
+    in property <string> action;
+    in property <bool> busy;
+    // The folder is being read.
+    in property <bool> looking;
+    callback choose(int, bool);
+    callback choose-all(bool);
+    callback add();
+    callback convert();
+    callback stop();
+    callback open-folder();
+    callback close-window();
+
+    title: @tr("Convert recordings to MP4");
+    preferred-width: 560px;
+    preferred-height: 520px;
+    min-width: 340px;
+    min-height: 300px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            Hint {
+                text: @tr("Copies picture and sound as they are into an MP4 beside the recording: no quality is lost, and it takes about as long as copying the file. The recording itself stays.");
+            }
+
+            if root.files.length > 0: HorizontalLayout {
+                padding-left: 2 * Theme.space-xs;
+                Toggle {
+                    text: @tr("All");
+                    controlled: true;
+                    checked: root.all-chosen;
+                    enabled: !root.busy;
+                    toggled => {
+                        root.choose-all(!root.all-chosen);
+                    }
+                }
+            }
+
+            if root.files.length > 0: ListFrame {
+                vertical-stretch: 1;
+                for item[i] in root.files: ConvertLine {
+                    item: item;
+                    busy: root.busy;
+                    choose(on) => {
+                        root.choose(i, on);
+                    }
+                }
+            }
+            if root.files.length == 0: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                Hint {
+                    text: root.looking ? @tr("Looking for recordings…") : @tr("Your recordings folder has none that isn't an MP4 already. You can add files from elsewhere.");
+                    horizontal-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    icon: Icons.add;
+                    text: @tr("Add files…");
+                    tooltip: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.add();
+                    }
+                }
+                Button {
+                    icon: Icons.folder;
+                    text: @tr("Open the folder");
+                    tooltip: self.text;
+                    clicked => {
+                        root.open-folder();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if root.busy: Button {
+                    text: @tr("Cancel");
+                    clicked => {
+                        root.stop();
+                    }
+                }
+                if !root.busy: Button {
+                    text: root.action;
+                    primary: true;
+                    enabled: root.chosen > 0;
+                    clicked => {
+                        root.convert();
+                    }
+                }
+            }
+        }
+    }
+}

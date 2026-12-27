@@ -4647,6 +4647,15 @@ pub type os_proc_memory_usage_t = os_proc_memory_usage;
 pub struct timespec {
     _unused: [u8; 0],
 }
+#[repr(C)]
+#[derive(Debug)]
+pub struct media_remux_job {
+    _unused: [u8; 0],
+}
+pub type media_remux_job_t = *mut media_remux_job;
+pub type media_remux_progress_callback = ::std::option::Option<
+    unsafe extern "C" fn(data: *mut ::std::os::raw::c_void, percent: f32) -> bool,
+>;
 #[link(name = "obs", kind = "raw-dylib")]
 unsafe extern "C" {
     pub fn base_get_log_handler(
@@ -8440,4 +8449,15 @@ unsafe extern "C" {
     pub fn os_get_proc_virtual_size() -> u64;
     pub fn os_generate_uuid() -> *mut ::std::os::raw::c_char;
     pub fn os_nstime_to_timespec(timestamp: u64, storage: *mut timespec) -> *mut timespec;
+    pub fn media_remux_job_create(
+        job: *mut media_remux_job_t,
+        in_filename: *const ::std::os::raw::c_char,
+        out_filename: *const ::std::os::raw::c_char,
+    ) -> bool;
+    pub fn media_remux_job_process(
+        job: media_remux_job_t,
+        callback: media_remux_progress_callback,
+        data: *mut ::std::os::raw::c_void,
+    ) -> bool;
+    pub fn media_remux_job_destroy(job: media_remux_job_t);
 }

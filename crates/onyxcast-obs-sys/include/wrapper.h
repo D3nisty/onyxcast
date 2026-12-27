@@ -7,3 +7,4 @@
 #include <callback/calldata.h>
 #include <callback/signal.h>
 #include <callback/proc.h>
+#include <media-io/media-remux.h>

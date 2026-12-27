@@ -182,6 +182,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Output, ENCODER, tr_noop!("Keyframe interval"), "keyframe", &["keyframe", "keyint", "gop", "i-frame"]),
     entry(Tab::Output, RECORDING, tr_noop!("Folder"), "rec-folder", &["recording path", "directory", "save location", "where recordings", "browse"]),
     entry(Tab::Output, RECORDING, tr_noop!("Format"), "rec-format", &["mkv", "mp4", "container", "file type", "recording format"]),
+    entry(Tab::Output, RECORDING, tr_noop!("Convert recordings to MP4"), "rec-convert", &["remux", "remuxing", "mkv", "mp4", "old recordings"]),
     entry(Tab::Output, RECORDING, tr_noop!("Codec"), "rec-codec", &["hevc", "h.265", "h265", "av1", "h264", "recording codec", "file size", "smaller files"]),
     entry(Tab::Output, RECORDING, tr_noop!("Quality"), "rec-quality", &["recording quality", "crf", "cq", "file size"]),
     entry(Tab::Output, RECORDING, tr_noop!("Replay buffer"), "replay", &["instant replay", "clip", "save replay", "seconds"]),

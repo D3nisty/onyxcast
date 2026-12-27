@@ -368,21 +368,33 @@ export component Toggle inherits Rectangle {
     // The name screen readers use when there is no visible text.
     in property <string> hint;
     in-out property <bool> checked;
+    in property <bool> enabled: true;
+    // `checked` stays bound to its owner's value, which `toggled` changes.
+    in property <bool> controlled;
     callback toggled();
 
+    function click() {
+        if root.enabled {
+            if !root.controlled {
+                root.checked = !root.checked;
+            }
+            root.toggled();
+        }
+    }
+
     accessible-role: checkbox;
+    accessible-enabled: root.enabled;
     accessible-label: root.text != "" ? root.text : root.hint;
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-action-default => {
-        root.checked = !root.checked;
-        root.toggled();
+        root.click();
     }
 
     touch := TouchArea {
+        enabled: root.enabled;
         clicked => {
-            root.checked = !root.checked;
-            root.toggled();
+            root.click();
         }
     }
 
@@ -391,6 +403,7 @@ export component Toggle inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Rectangle {
+                opacity: root.enabled ? 1 : 0.4;
                 width: Theme.size-md + 5px;
                 height: self.width;
                 border-radius: Theme.radius-sm;

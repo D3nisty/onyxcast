@@ -27,6 +27,7 @@ mod camera_settings;
 mod captions;
 mod chime;
 mod collections;
+mod convert;
 mod destinations;
 mod engine;
 mod enhanced;
@@ -81,6 +82,7 @@ pub use collections::{
     check_collection_name, export_obs_browser_docks, has_scheme, obs_audio_devices,
     obs_browser_docks, obs_collections,
 };
+pub use convert::{ConvertError, OldRecording, convert_to_mp4, old_recordings};
 pub use destinations::{
     Destination, DestinationInfo, DestinationState, DestinationStats, MAIN_DESTINATION,
     MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,

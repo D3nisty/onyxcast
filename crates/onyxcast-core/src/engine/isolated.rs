@@ -137,7 +137,7 @@ impl Engine<'_> {
                 &format!("Separate {name}"),
                 encoder_id,
                 &settings,
-                "ffmpeg_muxer",
+                self.profile.recording.format.output(),
                 &output_settings,
                 audio,
             )

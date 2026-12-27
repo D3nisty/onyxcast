@@ -778,7 +778,7 @@ pub(crate) fn pick(picker: Picker, done: impl FnOnce(&Shell, PathBuf) + Send + '
 }
 
 /// The same with everything that was chosen (see [`Picks::Files`]).
-fn pick_some(picker: Picker, done: impl FnOnce(&Shell, Vec<PathBuf>) + Send + 'static) {
+pub(crate) fn pick_some(picker: Picker, done: impl FnOnce(&Shell, Vec<PathBuf>) + Send + 'static) {
     // Tests without a dialog: the variable names a file with the paths to
     // choose, one on each line; an empty one cancels.
     #[cfg(debug_assertions)]

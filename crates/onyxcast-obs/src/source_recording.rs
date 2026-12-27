@@ -3,7 +3,7 @@
 //!
 //! A libobs view (`obs_view_t`) renders only that source, at its own size,
 //! into a second video pipeline (`obs_view_add2`); a video encoder of its
-//! own encodes it, and an `ffmpeg_muxer` writes it together with the
+//! own encodes it, and a file output writes it together with the
 //! program recording's audio encoders (shared, so audio is encoded once).
 
 use std::ptr::{self, NonNull};

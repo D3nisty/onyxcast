@@ -31,6 +31,7 @@ mod chat_bot;
 mod chat_overlay;
 mod confirm;
 mod context_menu;
+mod convert;
 mod counter_source;
 mod credits_source;
 mod destinations;
@@ -187,6 +188,7 @@ pub(crate) struct Shell {
     /// The chat bot (`docs/concept.md` §5.38).
     chat_bot: chat_bot::State,
     /// What a League of Legends game sets off (`docs/concept.md` §5.41).
+    convert: convert::State,
     lol_auto: lol_auto::State,
     /// The setup wizard (`docs/concept.md` §5.28).
     wizard: wizard::State,
@@ -427,6 +429,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         scene_switch: scene_switch::State::default(),
         channel_points: channel_points::State::default(),
         chat_bot: chat_bot::State::default(),
+        convert: convert::State::default(),
         lol_auto: lol_auto::State::default(),
         wizard: wizard::State::default(),
         selected: Cell::new(None),
@@ -588,6 +591,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         viewers::stop(shell);
         channel_points::stop(shell);
         chat_bot::stop(shell);
+        convert::stop(shell);
         lol_auto::stop(shell);
         moderation::stop(shell);
         watch::stop(shell);
@@ -646,6 +650,7 @@ app_window!(
     ChannelPointsWindow,
     ChatBotWindow,
     LolAutoWindow,
+    ConvertWindow,
     AlertWindow,
     WizardWindow,
     InteractWindow,
@@ -681,6 +686,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.chat_bot.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.convert.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.lol_auto.window.borrow() {
@@ -774,6 +782,7 @@ impl Shell {
         // The settings window's lists and search results.
         settings_window::refresh_texts(self);
         alert_window::refresh_texts(self);
+        convert::refresh_texts(self);
         lol_auto::refresh_texts(self);
         wizard::refresh_texts(self);
         updates::refresh_texts(self);
@@ -1245,6 +1254,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::Recording(state) => {
             plugins::event(shell, plugins::recording_state(&state));
             let recording = !matches!(state, RecordingState::Idle);
+            convert::recording(shell, recording);
             let stopping = matches!(state, RecordingState::Stopping);
             let paused = matches!(state, RecordingState::Paused { .. });
             shell.each_app(|app| {

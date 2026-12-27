@@ -2529,7 +2529,7 @@ impl<'a> Engine<'a> {
         let mut output = self
             .ctx
             .create_output(
-                "ffmpeg_muxer",
+                self.profile.recording.format.output(),
                 "Recording",
                 &recording::output_settings(&path, &dir, &self.profile.recording),
             )
@@ -2916,7 +2916,7 @@ mod media;
 mod monitoring;
 mod multiview;
 mod projectors;
-mod recording;
+pub(crate) mod recording;
 mod remote;
 pub(crate) use remote::Call as RemoteCall;
 mod replay;

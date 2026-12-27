@@ -147,7 +147,9 @@ pub struct EncoderSettings {
 pub enum RecordingFormat {
     /// Survives crashes; the default.
     Mkv,
-    /// Plays everywhere, but a crash leaves an unreadable file.
+    /// Opens everywhere. Survives crashes too: written in pieces that can be
+    /// read by themselves, and made an ordinary MP4 at the end (OBS' "Hybrid
+    /// MP4").
     Mp4,
 }
 
@@ -169,6 +171,14 @@ impl RecordingFormat {
         match self {
             Self::Mkv => "mkv",
             Self::Mp4 => "mp4",
+        }
+    }
+
+    /// The libobs output that writes it.
+    pub(crate) fn output(self) -> &'static str {
+        match self {
+            Self::Mkv => "ffmpeg_muxer",
+            Self::Mp4 => "mp4_output",
         }
     }
 }

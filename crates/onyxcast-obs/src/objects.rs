@@ -1192,7 +1192,7 @@ impl Output {
         })
     }
 
-    /// File outputs that split (`ffmpeg_muxer` with `split_file`): from now
+    /// File outputs that split (`ffmpeg_muxer` and `mp4_output` with `split_file`): from now
     /// on [`Output::next_file`] reports each new file. Only call it on an
     /// output that has the "file_changed" signal.
     pub fn watch_files(&mut self) {

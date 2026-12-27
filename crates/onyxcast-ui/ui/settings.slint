@@ -468,6 +468,8 @@ export component SettingsWindow inherits Window {
     callback open-channel-points();
     callback open-chat-bot();
     callback open-lol-auto();
+    // The window that makes older recordings into MP4s.
+    callback open-convert();
     callback twitch-connect();
     callback twitch-disconnect();
     callback open-activation();
@@ -764,6 +766,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "rec-format" {
             return { top: rec-format-row.y, height: rec-format-row.height };
+        }
+        if anchor == "rec-convert" {
+            return { top: rec-convert-row.y, height: rec-convert-row.height };
         }
         if anchor == "rec-codec" {
             return { top: rec-codec-row.y, height: rec-codec-row.height };
@@ -1937,8 +1942,23 @@ export component SettingsWindow inherits Window {
                         label: @tr("Format");
                         Choice {
                             options: ["mkv", "mp4"];
-                            labels: [@tr("MKV (safe)"), @tr("MP4")];
+                            labels: [@tr("MKV"), @tr("MP4")];
                             value <=> root.rec-format;
+                        }
+                    }
+                    Hint {
+                        text: @tr("After a crash both can still be opened. MP4 also opens on phones, in browsers and in most editing programs.");
+                    }
+                    rec-convert-row := FormRow {
+                        label: @tr("Older recordings");
+                        Button {
+                            text: @tr("Convert to MP4…");
+                            clicked => {
+                                root.open-convert();
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
                         }
                     }
                     rec-codec-row := FormRow {

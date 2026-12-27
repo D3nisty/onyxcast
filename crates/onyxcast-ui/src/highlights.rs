@@ -289,7 +289,7 @@ fn change_look(shell: &Shell, done: bool, change: impl FnOnce(&mut ClipLook)) {
     shell.commands.send(Command::SetClipLook(look));
 }
 
-fn open_folder(shell: &Shell) {
+pub(crate) fn open_folder(shell: &Shell) {
     let folder = folder(shell);
     // Explorer opens Documents for a folder that isn't there.
     let opened = std::fs::create_dir_all(&folder).and_then(|()| {

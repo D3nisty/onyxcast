@@ -1,7 +1,7 @@
 //! Pausing and splitting the recording, and naming its files as OBS does.
 //!
-//! Every recording is an `ffmpeg_muxer` started with `split_file`, so a
-//! manual split always works; the profile's split time or size makes
+//! Every recording is an output ([`RecordingFormat::output`]) started with
+//! `split_file`, so a manual split always works; the profile's split time or size makes
 //! libobs split by itself. libobs names each new file from `directory`,
 //! `format` and `extension` and reports it with the "file_changed" signal.
 
@@ -12,6 +12,8 @@ use onyxcast_i18n::tr;
 use onyxcast_obs::{Canvas, Data, Encoder, Output, formatted_file_name};
 
 use super::{Engine, Recording, isolated};
+#[cfg(doc)]
+use crate::profile::RecordingFormat;
 use crate::profile::RecordingSettings;
 use crate::{Event, Picture, RecordingState};
 
@@ -38,7 +40,7 @@ pub(super) fn first_path(dir: &Path, extension: &str) -> PathBuf {
 
 /// `path` if it is free, else the first free `name (2).ext`, `name (3).ext`
 /// and so on, as libobs picks the names of split files.
-pub(super) fn free_path(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
+pub(crate) fn free_path(path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
     if !exists(&path) {
         return path;
     }
@@ -159,8 +161,8 @@ impl Engine<'_> {
                 (self.ctx).create_canvas_encoder(canvas, id, "Recording Vertical", &settings)?;
             let settings = output_settings(&path, dir, &self.profile.recording)
                 .set_string("format", &format!("{FILE_NAME_FORMAT} - {VERTICAL}"));
-            let mut output =
-                (self.ctx).create_output("ffmpeg_muxer", "Recording Vertical", &settings)?;
+            let kind = self.profile.recording.format.output();
+            let mut output = (self.ctx).create_output(kind, "Recording Vertical", &settings)?;
             output.set_video_encoder(&video);
             for (index, encoder) in audio.iter().enumerate() {
                 output.set_audio_encoder(encoder, index);
