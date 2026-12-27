@@ -26,7 +26,10 @@ use super::{
     streaming,
 };
 use crate::mixer::{fader_to_multiplier, multiplier_to_fader, sync_offset_within};
-use crate::{AudioState, FilterOwner, ItemId, SceneId, SourceKind, StreamState, Tracks, profile};
+use crate::{
+    AudioState, Blending, FilterOwner, ItemId, ItemLook, SceneId, SourceKind, StreamState, Tracks,
+    profile,
+};
 
 /// How often to look for changes nobody announced.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -395,6 +398,11 @@ impl Engine<'_> {
             Action::SetItemLocked(id, locked) => {
                 self.need_item(id)?;
                 self.set_source_locked(id, locked);
+            }
+            Action::SetItemBlend(id, blend) => {
+                let look = self.need_item(id)?.item.look();
+                let blending = Blending::ALL.get(blend).copied().unwrap_or_default();
+                self.set_item_look(id, ItemLook { blending, ..look });
             }
             Action::SetItemIndex(id, index) => {
                 self.need_item(id)?;
@@ -933,6 +941,9 @@ fn remote_item(entry: &ItemEntry) -> Item {
         kind: item_kind(entry),
         enabled: entry.visible,
         locked: entry.locked,
+        blend: (Blending::ALL.iter())
+            .position(|b| *b == entry.item.look().blending)
+            .unwrap_or_default(),
         transform: onyxcast_remote::Transform {
             x: t.x,
             y: t.y,

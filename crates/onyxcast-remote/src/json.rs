@@ -3,7 +3,9 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::model::{Audio, Filter, Input, Item, ItemKind, Scene, State, Transform, Transition};
+use crate::model::{
+    Audio, BLEND_MODES, Filter, Input, Item, ItemKind, Scene, State, Transform, Transition,
+};
 
 /// Settings as an object; empty if the text isn't one.
 pub(crate) fn settings(text: &str) -> Value {
@@ -88,7 +90,7 @@ pub(crate) fn item(index: usize, item: &Item) -> Value {
         "sceneItemEnabled": item.enabled,
         "sceneItemLocked": item.locked,
         "sceneItemTransform": transform(&item.transform),
-        "sceneItemBlendMode": "OBS_BLEND_NORMAL",
+        "sceneItemBlendMode": BLEND_MODES.get(item.blend),
         "sourceName": item.name,
         "sourceUuid": item.uuid,
         "sourceType": source_type,

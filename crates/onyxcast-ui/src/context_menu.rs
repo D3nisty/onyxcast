@@ -25,11 +25,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use onyxcast_core::{
-    Arrange, AudioId, BigPictures, CameraLayout, Command, FilterOwner, ItemId, ItemTransform,
-    MULTIVIEW_COUNTS, MultiviewSettings, NativeWindow, Order, ProjectorTarget, SceneId, ShownIn,
-    Transform, Turn, make_popup, monitors, work_area,
+    Arrange, AudioId, BigPictures, Blending, CameraLayout, Command, Deinterlacing, FilterOwner,
+    Interlacing, ItemId, ItemLook, ItemTransform, MULTIVIEW_COUNTS, MultiviewSettings,
+    NativeWindow, Order, ProjectorTarget, Scaling, SceneId, ShownIn, SourceInfo, Transform, Turn,
+    make_popup, monitors, work_area,
 };
-use onyxcast_i18n::tr;
+use onyxcast_i18n::{tr, trc};
 use slint::platform::WindowEvent;
 use slint::{
     CloseRequestResponse, ComponentHandle, Model, ModelRc, PhysicalPosition, PhysicalSize, Timer,
@@ -60,6 +61,12 @@ pub(crate) mod icon {
     pub(super) const ORDER: &str = "\u{E8CB}";
     /// "Full screen", for placing a source on the canvas.
     pub(super) const TRANSFORM: &str = "\u{E740}";
+    /// "Colour", for how a source is mixed with what is below it.
+    pub(super) const BLENDING: &str = "\u{E790}";
+    /// "Zoom", for how it is scaled.
+    pub(super) const SCALING: &str = "\u{E71E}";
+    /// "Video", for how it is deinterlaced.
+    pub(super) const VIDEO: &str = "\u{E714}";
     /// "Switch", for what happens when a source is shown or hidden.
     pub(super) const TURN: &str = "\u{E8AB}";
     pub(super) const STUDIO: &str = "\u{E7C4}";
@@ -171,6 +178,9 @@ pub(crate) enum Action {
     OwnTransition,
     /// Records the source to a file of its own as well, or stops it.
     RecordSeparately(ItemId, bool),
+    /// How the source is mixed and scaled, and deinterlaced.
+    Look(ItemId, ItemLook),
+    Interlacing(ItemId, Interlacing),
     /// Which pictures the source is in.
     ShownIn(ItemId, ShownIn),
     /// Makes the preview show the recording's picture, or the stream's.
@@ -297,6 +307,9 @@ pub(crate) struct SourceFacts<'a> {
     pub(crate) isolated: bool,
     /// Which pictures it is in; `None` if it can't be in one only.
     pub(crate) shown_in: Option<ShownIn>,
+    pub(crate) look: ItemLook,
+    /// `None` if it isn't a video or a camera.
+    pub(crate) interlacing: Option<Interlacing>,
 }
 
 /// What turns and mirrors a source.
@@ -364,12 +377,32 @@ pub(crate) fn source_entries(source: SourceFacts<'_>, on_preview: bool) -> Vec<E
             ],
         ),
         Entry::submenu(tr!("Transform"), icon::TRANSFORM, transform_entries(source)),
-        Entry::submenu(
-            tr!("Show and hide"),
-            icon::TURN,
-            show_and_hide_entries(source),
-        ),
     ]);
+    // Without a picture there is nothing to mix.
+    if source.has_video {
+        entries.push(Entry::submenu(
+            tr!("Blending"),
+            icon::BLENDING,
+            blending_entries(id, source.look),
+        ));
+        entries.push(Entry::submenu(
+            tr!("Scale filter"),
+            icon::SCALING,
+            scaling_entries(id, source.look),
+        ));
+    }
+    if let Some(now) = source.interlacing {
+        entries.push(Entry::submenu(
+            tr!("Deinterlacing"),
+            icon::VIDEO,
+            deinterlacing_entries(id, now),
+        ));
+    }
+    entries.push(Entry::submenu(
+        tr!("Show and hide"),
+        icon::TURN,
+        show_and_hide_entries(source),
+    ));
     entries.extend(crate::groups::entries(
         id,
         source.is_group,
@@ -400,6 +433,88 @@ fn transform_entries(source: SourceFacts) -> Vec<Entry> {
             Action::PasteTransform(id),
         )
         .enabled(source.transform_copied),
+    ]);
+    entries
+}
+
+/// OBS' Blending Mode, and its Blending Method as a switch.
+fn blending_entries(id: ItemId, now: ItemLook) -> Vec<Entry> {
+    let mode = |&blending: &Blending| {
+        let label = match blending {
+            Blending::Normal => trc!("blending", "Normal"),
+            Blending::Additive => trc!("blending", "Additive"),
+            Blending::Subtract => trc!("blending", "Subtract"),
+            Blending::Screen => trc!("blending", "Screen"),
+            Blending::Multiply => trc!("blending", "Multiply"),
+            Blending::Lighten => trc!("blending", "Lighten"),
+            Blending::Darken => trc!("blending", "Darken"),
+        };
+        let look = ItemLook { blending, ..now };
+        Entry::new(label, "", Action::Look(id, look)).checked(now.blending == blending)
+    };
+    let mut entries: Vec<Entry> = Blending::ALL.iter().map(mode).collect();
+    let look = ItemLook {
+        srgb_off: !now.srgb_off,
+        ..now
+    };
+    entries.extend([
+        Entry::separator(),
+        Entry::new(
+            tr!("Without sRGB, like old OBS"),
+            "",
+            Action::Look(id, look),
+        )
+        .checked(now.srgb_off),
+    ]);
+    entries
+}
+
+fn scaling_entries(id: ItemId, now: ItemLook) -> Vec<Entry> {
+    let filter = |&scaling: &Scaling| {
+        let label = match scaling {
+            Scaling::Auto => tr!("Automatic"),
+            Scaling::Point => tr!("Point (hard pixels)"),
+            Scaling::Bilinear => tr!("Bilinear"),
+            Scaling::Bicubic => tr!("Bicubic"),
+            Scaling::Lanczos => tr!("Lanczos (sharpest)"),
+            Scaling::Area => tr!("Area"),
+        };
+        let look = ItemLook { scaling, ..now };
+        Entry::new(label, "", Action::Look(id, look)).checked(now.scaling == scaling)
+    };
+    Scaling::ALL.iter().map(filter).collect()
+}
+
+fn deinterlacing_entries(id: ItemId, now: Interlacing) -> Vec<Entry> {
+    let mode = |&mode: &Deinterlacing| {
+        let label = match mode {
+            Deinterlacing::Off => trc!("deinterlacing", "Off"),
+            Deinterlacing::Discard => trc!("deinterlacing", "Discard"),
+            Deinterlacing::Retro => trc!("deinterlacing", "Retro"),
+            Deinterlacing::Blend => trc!("deinterlacing", "Blend"),
+            Deinterlacing::Blend2x => trc!("deinterlacing", "Blend 2x"),
+            Deinterlacing::Linear => trc!("deinterlacing", "Linear"),
+            Deinterlacing::Linear2x => trc!("deinterlacing", "Linear 2x"),
+            Deinterlacing::Yadif => trc!("deinterlacing", "Yadif"),
+            Deinterlacing::Yadif2x => trc!("deinterlacing", "Yadif 2x"),
+        };
+        let to = Interlacing { mode, ..now };
+        Entry::new(label, "", Action::Interlacing(id, to)).checked(now.mode == mode)
+    };
+    let order = |label: &str, bottom_first| {
+        let to = Interlacing {
+            bottom_first,
+            ..now
+        };
+        Entry::new(label, "", Action::Interlacing(id, to))
+            .checked(now.bottom_first == bottom_first)
+            .enabled(now.mode != Deinterlacing::Off)
+    };
+    let mut entries: Vec<Entry> = Deinterlacing::ALL.iter().map(mode).collect();
+    entries.extend([
+        Entry::separator(),
+        order(tr!("Top field first"), false),
+        order(tr!("Bottom field first"), true),
     ]);
     entries
 }
@@ -1052,6 +1167,8 @@ pub(crate) struct Menus {
     /// The source whose own transitions Paste copies.
     copied_transitions: Cell<Option<ItemId>>,
     transforms: RefCell<Vec<ItemTransform>>,
+    /// How the listed sources are drawn, as the core last sent it.
+    looks: RefCell<Vec<(ItemId, ItemLook, Option<Interlacing>)>>,
 }
 
 /// The submenu window, beside the menu: a second [`ContextMenu`], owned by
@@ -1079,6 +1196,12 @@ const HOVER_DELAY: Duration = Duration::from_millis(300);
 /// The core sent the current scene's transforms.
 pub(crate) fn transforms_changed(shell: &Shell, items: Vec<ItemTransform>) {
     *shell.menus.transforms.borrow_mut() = items;
+}
+
+/// The core sent the current scene's sources.
+pub(crate) fn sources_changed(shell: &Shell, sources: &[SourceInfo]) {
+    let looks = sources.iter().map(|s| (s.id, s.look, s.interlacing));
+    *shell.menus.looks.borrow_mut() = looks.collect();
 }
 
 impl Menus {
@@ -1243,6 +1366,10 @@ fn source_facts<'a>(shell: &Shell, id: ItemId, groups: &'a [Target]) -> Option<S
     let row = rows.iter().find(|s| s.id == id32)?;
     let (index, count) = crate::groups::place(&rows, id32)?;
     let menus = &shell.menus;
+    let (look, interlacing) = (menus.looks.borrow().iter())
+        .find(|(of, ..)| *of == id)
+        .map(|(_, look, interlacing)| (*look, *interlacing))
+        .unwrap_or_default();
     Some(SourceFacts {
         id,
         index,
@@ -1259,6 +1386,8 @@ fn source_facts<'a>(shell: &Shell, id: ItemId, groups: &'a [Target]) -> Option<S
         has_video: row.has_video,
         isolated: row.isolated,
         shown_in: crate::selective::from_name(&row.shown_in),
+        look,
+        interlacing,
     })
 }
 
@@ -2069,6 +2198,8 @@ fn run(shell: &Shell, action: Action) {
         Action::SceneSwitching => crate::scene_switch::open(shell),
         Action::LockSource(id, on) => send(Command::SetSourceLocked(id, on)),
         Action::RecordSeparately(id, on) => send(Command::SetRecordSeparately(id, on)),
+        Action::Look(id, look) => send(Command::SetItemLook(id, look)),
+        Action::Interlacing(id, to) => send(Command::SetInterlacing(id, to)),
         Action::ShownIn(id, shown_in) => send(Command::SetShownIn(id, shown_in)),
         Action::RecordingView(on) => send(Command::SetRecordingView(on)),
         Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
@@ -2328,6 +2459,8 @@ mod tests {
             has_video: false,
             isolated: false,
             shown_in: None,
+            look: ItemLook::default(),
+            interlacing: None,
         }
     }
 
@@ -2503,6 +2636,65 @@ mod tests {
         let view = find(&shown, label);
         assert_eq!(view.checked, Some(true));
         assert_eq!(view.action, Some(Action::RecordingView(false)));
+    }
+
+    #[test]
+    fn how_a_source_is_drawn() {
+        let sound = source_entries(source(0, 1, false), false);
+        for label in ["Blending", "Scale filter", "Deinterlacing"] {
+            assert!(!sound.iter().any(|e| e.label == label), "{label}");
+        }
+        let look = ItemLook {
+            blending: Blending::Screen,
+            scaling: Scaling::Point,
+            srgb_off: true,
+        };
+        let picture = SourceFacts {
+            has_video: true,
+            look,
+            ..source(0, 1, false)
+        };
+        let checked = |menu: &Entry| -> Vec<String> {
+            let on = menu.submenu.iter().filter(|e| e.checked == Some(true));
+            on.map(|e| e.label.clone()).collect()
+        };
+        let entries = source_entries(picture, false);
+        let menu = find(&entries, "Blending");
+        assert_eq!(checked(menu), ["Screen", "Without sRGB, like old OBS"]);
+        // The rest stays.
+        let normal = ItemLook {
+            blending: Blending::Normal,
+            ..look
+        };
+        assert_eq!(menu.submenu[0].action, Some(Action::Look(7, normal)));
+        let menu = find(&entries, "Scale filter");
+        assert_eq!(checked(menu), ["Point (hard pixels)"]);
+        // Not for a picture that doesn't come from a video.
+        assert!(!entries.iter().any(|e| e.label == "Deinterlacing"));
+
+        let video = |interlacing| {
+            let facts = SourceFacts {
+                interlacing: Some(interlacing),
+                ..picture
+            };
+            find(&source_entries(facts, false), "Deinterlacing").clone()
+        };
+        let off = video(Interlacing::default());
+        assert_eq!(checked(&off), ["Off", "Top field first"]);
+        assert!(!find(&off.submenu, "Bottom field first").enabled);
+        let on = Interlacing {
+            mode: Deinterlacing::Yadif,
+            bottom_first: true,
+        };
+        let menu = video(on);
+        assert_eq!(checked(&menu), ["Yadif", "Bottom field first"]);
+        let top = Interlacing {
+            bottom_first: false,
+            ..on
+        };
+        let entry = find(&menu.submenu, "Top field first");
+        assert!(entry.enabled);
+        assert_eq!(entry.action, Some(Action::Interlacing(7, top)));
     }
 
     #[test]

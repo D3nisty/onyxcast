@@ -1206,6 +1206,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::Sources(sources) => {
             let for_plugins = plugins::sources(&sources);
+            context_menu::sources_changed(shell, &sources);
             groups::sources_changed(shell, sources);
             let empty = shell.sources.row_count() == 0;
             let flipped = shell.scene_empty.replace(empty) != empty;

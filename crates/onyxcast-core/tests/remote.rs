@@ -196,6 +196,7 @@ fn clients_see_and_change_the_app() {
     client.ok(Action::SetItemIndex(card, 1));
     client.ok(Action::SetItemEnabled(card, false));
     client.ok(Action::SetItemLocked(card, true));
+    client.ok(Action::SetItemBlend(card, 4));
     client.ok(Action::SetItemTransform(
         card,
         TransformPatch {
@@ -210,6 +211,7 @@ fn clients_see_and_change_the_app() {
     assert_eq!([items[0].id, items[1].id], [clip, card]);
     let moved = &items[1];
     assert!(!moved.enabled && moved.locked);
+    assert_eq!([items[0].blend, moved.blend], [0, 4]);
     let t = &moved.transform;
     assert_eq!((t.x, t.y, t.scale_x, t.crop_left), (100.0, 0.0, 0.5, 4));
     client.ok(Action::SetItemEnabled(card, true));

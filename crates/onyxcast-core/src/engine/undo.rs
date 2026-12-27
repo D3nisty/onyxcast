@@ -212,6 +212,8 @@ impl Engine<'_> {
             }
             C::SetRecordSeparately(id, _) => item(What::RecordSeparately, *id).into(),
             C::SetShownIn(id, _) => item(What::ShownIn, *id).into(),
+            C::SetItemLook(id, _) => item(What::Look, *id).into(),
+            C::SetInterlacing(id, _) => item(What::Deinterlace, *id).into(),
             C::MoveSource(id, _) => item(What::Order, *id).into(),
             C::ArrangeSource(id, _) | C::PasteTransform(id, _) => {
                 item(What::Transform, *id).into()

@@ -117,6 +117,7 @@ pub use onyxcast_obs::{
     z_depth,
 };
 pub use onyxcast_obs::{AppWindow, open_windows};
+pub use onyxcast_obs::{Blending, Deinterlacing, Interlacing, ItemLook, Scaling};
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemBox, ItemTurn,
     ListFormat, ListItem, LiveChoices, Order, Property, PropertyKind, PropertyValue, Rect, Setting,
@@ -440,6 +441,11 @@ pub enum Command {
     /// recording, e.g. each camera for editing later). Saved with the
     /// source; applies at once while recording.
     SetRecordSeparately(ItemId, bool),
+    /// How a source is mixed with what is below it and scaled, in this
+    /// scene only.
+    SetItemLook(ItemId, ItemLook),
+    /// How the source's interlaced video is shown, in every scene.
+    SetInterlacing(ItemId, Interlacing),
     /// Which pictures a source is in, in every scene: the stream's, the
     /// recording's or both. Saved with the source. The recording then gets
     /// a picture and an encoder of its own; a file that runs already without
@@ -1105,6 +1111,11 @@ pub struct SourceInfo {
     /// Which pictures it is in; `None` for a source that can't be in one
     /// only: one without a picture, and a scene.
     pub shown_in: Option<ShownIn>,
+    /// How it is mixed and scaled ([`Command::SetItemLook`]).
+    pub look: ItemLook,
+    /// How it is deinterlaced ([`Command::SetInterlacing`]); `None` if it
+    /// isn't a video or a camera.
+    pub interlacing: Option<Interlacing>,
     /// Somebody invited by a link ([`Command::AddGuests`]).
     pub guest: bool,
     /// Whether it shows in the vertical picture; `None` while that is off,

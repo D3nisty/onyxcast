@@ -804,6 +804,8 @@ impl<'a> Engine<'a> {
             C::SetSourceLocked(id, locked) => self.set_source_locked(id, locked),
             C::SetRecordSeparately(id, on) => self.set_record_separately(id, on),
             C::SetShownIn(id, shown_in) => self.set_shown_in(id, shown_in),
+            C::SetItemLook(id, look) => self.set_item_look(id, look),
+            C::SetInterlacing(id, interlacing) => self.set_interlacing(id, interlacing),
             C::SetOverlayShownIn { alerts, goal } => self.set_overlay_shown_in(alerts, goal),
             C::SetRecordingView(on) => self.set_recording_view(on),
             C::ArrangeCameras(layout) => self.arrange_cameras(layout),
@@ -1721,6 +1723,8 @@ impl<'a> Engine<'a> {
                         has_video: i.source.has_video(),
                         record_separately: i.source.private_flag(isolated::FLAG),
                         shown_in: i.can_be_selective().then_some(i.shown_in),
+                        look: i.item.look(),
+                        interlacing: i.source.interlacing(),
                         guest: i.guest.is_some(),
                         vertical: i.vertical.filter(|_| vertical).map(|p| p.visible),
                     })

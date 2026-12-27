@@ -550,6 +550,8 @@ pub(crate) enum What {
     ResetVertical,
     ShownIn,
     RecordSeparately,
+    Look,
+    Deinterlace,
     Multiview,
 }
 
@@ -606,6 +608,8 @@ impl Label {
             What::ResetVertical => tr!("Arrange the vertical picture anew").into(),
             What::ShownIn => tr!("Change which picture “{0}” is in", name),
             What::RecordSeparately => tr!("Change the separate recording of “{0}”", name),
+            What::Look => tr!("Change how “{0}” is mixed and scaled", name),
+            What::Deinterlace => tr!("Change the deinterlacing of “{0}”", name),
             What::Multiview => tr!("Change the multiview").into(),
         }
     }

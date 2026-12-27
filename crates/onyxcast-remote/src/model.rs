@@ -68,8 +68,21 @@ pub struct Item {
     pub kind: ItemKind,
     pub enabled: bool,
     pub locked: bool,
+    /// How it is mixed with what is below it: its place in [`BLEND_MODES`].
+    pub blend: usize,
     pub transform: Transform,
 }
+
+/// OBS' names of the ways to mix a scene item with what is below it.
+pub const BLEND_MODES: [&str; 7] = [
+    "OBS_BLEND_NORMAL",
+    "OBS_BLEND_ADDITIVE",
+    "OBS_BLEND_SUBTRACT",
+    "OBS_BLEND_SCREEN",
+    "OBS_BLEND_MULTIPLY",
+    "OBS_BLEND_LIGHTEN",
+    "OBS_BLEND_DARKEN",
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ItemKind {
@@ -341,6 +354,8 @@ pub enum Action {
 
     SetItemEnabled(Id, bool),
     SetItemLocked(Id, bool),
+    /// A place in [`BLEND_MODES`].
+    SetItemBlend(Id, usize),
     /// 0 is the bottom.
     SetItemIndex(Id, usize),
     SetItemTransform(Id, TransformPatch),

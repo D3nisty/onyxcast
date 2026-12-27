@@ -10,8 +10,8 @@ use serde_json::{Map, Value, json};
 use crate::fields::Fields;
 use crate::json;
 use crate::model::{
-    Action, App, Audio, BOUNDS, Failure, Filter, Id, Input, Item, Kinds, MediaAction, OutputStats,
-    RecordPhase, Reply, Scene, State, Stats, StreamPhase, TransformPatch, status,
+    Action, App, Audio, BLEND_MODES, BOUNDS, Failure, Filter, Id, Input, Item, Kinds, MediaAction,
+    OutputStats, RecordPhase, Reply, Scene, State, Stats, StreamPhase, TransformPatch, status,
 };
 
 /// Every request that works, for `GetVersion`. `Sleep` only works inside
@@ -107,6 +107,8 @@ pub const REQUESTS: &[&str] = &[
     "SetSceneItemLocked",
     "GetSceneItemIndex",
     "SetSceneItemIndex",
+    "GetSceneItemBlendMode",
+    "SetSceneItemBlendMode",
     // Outputs
     "GetVirtualCamStatus",
     "ToggleVirtualCam",
@@ -754,6 +756,20 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
             let item = call.item()?.1.id;
             let index = fields.number("sceneItemIndex", 0.0..=8192.0)?;
             return call.done(Action::SetItemIndex(item, index as usize));
+        }
+        "GetSceneItemBlendMode" => {
+            json!({"sceneItemBlendMode": BLEND_MODES.get(call.item()?.1.blend)})
+        }
+        "SetSceneItemBlendMode" => {
+            let item = call.item()?.1.id;
+            let mode = fields.text("sceneItemBlendMode")?;
+            let Some(blend) = BLEND_MODES.iter().position(|m| *m == mode) else {
+                return failure(
+                    status::INVALID_REQUEST_FIELD,
+                    "The field sceneItemBlendMode has an invalid value.",
+                );
+            };
+            return call.done(Action::SetItemBlend(item, blend));
         }
 
         // --- Outputs ---

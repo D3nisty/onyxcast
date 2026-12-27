@@ -6,7 +6,7 @@ use onyxcast_i18n::tr;
 use onyxcast_obs::{Source, Transform};
 
 use super::{Engine, SceneEntry, unique_name};
-use crate::{AudioId, FilterOwner, ItemId, SceneId};
+use crate::{AudioId, FilterOwner, Interlacing, ItemId, ItemLook, SceneId};
 
 impl Engine<'_> {
     /// [`crate::Command::DuplicateScene`].
@@ -67,6 +67,30 @@ impl Engine<'_> {
         }
         self.publish_sources();
         self.save_collection();
+    }
+
+    /// [`crate::Command::SetItemLook`].
+    pub(super) fn set_item_look(&mut self, id: ItemId, look: ItemLook) {
+        let Some(entry) = self.find_any_item(id) else {
+            return;
+        };
+        if entry.source.has_video() && entry.item.look() != look {
+            entry.item.set_look(look);
+            self.publish_sources();
+            self.save_collection();
+        }
+    }
+
+    /// [`crate::Command::SetInterlacing`].
+    pub(super) fn set_interlacing(&mut self, id: ItemId, interlacing: Interlacing) {
+        let Some(entry) = self.find_any_item(id) else {
+            return;
+        };
+        if (entry.source.interlacing()).is_some_and(|now| now != interlacing) {
+            entry.source.set_interlacing(interlacing);
+            self.publish_sources();
+            self.save_collection();
+        }
     }
 
     /// Whether the mouse and the arrow keys may move or resize `id`: the

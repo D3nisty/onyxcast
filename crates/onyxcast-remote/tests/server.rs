@@ -735,6 +735,33 @@ fn scenes_switch() {
 }
 
 #[test]
+fn blend_modes_have_obs_names() {
+    let app = Fake::new();
+    app.change(|state| state.scenes[0].items[1].blend = 2);
+    let server = start(&app);
+    let mut client = Client::login(&server);
+    let item = |mode: Value| {
+        json!({
+            "sceneName": "Game",
+            "sceneItemId": 2,
+            "sceneItemBlendMode": mode,
+        })
+    };
+    let read = client.get("GetSceneItemBlendMode", item(Value::Null));
+    assert_eq!(read["sceneItemBlendMode"], "OBS_BLEND_SUBTRACT");
+    let list = client.get("GetSceneItemList", json!({"sceneName": "Game"}));
+    let modes = list["sceneItems"].as_array().unwrap().iter();
+    let modes: Vec<_> = modes.map(|i| i["sceneItemBlendMode"].clone()).collect();
+    assert_eq!(modes, ["OBS_BLEND_NORMAL", "OBS_BLEND_SUBTRACT"]);
+
+    let code = |client: &mut Client, mode| client.code("SetSceneItemBlendMode", item(mode));
+    assert_eq!(code(&mut client, json!("OBS_BLEND_MULTIPLY")), 100);
+    assert_eq!(code(&mut client, json!("multiply")), 400);
+    assert_eq!(code(&mut client, json!(4)), 401);
+    assert_eq!(app.acted(), [Action::SetItemBlend(12, 4)]);
+}
+
+#[test]
 fn a_groups_items_are_asked_for_by_its_name() {
     let app = Fake::new();
     app.change(|state| {

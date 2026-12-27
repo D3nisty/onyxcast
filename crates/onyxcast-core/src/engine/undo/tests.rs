@@ -8,7 +8,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::thread::sleep;
 
-use onyxcast_obs::{Crop, ItemTurn, Order, PropertyValue, Turn, outstanding_allocations};
+use onyxcast_obs::{
+    Blending, Crop, Deinterlacing, Interlacing, ItemLook, ItemTurn, Order, PropertyValue, Scaling,
+    Turn, outstanding_allocations,
+};
 
 use super::*;
 use crate::{
@@ -338,6 +341,29 @@ fn items_and_transforms(engine: &mut Engine) {
     });
     step(engine, "Change which picture “Red” is in", |e| {
         run(e, Command::SetShownIn(red, ShownIn::Recording));
+    });
+    step(engine, "Change how “Red” is mixed and scaled", |e| {
+        let look = ItemLook {
+            blending: Blending::Multiply,
+            scaling: Scaling::Lanczos,
+            srgb_off: true,
+        };
+        run(e, Command::SetItemLook(red, look));
+        assert_eq!(e.find_item(red).unwrap().item.look(), look);
+    });
+    // A colour has nothing to deinterlace.
+    let clip = id(engine, "Clip");
+    let deinterlaced = Interlacing {
+        mode: Deinterlacing::Yadif2x,
+        bottom_first: true,
+    };
+    let steps = engine.history.steps.count(true);
+    run(engine, Command::SetInterlacing(red, deinterlaced));
+    assert_eq!(engine.history.steps.count(true), steps);
+    step(engine, "Change the deinterlacing of “Clip”", |e| {
+        run(e, Command::SetInterlacing(clip, deinterlaced));
+        let now = e.find_item(clip).unwrap().source.interlacing();
+        assert_eq!(now, Some(deinterlaced));
     });
     step(engine, "Change the separate recording of “Red”", |e| {
         run(e, Command::SetRecordSeparately(red, true));
