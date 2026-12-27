@@ -248,40 +248,7 @@ impl Source {
     /// Gives each of the source's hotkeys the keys it has in `saved`.
     /// `obs_hotkeys_load_source` would add them to those it has.
     fn set_hotkeys(&self, saved: &Data) {
-        struct Own {
-            source: *mut sys::obs_source_t,
-            hotkeys: Vec<(sys::obs_hotkey_id, String)>,
-        }
-        unsafe extern "C" fn collect(
-            param: *mut c_void,
-            id: sys::obs_hotkey_id,
-            key: *mut sys::obs_hotkey_t,
-        ) -> bool {
-            // SAFETY: `param` is the Own below, alive for the call; the key
-            // is valid during the callback, and a source registers its
-            // hotkeys with a weak reference to itself.
-            unsafe {
-                let own = &mut *param.cast::<Own>();
-                let kind = sys::obs_hotkey_get_registerer_type(key);
-                if kind == sys::OBS_HOTKEY_REGISTERER_SOURCE
-                    && sys::obs_weak_source_references_source(
-                        sys::obs_hotkey_get_registerer(key).cast(),
-                        own.source,
-                    )
-                {
-                    let name = owned_str(sys::obs_hotkey_get_name(key));
-                    own.hotkeys.push((id, name));
-                }
-            }
-            true
-        }
-        let mut own = Own {
-            source: self.as_ptr(),
-            hotkeys: Vec::new(),
-        };
-        // SAFETY: the callback only runs during the call.
-        unsafe { sys::obs_enum_hotkeys(Some(collect), (&raw mut own).cast()) };
-        for (id, name) in own.hotkeys {
+        for (id, name) in self.hotkeys() {
             let name = cstring(&name);
             // SAFETY: the data is live and the array comes with a reference,
             // released here; no array means no keys.

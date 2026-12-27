@@ -13,6 +13,7 @@ import { VerticalPanel } from "vertical.slint";
 import { CameraPanel } from "camera.slint";
 import { MultiviewPanel } from "multiview.slint";
 import { SyncRow, SyncSign } from "sync_offset.slint";
+import { BalanceRow, PushRow, PushSign } from "audio_push.slint";
 import { GuestsPanel } from "guests.slint";
 import { HighlightsPanel } from "highlights.slint";
 import { MediaBar } from "media.slint";
@@ -1311,6 +1312,12 @@ export component MixerPanel inherits Panel {
     callback set-tracks(int, int);
     // A channel's sync offset: its id and the time as text, "120 ms".
     callback set-sync(int, string);
+    // Its balance and push-to-talk (see `App`).
+    callback set-balance(int, float);
+    callback set-push(int, int);
+    callback set-push-key(int, int, string, bool, bool, bool, bool);
+    callback clear-push-key(int);
+    callback set-push-delay(int, string);
     // The sync offset asked for elsewhere (the context menu): the channel's
     // row opens when the count changes.
     in property <int> sync-request-id: -1;
@@ -1407,6 +1414,11 @@ export component MixerPanel inherits Panel {
                                 }
                             }
                         }
+                        if channel.push-mode != 0: PushSign {
+                            mode: channel.push-mode;
+                            key: channel.push-key;
+                            room: root.width >= 280px;
+                        }
                         if channel.sync != 0: SyncSign {
                             offset: channel.sync;
                             // Not at the cost of the channel's name.
@@ -1459,8 +1471,8 @@ export component MixerPanel inherits Panel {
                             }
                         }
                         Button {
-                            text: @tr("Tracks and sync offset of {}", channel.name);
-                            tooltip: @tr("Tracks and sync offset");
+                            text: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset of {}", channel.name) : @tr("Tracks, balance, sync offset and push-to-talk of {}", channel.name);
+                            tooltip: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset") : @tr("Tracks, balance, sync offset and push-to-talk");
                             icon: Icons.tracks;
                             toggle: true;
                             checked: show-tracks;
@@ -1471,7 +1483,8 @@ export component MixerPanel inherits Panel {
                             }
                         }
                         if channel.gate-mode >= 0: Button {
-                            text: @tr("Input sensitivity of {}", channel.name);
+                            text: @tr("Input sensitivity and push-to-talk of {}", channel.name);
+                            tooltip: @tr("Input sensitivity and push-to-talk");
                             icon: Icons.mic;
                             toggle: true;
                             // Whether the row is open (QA run 24c: lit while the
@@ -1510,10 +1523,31 @@ export component MixerPanel inherits Panel {
                             root.set-listen(channel.id, on);
                         }
                     }
+                    // With a mic's sensitivity, as in Discord; the others have
+                    // it below their tracks.
+                    if channel.gate-mode >= 0 ? (show-gate || channel.listening) : show-tracks: PushRow {
+                        channel-name: channel.name;
+                        mode: channel.push-mode;
+                        key: channel.push-key;
+                        delay: channel.push-delay;
+                        changed(mode) => {
+                            channel-box.reveal = true;
+                            root.set-push(channel.id, mode);
+                        }
+                        captured(mode, key, ctrl, alt, shift, meta) => {
+                            root.set-push-key(channel.id, mode, key, ctrl, alt, shift, meta);
+                        }
+                        cleared => {
+                            root.clear-push-key(channel.id);
+                        }
+                        delay-changed(text) => {
+                            root.set-push-delay(channel.id, text);
+                        }
+                    }
                     // Like OBS's Advanced Audio Properties: the tracks it is mixed
                     // into. Recordings write the profile's tracks, the stream one.
                     if show-tracks: HorizontalLayout {
-                        spacing: Theme.space-sm;
+                        spacing: Theme.space-xs;
                         Text {
                             text: @tr("Tracks");
                             color: Theme.fg-muted;
@@ -1526,6 +1560,13 @@ export component MixerPanel inherits Panel {
                             changed(mask) => {
                                 root.set-tracks(channel.id, mask);
                             }
+                        }
+                    }
+                    if show-tracks: BalanceRow {
+                        channel-name: channel.name;
+                        balance: channel.balance;
+                        changed(balance) => {
+                            root.set-balance(channel.id, balance);
                         }
                     }
                     if show-tracks: SyncRow {
@@ -2283,6 +2324,21 @@ export component PanelContent inherits Rectangle {
         }
         set-sync(id, text) => {
             App.set-audio-sync(id, text);
+        }
+        set-balance(id, balance) => {
+            App.set-audio-balance(id, balance);
+        }
+        set-push(id, mode) => {
+            App.set-audio-push(id, mode);
+        }
+        set-push-key(id, mode, key, ctrl, alt, shift, meta) => {
+            App.set-audio-push-key(id, mode, key, ctrl, alt, shift, meta);
+        }
+        clear-push-key(id) => {
+            App.clear-audio-push-key(id);
+        }
+        set-push-delay(id, text) => {
+            App.set-audio-push-delay(id, text);
         }
         sync-request-id: App.sync-request-id;
         sync-request-count: App.sync-request-count;

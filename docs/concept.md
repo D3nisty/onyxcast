@@ -276,7 +276,7 @@ Built-in panels: **Preview**, **Scenes**, **Sources**, **Mixer**, **Controls**, 
 
 **Renaming:** scenes and sources are renamed with **Rename**, a double-click on the row or the context menu; the name is edited in place of the panel's buttons (Enter or **OK** applies it, **Cancel** keeps the old one). Names are trimmed, at most 100 characters, without control characters, and unique among scenes and sources together, because libobs finds both by name; a refused name gives a notice. Renaming a source renames it in every scene that shows it, and renaming a nested scene's item renames the scene.
 
-**Undo and redo** (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z; buttons in the Preview panel's bar; the preview's, sources' and scenes' menus) cover what the user changes in scenes and sources: items, their places in both pictures, transitions and marks, properties, filters, and the scenes' list. The core compares libobs' own saved data before and after such a command (`engine/undo.rs`) and keeps the values that differ (`src/undo.rs`), so no command needs an inverse, and undoing leaves alone what changed since. What still exists is updated in place; a removed source is made again from its saved data. The same thing changed again within a second joins the last step, a drag is one step, and so is all the Add Source dialog sets. 100 steps or 32 MB, in memory only, for the open collection. Not undoable: volume, mute, tracks, sync offset and monitoring (Ctrl+Z must never open a microphone), hotkeys (a source that is put back has its own again), what plugins and the remote control do, settings, and which scene is live.
+**Undo and redo** (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z; buttons in the Preview panel's bar; the preview's, sources' and scenes' menus) cover what the user changes in scenes and sources: items, their places in both pictures, transitions and marks, properties, filters, and the scenes' list. The core compares libobs' own saved data before and after such a command (`engine/undo.rs`) and keeps the values that differ (`src/undo.rs`), so no command needs an inverse, and undoing leaves alone what changed since. What still exists is updated in place; a removed source is made again from its saved data. The same thing changed again within a second joins the last step, a drag is one step, and so is all the Add Source dialog sets. 100 steps or 32 MB, in memory only, for the open collection. Not undoable: volume, mute, tracks, balance, sync offset, push-to-talk and monitoring (Ctrl+Z must never open a microphone), hotkeys (a source that is put back has its own again), what plugins and the remote control do, settings, and which scene is live.
 
 ### 5.2 Docking
 - **The whole UI must be movable and adjustable** (owner requirement): every panel, the preview included, can be moved, resized, docked into another place, tabbed or floated. Nothing stays a fixed arrangement.
@@ -984,6 +984,17 @@ The same window the other way round: the layout **Watch** (a tab beside Streamin
 **Media controls** (`media.slint`, `media.rs`, `engine/media.rs`): play, pause, stop, skip and a bar to move about, below the Sources list and in Properties while the selected source plays something. The core sends what it plays (`Event::Media`) four times a second, only when it changed.
 
 **Testing:** `onyxcast-obs/tests/playlist.rs` plays clips of one colour and sounds of one level and reads the picture and the meter.
+
+### 5.45 Push-to-talk and balance
+**Push-to-talk** and **push-to-mute** for every mixer channel: a mic's are in the row of its input sensitivity (the mic button), the others' below their tracks. A key or a combination, a mouse button (middle, 4, 5) or only modifiers; it still counts for a while after it is let go (200 ms unless changed, 50 at least), so the last word isn't cut. The channel's header shows the key while it is on.
+
+- *libobs does it* (`onyxcast-obs/src/push.rs`): its own switches and hotkeys of each source. It asks Windows 40 times a second whether the key is down, so the game gets the key too; the app's other hotkeys (`RegisterHotKey`) take theirs away from it. libobs only takes the exact modifiers, so the key is bound with every further one as well: who sprints with Shift still talks.
+- *Never silent by accident:* choosing a mode without a key first waits for one, and clearing the key turns it off. A channel that comes from OBS with push-to-talk and without a key shows a warning.
+- *Saved* with a global channel in `settings.toml` (`[audio.mic.push]`: `mode = "off" | "talk" | "mute"`, `key`, `delay_ms`), with a scene's source in the collection, as OBS does. Both are taken over from OBS collections. Keys are saved by their code and shown with the sign they have on this keyboard (`PushKey`).
+
+**Balance** (below the tracks): left to right, with a stop in the middle. Saved like the volume; the remote control can set it too (`SetInputAudioBalance`).
+
+**Testing:** `onyxcast-obs/tests/push.rs` tells libobs of a key and measures the mix.
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.

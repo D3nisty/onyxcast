@@ -1606,6 +1606,27 @@ fn set_hotkey_row(shell: &Shell, index: usize, value: &str, invalid: bool) {
 
 // --- Hotkeys ----------------------------------------------------------------------
 
+/// The name of a key without a sign on it, from Slint's character for it.
+pub(crate) fn special_key(c: char) -> Option<String> {
+    Some(match c {
+        '\u{F704}'..='\u{F71B}' => format!("F{}", c as u32 - 0xF704 + 1),
+        '\u{F700}' => "Up".into(),
+        '\u{F701}' => "Down".into(),
+        '\u{F702}' => "Left".into(),
+        '\u{F703}' => "Right".into(),
+        '\u{F727}' => "Insert".into(),
+        '\u{F729}' => "Home".into(),
+        '\u{F72B}' => "End".into(),
+        '\u{F72C}' => "PageUp".into(),
+        '\u{F72D}' => "PageDown".into(),
+        '\u{F72F}' => "ScrollLock".into(),
+        '\u{F730}' => "Pause".into(),
+        '\u{F731}' => "PrintScreen".into(),
+        ' ' => "Space".into(),
+        _ => return None,
+    })
+}
+
 /// A key press in a hotkey field as an accelerator like `"Ctrl+Shift+F9"`.
 /// `None` for a lone modifier; an error for keys that can't be hotkeys.
 fn hotkey_from_key(
@@ -1622,27 +1643,16 @@ fn hotkey_from_key(
     let name = match c {
         // Shift, Control, Alt, AltGr, CapsLock, right-hand variants, Meta.
         '\u{10}'..='\u{18}' => return None,
-        '\u{F704}'..='\u{F71B}' => format!("F{}", c as u32 - 0xF704 + 1),
-        '\u{F700}' => "Up".into(),
-        '\u{F701}' => "Down".into(),
-        '\u{F702}' => "Left".into(),
-        '\u{F703}' => "Right".into(),
-        '\u{F727}' => "Insert".into(),
-        '\u{F729}' => "Home".into(),
-        '\u{F72B}' => "End".into(),
-        '\u{F72C}' => "PageUp".into(),
-        '\u{F72D}' => "PageDown".into(),
-        '\u{F72F}' => "ScrollLock".into(),
-        '\u{F730}' => "Pause".into(),
-        '\u{F731}' => "PrintScreen".into(),
-        ' ' => "Space".into(),
         c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase().to_string(),
-        _ => {
-            return Some(Err(tr!(
-                "Use letters, digits, F-keys or navigation keys for hotkeys"
-            )
-            .into()));
-        }
+        c => match special_key(c) {
+            Some(name) => name,
+            None => {
+                return Some(Err(tr!(
+                    "Use letters, digits, F-keys or navigation keys for hotkeys"
+                )
+                .into()));
+            }
+        },
     };
     let solo_ok =
         name.starts_with('F') && name.len() > 1 || matches!(name.as_str(), "Pause" | "ScrollLock");

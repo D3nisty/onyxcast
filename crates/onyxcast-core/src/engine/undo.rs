@@ -25,13 +25,12 @@ use serde_json::{Map, Value, json};
 
 use super::dragging::Handle;
 use super::remote::Call;
-use super::{Engine, SceneEntry, isolated, monitoring, multiview, selective};
-use crate::mixer::{multiplier_to_fader, sync_offset_within};
+use super::{Engine, SceneEntry, audio_state_of, isolated, monitoring, multiview, selective};
 use crate::undo::{
     Document, Label, Parts, Step, Steps, What, apply, as_saved, difference, filters, has_items,
     items, remember,
 };
-use crate::{Command, Event, FilterOwner, ItemId, MouseAction, SceneId, ShownIn, Tracks};
+use crate::{Command, Event, FilterOwner, ItemId, MouseAction, SceneId, ShownIn};
 
 /// How long more of the same joins a step.
 const JOIN: Duration = Duration::from_secs(1);
@@ -316,6 +315,8 @@ impl Engine<'_> {
             | C::SetAudioGate(..)
             | C::SetAudioMonitor(..)
             | C::SetAudioSyncOffset(..)
+            | C::SetAudioBalance(..)
+            | C::SetAudioPush(..)
             | C::SetAudioHidden(..)
             | C::SetAudioChannelState(..)
             // A hotkey is a setting, and a new link replaces a secret.
@@ -1108,13 +1109,7 @@ impl Engine<'_> {
         self.audio
             .retain(|a| a.channel.is_some() || wanted.source(&source_uuid(&a.source)).is_some());
         for entry in self.audio.iter_mut().filter(|a| a.channel.is_none()) {
-            let source = &entry.source;
-            entry.state.muted = source.is_muted();
-            entry.state.fader = multiplier_to_fader(source.volume());
-            entry.state.tracks = Tracks::from_mask(source.audio_mixers());
-            entry.state.sync_offset = sync_offset_within(source.sync_offset_ms());
-            entry.state.monitor = monitoring::chosen(source);
-            entry.state.hidden = source.private_flag(crate::mixer::MIXER_HIDDEN);
+            entry.state = audio_state_of(&entry.source);
         }
     }
 }

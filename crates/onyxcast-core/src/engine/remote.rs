@@ -22,7 +22,8 @@ use onyxcast_remote::{
 use serde_json::{Value, json};
 
 use super::{
-    Engine, ItemEntry, Recording, SceneEntry, audio_devices, guests, monitoring, streaming,
+    Engine, ItemEntry, Recording, SceneEntry, audio_devices, audio_state_of, guests, monitoring,
+    streaming,
 };
 use crate::mixer::{fader_to_multiplier, multiplier_to_fader, sync_offset_within};
 use crate::{AudioState, FilterOwner, ItemId, SceneId, SourceKind, StreamState, Tracks, profile};
@@ -487,6 +488,9 @@ impl Engine<'_> {
             Action::SetTracks(name, tracks) => {
                 self.set_remote_audio(&name, |s| s.tracks = Tracks::from_mask(tracks))?;
             }
+            Action::SetBalance(name, balance) => {
+                self.set_remote_audio(&name, |s| s.balance = balance)?;
+            }
             Action::SetSyncOffset(name, ms) => {
                 self.set_remote_audio(&name, |s| s.sync_offset = ms)?;
             }
@@ -854,14 +858,7 @@ impl Engine<'_> {
             return Ok(());
         }
         let source = self.remote_source(name)?;
-        let before = AudioState {
-            muted: source.is_muted(),
-            fader: multiplier_to_fader(source.volume()),
-            tracks: Tracks::from_mask(source.audio_mixers()),
-            monitor: monitoring::chosen(&source),
-            sync_offset: sync_offset_within(source.sync_offset_ms()),
-            ..AudioState::default()
-        };
+        let before = audio_state_of(&source);
         let mut state = before;
         change(&mut state);
         source.set_muted(state.muted);
@@ -873,6 +870,9 @@ impl Engine<'_> {
         }
         if state.sync_offset != before.sync_offset {
             source.set_sync_offset_ms(sync_offset_within(state.sync_offset.into()).into());
+        }
+        if state.balance != before.balance {
+            source.set_balance(state.balance);
         }
         monitoring::choose(&source, state.monitor);
         self.save_collection();

@@ -1,0 +1,220 @@
+// Push-to-talk and push-to-mute of a mixer channel (the row that sets it,
+// and the sign in the channel's header while it is on), and its balance.
+
+import { Theme } from "theme.slint";
+import { Button, HotkeyField, Icons, Slider } from "widgets.slint";
+import { SyncedField } from "properties.slint";
+
+// Shown while a key decides if a channel is heard: a keyboard, and the key
+// beside it where there is `room`.
+export component PushSign inherits Rectangle {
+    // 1: push-to-talk, 2: push-to-mute.
+    in property <int> mode;
+    // The key's name; empty: none is set.
+    in property <string> key;
+    in property <bool> room;
+
+    property <string> tip: root.key == "" ? (root.mode == 1 ? @tr("Push-to-talk is on, but no key is set: nobody hears this channel") : @tr("Push-to-mute is on, but no key is set")) : root.mode == 1 ? @tr("Push-to-talk: only heard while you hold {}", root.key) : @tr("Push-to-mute: not heard while you hold {}", root.key);
+    accessible-role: image;
+    accessible-label: root.tip;
+    HorizontalLayout {
+        spacing: 3px;
+        Text {
+            text: root.key == "" ? Icons.warning : Icons.keyboard;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md;
+            color: root.key == "" ? Theme.live : Theme.accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if root.room && root.key != "": Text {
+            max-width: 90px;
+            text: root.key;
+            font-family: Theme.family-mono;
+            font-size: Theme.size-sm;
+            color: Theme.fg-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+    Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.tip;
+                    color: Theme.fg-primary;
+                    font-family: Theme.family-ui;
+                    font-size: Theme.size-sm;
+                    max-width: 280px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// Sets it: the mode, the key and how long it still counts. A mode chosen
+// before there is a key waits for one, so a mic never goes silent for good.
+export component PushRow inherits VerticalLayout {
+    in property <string> channel-name;
+    // 0: off, 1: push-to-talk, 2: push-to-mute.
+    in property <int> mode;
+    in property <string> key;
+    // How many ms it still counts after it is let go.
+    in property <int> delay;
+    callback changed(/* mode */ int);
+    // Keys or a mouse button were pressed, for this mode.
+    callback captured(/* mode */ int, /* key */ string, /* ctrl */ bool, /* alt */ bool, /* shift */ bool, /* meta */ bool);
+    callback cleared();
+    // The new time as text, "200 ms".
+    callback delay-changed(string);
+
+    // The mode that waits for its key.
+    property <int> waiting;
+    property <int> shown: root.waiting != 0 ? root.waiting : root.mode;
+    changed mode => {
+        root.waiting = 0;
+    }
+
+    spacing: Theme.space-xs;
+    accessible-role: groupbox;
+    accessible-label: @tr("Push-to-talk of {}", root.channel-name);
+
+    Text {
+        min-width: 0;
+        text: @tr("Push-to-talk");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        // Short labels, as for the input sensitivity above.
+        for label[i] in [@tr("Off"), @tr("Hold to talk"), @tr("Hold to mute")]: Button {
+            horizontal-stretch: i == 0 ? 1 : 2;
+            preferred-width: 1px;
+            text: label;
+            full-text: i == 1 ? @tr("Push-to-talk") : i == 2 ? @tr("Push-to-mute") : label;
+            show-text: true;
+            toggle: true;
+            checked: root.shown == i;
+            clicked => {
+                if i != 0 && root.key == "" {
+                    // Anew, if it waited already.
+                    root.waiting = 0;
+                    root.waiting = i;
+                } else {
+                    root.waiting = 0;
+                    root.changed(i);
+                }
+            }
+        }
+    }
+    if root.shown != 0: HorizontalLayout {
+        spacing: Theme.space-xs;
+        init => {
+            if root.waiting != 0 {
+                key-field.focus();
+            }
+        }
+        key-field := HotkeyField {
+            min-width: 60px;
+            any-key: true;
+            action: root.shown == 1 ? @tr("Push-to-talk") : @tr("Push-to-mute");
+            value: root.key;
+            invalid: root.key == "";
+            captured(key, ctrl, alt, shift, meta) => {
+                root.captured(root.shown, key, ctrl, alt, shift, meta);
+            }
+            cleared => {
+                root.waiting = 0;
+                root.cleared();
+            }
+            // As before: no mode without a key.
+            cancelled => {
+                root.waiting = 0;
+            }
+        }
+        SyncedField {
+            min-width: 48px;
+            preferred-width: 76px;
+            max-width: 84px;
+            horizontal-stretch: 0;
+            value: root.delay + " ms";
+            accessible-label: @tr("How long it still counts after you let go, in milliseconds");
+            accepted(text) => {
+                root.delay-changed(text);
+                self.resync();
+            }
+        }
+    }
+    if root.shown != 0: Text {
+        text: root.key == "" ? @tr("Press the key or mouse button to use. Until then nothing changes.") : root.shown == 1 ? @tr("Only heard while you hold the key, and {} ms longer. Your game gets the key too.", root.delay) : @tr("Not heard while you hold the key, and {} ms longer. Your game gets the key too.", root.delay);
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+}
+
+// The stereo balance of a mixer channel, with a stop in the middle.
+export component BalanceRow inherits HorizontalLayout {
+    in property <string> channel-name;
+    // 0 is left, 1 right.
+    in property <float> balance;
+    callback changed(float);
+
+    changed balance => {
+        slider.value = root.balance;
+    }
+
+    property <int> percent: round((root.balance - 0.5) * 200);
+    property <string> words: root.percent == 0 ? @tr("Middle") : root.percent < 0 ? @tr("{} % left", -root.percent) : @tr("{} % right", root.percent);
+    spacing: Theme.space-xs;
+    Text {
+        text: @tr("Balance");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        slider := Slider {
+            // Narrower than others: a small window has little room.
+            min-width: 40px;
+            label: @tr("Balance of {}", root.channel-name);
+            value: root.balance;
+            value-text: root.words;
+            changed(v) => {
+                root.changed(abs(v - 0.5) < 0.04 ? 0.5 : v);
+            }
+            // Into the middle, if it stopped there.
+            released => {
+                self.value = root.balance;
+            }
+        }
+    }
+    // As wide as its longest words, so the slider stays where it is.
+    Text {
+        min-width: Theme.size-sm * 5.2;
+        horizontal-alignment: right;
+        text: root.words;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        vertical-alignment: center;
+    }
+    Button {
+        text: @tr("Back to the middle");
+        tooltip: self.text;
+        icon: Icons.reset;
+        enabled: root.balance != 0.5;
+        clicked => {
+            root.changed(0.5);
+        }
+    }
+}

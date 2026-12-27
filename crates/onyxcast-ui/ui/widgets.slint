@@ -114,6 +114,8 @@ export global Icons {
     // A mixer channel's sync offset (Stopwatch), and a step down (Remove).
     out property <string> stopwatch: "\u{E916}";
     out property <string> minus: "\u{E738}";
+    // A key to hold (push-to-talk).
+    out property <string> keyboard: "\u{E765}";
     // Locked (a source, the preview) and unlocked.
     out property <string> lock: "\u{E72E}";
     out property <string> unlock: "\u{E785}";
@@ -1045,10 +1047,15 @@ export component HotkeyField inherits Rectangle {
     // The action it triggers, e.g. "Split recording": part of the name
     // screen readers announce, so a list of "Not set" fields can be told apart.
     in property <string> action;
+    // Takes mouse buttons ("Mouse3" to "Mouse5") and lone modifiers too, the
+    // latter when they are let go, and is done with the first one.
+    in property <bool> any-key;
     // A key went down with these modifiers while recording. Rust turns it
     // into an accelerator (or ignores lone modifiers).
     callback captured(/* key */ string, /* ctrl */ bool, /* alt */ bool, /* shift */ bool, /* meta */ bool);
     callback cleared();
+    // Esc.
+    callback cancelled();
 
     height: Theme.control-height;
     min-width: 120px;
@@ -1061,16 +1068,44 @@ export component HotkeyField inherits Rectangle {
     accessible-label: root.action != "" ? @tr("{0}: {1}", root.action, root.value == "" ? @tr("Not set") : root.value) : root.value == "" ? @tr("Not set") : root.value;
     accessible-description: @tr("Click, then press the keys; Delete clears");
 
+    forward-focus: focus;
+
     TouchArea {
         clicked => {
             focus.focus();
         }
+        pointer-event(event) => {
+            if root.any-key && focus.has-focus && event.kind == PointerEventKind.down {
+                if event.button == PointerEventButton.middle {
+                    focus.take("Mouse3", event.modifiers);
+                } else if event.button == PointerEventButton.back {
+                    focus.take("Mouse4", event.modifiers);
+                } else if event.button == PointerEventButton.forward {
+                    focus.take("Mouse5", event.modifiers);
+                }
+            }
+        }
     }
 
     focus := FocusScope {
+        // Modifiers that are down and may be all there is.
+        property <string> lone;
+        property <KeyboardModifiers> lone-with;
+        function take(key: string, with: KeyboardModifiers) {
+            self.lone = "";
+            root.captured(key, with.control, with.alt, with.shift, with.meta);
+            self.clear-focus();
+        }
+        key-released(event) => {
+            if root.any-key && self.lone != "" {
+                self.take(self.lone, self.lone-with);
+            }
+            accept
+        }
         key-pressed(event) => {
             if event.text == Key.Escape {
                 self.clear-focus();
+                root.cancelled();
                 return accept;
             }
             if event.text == Key.Backspace || event.text == Key.Delete {
@@ -1078,7 +1113,14 @@ export component HotkeyField inherits Rectangle {
                 self.clear-focus();
                 return accept;
             }
-            root.captured(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+            if !root.any-key {
+                root.captured(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+            } else if event.text == Key.Control || event.text == Key.ControlR || event.text == Key.Alt || event.text == Key.AltGr || event.text == Key.Shift || event.text == Key.ShiftR || event.text == Key.Meta || event.text == Key.MetaR {
+                self.lone = event.text;
+                self.lone-with = event.modifiers;
+            } else {
+                self.take(event.text, event.modifiers);
+            }
             accept
         }
     }
@@ -1086,7 +1128,7 @@ export component HotkeyField inherits Rectangle {
     Text {
         x: Theme.space-sm;
         width: parent.width - 2 * Theme.space-sm;
-        text: focus.has-focus ? @tr("Press keys… (Del clears, Esc cancels)") : root.value == "" ? @tr("Not set") : root.value;
+        text: focus.has-focus ? (root.any-key ? @tr("Press a key or mouse button…") : @tr("Press keys… (Del clears, Esc cancels)")) : root.value == "" ? @tr("Not set") : root.value;
         color: focus.has-focus || root.value == "" ? Theme.fg-muted : Theme.fg-primary;
         font-family: root.value != "" && !focus.has-focus ? Theme.family-mono : Theme.family-ui;
         font-size: Theme.size-md;

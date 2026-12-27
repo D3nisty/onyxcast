@@ -7,7 +7,9 @@ use std::sync::Arc;
 use onyxcast_i18n::tr;
 use serde::{Deserialize, Serialize};
 
-pub use onyxcast_obs::{GATE_MAX_DB, GATE_MIN_DB, GateLevels, Level, METER_CHANNELS, MeterLevels};
+pub use onyxcast_obs::{
+    GATE_MAX_DB, GATE_MIN_DB, GateLevels, Level, METER_CHANNELS, MeterLevels, PushKey,
+};
 
 /// Identifies an audio source for as long as the core runs.
 pub type AudioId = u64;
@@ -238,6 +240,127 @@ fn is_zero(ms: &i32) -> bool {
     *ms == 0
 }
 
+/// The balance with nothing to the left or right of the other side.
+pub const BALANCE_MIDDLE: f32 = 0.5;
+
+fn is_middle(balance: &f32) -> bool {
+    *balance == BALANCE_MIDDLE
+}
+
+/// `balance` within its range (a settings file may say anything).
+pub(crate) fn balance_within(balance: f32) -> f32 {
+    if balance.is_finite() {
+        balance.clamp(0.0, 1.0)
+    } else {
+        BALANCE_MIDDLE
+    }
+}
+
+/// How long a push key can count after it is let go, in ms. Not 0: a further
+/// key such as Shift would tear a hole into a word.
+pub const PUSH_DELAY_MIN: u32 = 50;
+pub const PUSH_DELAY_MAX: u32 = 5000;
+
+/// Whether a key decides if a channel is heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PushMode {
+    #[default]
+    Off,
+    /// Push-to-talk: heard while the key is held.
+    Talk,
+    /// Push-to-mute: not heard while it is held.
+    Mute,
+}
+
+/// A channel's push-to-talk or push-to-mute, as in OBS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Push {
+    pub mode: PushMode,
+    /// Kept while it is off.
+    #[serde(skip_serializing_if = "Option::is_none", with = "push_key")]
+    pub key: Option<PushKey>,
+    /// How many ms the key still counts after it is let go, so that the last
+    /// word isn't cut.
+    pub delay_ms: u32,
+}
+
+impl Default for Push {
+    fn default() -> Self {
+        Self {
+            mode: PushMode::Off,
+            key: None,
+            delay_ms: 200,
+        }
+    }
+}
+
+impl Push {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// With a delay within its range.
+    pub(crate) fn valid(self) -> Self {
+        Self {
+            delay_ms: self.delay_ms.clamp(PUSH_DELAY_MIN, PUSH_DELAY_MAX),
+            ..self
+        }
+    }
+
+    /// What libobs has for a source.
+    pub(crate) fn of(source: &onyxcast_obs::Source) -> Self {
+        let (mode, key, delay_ms) = source.push();
+        let mode = match mode {
+            onyxcast_obs::PushMode::Off => PushMode::Off,
+            onyxcast_obs::PushMode::Talk => PushMode::Talk,
+            onyxcast_obs::PushMode::Mute => PushMode::Mute,
+        };
+        // Never set: what a new one starts with.
+        let untouched = mode == PushMode::Off && delay_ms == 0;
+        Self {
+            mode,
+            key,
+            delay_ms: if untouched {
+                Self::default().delay_ms
+            } else {
+                delay_ms
+            },
+        }
+        .valid()
+    }
+
+    pub(crate) fn apply(self, source: &onyxcast_obs::Source) {
+        let mode = match self.mode {
+            PushMode::Off => onyxcast_obs::PushMode::Off,
+            PushMode::Talk => onyxcast_obs::PushMode::Talk,
+            PushMode::Mute => onyxcast_obs::PushMode::Mute,
+        };
+        // As one that was never set, see `of`.
+        let delay_ms = if self.is_default() { 0 } else { self.delay_ms };
+        source.set_push(mode, self.key, delay_ms);
+    }
+}
+
+/// The key as text; one that can't be read is none.
+mod push_key {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::PushKey;
+
+    pub fn serialize<S: Serializer>(key: &Option<PushKey>, to: S) -> Result<S::Ok, S::Error> {
+        match key {
+            Some(key) => to.collect_str(key),
+            None => to.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<PushKey>, D::Error> {
+        Ok(String::deserialize(from)?.parse().ok())
+    }
+}
+
 /// The saved mixer state of one source.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -259,8 +382,14 @@ pub struct AudioState {
     /// so that it fits the picture; negative: earlier.
     #[serde(skip_serializing_if = "is_zero")]
     pub sync_offset: i32,
+    /// Left to right: 0.0–1.0, [`BALANCE_MIDDLE`] in between.
+    #[serde(skip_serializing_if = "is_middle")]
+    pub balance: f32,
     /// Voice activation (a mic's input sensitivity).
     pub gate: Gate,
+    /// Push-to-talk or push-to-mute.
+    #[serde(skip_serializing_if = "Push::is_default")]
+    pub push: Push,
 }
 
 impl Default for AudioState {
@@ -272,7 +401,9 @@ impl Default for AudioState {
             monitor: false,
             hidden: false,
             sync_offset: 0,
+            balance: BALANCE_MIDDLE,
             gate: Gate::default(),
+            push: Push::default(),
         }
     }
 }
@@ -565,6 +696,35 @@ mod tests {
         // Settings from before: off.
         let old: AudioState = toml::from_str("muted = true\nfader = 0.5").unwrap();
         assert!(!old.monitor);
+    }
+
+    #[test]
+    fn balance_and_push_are_saved_with_the_channel() {
+        let mut state = AudioState::default();
+        let text = toml::to_string(&state).unwrap();
+        assert!(
+            !text.contains("balance") && !text.contains("push"),
+            "{text}"
+        );
+        state.balance = 0.25;
+        state.push = Push {
+            mode: PushMode::Talk,
+            key: Some("Ctrl+Mouse4".parse().unwrap()),
+            delay_ms: 350,
+        };
+        let text = toml::to_string(&state).unwrap();
+        assert!(text.contains("key = \"Ctrl+Mouse4\""), "{text}");
+        assert_eq!(toml::from_str::<AudioState>(&text).unwrap(), state);
+        // Without a key, and with one that isn't.
+        state.push.key = None;
+        let text = toml::to_string(&state).unwrap();
+        assert_eq!(toml::from_str::<AudioState>(&text).unwrap(), state);
+        let odd = "[push]\nmode = \"mute\"\nkey = \"Knob7\"\ndelay_ms = 9";
+        let odd: AudioState = toml::from_str(odd).unwrap();
+        assert_eq!((odd.push.mode, odd.push.key), (PushMode::Mute, None));
+        assert_eq!(odd.push.valid().delay_ms, PUSH_DELAY_MIN);
+        assert_eq!(balance_within(7.0), 1.0);
+        assert_eq!(balance_within(f32::NAN), BALANCE_MIDDLE);
     }
 
     #[test]

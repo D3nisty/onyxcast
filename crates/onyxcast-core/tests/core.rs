@@ -690,7 +690,13 @@ fn audio_devices(core: &Core, rx: &mpsc::Receiver<Event>, mic: u64) {
         monitor: false,
         hidden: false,
         sync_offset: 60,
+        balance: 0.75,
         gate: onyxcast_core::Gate::default(),
+        push: onyxcast_core::Push {
+            mode: onyxcast_core::PushMode::Talk,
+            key: "F24".parse().ok(),
+            delay_ms: 300,
+        },
     };
     core.send(Command::SetAudioChannelState(AudioChannel::Mic2, state));
     core.send(Command::SetAudioDevice(

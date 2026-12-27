@@ -9,17 +9,23 @@ use slint::ComponentHandle;
 
 use crate::{App, Shell, current_shell};
 
-/// Reads the field: a whole number of ms, with or without a sign and the
-/// " ms" it shows ("120", "+120 ms", "−40ms"). Anything else, or an offset
-/// out of range, gives the notice to show instead.
-fn parse(text: &str) -> Result<i32, String> {
+/// The number in a field of ms, without the " ms" it shows.
+pub(crate) fn number_of(text: &str) -> String {
     let text = text.trim();
     let number = (text.len().checked_sub(2))
         .and_then(|at| text.split_at_checked(at))
         .filter(|(_, unit)| unit.eq_ignore_ascii_case("ms"))
         .map_or(text, |(number, _)| number.trim_end());
     // A typographic minus, as in texts copied from a web page.
-    let number = number.replace('−', "-");
+    number.replace('−', "-")
+}
+
+/// Reads the field: a whole number of ms, with or without a sign and the
+/// " ms" it shows ("120", "+120 ms", "−40ms"). Anything else, or an offset
+/// out of range, gives the notice to show instead.
+fn parse(text: &str) -> Result<i32, String> {
+    let text = text.trim();
+    let number = number_of(text);
     let range = tr!("{0} to {1} ms", SYNC_OFFSET_MIN, SYNC_OFFSET_MAX);
     match number.parse::<i64>() {
         Ok(ms) => i32::try_from(ms)

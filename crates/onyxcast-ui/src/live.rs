@@ -195,6 +195,10 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
             sync: a.state.sync_offset,
             // As in OBS: libobs delays only what has a picture there.
             sync_unheard: a.state.monitor && a.state.sync_offset != 0 && a.channel.is_some(),
+            balance: a.state.balance,
+            push_mode: crate::audio_push::mode_index(a.state.push.mode),
+            push_key: (a.state.push.key).map_or_else(Default::default, |k| k.label().into()),
+            push_delay: a.state.push.delay_ms as i32,
         })
         .collect();
     // Keep meter state for entries that stay.

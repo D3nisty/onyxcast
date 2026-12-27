@@ -82,6 +82,9 @@ impl App for Fake {
             Action::SetVolume(name, volume) => {
                 self.input(&name, |i| i.audio.as_mut().unwrap().volume = volume);
             }
+            Action::SetBalance(name, balance) => {
+                self.input(&name, |i| i.audio.as_mut().unwrap().balance = balance);
+            }
             Action::SetSyncOffset(name, ms) => {
                 self.input(&name, |i| {
                     i.audio.as_mut().unwrap().sync_offset_ms = ms.into();
@@ -811,6 +814,22 @@ fn sound_changes() {
         client.code("SetInputVolume", json!({"inputName": "Clip"})),
         300
     );
+}
+
+#[test]
+fn balances_are_checked_and_set() {
+    let app = Fake::new();
+    let server = start(&app);
+    let mut client = Client::login(&server);
+    let set = |b: Value| json!({"inputName": "Mic/Aux", "inputAudioBalance": b});
+    client.get("SetInputAudioBalance", set(json!(0.25)));
+    assert_eq!(app.acted(), [Action::SetBalance("Mic/Aux".into(), 0.25)]);
+    let event = client.event();
+    assert_eq!(event["eventType"], "InputAudioBalanceChanged");
+    assert_eq!(event["eventData"]["inputAudioBalance"], 0.25);
+    let mut code = |data| client.code("SetInputAudioBalance", data);
+    assert_eq!(code(set(json!(1.5))), 402);
+    assert_eq!(code(set(json!("left"))), 401);
 }
 
 #[test]

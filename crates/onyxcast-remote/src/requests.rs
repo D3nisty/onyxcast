@@ -62,6 +62,7 @@ pub const REQUESTS: &[&str] = &[
     "GetInputVolume",
     "SetInputVolume",
     "GetInputAudioBalance",
+    "SetInputAudioBalance",
     "GetInputAudioSyncOffset",
     "SetInputAudioSyncOffset",
     "GetInputAudioMonitorType",
@@ -492,6 +493,11 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
             return call.done(Action::SetVolume(input.name.clone(), volume as f32));
         }
         "GetInputAudioBalance" => json!({"inputAudioBalance": call.audio()?.1.balance}),
+        "SetInputAudioBalance" => {
+            let (input, _) = call.audio()?;
+            let balance = fields.number("inputAudioBalance", 0.0..=1.0)?;
+            return call.done(Action::SetBalance(input.name.clone(), balance as f32));
+        }
         "GetInputAudioSyncOffset" => {
             json!({"inputAudioSyncOffset": call.audio()?.1.sync_offset_ms})
         }

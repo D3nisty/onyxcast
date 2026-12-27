@@ -13,7 +13,9 @@ use onyxcast_i18n::tr;
 use serde_json::{Map, Value, json};
 
 use crate::item_hotkeys::SavedItemHotkeys;
-use crate::mixer::{multiplier_to_fader, sync_offset_within};
+use crate::mixer::{
+    Push, PushKey, PushMode, balance_within, multiplier_to_fader, sync_offset_within,
+};
 use crate::profile::is_plain_name;
 use crate::vertical::SavedLayouts;
 use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
@@ -246,7 +248,10 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
                 monitor: obs_monitoring(source),
                 sync_offset: (source.get("sync").and_then(Value::as_i64))
                     .map_or(0, |ns| sync_offset_within(ns / 1_000_000)),
+                balance: (source.get("balance").and_then(Value::as_f64))
+                    .map_or(defaults.balance, |b| balance_within(b as f32)),
                 gate: defaults.gate,
+                push: obs_push(source),
             };
             Some(ObsAudioDevice {
                 channel,
@@ -255,6 +260,38 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
             })
         })
         .collect()
+}
+
+/// A saved source's push-to-talk or push-to-mute. If it has both, the one
+/// that keeps it silent until a key is held.
+fn obs_push(source: &Map<String, Value>) -> Push {
+    let on = |key: &str| source.get(key).and_then(Value::as_bool) == Some(true);
+    let (mode, name) = if on("push-to-talk") {
+        (PushMode::Talk, "push-to-talk")
+    } else if on("push-to-mute") {
+        (PushMode::Mute, "push-to-mute")
+    } else {
+        return Push::default();
+    };
+    let key = (source.get("hotkeys"))
+        .and_then(|h| h.get(format!("libobs.{name}"))?.as_array())
+        .and_then(|keys| keys.iter().find_map(push_key_from_obs));
+    let delay_ms = (source.get(&format!("{name}-delay")).and_then(Value::as_u64))
+        .map_or(0, |ms| u32::try_from(ms).unwrap_or(u32::MAX));
+    Push {
+        mode,
+        key,
+        delay_ms,
+    }
+    .valid()
+}
+
+fn push_key_from_obs(binding: &Value) -> Option<PushKey> {
+    let on = |name| binding.get(name).and_then(Value::as_bool) == Some(true);
+    let mods = [on("control"), on("alt"), on("shift"), on("command")];
+    // Only modifiers: OBS leaves the key out or writes none.
+    let key = binding.get("key").and_then(Value::as_str);
+    PushKey::from_obs(key.unwrap_or("OBS_KEY_NONE"), mods)
 }
 
 /// Whether a saved source is monitored: OBS 33's switch, or any of the
@@ -1538,7 +1575,9 @@ mod tests {
               "AuxAudioDevice1": {"id": "wasapi_input_capture", "name": "Mic/Aux",
                 "settings": {"device_id": "{0.0.1.00000000}.{mic}"}, "muted": true,
                 "mixers": 255, "private_settings": {"mixer_hidden": true},
-                "monitoring_type": 2, "sync": 120000000},
+                "monitoring_type": 2, "sync": 120000000, "balance": 0.25,
+                "push-to-talk": true, "push-to-talk-delay": 300,
+                "hotkeys": {"libobs.push-to-talk": [{"control": true, "key": "OBS_KEY_MOUSE4"}]}},
               "AuxAudioDevice3": {"id": "wasapi_input_capture", "name": "Mic/Aux 3",
                 "settings": {}}
             }"#,
@@ -1565,6 +1604,16 @@ mod tests {
         assert!(mic.state.hidden && !desktop.state.hidden);
         assert!(mic.state.monitor && !desktop.state.monitor);
         assert_eq!((mic.state.sync_offset, desktop.state.sync_offset), (120, 0));
+        assert_eq!((mic.state.balance, desktop.state.balance), (0.25, 0.5));
+        let push = Push {
+            mode: PushMode::Talk,
+            key: "Ctrl+Mouse4".parse().ok(),
+            delay_ms: 300,
+        };
+        assert_eq!(
+            (mic.state.push, desktop.state.push),
+            (push, Push::default())
+        );
         // No device id is the default device; no mixers is track 1.
         assert_eq!(devices[2].device, AUDIO_DEFAULT);
         assert_eq!(devices[2].state, AudioState::default());
@@ -1573,6 +1622,26 @@ mod tests {
         assert!(parse_obs_audio_devices(&json!({"sources": []})).is_empty());
         assert!(obs_audio_devices(&dir.join("missing.json")).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn obs_push_keys() {
+        let of = |source: Value| obs_push(source.as_object().unwrap());
+        let keys = json!({
+            "libobs.push-to-mute": [{"key": "OBS_KEY_MOUSE22"}, {"key": "OBS_KEY_M"}],
+            "libobs.push-to-talk": [{"shift": true}],
+        });
+        let mute = of(json!({"push-to-mute": true, "hotkeys": keys}));
+        assert_eq!((mute.mode, mute.key), (PushMode::Mute, "M".parse().ok()));
+        assert_eq!(mute.delay_ms, crate::PUSH_DELAY_MIN);
+        let both = of(json!({"push-to-mute": true, "push-to-talk": true, "hotkeys": keys}));
+        assert_eq!(
+            (both.mode, both.key),
+            (PushMode::Talk, "Shift".parse().ok())
+        );
+        assert_eq!(of(json!({"hotkeys": keys})), Push::default());
+        let without = of(json!({"push-to-talk": true}));
+        assert_eq!((without.mode, without.key), (PushMode::Talk, None));
     }
 
     #[test]

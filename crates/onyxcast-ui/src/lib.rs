@@ -19,6 +19,7 @@ mod acts;
 mod add_source;
 mod alert_window;
 mod alerts;
+mod audio_push;
 mod browser_docks;
 mod camera;
 mod camera_texts;
@@ -1011,6 +1012,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         }
     });
     sync_offset::bind(app);
+    audio_push::bind(app);
     app.on_set_audio_gate({
         let commands = commands.clone();
         move |audio, mode, position| {

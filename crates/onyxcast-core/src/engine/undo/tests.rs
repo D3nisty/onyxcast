@@ -492,6 +492,13 @@ fn adding_and_removing(engine: &mut Engine) {
     let sound = (engine.audio.iter().find(|a| a.name == "Clip")).map(|a| a.id);
     let sound = sound.expect("Clip has sound");
     run(engine, Command::SetAudioSyncOffset(sound, 250));
+    run(engine, Command::SetAudioBalance(sound, 0.25));
+    let push = crate::Push {
+        mode: crate::PushMode::Talk,
+        key: "Ctrl+Mouse5".parse().ok(),
+        delay_ms: 300,
+    };
+    run(engine, Command::SetAudioPush(sound, push));
     assert_eq!(engine.history.steps.count(true), steps);
     step(engine, "Remove “Clip”", |e| {
         run(e, Command::RemoveSource(clip))
@@ -513,6 +520,7 @@ fn adding_and_removing(engine: &mut Engine) {
     assert_eq!(entry.hotkeys, keys);
     let sound = engine.audio.iter().find(|a| a.name == "Clip").unwrap();
     assert_eq!(sound.state.sync_offset, 250);
+    assert_eq!((sound.state.balance, sound.state.push), (0.25, push));
     // They aren't undone, so they go by hand.
     let (clip, sound) = (id(engine, "Clip"), sound.id);
     run(
@@ -520,6 +528,11 @@ fn adding_and_removing(engine: &mut Engine) {
         Command::SetItemHotkeys(clip, ItemHotkeys::default()),
     );
     run(engine, Command::SetAudioSyncOffset(sound, 0));
+    run(
+        engine,
+        Command::SetAudioBalance(sound, crate::BALANCE_MIDDLE),
+    );
+    run(engine, Command::SetAudioPush(sound, crate::Push::default()));
     let state = settled(engine);
     let clip = (state.sources().values()).find(|s| saved_name(s) == "Clip");
     let clip = clip.unwrap();

@@ -96,9 +96,10 @@ pub use guests::{
 pub use highlights::{Clip, ClipLook, ClipPart, ClipPlace, ClipTime, SavedReplay, saved_replays};
 pub use item_hotkeys::ItemHotkeys;
 pub use mixer::{
-    AudioChannel, AudioId, AudioInfo, AudioState, FADER_MIN_DB, GATE_MAX_DB, GATE_MIN_DB, Gate,
-    GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter, SYNC_OFFSET_MAX,
-    SYNC_OFFSET_MIN, TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
+    AudioChannel, AudioId, AudioInfo, AudioState, BALANCE_MIDDLE, FADER_MIN_DB, GATE_MAX_DB,
+    GATE_MIN_DB, Gate, GateLevels, GateMeter, GateMode, Level, METER_CHANNELS, Meter,
+    PUSH_DELAY_MAX, PUSH_DELAY_MIN, Push, PushKey, PushMode, SYNC_OFFSET_MAX, SYNC_OFFSET_MIN,
+    TRACK_COUNT, Tracks, db_to_meter, fader_to_db, fader_to_multiplier,
 };
 pub use multiview::{BigPictures, MULTIVIEW_COUNTS, MultiviewColors, MultiviewSettings};
 pub use onyxcast_i18n::{Language, LanguageSetting};
@@ -560,6 +561,12 @@ pub enum Command {
     /// [`SYNC_OFFSET_MAX`], OBS's "Sync Offset"). A scene's source keeps it
     /// in the collection.
     SetAudioSyncOffset(AudioId, i32),
+    /// A mixer entry's stereo balance, 0.0 (left) to 1.0 (right). A scene's
+    /// source keeps it in the collection.
+    SetAudioBalance(AudioId, f32),
+    /// Push-to-talk or push-to-mute for a mixer entry. A scene's source
+    /// keeps it in the collection.
+    SetAudioPush(AudioId, Push),
     /// A mic's voice activation ("input sensitivity").
     SetAudioGate(AudioId, Gate),
     /// Monitors a mixer entry: it also plays on the monitoring device, so

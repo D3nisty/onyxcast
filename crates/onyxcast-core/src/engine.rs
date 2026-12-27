@@ -17,7 +17,9 @@ use onyxcast_obs::{
 
 use crate::collections::{CollectionFile, Collections, check_collection_name, with_scene_hotkeys};
 use crate::item_hotkeys::{ItemHotkeys, with_item_hotkeys};
-use crate::mixer::{fader_to_multiplier, multiplier_to_fader, sync_offset_within};
+use crate::mixer::{
+    Push, balance_within, fader_to_multiplier, multiplier_to_fader, sync_offset_within,
+};
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::profile::{self, Profile, VideoEncoder, VideoProfile};
 use crate::vertical::{Picture, Placement};
@@ -912,6 +914,8 @@ impl<'a> Engine<'a> {
             C::SetAudioDevice(channel, device) => self.set_audio_device(channel, &device),
             C::SetAudioTracks(id, tracks) => self.set_audio(id, |s| s.tracks = tracks),
             C::SetAudioSyncOffset(id, ms) => self.set_audio(id, |s| s.sync_offset = ms),
+            C::SetAudioBalance(id, balance) => self.set_audio(id, |s| s.balance = balance),
+            C::SetAudioPush(id, push) => self.set_audio(id, |s| s.push = push),
             C::SetAudioGate(id, gate) => self.set_audio(id, |s| {
                 s.gate = Gate {
                     threshold: gate.threshold.clamp(GATE_MIN_DB, GATE_MAX_DB),
@@ -2256,6 +2260,8 @@ impl<'a> Engine<'a> {
     /// channel order before the scene's sources.
     fn add_audio(&mut self, channel: AudioChannel, mut state: AudioState, device: &str) {
         state.sync_offset = sync_offset_within(state.sync_offset.into());
+        state.balance = balance_within(state.balance);
+        state.push = state.push.valid();
         let (kind, obs_channel) = audio_devices::source_type(channel);
         let source = match self.ctx.create_source(
             kind,
@@ -2274,6 +2280,8 @@ impl<'a> Engine<'a> {
         source.set_volume(fader_to_multiplier(state.fader));
         source.set_audio_mixers(state.tracks.mask());
         source.set_sync_offset_ms(state.sync_offset.into());
+        source.set_balance(state.balance);
+        state.push.apply(&source);
         self.restore_mixer_filters(channel, &source);
         let gate = (!channel.is_desktop())
             .then(|| self.ctx.add_voice_gate(&source, tr!("Voice activation")))
@@ -2316,6 +2324,8 @@ impl<'a> Engine<'a> {
         let before = entry.state;
         change(&mut entry.state);
         entry.state.sync_offset = sync_offset_within(entry.state.sync_offset.into());
+        entry.state.balance = balance_within(entry.state.balance);
+        entry.state.push = entry.state.push.valid();
         if entry.state == before {
             return;
         }
@@ -2344,8 +2354,16 @@ impl<'a> Engine<'a> {
             (entry.source).set_sync_offset_ms(entry.state.sync_offset.into());
             log::info!("{}: sync offset {} ms", entry.name, entry.state.sync_offset);
         }
+        if entry.state.balance != before.balance {
+            entry.source.set_balance(entry.state.balance);
+        }
+        let push_changed = entry.state.push != before.push;
+        if push_changed {
+            entry.state.push.apply(&entry.source);
+            log::info!("{}: {:?}", entry.name, entry.state.push);
+        }
         // The collection keeps a scene source's tracks (`mixers`), sync
-        // offset (`sync`) and Hide (a private setting, as in OBS); the UI
+        // offset (`sync`), push key and Hide (a private setting, as in OBS); the UI
         // saves a global channel's in the settings.
         let scene_source = entry.channel.is_none();
         let hidden_changed = entry.state.hidden != before.hidden;
@@ -2363,7 +2381,9 @@ impl<'a> Engine<'a> {
         }
         self.sync_monitoring(monitor_changed);
         self.publish_mixer();
-        if (tracks_changed || sync_changed || hidden_changed || monitor_changed) && scene_source {
+        let saved_now =
+            tracks_changed || sync_changed || push_changed || hidden_changed || monitor_changed;
+        if saved_now && scene_source {
             self.save_collection();
         }
     }
@@ -2398,15 +2418,7 @@ impl<'a> Engine<'a> {
                 kept.push(old.remove(i));
                 continue;
             }
-            let state = AudioState {
-                muted: source.is_muted(),
-                fader: multiplier_to_fader(source.volume()),
-                tracks: Tracks::from_mask(source.audio_mixers()),
-                monitor: monitoring::chosen(&source),
-                hidden: source.private_flag(crate::mixer::MIXER_HIDDEN),
-                sync_offset: sync_offset_within(source.sync_offset_ms()),
-                ..AudioState::default()
-            };
+            let state = audio_state_of(&source);
             kept.push(AudioEntry {
                 meter: VolMeter::new(&source),
                 gate: None,
@@ -2823,6 +2835,21 @@ fn file_tracks(tracks: Tracks) -> Vec<usize> {
         vec![1]
     } else {
         tracks.numbers()
+    }
+}
+
+/// How the mixer has a scene's source, as libobs keeps it.
+fn audio_state_of(source: &Source) -> AudioState {
+    AudioState {
+        muted: source.is_muted(),
+        fader: multiplier_to_fader(source.volume()),
+        tracks: Tracks::from_mask(source.audio_mixers()),
+        monitor: monitoring::chosen(source),
+        hidden: source.private_flag(crate::mixer::MIXER_HIDDEN),
+        sync_offset: sync_offset_within(source.sync_offset_ms()),
+        balance: balance_within(source.balance()),
+        push: Push::of(source),
+        gate: Gate::default(),
     }
 }
 

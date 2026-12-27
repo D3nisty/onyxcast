@@ -229,6 +229,13 @@ export struct AudioRow {
     // comes. `sync-unheard`: monitoring plays it without that.
     sync: int,
     sync-unheard: bool,
+    // Left to right, 0 to 1.
+    balance: float,
+    // 0 off, 1 push-to-talk, 2 push-to-mute; its key as shown (empty: none)
+    // and how many ms it still counts after it is let go.
+    push-mode: int,
+    push-key: string,
+    push-delay: int,
 }
 
 // One line of the stats panel. `warn`: the value is a problem (dropped
@@ -1016,6 +1023,16 @@ export global App {
     callback set-audio-tracks(int, int);
     // A mixer channel's sync offset: its id and the time as text, "120 ms".
     callback set-audio-sync(int, string);
+    // A mixer channel's balance: its id and 0 (left) to 1 (right).
+    callback set-audio-balance(int, float);
+    // Its push-to-talk: its id and the mode (0 off, 1 talk, 2 mute).
+    callback set-audio-push(int, int);
+    // Its key for a mode: the id, the mode, the key as Slint names it or a
+    // mouse button, Ctrl, Alt, Shift and Win. Clearing it turns it off.
+    callback set-audio-push-key(int, int, string, bool, bool, bool, bool);
+    callback clear-audio-push-key(int);
+    // How long it still counts, as text, "200 ms".
+    callback set-audio-push-delay(int, string);
     // A mic's voice activation: its id, the mode (0 off, 1 automatic,
     // 2 manual) and the manual threshold as a meter position.
     callback set-audio-gate(int, int, float);
