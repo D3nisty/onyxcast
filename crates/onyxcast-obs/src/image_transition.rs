@@ -125,7 +125,7 @@ fn texts() -> Option<&'static Texts> {
 }
 
 /// A file dialog filter as Qt writes it: `"Pictures (*.png *.gif)"`.
-fn file_filter(name: &str, extensions: &[&str]) -> CString {
+pub(crate) fn file_filter(name: &str, extensions: &[&str]) -> CString {
     let patterns: Vec<String> = extensions.iter().map(|e| format!("*.{e}")).collect();
     cstring(&format!(
         "{} ({})",

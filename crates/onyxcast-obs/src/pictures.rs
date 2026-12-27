@@ -96,9 +96,49 @@ fn says_animated(head: &[u8; 21]) -> bool {
     &head[..4] == b"RIFF" && &head[8..16] == b"WEBPVP8X" && head[20] & 2 != 0
 }
 
+/// The first damaged GIF of a slide show's entry, a file or a folder.
+fn damaged_slide(entry: &str) -> Option<String> {
+    if is_damaged(entry) {
+        return Some(entry.to_owned());
+    }
+    let folder = std::fs::read_dir(entry).ok()?;
+    (folder.filter_map(Result::ok))
+        .map(|e| e.path().to_string_lossy().into_owned())
+        .find(|file| is_damaged(file))
+}
+
+/// The settings to use for a slide show instead of `settings`: without the
+/// entries that libobs can't load. A folder with such a picture goes as a
+/// whole, as libobs would show all of it.
+fn checked_slides(settings: &Data) -> Option<Data> {
+    // SAFETY: the settings are live, the key is a C string.
+    let slides = unsafe { crate::properties::list_items(settings.as_ptr(), c"files") };
+    let all = slides.len();
+    let fine: Vec<Data> = (slides.into_iter())
+        .filter(|(entry, _)| match damaged_slide(entry) {
+            Some(file) => {
+                tell(PictureProblem::Damaged(file));
+                false
+            }
+            None => true,
+        })
+        .map(|(_, item)| item)
+        .collect();
+    if fine.len() == all {
+        return None;
+    }
+    let clean = Data::new();
+    // SAFETY: both objects are live; libobs copies the settings.
+    unsafe { sys::obs_data_apply(clean.as_ptr(), settings.as_ptr()) };
+    Some(clean.set_list("files", &fine))
+}
+
 /// The settings to use instead of `settings` for a source of type `id`;
 /// `None` if they are fine. `now` is the file the source has already.
 pub(crate) fn checked(id: &str, settings: &Data, now: &str) -> Option<Data> {
+    if id.starts_with("slideshow") {
+        return checked_slides(settings);
+    }
     let key = picture_key(id)?;
     // SAFETY: the settings are live, the key is a C string.
     let file = unsafe { text(settings.as_ptr(), key) };
@@ -125,6 +165,9 @@ pub(crate) fn checked(id: &str, settings: &Data, now: &str) -> Option<Data> {
 /// [`checked`] for changes to `source`.
 pub(crate) fn checked_update(source: &Source, changes: &Data) -> Option<Data> {
     let id = source.type_id();
+    if id.starts_with("slideshow") {
+        return checked_slides(changes);
+    }
     let key = picture_key(&id)?;
     checked(&id, changes, &source.setting_string(&key.to_string_lossy()))
 }
@@ -217,6 +260,20 @@ mod tests {
             assert_eq!(taken(id, key, ""), None);
         }
         assert_eq!(taken("ffmpeg_source", "file", &damaged), None);
+        let slides = |files: &[&str]| {
+            let files: Vec<Data> = (files.iter())
+                .map(|f| Data::new().set_string("value", f))
+                .collect();
+            let settings = Data::new().set_int("kept", 7).set_list("files", &files);
+            checked("slideshow_v2", &settings, "").map(|d| d.to_json())
+        };
+        let (fine, folder) = (path("other.png"), dir.to_string_lossy().into_owned());
+        assert_eq!(slides(&[]), None);
+        assert_eq!(slides(&[&fine, &path("missing.gif")]), None);
+        let clean = slides(&[&damaged, &fine, &folder]).unwrap();
+        assert!(clean.contains("\"kept\":7"), "{clean}");
+        assert_eq!(clean.matches("\"value\"").count(), 1, "{clean}");
+        assert!(clean.contains("other.png"), "{clean}");
         assert_eq!(taken(IMAGE_TRANSITION, "file", &damaged), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }

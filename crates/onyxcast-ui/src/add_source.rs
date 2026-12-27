@@ -150,6 +150,34 @@ fn guide(kind: SourceKind) -> Guide {
             ],
             tr!("WebM videos with transparency work well as animated overlays."),
         ),
+        K::Slideshow => (
+            C::Media,
+            tr!(
+                "Pictures one after another: your photos, artwork or sponsors, with a transition of your choice."
+            ),
+            [
+                tr!("Add it, then add pictures or a whole folder."),
+                tr!("Set how long each one stays, and how they change."),
+                tr!("Skip or pause with the buttons under your sources."),
+            ],
+            tr!(
+                "Set the mode to manual, and a picture stays until you go on to the next one yourself."
+            ),
+        ),
+        K::Playlist => (
+            C::Media,
+            tr!(
+                "Plays videos and music one after another, as a loop or in random order. It needs no other program, not even VLC."
+            ),
+            [
+                tr!("Add it, then add files or a whole folder."),
+                tr!("Put them in order, or turn on the random order."),
+                tr!("Skip, pause and stop with the buttons under your sources."),
+            ],
+            tr!(
+                "Music for several scenes: put the playlist in a scene of its own and add that scene to the others. It plays on when you switch."
+            ),
+        ),
         K::Color => (
             C::Media,
             tr!(

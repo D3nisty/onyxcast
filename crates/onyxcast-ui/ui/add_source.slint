@@ -416,6 +416,84 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "slideshow": show := Rectangle {
+        // Three pictures moving through a frame.
+        property <float> pace: root.t * 3;
+        property <float> slid: floor(self.pace) + clamp((self.pace - floor(self.pace) - 0.7) / 0.3, 0, 1);
+        Rectangle {
+            x: root.w * 0.18;
+            y: root.h * 0.12;
+            width: root.w * 0.64;
+            height: root.h * 0.64;
+            border-radius: 6px;
+            clip: true;
+            for picture[i] in [
+                { sky: #5DADE2, hills: #1E8449 },
+                { sky: #F5B041, hills: #7B241C },
+                { sky: #5B4B8A, hills: #1B2631 },
+                { sky: #5DADE2, hills: #1E8449 },
+            ]: Rectangle {
+                x: parent.width * (i - show.slid);
+                width: parent.width;
+                height: parent.height;
+                background: picture.sky;
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    fill: picture.hills;
+                    commands: "M 0 100 L 0 70 L 25 45 L 45 65 L 65 40 L 100 75 L 100 100 Z";
+                }
+            }
+        }
+        for i in 3: Rectangle {
+            x: root.w * (0.46 + 0.04 * i) - self.width / 2;
+            y: root.h * 0.85;
+            width: root.h * 0.045;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: mod(round(show.slid), 3) == i ? Theme.accent : Theme.fg-muted.with-alpha(0.4);
+        }
+    }
+
+    if root.kind == "playlist": Rectangle {
+        // Three entries, played one by one.
+        for name[i] in ["Intro.mp4", "Song 1.mp3", "Song 2.mp3"]: track := Rectangle {
+            property <bool> on: floor(root.t * 3) == i;
+            x: root.w * 0.16;
+            y: root.h * (0.16 + 0.24 * i);
+            width: root.w * 0.68;
+            height: root.h * 0.2;
+            border-radius: Theme.radius-sm;
+            background: self.on ? Theme.accent.with-alpha(0.3) : Theme.bg-panel;
+            Text {
+                x: parent.width * 0.05;
+                height: parent.height;
+                text: track.on ? Icons.play : Icons.file;
+                font-family: Theme.family-icon;
+                color: track.on ? Theme.accent : Theme.fg-muted;
+                font-size: root.h * 0.08;
+                vertical-alignment: center;
+            }
+            Text {
+                x: parent.width * 0.2;
+                height: parent.height;
+                text: name;
+                color: Theme.fg-primary;
+                font-size: root.h * 0.085;
+                vertical-alignment: center;
+            }
+            if track.on: Rectangle {
+                x: 0px;
+                y: parent.height - self.height;
+                width: parent.width * clamp(root.t * 3 - i, 0, 1);
+                height: 3px;
+                background: Theme.accent;
+            }
+        }
+    }
+
     if root.kind == "color": Rectangle {
         // A solid colour behind the rest.
         Rectangle {

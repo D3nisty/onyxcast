@@ -58,6 +58,7 @@ mod lol_history;
 mod lol_moments;
 mod lol_source;
 mod look;
+mod media;
 mod moderation;
 mod multiview;
 mod names;
@@ -160,6 +161,8 @@ pub(crate) struct Shell {
     properties: RefCell<Option<onyxcast_core::SourceProperties>>,
     property_rows: Rc<VecModel<PropRow>>,
     properties_window: RefCell<Option<PropertiesWindow>>,
+    /// What the selected source plays.
+    media: RefCell<Option<onyxcast_core::MediaView>>,
     /// The filters the Filters window shows, as the core last sent them.
     filters: RefCell<Option<onyxcast_core::SourceFilters>>,
     filter_rows: Rc<VecModel<PropRow>>,
@@ -402,6 +405,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         properties: RefCell::new(None),
         property_rows: Rc::new(VecModel::default()),
         properties_window: RefCell::new(None),
+        media: RefCell::default(),
         filters: RefCell::new(None),
         filter_rows: Rc::new(VecModel::default()),
         filters_window: RefCell::new(None),
@@ -904,6 +908,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     captions::bind_app(app);
     undo::bind_app(shell, app);
     properties::bind_app(shell, app);
+    media::bind_app(shell, app);
     context_menu::bind_app(app, host);
 
     let commands = &shell.commands;
@@ -1336,6 +1341,7 @@ fn apply(shell: &Shell, event: Event) {
             add_source::selection_changed(shell, item);
         }
         Event::Properties(props) => properties::show(shell, props),
+        Event::Media(view) => media::show(shell, view),
         Event::Filters(filters) => filters::show(shell, filters),
         Event::Interact(info) => interact::show(shell, info),
         Event::Transition(state) => {

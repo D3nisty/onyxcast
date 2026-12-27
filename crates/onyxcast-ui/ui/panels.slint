@@ -15,6 +15,7 @@ import { MultiviewPanel } from "multiview.slint";
 import { SyncRow, SyncSign } from "sync_offset.slint";
 import { GuestsPanel } from "guests.slint";
 import { HighlightsPanel } from "highlights.slint";
+import { MediaBar } from "media.slint";
 import { CaptionsPanel } from "captions.slint";
 import { ViewerCount } from "viewers.slint";
 import { HeldMessages, ModeSign } from "moderation.slint";
@@ -972,6 +973,7 @@ export component SourcesPanel inherits Panel {
             }
         }
     }
+    if root.selected-source >= 0 && App.media.shown: MediaBar { }
     if root.renaming >= 0: RenameBar {
         name: root.rename-text;
         done(name) => {

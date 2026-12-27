@@ -157,6 +157,7 @@ pub(crate) fn run(
         engine.show_remote(false);
         engine.sync_captions();
         engine.tell_picture_problems();
+        engine.send_media();
         engine.look_after_history();
     }
     drop(audio_watch);
@@ -371,6 +372,8 @@ struct Engine<'a> {
     /// See [`Engine::publish_item_hotkeys`].
     sent_item_hotkeys: RefCell<Vec<SceneItemHotkeys>>,
     last_stats: Option<Instant>,
+    /// What the UI knows of the selected source's playing.
+    media: Option<crate::MediaView>,
     /// Games already reported as out of Game Capture's reach.
     unreachable_games: std::collections::HashSet<String>,
     last_game_check: Option<Instant>,
@@ -464,6 +467,7 @@ impl<'a> Engine<'a> {
         }
         ctx.register_move_transition(&transitions::move_texts());
         ctx.register_image_transition(&file_transitions::image_texts());
+        ctx.register_playlist(&media::playlist_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
         ctx.register_withheld();
         ctx.register_background_filter(&background_texts());
@@ -548,6 +552,7 @@ impl<'a> Engine<'a> {
             sent_vertical_selection: None,
             sent_item_hotkeys: RefCell::default(),
             last_stats: None,
+            media: None,
             unreachable_games: std::collections::HashSet::new(),
             last_game_check: None,
             filters: None,
@@ -674,6 +679,7 @@ impl<'a> Engine<'a> {
                 self.ctx.set_background_texts(&background_texts());
                 let [name, sender, automatic] = spout_texts();
                 self.ctx.set_spout_texts(name, sender, automatic);
+                self.ctx.set_playlist_texts(&media::playlist_texts());
                 // What the UI shows of these is in the new language now
                 // (channel names, "plugin missing", property labels).
                 self.publish_mixer();
@@ -952,6 +958,7 @@ impl<'a> Engine<'a> {
                 f.press_button(&name);
             }),
             C::SetProperty { item, name, value } => self.set_property(item, &name, &value),
+            C::ControlMedia { item, action } => self.control_media(item, action),
             C::PressPropertyButton { item, name } => {
                 if let Some(entry) = self.find_item(item)
                     && entry.source.press_button(&name)
@@ -2836,6 +2843,7 @@ mod interact;
 mod isolated;
 mod item_hotkeys;
 mod item_transitions;
+mod media;
 mod monitoring;
 mod multiview;
 mod projectors;

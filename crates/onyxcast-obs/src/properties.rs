@@ -6,6 +6,7 @@
 //! file of a media source, and so on. The UI shows these generically.
 
 use std::ffi::{CStr, c_char};
+use std::ptr::NonNull;
 
 use onyxcast_obs_sys as sys;
 
@@ -60,6 +61,16 @@ pub enum PropertyKind {
     },
     /// A font: face and size.
     Font,
+    /// Any number of files, folders or texts in an order.
+    Entries {
+        /// Files and folders can be chosen for it.
+        files: bool,
+        /// Something can be typed in: an address, or any text.
+        typed: bool,
+        /// See [`PropertyKind::Path`].
+        filter: String,
+        default_path: String,
+    },
     /// A button that runs an action in the plugin, e.g. "Refresh".
     Button,
 }
@@ -87,6 +98,7 @@ pub enum PropertyValue {
         face: String,
         size: i64,
     },
+    Entries(Vec<String>),
 }
 
 /// One editable property of a source.
@@ -128,6 +140,31 @@ unsafe fn text(p: *const c_char) -> String {
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
+/// The entries of the list `key` in the settings: what each stands for
+/// and the object that holds it.
+///
+/// # Safety
+/// `settings` must be live.
+pub(crate) unsafe fn list_items(settings: *mut sys::obs_data_t, key: &CStr) -> Vec<(String, Data)> {
+    // SAFETY: per the contract. The list and its items are new references
+    // (or null): the items go to the Data objects, the list is released.
+    unsafe {
+        let list = sys::obs_data_get_array(settings, key.as_ptr());
+        if list.is_null() {
+            return Vec::new();
+        }
+        let items = (0..sys::obs_data_array_count(list))
+            .filter_map(|i| NonNull::new(sys::obs_data_array_item(list, i)))
+            .map(|raw| {
+                let value = text(sys::obs_data_get_string(raw.as_ptr(), c"value".as_ptr()));
+                (value, Data::from_owned(raw))
+            })
+            .collect();
+        sys::obs_data_array_release(list);
+        items
+    }
+}
+
 /// The source's settings object, with one reference we release on drop.
 struct Settings(*mut sys::obs_data_t);
 
@@ -167,7 +204,9 @@ impl Drop for Props {
 impl Source {
     /// The properties the user can edit, in the plugin's order, with their
     /// current values. Hidden ones (e.g. the window list while capturing
-    /// "any fullscreen game") are left out; groups are flattened.
+    /// "any fullscreen game") are left out; groups are flattened. A list of
+    /// files comes first: without it the source shows nothing, and the
+    /// slide show has it below everything else.
     pub fn properties(&self) -> Vec<Property> {
         let (Some(props), Some(settings)) = (Props::of(self), Settings::of(self)) else {
             return Vec::new();
@@ -180,6 +219,7 @@ impl Source {
             sys::obs_properties_apply_settings(props.0, settings.0);
             collect(props.0, settings.0, &mut out);
         }
+        out.sort_by_key(|p| !matches!(p.kind, PropertyKind::Entries { .. }));
         out
     }
 
@@ -199,8 +239,35 @@ impl Source {
                 let font = font.set_string("face", face).set_int("size", *size);
                 data.set_obj(name, &font)
             }
+            PropertyValue::Entries(entries) => {
+                data.set_list(name, &self.entry_items(name, entries))
+            }
         };
         self.update(&data);
+    }
+
+    /// The list objects for `entries` in the list `name`: those it has
+    /// already keep what else is saved with them.
+    fn entry_items(&self, name: &str, entries: &[String]) -> Vec<Data> {
+        let key = cstring(name);
+        let mut now = Settings::of(self).map_or_else(Vec::new, |settings| {
+            // SAFETY: settings is live.
+            unsafe { list_items(settings.0, &key) }
+        });
+        (entries.iter())
+            .map(|entry| {
+                let known = now.iter().position(|(value, _)| value == entry);
+                known.map_or_else(
+                    || {
+                        Data::new()
+                            .set_string("value", entry)
+                            .set_bool("selected", false)
+                            .set_bool("hidden", false)
+                    },
+                    |i| now.remove(i).1,
+                )
+            })
+            .collect()
     }
 
     /// The `name` font object of the settings, as a copy.
@@ -392,7 +459,19 @@ unsafe fn read(prop: *mut sys::obs_property_t, settings: *mut sys::obs_data_t) -
                 (PropertyKind::Font, value)
             }
             sys::OBS_PROPERTY_BUTTON => (PropertyKind::Button, PropertyValue::None),
-            // Editable lists and frame rates are rare in capture sources.
+            sys::OBS_PROPERTY_EDITABLE_LIST => {
+                let t = sys::obs_property_editable_list_type(prop);
+                let kind = PropertyKind::Entries {
+                    files: t != sys::OBS_EDITABLE_LIST_TYPE_STRINGS,
+                    typed: t != sys::OBS_EDITABLE_LIST_TYPE_FILES,
+                    filter: text(sys::obs_property_editable_list_filter(prop)),
+                    default_path: text(sys::obs_property_editable_list_default_path(prop)),
+                };
+                let items = list_items(settings, &key);
+                let entries = items.into_iter().map(|(value, _)| value).collect();
+                (kind, PropertyValue::Entries(entries))
+            }
+            // Frame rates are rare in capture sources.
             _ => return None,
         };
         Some(Property {

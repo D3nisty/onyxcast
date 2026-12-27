@@ -376,6 +376,7 @@ impl Engine<'_> {
             | C::ListAudioDevices
             | C::WatchStats(_)
             | C::SelectSource(_)
+            | C::ControlMedia { .. }
             | C::ShowFilters(_)
             | C::SelectFilter(_)
             | C::ShowItemTransitions(_)

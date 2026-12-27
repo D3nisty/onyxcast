@@ -56,6 +56,7 @@ export component FiltersWindow inherits Window {
     callback font(int, string, int);
     callback browse(int);
     callback press(int);
+    callback entry(int, string, int, string);
     callback close-window();
 
     property <FilterRow> current: root.selected >= 0 && root.selected < root.filters.length ? root.filters[root.selected] : { name: "", type-name: "", enabled: false };
@@ -273,6 +274,9 @@ export component FiltersWindow inherits Window {
                         alignment: start;
                         for row[i] in root.rows: PropEditor {
                             data: row;
+                            entry(action, index, text) => {
+                                root.entry(i, action, index, text);
+                            }
                             checked(on) => {
                                 root.checked(i, on);
                             }

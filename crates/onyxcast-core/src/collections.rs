@@ -109,9 +109,30 @@ impl Collections {
         let name = crate::engine::unique_name(&wanted, taken.iter().map(String::as_str));
         check_collection_name(&name)?;
         object.insert("name".into(), Value::String(name.clone()));
+        take_over_vlc(object);
         write_atomically(&self.file(&name), &root)
             .map_err(|e| tr!("Could not save the imported collection: {0}", e))?;
         Ok(name)
+    }
+}
+
+/// Turns OBS' VLC sources into playlists: the same settings, without VLC.
+fn take_over_vlc(root: &mut serde_json::Map<String, Value>) {
+    let sources = (root.get_mut("sources")).and_then(Value::as_array_mut);
+    for source in sources.into_iter().flatten() {
+        let Some(source) = source.as_object_mut() else {
+            continue;
+        };
+        if source.get("id").and_then(Value::as_str) != Some("vlc_source") {
+            continue;
+        }
+        for key in ["id", "versioned_id"] {
+            source.insert(key.into(), onyxcast_obs::PLAYLIST_SOURCE.into());
+        }
+        if let Some(settings) = source.get_mut("settings").and_then(Value::as_object_mut) {
+            // What VLC does unless told otherwise.
+            (settings.entry("playback_behavior")).or_insert_with(|| "stop_restart".into());
+        }
     }
 }
 
@@ -1442,6 +1463,32 @@ mod tests {
         assert!(CollectionFile::parse(r#"{"name":"x"}"#).is_err());
         assert!(CollectionFile::parse("{not json").is_err());
         assert!(CollectionFile::parse("\u{feff}{\"sources\":[]}").is_ok());
+    }
+
+    #[test]
+    fn vlc_lists_become_playlists() {
+        let mut root = json!({ "sources": [
+            { "id": "vlc_source", "versioned_id": "vlc_source", "name": "Music",
+              "settings": { "shuffle": true, "playlist": [{ "value": "C:/a.mp3" }] } },
+            { "id": "vlc_source", "name": "Clips",
+              "settings": { "playback_behavior": "always_play" } },
+            { "id": "vlc_source", "name": "Empty" },
+            { "id": "image_source", "versioned_id": "image_source", "name": "Logo",
+              "settings": {} },
+        ]});
+        take_over_vlc(root.as_object_mut().unwrap());
+        let sources = &root["sources"];
+        for i in 0..3 {
+            assert_eq!(sources[i]["id"], "onyxcast_playlist");
+            assert_eq!(sources[i]["versioned_id"], "onyxcast_playlist");
+        }
+        let music = &sources[0]["settings"];
+        assert_eq!(music["playlist"][0]["value"], "C:/a.mp3");
+        assert_eq!(music["shuffle"], true);
+        assert_eq!(music["playback_behavior"], "stop_restart");
+        assert_eq!(sources[1]["settings"]["playback_behavior"], "always_play");
+        assert_eq!(sources[3]["id"], "image_source");
+        assert_eq!(sources[3]["settings"], json!({}));
     }
 
     #[test]

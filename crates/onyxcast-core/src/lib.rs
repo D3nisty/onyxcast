@@ -124,6 +124,7 @@ pub use onyxcast_obs::{
 pub use onyxcast_obs::{CutError, cut_video, move_to_recycle_bin};
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
+pub use onyxcast_obs::{MediaState, PLAYLIST_SOURCE};
 use onyxcast_remote::{Action, Failure, Reply, Sink, status};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
@@ -613,6 +614,12 @@ pub enum Command {
         item: ItemId,
         name: String,
     },
+    /// Plays, pauses or moves about in a source of the current scene that
+    /// plays something ([`Event::Media`]).
+    ControlMedia {
+        item: ItemId,
+        action: MediaAction,
+    },
     /// The mouse in the preview, in canvas pixels. A press selects the
     /// top-most source under it; dragging moves it, or resizes it from a
     /// corner or edge handle of the selected source (crops it with Alt).
@@ -991,6 +998,31 @@ pub struct ItemTransform {
     pub transform: Transform,
 }
 
+/// What the selected source plays ([`Event::Media`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaView {
+    pub item: ItemId,
+    pub state: MediaState,
+    /// 0 if it has none, e.g. a slide show or a live stream.
+    pub length_ms: u64,
+    pub at_ms: u64,
+    /// It has a list to skip in.
+    pub has_entries: bool,
+}
+
+/// What a playing source can be told ([`Command::ControlMedia`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaAction {
+    Play,
+    Pause,
+    Restart,
+    Stop,
+    Next,
+    Previous,
+    /// To this place, in milliseconds.
+    Seek(u64),
+}
+
 /// A source's editable properties ([`Event::Properties`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceProperties {
@@ -1165,6 +1197,8 @@ impl fmt::Debug for LoggedValue<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             PropertyValue::Text(text) => f.debug_tuple("Text").field(&Redacted(text)).finish(),
+            // Addresses can be among them.
+            PropertyValue::Entries(entries) => write!(f, "<{} entries>", entries.len()),
             other => other.fmt(f),
         }
     }
@@ -1383,6 +1417,9 @@ pub enum Event {
     Selected(Option<ItemId>),
     /// The selected source's properties, or `None` when nothing is selected.
     Properties(Option<SourceProperties>),
+    /// What the selected source plays; `None` if it is none that plays
+    /// something. Sent again as it goes on.
+    Media(Option<MediaView>),
     /// The filters asked for with [`Command::ShowFilters`], sent again when
     /// they change; `None` when their source is gone.
     Filters(Option<SourceFilters>),

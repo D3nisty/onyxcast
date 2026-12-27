@@ -1,7 +1,7 @@
 //! The kinds of sources the UI can add, and how each one is set up.
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{Context, Data, SPOUT_SOURCE, Source};
+use onyxcast_obs::{Context, Data, PLAYLIST_SOURCE, SPOUT_SOURCE, Source};
 
 /// The libobs type id of the chat source; the UI registers the type
 /// (see [`crate::CoreConfig::frame_sources`]).
@@ -38,8 +38,12 @@ pub enum SourceKind {
     Camera,
     /// A picture file.
     Image,
+    /// Pictures one after another.
+    Slideshow,
     /// A video or sound file.
     Media,
+    /// Videos and music one after another.
+    Playlist,
     /// A solid colour filling the canvas.
     Color,
     /// A line of text.
@@ -77,13 +81,15 @@ pub enum SourceKind {
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 22] = [
+    pub const ALL: [SourceKind; 24] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
         SourceKind::Camera,
         SourceKind::Image,
+        SourceKind::Slideshow,
         SourceKind::Media,
+        SourceKind::Playlist,
         SourceKind::Color,
         SourceKind::Text,
         SourceKind::Browser,
@@ -110,7 +116,9 @@ impl SourceKind {
             SourceKind::Game => tr!("Game Capture"),
             SourceKind::Camera => tr!("Video Capture Device"),
             SourceKind::Image => tr!("Image"),
+            SourceKind::Slideshow => tr!("Image Slide Show"),
             SourceKind::Media => tr!("Media Source"),
+            SourceKind::Playlist => tr!("Playlist"),
             SourceKind::Color => tr!("Color"),
             SourceKind::Text => tr!("Text"),
             SourceKind::Browser => tr!("Browser"),
@@ -138,7 +146,9 @@ impl SourceKind {
             SourceKind::Game => "game",
             SourceKind::Camera => "camera",
             SourceKind::Image => "image",
+            SourceKind::Slideshow => "slideshow",
             SourceKind::Media => "media",
+            SourceKind::Playlist => "playlist",
             SourceKind::Color => "color",
             SourceKind::Text => "text",
             SourceKind::Browser => "browser",
@@ -171,7 +181,9 @@ impl SourceKind {
             SourceKind::Game => tr!("fullscreen games"),
             SourceKind::Camera => tr!("webcam, capture card"),
             SourceKind::Image => tr!("picture file"),
+            SourceKind::Slideshow => tr!("pictures one after another"),
             SourceKind::Media => tr!("video or sound file"),
+            SourceKind::Playlist => tr!("videos and music one after another"),
             SourceKind::Color => tr!("solid background"),
             SourceKind::Text => tr!("caption"),
             SourceKind::Browser => tr!("web page, widgets, alerts"),
@@ -244,7 +256,9 @@ impl SourceKind {
             SourceKind::Game => "game_capture",
             SourceKind::Camera => "dshow_input",
             SourceKind::Image => "image_source",
+            SourceKind::Slideshow => "slideshow_v2",
             SourceKind::Media => "ffmpeg_source",
+            SourceKind::Playlist => PLAYLIST_SOURCE,
             SourceKind::Color => "color_source_v3",
             SourceKind::Text => "text_gdiplus_v3",
             SourceKind::Browser => "browser_source",
@@ -306,6 +320,8 @@ impl SourceKind {
             SourceKind::Display
             | SourceKind::Camera
             | SourceKind::Image
+            | SourceKind::Slideshow
+            | SourceKind::Playlist
             | SourceKind::AppAudio
             | SourceKind::Chat
             | SourceKind::Captions
@@ -378,5 +394,9 @@ mod tests {
             assert_eq!(SourceKind::from_id(kind.id()), Some(kind));
         }
         assert_eq!(SourceKind::from_id("Display"), None);
+        // Saved with and without the version.
+        for id in ["slideshow", "slideshow_v2"] {
+            assert_eq!(SourceKind::from_type_id(id), Some(SourceKind::Slideshow));
+        }
     }
 }

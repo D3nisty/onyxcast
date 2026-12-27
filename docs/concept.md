@@ -972,6 +972,19 @@ The same window the other way round: the layout **Watch** (a tab beside Streamin
 
 **Testing:** `tools/twitch-mock.mjs` has a chat per channel (`&in=LOGIN`); `tests/twitch_watch.rs` runs against it. With the mock the player is muted. Not tested yet: collecting and spending points with a real login, and whether watching in the embedded player counts for points and drops.
 
+### 5.44 Slide show, playlist and media controls
+**Slide show** (`slideshow`): OBS' own source (`slideshow_v2` of its image-source plugin). What was missing was its list of files: Properties now edits lists of files, folders and texts of any plugin (`PropertyKind::Entries`; the editor is `EntriesEditor` in `properties.slint`). What else OBS saves with an entry is kept. A damaged GIF would hang libobs, so `pictures.rs` takes such an entry out, and a folder with one as a whole.
+
+**Playlist** (`playlist`, `onyxcast_playlist`, `onyxcast-obs/src/playlist.rs`): videos and music from files, folders and addresses. In OBS this needs an installed VLC; here every entry is a private `ffmpeg_source` of its own, whose sound goes to the playlist, so the playlist has its channel in the Mixer. The settings have the names of the VLC source, and importing an OBS collection turns VLC sources into playlists.
+- *Order* (`playlist_plan.rs`): a loop or once, in order or random (every entry once per round, never the same twice in a row). A folder gives its media files by name, numbers as numbers, without its folders; it is read again when the playlist comes on stream. Reading happens on a thread of its own.
+- *From one to the next* the last picture stays until the new one is there (at most half a second).
+- *Not shown on stream* it pauses, starts over the next time, or plays on, as chosen.
+- *What doesn't play* is skipped: at once if it fails, after 5 seconds (addresses 20) if it doesn't start. After a round without any that plays it stops and says so in its properties. Changing the list leaves what plays alone if it is still in it.
+
+**Media controls** (`media.slint`, `media.rs`, `engine/media.rs`): play, pause, stop, skip and a bar to move about, below the Sources list and in Properties while the selected source plays something. The core sends what it plays (`Event::Media`) four times a second, only when it changed.
+
+**Testing:** `onyxcast-obs/tests/playlist.rs` plays clips of one colour and sounds of one level and reads the picture and the meter.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.

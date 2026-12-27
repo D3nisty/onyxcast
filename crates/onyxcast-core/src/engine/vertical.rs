@@ -42,6 +42,7 @@ fn role(kind: Option<SourceKind>) -> Role {
         Some(K::Color) => Role::Color,
         Some(
             K::Image
+            | K::Slideshow
             | K::Browser
             | K::Text
             | K::Chat

@@ -8,7 +8,8 @@
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
-import { App, CropRow, PropRow } from "app.slint";
+import { App, CropRow, EntryRow, PropRow } from "app.slint";
+import { MediaBar } from "media.slint";
 
 // A one-line field that follows `value` while it isn't being typed in, so
 // changes from elsewhere (a slider, a preset) show up in it. When it loses
@@ -292,6 +293,163 @@ export component Choice inherits VerticalLayout {
     }
 }
 
+// The files or texts of a property, in their order.
+component EntriesEditor inherits VerticalLayout {
+    in property <PropRow> data;
+    callback entry(string, int, string);
+
+    spacing: Theme.space-xs;
+
+    Rectangle {
+        // At most eight and a half rows, so that one sees there are more.
+        property <length> full: max(1, root.data.entries.length) * Theme.row-height + 6px;
+        height: min(self.full, 8.5 * Theme.row-height + 6px);
+        border-radius: Theme.radius-sm;
+        border-width: Theme.hairline;
+        border-color: Theme.border;
+        background: Theme.bg-app;
+        opacity: root.data.enabled ? 1 : 0.45;
+
+        if root.data.entries.length == 0: Text {
+            x: Theme.space-sm;
+            width: parent.width - 2 * Theme.space-sm;
+            height: parent.height;
+            text: @tr("Nothing here yet");
+            color: Theme.fg-muted;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.data.entries.length > 0: scroll := ScrollView {
+            content-width: self.visible-width;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: scroll.visible-width;
+                padding: 2px;
+                alignment: start;
+                for entry[i] in root.data.entries: Rectangle {
+                    height: Theme.row-height;
+                    border-radius: Theme.radius-sm;
+                    background: touch.has-hover || up.has-hover || down.has-hover || remove.has-hover ? Theme.bg-raised : transparent;
+                    accessible-role: list-item;
+                    accessible-label: entry.place != "" ? entry.name + ", " + entry.place : entry.name;
+                    touch := TouchArea { }
+                    HorizontalLayout {
+                        padding-left: Theme.space-sm;
+                        padding-right: 2px;
+                        spacing: Theme.space-xs;
+                        if entry.kind != "": Text {
+                            text: entry.kind == "folder" ? Icons.folder : entry.kind == "address" ? Icons.globe : Icons.file;
+                            font-family: Theme.family-icon;
+                            font-size: Theme.size-sm;
+                            color: Theme.fg-muted;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                        Text {
+                            text: entry.name;
+                            color: Theme.fg-primary;
+                            font-size: Theme.size-md;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 2;
+                            min-width: 0px;
+                            accessible-role: none;
+                        }
+                        Text {
+                            text: entry.place;
+                            color: Theme.fg-muted;
+                            font-size: Theme.size-sm;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            accessible-role: none;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            up := Button {
+                                height: Theme.row-height - 4px;
+                                width: self.height;
+                                flat: true;
+                                icon: Icons.up;
+                                text: @tr("Move {} up", entry.name);
+                                enabled: root.data.enabled && i > 0;
+                                clicked => {
+                                    root.entry("up", i, "");
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            down := Button {
+                                height: Theme.row-height - 4px;
+                                width: self.height;
+                                flat: true;
+                                icon: Icons.down;
+                                text: @tr("Move {} down", entry.name);
+                                enabled: root.data.enabled && i < root.data.entries.length - 1;
+                                clicked => {
+                                    root.entry("down", i, "");
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            remove := Button {
+                                height: Theme.row-height - 4px;
+                                width: self.height;
+                                flat: true;
+                                icon: Icons.close;
+                                text: @tr("Take {} out of the list", entry.name);
+                                enabled: root.data.enabled;
+                                clicked => {
+                                    root.entry("remove", i, "");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.data.files: HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+        Button {
+            icon: Icons.add;
+            show-text: true;
+            text: @tr("Add files…");
+            enabled: root.data.enabled;
+            clicked => {
+                root.entry("files", 0, "");
+            }
+        }
+        Button {
+            icon: Icons.folder;
+            show-text: true;
+            text: @tr("Add a folder…");
+            enabled: root.data.enabled;
+            clicked => {
+                root.entry("folder", 0, "");
+            }
+        }
+    }
+    if root.data.editable: typed := SyncedField {
+        value: "";
+        placeholder: root.data.files ? @tr("Or an address (https://…), then Enter") : @tr("Another one, then Enter");
+        accessible-label: self.placeholder;
+        enabled: root.data.enabled;
+        accepted(text) => {
+            root.entry("text", 0, text);
+            self.resync();
+        }
+    }
+}
+
 // The editor for one property.
 export component PropEditor inherits VerticalLayout {
     in property <PropRow> data;
@@ -304,6 +462,7 @@ export component PropEditor inherits VerticalLayout {
     callback font(string, int);
     callback browse();
     callback press();
+    callback entry(string, int, string);
 
     spacing: Theme.space-xs;
 
@@ -358,6 +517,13 @@ export component PropEditor inherits VerticalLayout {
         accessible-label: root.data.label;
         edited(text) => {
             root.text(text);
+        }
+    }
+
+    if root.data.kind == "entries": EntriesEditor {
+        data: root.data;
+        entry(action, index, text) => {
+            root.entry(action, index, text);
         }
     }
 
@@ -604,6 +770,8 @@ export component PropertiesPanel inherits Panel {
         }
     }
 
+    if root.selected >= 0 && App.media.shown: MediaBar { }
+
     if root.selected >= 0: scroll := ScrollView {
         vertical-stretch: 1;
         // Only scroll vertically: rows take the visible width.
@@ -617,6 +785,9 @@ export component PropertiesPanel inherits Panel {
             alignment: start;
             for row[i] in root.rows: PropEditor {
                 data: row;
+                entry(action, index, text) => {
+                    App.prop-entry(i, action, index, text);
+                }
                 checked(on) => {
                     root.checked(i, on);
                 }

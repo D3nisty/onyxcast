@@ -1,0 +1,98 @@
+// Play, pause and moving about in the selected source, if it plays
+// something: a video, a sound, a playlist or a slide show (src/media.rs).
+
+import { Theme } from "theme.slint";
+import { Button, Icons, Slider } from "widgets.slint";
+import { App } from "app.slint";
+
+// Where it is, to drag. While it is dragged it doesn't follow what plays.
+component SeekBar inherits Rectangle {
+    property <float> at: App.media.fraction;
+    property <bool> dragging;
+
+    min-width: 60px;
+    horizontal-stretch: 1;
+    init => {
+        slider.value = root.at;
+    }
+    changed at => {
+        if !root.dragging {
+            slider.value = root.at;
+        }
+    }
+
+    slider := Slider {
+        width: parent.width;
+        y: (parent.height - self.height) / 2;
+        label: @tr("Place in the video or sound");
+        value-text: App.media.time;
+        changed(value) => {
+            root.dragging = true;
+        }
+        released => {
+            root.dragging = false;
+            App.media-seek(self.value);
+        }
+    }
+}
+
+export component MediaBar inherits Rectangle {
+    height: Theme.control-height;
+    min-width: 170px;
+    horizontal-stretch: 1;
+
+    // Placed by hand, so that what is in it doesn't size the bar.
+    HorizontalLayout {
+        x: 0px;
+        width: parent.width;
+        spacing: Theme.space-xs;
+
+        if App.media.entries: Button {
+            icon: Icons.previous;
+            text: @tr("Previous one");
+            tooltip: self.text;
+            enabled: App.media.enabled;
+            clicked => {
+                App.media-action("previous");
+            }
+        }
+        Button {
+            icon: App.media.playing ? Icons.pause : Icons.play;
+            text: App.media.playing ? @tr("Pause") : @tr("Play");
+            tooltip: self.text;
+            enabled: App.media.enabled;
+            clicked => {
+                App.media-action(App.media.playing ? "pause" : "play");
+            }
+        }
+        if App.media.entries: Button {
+            icon: Icons.next;
+            text: @tr("Next one");
+            tooltip: self.text;
+            enabled: App.media.enabled;
+            clicked => {
+                App.media-action("next");
+            }
+        }
+        Button {
+            icon: Icons.stop;
+            text: @tr("Stop");
+            tooltip: self.text;
+            enabled: App.media.running;
+            clicked => {
+                App.media-action("stop");
+            }
+        }
+        if App.media.seekable: SeekBar { }
+        if !App.media.seekable: Rectangle {
+            horizontal-stretch: 1;
+        }
+        if App.media.seekable && root.width >= 260px: Text {
+            text: App.media.time;
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+    }
+}

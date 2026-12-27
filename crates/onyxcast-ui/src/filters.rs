@@ -149,6 +149,9 @@ fn bind_window(window: &FiltersWindow) {
     window.on_font(|i, face, size| properties::prop_font(Rows::Filter, i, face, size));
     window.on_browse(|i| properties::prop_browse(Rows::Filter, i));
     window.on_press(|i| properties::prop_button(Rows::Filter, i));
+    window.on_entry(|i, action, at, text| {
+        properties::prop_entry(Rows::Filter, i, &action, at, &text);
+    });
 }
 
 /// The App callbacks that open the window.

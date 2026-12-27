@@ -88,6 +88,15 @@ export struct CropRow {
     bottom: int,
 }
 
+// One of a property's files or texts.
+export struct EntryRow {
+    name: string,
+    // Where it is, if `name` is only its last part.
+    place: string,
+    // "file", "folder", "address" or "" for a plain text.
+    kind: string,
+}
+
 export struct PropRow {
     label: string,
     kind: string,
@@ -111,6 +120,27 @@ export struct PropRow {
     // Fonts.
     size: int,
     description: string,
+    // A list of files or texts (kind "entries"); `editable`: something can
+    // be typed in. `files`: files and folders can be added.
+    entries: [EntryRow],
+    files: bool,
+}
+
+// What the selected source plays (src/media.rs).
+export struct MediaRow {
+    // It is one that plays something.
+    shown: bool,
+    // There is something to play.
+    enabled: bool,
+    playing: bool,
+    // It plays or is paused.
+    running: bool,
+    // It has a list to skip in.
+    entries: bool,
+    seekable: bool,
+    // Where it is, 0 to 1, and in words.
+    fraction: float,
+    time: string,
 }
 
 // A kind of source in the Add Source dialog (add_source.slint).
@@ -776,6 +806,11 @@ export global App {
     // The selected source shows video, so it can be placed on the canvas.
     in property <bool> properties-placeable;
     in property <CropRow> properties-crop;
+    // What it plays, if it plays something.
+    in property <MediaRow> media;
+    // "play", "pause", "stop", "next" or "previous".
+    callback media-action(string);
+    callback media-seek(float);
     // How far it is turned, in degrees clockwise.
     in property <string> properties-rotation;
     // The preview's mouse cursor (see PreviewPanel.cursor), set on hover.
@@ -881,6 +916,9 @@ export global App {
     callback prop-font(int, string, int);
     callback prop-browse(int);
     callback prop-button(int);
+    // A list of files or texts: "up", "down", "remove" (the entry with this
+    // index), "files", "folder" (choose some) or "text" (this one).
+    callback prop-entry(int, string, int, string);
     // The mouse in the preview: "press", "move" or "release", at x, y in
     // physical pixels of the preview area, which is width × height.
     callback preview-mouse(string, int, int, int, int, /* free */ bool, /* crop */ bool);

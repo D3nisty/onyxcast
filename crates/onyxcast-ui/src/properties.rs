@@ -15,7 +15,9 @@ use onyxcast_core::{
 use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::docking::{Host, place_near_main};
-use crate::{App, CropRow, PropRow, PropertiesWindow, Shell, current_shell, defer, init_window};
+use crate::{
+    App, CropRow, EntryRow, PropRow, PropertiesWindow, Shell, current_shell, defer, init_window,
+};
 
 /// Opens the Properties window (or brings it up), beside the main window's
 /// right edge the first time. It follows the selected source.
@@ -251,6 +253,13 @@ pub(crate) fn row(p: &Property) -> PropRow {
             row.text = text(face);
             row.size = i32::try_from(*size).unwrap_or(0);
         }
+        (PropertyKind::Entries { files, typed, .. }, PropertyValue::Entries(entries)) => {
+            row.kind = "entries".into();
+            row.files = *files;
+            row.editable = *typed;
+            let entries = entries.iter().map(|e| entry_row(e, *files));
+            row.entries = ModelRc::new(VecModel::from_iter(entries));
+        }
         (PropertyKind::Button, _) => row.kind = "button".into(),
         // A value that doesn't match its kind: show the label only.
         _ => {
@@ -258,6 +267,40 @@ pub(crate) fn row(p: &Property) -> PropRow {
         }
     }
     row
+}
+
+/// How the list shows an entry: a file by its name and its folder. Doesn't
+/// look at the disk.
+fn entry_row(entry: &str, files: bool) -> EntryRow {
+    let whole = |kind: &str| EntryRow {
+        name: entry.into(),
+        kind: kind.into(),
+        ..EntryRow::default()
+    };
+    if !files {
+        return whole("");
+    }
+    if entry.contains("://") {
+        return whole("address");
+    }
+    let path = Path::new(entry.trim_end_matches(['/', '\\']));
+    let kind = if path.extension().is_some() {
+        "file"
+    } else {
+        "folder"
+    };
+    match path.file_name() {
+        Some(name) => EntryRow {
+            name: name.to_string_lossy().as_ref().into(),
+            place: (path.parent().and_then(Path::file_name))
+                .map_or_else(SharedString::default, |p| {
+                    p.to_string_lossy().as_ref().into()
+                }),
+            kind: kind.into(),
+        },
+        // A whole drive.
+        None => whole("folder"),
+    }
 }
 
 /// Where `v` is between `min` and `max`, 0 to 1.
@@ -332,7 +375,7 @@ pub(crate) enum Rows {
 }
 
 /// What a settings row belongs to.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Target {
     Item(ItemId),
     /// A filter of the source the Filters window shows.
@@ -468,6 +511,85 @@ pub(crate) fn prop_button(rows: Rows, index: i32) {
     }
 }
 
+/// Changes a list of files or texts (see `App.prop-entry`).
+pub(crate) fn prop_entry(rows: Rows, index: i32, action: &str, at: i32, text: &str) {
+    match action {
+        "files" | "folder" => {
+            if let Some(shell) = current_shell()
+                && let Some((target, p)) = property(&shell, rows, index)
+            {
+                add_entries(rows, index, target, p, action == "folder");
+            }
+        }
+        _ => edit(rows, index, |p| {
+            let PropertyValue::Entries(entries) = &p.value else {
+                return None;
+            };
+            changed_entries(entries, action, usize::try_from(at).ok()?, text)
+                .map(PropertyValue::Entries)
+        }),
+    }
+}
+
+/// The list after `action`; `None` if that changes nothing.
+fn changed_entries(entries: &[String], action: &str, at: usize, text: &str) -> Option<Vec<String>> {
+    let mut entries = entries.to_vec();
+    match action {
+        "up" if at > 0 && at < entries.len() => entries.swap(at, at - 1),
+        "down" if at + 1 < entries.len() => entries.swap(at, at + 1),
+        "remove" if at < entries.len() => {
+            entries.remove(at);
+        }
+        "text" => {
+            // As Explorer copies a path.
+            let text = text.trim().trim_matches('"');
+            if text.is_empty() {
+                return None;
+            }
+            entries.push(text.to_owned());
+        }
+        _ => return None,
+    }
+    Some(entries)
+}
+
+/// Opens a file or folder picker and puts what is chosen at the list's end.
+fn add_entries(rows: Rows, index: i32, target: Target, p: Property, folder: bool) {
+    let (
+        PropertyKind::Entries {
+            filter,
+            default_path,
+            ..
+        },
+        PropertyValue::Entries(entries),
+    ) = (&p.kind, &p.value)
+    else {
+        return;
+    };
+    // Where the last one came from.
+    let last = (entries.iter().rev())
+        .find(|e| !e.contains("://"))
+        .and_then(|e| Path::new(e).parent());
+    let picker = Picker {
+        title: p.label.clone(),
+        folder: last.unwrap_or(Path::new(default_path)).to_owned(),
+        filters: if folder { Vec::new() } else { filters(filter) },
+        what: if folder { Picks::Folder } else { Picks::Files },
+    };
+    pick_some(picker, move |shell, paths| {
+        // The list as it is by now, unless the row shows something else.
+        let now = property(shell, rows, index);
+        let Some((_, now)) = now.filter(|(t, n)| *t == target && n.name == p.name) else {
+            return;
+        };
+        if let PropertyValue::Entries(mut entries) = now.value.clone() {
+            let paths = paths.iter().map(|p| p.to_string_lossy().replace('\\', "/"));
+            entries.extend(paths);
+            set(shell, &target, &now, PropertyValue::Entries(entries));
+        }
+    });
+}
+
 pub(crate) fn prop_browse(rows: Rows, index: i32) {
     if let Some(shell) = current_shell()
         && let Some((target, p)) = property(&shell, rows, index)
@@ -525,6 +647,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.on_prop_font(|i, face, size| prop_font(Rows::Source, i, face, size));
     app.on_prop_button(|i| prop_button(Rows::Source, i));
     app.on_prop_browse(|i| prop_browse(Rows::Source, i));
+    app.on_prop_entry(|i, action, at, text| prop_entry(Rows::Source, i, &action, at, &text));
     crate::filters::bind_app(app);
     crate::transition::bind_app(shell, app);
 
@@ -626,6 +749,8 @@ fn browse(target: Target, p: Property) {
 /// What a file dialog lets the user choose.
 pub(crate) enum Picks {
     File,
+    /// One or more.
+    Files,
     /// A file to save to.
     NewFile,
     Folder,
@@ -644,13 +769,26 @@ pub(crate) struct Picker {
 /// Shows a file dialog on its own thread (it blocks) and calls `done` on
 /// the UI's with what was chosen; not at all if it was cancelled.
 pub(crate) fn pick(picker: Picker, done: impl FnOnce(&Shell, PathBuf) + Send + 'static) {
-    // Tests without a dialog: the variable names a file with the path to
-    // choose; an empty one cancels.
+    pick_some(picker, |shell, paths| {
+        if let Some(path) = paths.into_iter().next() {
+            done(shell, path);
+        }
+    });
+}
+
+/// The same with everything that was chosen (see [`Picks::Files`]).
+fn pick_some(picker: Picker, done: impl FnOnce(&Shell, Vec<PathBuf>) + Send + 'static) {
+    // Tests without a dialog: the variable names a file with the paths to
+    // choose, one on each line; an empty one cancels.
     #[cfg(debug_assertions)]
     if let Some(answer) = std::env::var_os("ONYXCAST_PICK_FILE") {
-        let path = std::fs::read_to_string(answer).unwrap_or_default();
-        if !path.trim().is_empty() {
-            crate::defer(move |shell| done(shell, path.trim().into()));
+        let paths = std::fs::read_to_string(answer).unwrap_or_default();
+        let paths: Vec<PathBuf> = (paths.lines().map(str::trim))
+            .filter(|p| !p.is_empty())
+            .map(Into::into)
+            .collect();
+        if !paths.is_empty() {
+            crate::defer(move |shell| done(shell, paths));
         }
         return;
     }
@@ -665,16 +803,17 @@ pub(crate) fn pick(picker: Picker, done: impl FnOnce(&Shell, PathBuf) + Send + '
                 dialog = dialog.add_filter(name, extensions);
             }
             let chosen = match picker.what {
-                Picks::Folder => dialog.pick_folder(),
-                Picks::NewFile => dialog.save_file(),
-                Picks::File => dialog.pick_file(),
+                Picks::Folder => dialog.pick_folder().map(|p| vec![p]),
+                Picks::NewFile => dialog.save_file().map(|p| vec![p]),
+                Picks::File => dialog.pick_file().map(|p| vec![p]),
+                Picks::Files => dialog.pick_files(),
             };
-            let Some(path) = chosen else {
+            let Some(paths) = chosen else {
                 return;
             };
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(shell) = current_shell() {
-                    done(&shell, path);
+                    done(&shell, paths);
                 }
             });
         });
@@ -890,6 +1029,52 @@ mod tests {
         assert_eq!(transition_row(&list).option, 1);
         list.value = PropertyValue::Text("gone".into());
         assert_eq!(transition_row(&list).option, -1);
+    }
+
+    #[test]
+    fn entries_by_name_and_folder() {
+        let shown = |entry: &str| {
+            let row = entry_row(entry, true);
+            (
+                row.kind.to_string(),
+                row.name.to_string(),
+                row.place.to_string(),
+            )
+        };
+        let is = |kind: &str, name: &str, place: &str| {
+            (kind.to_owned(), name.to_owned(), place.to_owned())
+        };
+        assert_eq!(shown("C:/Music/One/a.mp3"), is("file", "a.mp3", "One"));
+        assert_eq!(shown("C:\\Music\\One\\"), is("folder", "One", "Music"));
+        assert_eq!(shown("C:/a.mp3"), is("file", "a.mp3", ""));
+        assert_eq!(shown("D:/"), is("folder", "D:/", ""));
+        let radio = "https://radio.example/live.mp3";
+        assert_eq!(shown(radio), is("address", radio, ""));
+        assert_eq!(entry_row("a/b", false).name, "a/b");
+    }
+
+    #[test]
+    fn entries_move_and_go() {
+        let list: Vec<String> = ["a", "b", "c"].map(Into::into).into();
+        let after = |action: &str, at: usize, text: &str| {
+            changed_entries(&list, action, at, text).map(|l| l.join(""))
+        };
+        assert_eq!(after("up", 2, "").as_deref(), Some("acb"));
+        assert_eq!(after("down", 0, "").as_deref(), Some("bac"));
+        assert_eq!(after("remove", 1, "").as_deref(), Some("ac"));
+        assert_eq!(
+            after("text", 0, " \"C:/d.mp3\" ").as_deref(),
+            Some("abcC:/d.mp3")
+        );
+        for (action, at) in [
+            ("up", 0),
+            ("up", 3),
+            ("down", 2),
+            ("remove", 3),
+            ("text", 0),
+        ] {
+            assert_eq!(after(action, at, " "), None, "{action} {at}");
+        }
     }
 
     #[test]

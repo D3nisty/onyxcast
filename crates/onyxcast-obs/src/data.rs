@@ -62,6 +62,23 @@ impl Data {
         self
     }
 
+    /// Sets a list of settings objects, e.g. the files of a slide show.
+    pub fn set_list(self, key: &str, items: &[Data]) -> Self {
+        let key = cstring(key);
+        // SAFETY: all objects are live; the list takes its own references
+        // to the items, and the settings one to the list, whose first
+        // reference is released here.
+        unsafe {
+            let list = sys::obs_data_array_create();
+            for item in items {
+                sys::obs_data_array_push_back(list, item.as_ptr());
+            }
+            sys::obs_data_set_array(self.as_ptr(), key.as_ptr(), list);
+            sys::obs_data_array_release(list);
+        }
+        self
+    }
+
     /// Settings from a JSON object; `None` if `json` isn't valid JSON or
     /// contains a NUL.
     pub fn from_json(json: &str) -> Option<Self> {
