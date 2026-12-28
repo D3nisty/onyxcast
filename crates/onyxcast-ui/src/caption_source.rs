@@ -97,6 +97,7 @@ pub(crate) fn source_type(feed: Arc<CaptionFeed>) -> FrameSourceType {
             },
         ],
         hides: None,
+        gpu: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let (style, styles) = mpsc::channel();
             let source = CaptionSource {

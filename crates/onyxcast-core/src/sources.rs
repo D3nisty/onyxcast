@@ -29,6 +29,8 @@ pub const TRAIN_SOURCE: &str = "onyxcast_train";
 pub const WHEEL_SOURCE: &str = "onyxcast_wheel";
 /// The libobs type id of the jar (registered by the UI).
 pub const JAR_SOURCE: &str = "onyxcast_jar";
+/// The libobs type id of the backgrounds and frames (registered by the UI).
+pub const SCENERY_SOURCE: &str = "onyxcast_scenery";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -89,11 +91,13 @@ pub enum SourceKind {
     Wheel,
     /// Something falls into it with every follower, sub or tip.
     Jar,
+    /// A moving background, or a frame around a camera or a game.
+    Scenery,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 27] = [
+    pub const ALL: [SourceKind; 28] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -121,6 +125,7 @@ impl SourceKind {
         SourceKind::Train,
         SourceKind::Wheel,
         SourceKind::Jar,
+        SourceKind::Scenery,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -153,6 +158,7 @@ impl SourceKind {
             SourceKind::Train => tr!("Sub Train"),
             SourceKind::Wheel => tr!("Spin Wheel"),
             SourceKind::Jar => tr!("The Jar"),
+            SourceKind::Scenery => tr!("Background & Frame"),
         }
     }
 
@@ -186,6 +192,7 @@ impl SourceKind {
             SourceKind::Train => "train",
             SourceKind::Wheel => "wheel",
             SourceKind::Jar => "jar",
+            SourceKind::Scenery => "scenery",
         }
     }
 
@@ -224,13 +231,14 @@ impl SourceKind {
             SourceKind::Train => tr!("grows with every sub, against the clock"),
             SourceKind::Wheel => tr!("chance decides what you do next"),
             SourceKind::Jar => tr!("fills up with every follower, sub and tip"),
+            SourceKind::Scenery => tr!("moving backgrounds, frames for your camera"),
         }
     }
 
     /// Whether new sources of this kind are scaled to fit the canvas.
     /// Text, images and audio keep their natural size in the top-left
-    /// corner; so do colours (they start at the canvas size, and their
-    /// Width and Height then size them, as in OBS).
+    /// corner; so do colours and backgrounds (they start at the canvas size,
+    /// and their Width and Height then size them, as in OBS).
     pub(crate) fn fills_canvas(self) -> bool {
         !matches!(
             self,
@@ -253,6 +261,7 @@ impl SourceKind {
                 | SourceKind::Train
                 | SourceKind::Wheel
                 | SourceKind::Jar
+                | SourceKind::Scenery
         )
     }
 
@@ -260,7 +269,8 @@ impl SourceKind {
     /// bounding box would hide: the item's box gives way to a plain scale
     /// first (a colour fitted to the canvas by an older version, say).
     pub(crate) fn is_size_property(self, name: &str) -> bool {
-        self == SourceKind::Color && matches!(name, "width" | "height")
+        matches!(self, SourceKind::Color | SourceKind::Scenery)
+            && matches!(name, "width" | "height")
     }
 
     /// The kind whose libobs type is `type_id` (unversioned), if any.
@@ -305,6 +315,7 @@ impl SourceKind {
             SourceKind::Train => TRAIN_SOURCE,
             SourceKind::Wheel => WHEEL_SOURCE,
             SourceKind::Jar => JAR_SOURCE,
+            SourceKind::Scenery => SCENERY_SOURCE,
         }
     }
 
@@ -342,6 +353,10 @@ impl SourceKind {
             SourceKind::Window => {
                 Data::new().set_int("method", crate::collections::WINDOW_CAPTURE_WGC)
             }
+            // As big as the canvas: it starts as a background.
+            SourceKind::Scenery => Data::new()
+                .set_int("width", i64::from(width))
+                .set_int("height", i64::from(height)),
             // A column as high as the canvas for the names to roll through.
             SourceKind::Credits => Data::new()
                 .set_int("width", i64::from(width / 2))

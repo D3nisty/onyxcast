@@ -166,6 +166,7 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
     crate::viewers::update(shell);
     crate::chat_bot::update(shell);
     crate::tray::update(shell);
+    crate::overlay_window::air_changed(shell);
 }
 
 // --- Mixer ------------------------------------------------------------------------

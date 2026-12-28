@@ -582,6 +582,15 @@ export component ScenesPanel inherits Panel {
                 App.show-switcher();
             }
         }
+        Button {
+            text: @tr("Overlay designs: finished scenes in one look");
+            tooltip: self.text;
+            icon: Icons.theme;
+            enabled: root.engine-ready;
+            clicked => {
+                App.show-overlays();
+            }
+        }
     }
     if root.renaming < 0 && App.switcher-on: Text {
         min-width: 0px;

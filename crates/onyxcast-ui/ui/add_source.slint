@@ -1107,6 +1107,28 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "scenery": Rectangle {
+        // Two lights that drift, and a frame in front.
+        clip: true;
+        background: #14101E;
+        for light in [{ c: #7C5CFF, x: -0.1, y: -0.35, by: 0.12 }, { c: #FF4D9A, x: 0.45, y: 0.2, by: -0.12 }]: Rectangle {
+            x: root.w * (light.x + light.by * sin(root.t * 360deg));
+            y: root.h * light.y;
+            width: root.w * 0.7;
+            height: self.width;
+            background: @radial-gradient(circle, light.c.with-alpha(0.8) 0%, light.c.with-alpha(0) 70%);
+        }
+        Rectangle {
+            x: root.w * 0.3;
+            y: root.h * 0.25;
+            width: root.w * 0.4;
+            height: root.h * 0.5;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: @linear-gradient(90deg, #7C5CFF 0%, #FF4D9A 100%);
+        }
+    }
+
     if root.kind == "jar": Rectangle {
         // One after another falls in.
         property <length> tall: root.h * 0.62;

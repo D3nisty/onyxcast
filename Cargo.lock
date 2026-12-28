@@ -3702,6 +3702,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "serde",
+ "serde_json",
  "slint",
  "toml",
  "ttf-parser",

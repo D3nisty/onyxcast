@@ -4,7 +4,8 @@
 //! A [`FrameSourceType`] describes the type: its id and name, its settings
 //! and how to make an instance. Each instance gets a [`FrameSink`] to hand
 //! finished frames to, from any thread; the graphics thread uploads the
-//! newest one to a texture and draws it.
+//! newest one to a texture and draws it. A type with `gpu` hands over what
+//! a shader paints instead ([`FrameSink::paint`]).
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -12,6 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use onyxcast_obs_sys as sys;
+
+use crate::scenery::{self, Scenery};
 
 /// A straight-alpha RGBA picture, rows top to bottom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,8 @@ pub struct FrameSink(Arc<SinkInner>);
 #[derive(Default)]
 struct SinkInner {
     next: Mutex<Option<Frame>>,
+    /// Of a type with `gpu`: what it shows.
+    painted: Mutex<Option<Scenery>>,
     /// The size of the newest frame, width in the high half.
     size: AtomicU64,
 }
@@ -46,6 +51,20 @@ impl FrameSink {
         if let Ok(mut next) = self.0.next.lock() {
             *next = Some(frame);
         }
+    }
+
+    /// Has the graphics card paint `scenery` from the next video frame on.
+    /// Only for types with `gpu`; the others show nothing of it.
+    pub fn paint(&self, scenery: Scenery) {
+        let size = (u64::from(scenery.width) << 32) | u64::from(scenery.height);
+        self.0.size.store(size, Ordering::Relaxed);
+        if let Ok(mut painted) = self.0.painted.lock() {
+            *painted = Some(scenery);
+        }
+    }
+
+    fn painted(&self) -> Option<Scenery> {
+        *self.0.painted.lock().ok()?
     }
 
     fn size(&self) -> (u32, u32) {
@@ -221,6 +240,8 @@ pub struct FrameSourceType {
     /// Whether the setting of this name has no effect with these settings,
     /// so Properties leaves it out. `None`: all are always shown.
     pub hides: Option<fn(&SettingsView<'_>, &str) -> bool>,
+    /// Its instances use [`FrameSink::paint`], not [`FrameSink::show`].
+    pub gpu: bool,
     pub create: Arc<Create>,
 }
 
@@ -245,6 +266,7 @@ impl std::fmt::Debug for FrameSourceType {
 struct TypeData {
     id: &'static str,
     hides: Option<fn(&SettingsView<'_>, &str) -> bool>,
+    gpu: bool,
     create: Arc<Create>,
 }
 
@@ -274,6 +296,7 @@ struct Instance {
     raw: *mut sys::obs_source_t,
     source: Mutex<Box<dyn FrameSource>>,
     sink: FrameSink,
+    gpu: bool,
     texture: Mutex<Texture>,
 }
 
@@ -346,14 +369,21 @@ pub(crate) fn register(kind: &FrameSourceType) {
     let type_data = Box::into_raw(Box::new(TypeData {
         id: kind.id,
         hides: kind.hides,
+        gpu: kind.gpu,
         create: kind.create.clone(),
     }));
     // libobs keeps a pointer to the id: it lives as long as the program.
     let id = Box::leak(cstring(kind.id).into_boxed_c_str());
+    // Without the second flag libobs draws a type with an effect of its own.
+    let output_flags = if kind.gpu {
+        sys::OBS_SOURCE_VIDEO | sys::OBS_SOURCE_CUSTOM_DRAW
+    } else {
+        sys::OBS_SOURCE_VIDEO
+    };
     let info = sys::obs_source_info {
         id: id.as_ptr(),
         type_: sys::OBS_SOURCE_TYPE_INPUT,
-        output_flags: sys::OBS_SOURCE_VIDEO,
+        output_flags,
         get_name: Some(get_name),
         create: Some(create),
         destroy: Some(destroy),
@@ -570,10 +600,14 @@ unsafe extern "C" fn create(
     // SAFETY: source is the new source; its type's type_data is ours.
     let kind = unsafe { &*sys::obs_source_get_type_data(source).cast::<TypeData>() };
     let sink = FrameSink::default();
+    if kind.gpu {
+        scenery::join();
+    }
     let instance = Box::new(Instance {
         raw: source,
         source: Mutex::new((kind.create)(sink.clone())),
         sink,
+        gpu: kind.gpu,
         texture: Mutex::new(Texture {
             raw: std::ptr::null_mut(),
             size: (0, 0),
@@ -593,6 +627,9 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
     // SAFETY: made by Box::into_raw in `create`; libobs destroys it once,
     // after its last render.
     let instance = unsafe { Box::from_raw(data.cast::<Instance>()) };
+    if instance.gpu {
+        scenery::leave();
+    }
     let raw = instance
         .texture
         .lock()
@@ -665,6 +702,14 @@ unsafe extern "C" fn get_height(data: *mut c_void) -> u32 {
 unsafe extern "C" fn video_render(data: *mut c_void, _effect: *mut sys::gs_effect_t) {
     // SAFETY: data is our Instance, used shared.
     let instance = unsafe { &*data.cast::<Instance>() };
+    if instance.gpu {
+        if let Some(scenery) = instance.sink.painted() {
+            // SAFETY: video_render runs on the graphics thread inside the
+            // graphics context.
+            unsafe { scenery::draw(&scenery) };
+        }
+        return;
+    }
     let Ok(mut texture) = instance.texture.lock() else {
         return;
     };

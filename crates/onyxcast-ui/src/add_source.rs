@@ -410,6 +410,20 @@ fn guide(kind: SourceKind) -> Guide {
                 "Once it is full, things roll over the rim. Every new stream starts with an empty jar."
             ),
         ),
+        K::Scenery => (
+            C::Media,
+            tr!(
+                "A moving background for pauses and the start, or a glowing frame around your camera, painted by the graphics card."
+            ),
+            [
+                tr!("Add it and choose what it shows, with colours of your own."),
+                tr!("Put a background at the bottom of the list, a frame above your camera."),
+                tr!("A panel makes text readable in front of a game."),
+            ],
+            tr!(
+                "Whole scenes in one look: the palette below the scene list opens the overlay designs."
+            ),
+        ),
         K::VTubeStudio => (
             C::Camera,
             tr!(

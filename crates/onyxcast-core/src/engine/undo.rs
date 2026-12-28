@@ -184,6 +184,7 @@ impl Engine<'_> {
             }
 
             C::AddScene => Record::new(What::AddScene, "").outside().into(),
+            C::AddScenes(_) => Record::new(What::AddDesign, "").outside().into(),
             C::RemoveScene(id) => scene(What::RemoveScene, *id).into(),
             C::DuplicateScene(id) => scene(What::DuplicateScene, *id).into(),
             C::MoveScene(id, _) => scene(What::Order, *id).into(),
@@ -335,6 +336,7 @@ impl Engine<'_> {
 
             // Views, windows and what is asked for.
             C::ListUsedFiles
+            | C::ListDesignParts
             | C::AttachPreview { .. }
             | C::ResizePreview { .. }
             | C::SetPreviewBackground(_)

@@ -237,6 +237,7 @@ pub(crate) fn source_type(wheels: Arc<Wheels>) -> FrameSourceType {
         name: tr!("Spin Wheel"),
         settings,
         hides: Some(|s, name| matches!(name, "color_1" | "color_2") && s.string("colors") != "two"),
+        gpu: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let shared = Shared::new(State::default());
             wheels.add(&shared);

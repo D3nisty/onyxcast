@@ -68,6 +68,9 @@ mod multiview;
 mod names;
 mod notices;
 mod now_playing;
+mod overlay_preview;
+mod overlay_window;
+mod overlays;
 mod platforms;
 mod plugins;
 mod pngtuber;
@@ -78,6 +81,7 @@ mod raid_history;
 mod remote;
 mod saved;
 mod scene_switch;
+mod scenery_source;
 mod selective;
 mod services;
 mod settings_window;
@@ -197,6 +201,8 @@ pub(crate) struct Shell {
     /// What a League of Legends game sets off (`docs/concept.md` §5.41).
     convert: convert::State,
     missing: missing::State,
+    /// The overlay designs (`docs/concept.md` §5.53).
+    overlays: overlay_window::State,
     lol_auto: lol_auto::State,
     tray: tray::State,
     /// The setup wizard (`docs/concept.md` §5.28).
@@ -448,6 +454,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         chat_bot: chat_bot::State::default(),
         convert: convert::State::default(),
         missing: missing::State::default(),
+        overlays: overlay_window::State::default(),
         lol_auto: lol_auto::State::default(),
         tray: tray::State::default(),
         wizard: wizard::State::default(),
@@ -582,6 +589,8 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         if let Some(window) = shell.transition_window.borrow_mut().take() {
             let _ = window.hide();
         }
+        overlay_window::close(shell);
+        shell.overlays.window.borrow_mut().take();
         if let Some(window) = shell.item_transitions.window.borrow_mut().take() {
             let _ = window.hide();
         }
@@ -681,6 +690,7 @@ app_window!(
     ChatBotWindow,
     LolAutoWindow,
     MissingWindow,
+    OverlayWindow,
     ConvertWindow,
     AlertWindow,
     WizardWindow,
@@ -720,6 +730,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.convert.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.overlays.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.missing.window.borrow() {
@@ -819,6 +832,7 @@ impl Shell {
         alert_window::refresh_texts(self);
         convert::refresh_texts(self);
         missing::refresh_texts(self);
+        overlay_window::refresh_texts(self);
         lol_auto::refresh_texts(self);
         tray::update(self);
         wizard::refresh_texts(self);
@@ -846,6 +860,7 @@ pub(crate) fn frame_sources(
         train_source::source_type(widgets.names.clone()),
         wheel_source::source_type(widgets.wheels.clone()),
         jar_source::source_type(widgets.names.clone()),
+        scenery_source::source_type(),
     ]
 }
 
@@ -996,6 +1011,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     app.on_set_lock_preview(|on| defer(move |shell| set_lock_preview(shell, on)));
     app.on_set_switcher(|on| defer(move |shell| scene_switch::switch(shell, on)));
     app.on_show_switcher(|| defer(scene_switch::open));
+    app.on_show_overlays(|| defer(overlay_window::open));
     app.on_unhide_audio(|| defer(unhide_audio));
     app.on_add_source({
         let commands = commands.clone();
@@ -1304,6 +1320,7 @@ fn apply(shell: &Shell, event: Event) {
                 app.set_recording_stopping(stopping);
                 app.set_recording_paused(paused);
             });
+            overlay_window::air_changed(shell);
             match state {
                 RecordingState::Recording {
                     since,
@@ -1403,6 +1420,7 @@ fn apply(shell: &Shell, event: Event) {
             lol_auto::collection_changed(shell, &name);
             settings_window::collection_changed(shell, name);
         }
+        Event::DesignParts(parts) => overlay_window::listed(shell, parts),
         Event::UsedFiles { files, opened } => missing::used(shell, files, opened),
         Event::Selected(item) => {
             shell.selected.set(item);

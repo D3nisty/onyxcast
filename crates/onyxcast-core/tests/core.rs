@@ -1206,6 +1206,7 @@ fn test_frame_source() -> FrameSourceType {
             default: 48,
         }],
         hides: None,
+        gpu: false,
         create: std::sync::Arc::new(|sink| Box::new(Red(sink))),
     }
 }

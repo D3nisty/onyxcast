@@ -28,6 +28,7 @@ mod captions;
 mod chime;
 mod collections;
 mod convert;
+mod designs;
 mod destinations;
 mod engine;
 mod enhanced;
@@ -87,6 +88,7 @@ pub use collections::{
     obs_browser_docks, obs_collections,
 };
 pub use convert::{ConvertError, OldRecording, convert_to_mp4, old_recordings};
+pub use designs::{DesignParts, Held, NewItem, NewScene, NewScenes, NewSource, Spot};
 pub use destinations::{
     Destination, DestinationInfo, DestinationState, DestinationStats, MAIN_DESTINATION,
     MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,
@@ -133,6 +135,7 @@ pub use onyxcast_obs::{
     SettingsView, Transform, Turn,
 };
 pub use onyxcast_obs::{CutError, cut_video, move_to_recycle_bin};
+pub use onyxcast_obs::{Design, Scenery};
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use onyxcast_obs::{MediaState, PLAYLIST_SOURCE};
@@ -160,8 +163,8 @@ pub use settings::{
 };
 pub use sources::{
     CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, JAR_SOURCE, LABEL_SOURCE,
-    LOL_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SourceKind, TIMER_SOURCE, TRAIN_SOURCE,
-    WHEEL_SOURCE,
+    LOL_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SCENERY_SOURCE, SourceKind, TIMER_SOURCE,
+    TRAIN_SOURCE, WHEEL_SOURCE,
 };
 pub use speech::{SpeechSettings, SpeechText};
 pub use stream_services::{
@@ -422,6 +425,10 @@ pub enum Command {
         name: String,
         settings: String,
     },
+    /// Makes whole scenes at once (an overlay design).
+    AddScenes(Box<NewScenes>),
+    /// Asks for [`Event::DesignParts`].
+    ListDesignParts,
     /// Shows this scene in the current one (see [`SceneInfo::nestable`]).
     AddSceneSource(SceneId),
     /// Makes a group of these sources of the current scene, where the
@@ -1269,6 +1276,8 @@ impl Command {
                 "CreateSource {{ scene: {scene:?}, kind: {kind:?}, name: {name:?}, settings: {:?} }}",
                 Redacted(settings)
             ),
+            // Its texts are the user's.
+            Self::AddScenes(new) => format!("AddScenes {{ {} }}", new.scenes.len()),
             Self::SetProperty { item, name, value } => format!(
                 "SetProperty {{ item: {item}, name: {name:?}, value: {:?} }}",
                 LoggedValue(value)
@@ -1487,6 +1496,9 @@ pub enum Event {
     /// [`Command::AddFileTransition`] added this transition; it is the
     /// current one. Its state was sent before.
     FileTransitionAdded(String),
+    /// What there is for a design's scenes, asked for with
+    /// [`Command::ListDesignParts`].
+    DesignParts(DesignParts),
     /// The transitions asked for with [`Command::ShowItemTransitions`],
     /// sent again when they change; `None` when their source is gone.
     ItemTransitions(Option<ItemTransitions>),

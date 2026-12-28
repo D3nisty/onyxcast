@@ -648,6 +648,18 @@ impl SceneItem {
             sys::obs_sceneitem_set_bounds(self.as_ptr(), &bounds);
         }
     }
+
+    /// Covers a `width`×`height` box with the item (keeping its aspect
+    /// ratio); what sticks out is cut off. [`SceneItem::place`] then places
+    /// the box.
+    pub fn fill_box(&self, width: f32, height: f32) {
+        self.fit_inside(width, height);
+        // SAFETY: the item is live.
+        unsafe {
+            sys::obs_sceneitem_set_bounds_type(self.as_ptr(), sys::OBS_BOUNDS_SCALE_OUTER);
+            sys::obs_sceneitem_set_bounds_crop(self.as_ptr(), true);
+        }
+    }
 }
 
 /// A rectangle on the canvas, in canvas pixels.

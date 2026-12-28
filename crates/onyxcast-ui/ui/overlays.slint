@@ -1,0 +1,372 @@
+// The window for overlay designs (docs/concept.md §5.53): a look, its
+// colours and the scenes to be made with it, each as a small picture that
+// follows every change. "Add scenes" makes them, in one step.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { ColorPicker } from "color_picker.slint";
+
+export struct OverlayTheme {
+    name: string,
+    picture: image,
+}
+
+export struct OverlayPart {
+    name: string,
+    picture: image,
+    on: bool,
+}
+
+export struct OverlayColor {
+    name: string,
+    hex: string,
+    value: color,
+}
+
+component Label inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.size-sm;
+    wrap: word-wrap;
+}
+
+// A picture with its name below, to be picked.
+component Card inherits Rectangle {
+    in property <string> name;
+    in property <image> picture;
+    in property <bool> on;
+    callback clicked();
+
+    border-radius: Theme.radius-md;
+    border-width: root.on ? 2px : Theme.hairline;
+    border-color: root.on ? Theme.accent : touch.has-hover || focus.has-focus ? Theme.fg-muted : Theme.border;
+    background: Theme.bg-raised;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    // Below the touch area, or it would take the clicks.
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Image {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px - Theme.row-height;
+        source: root.picture;
+        image-fit: contain;
+    }
+    HorizontalLayout {
+        y: parent.height - Theme.row-height - 2px;
+        height: Theme.row-height;
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        spacing: Theme.space-xs;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.name;
+            color: root.on ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.on: Text {
+            text: Icons.check;
+            color: Theme.accent;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+export component OverlayWindow inherits Window {
+    in property <[OverlayTheme]> themes;
+    in property <int> theme;
+    in property <[OverlayPart]> parts;
+    // How many of them are chosen.
+    in property <int> chosen;
+    // Height by width of the canvas.
+    in property <float> shape: 0.5625;
+    in property <[OverlayColor]> colors;
+    in property <bool> own-colors;
+    in-out property <int> open-color: -1;
+    // "None", then the sources there are.
+    in property <[string]> cameras;
+    in property <int> camera;
+    in property <[string]> games;
+    in property <int> game;
+    in property <bool> moves;
+    in property <bool> alerts;
+    // What is live stays: the scenes are only added.
+    in property <bool> on-air;
+    callback pick-theme(int);
+    callback toggle-part(int);
+    callback pick-color(int, color);
+    callback enter-color(int, string);
+    callback reset-colors();
+    callback choose-camera(int);
+    callback choose-game(int);
+    callback set-moves(bool);
+    callback set-alerts(bool);
+    callback add();
+    callback close-window();
+
+    title: @tr("Overlay designs");
+    preferred-width: 720px;
+    preferred-height: 720px;
+    min-width: 320px;
+    min-height: 260px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: content.preferred-height;
+
+            // Brings a list that opened (its top in the window and its
+            // height) into view.
+            function reveal(top: length, height: length) {
+                self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+            }
+
+            content := VerticalLayout {
+                // As many cards beside each other as fit.
+                property <length> room: scroll.visible-width - Theme.space-md;
+                property <length> gap: Theme.space-sm;
+                property <int> across: max(2, min(6, floor((self.room + self.gap) / (200px + self.gap))));
+                property <length> card: (self.room + self.gap) / self.across - self.gap;
+                property <length> theme-tall: self.card * 0.5625 + Theme.row-height + 4px;
+                property <length> part-tall: (self.card - 8px) * min(root.shape, 1.2) + Theme.row-height + 8px;
+
+                width: scroll.visible-width;
+                padding-right: Theme.space-md;
+                padding-bottom: Theme.space-sm;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                Label {
+                    text: @tr("Finished scenes in one look, made of Onyxcast's own sources. Everything in them can be moved and changed afterwards.");
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Design");
+                    }
+                    Rectangle {
+                        height: ceil(root.themes.length / content.across) * (content.theme-tall + content.gap) - content.gap;
+                        for theme[i] in root.themes: Card {
+                            x: mod(i, content.across) * (content.card + content.gap);
+                            y: floor(i / content.across) * (content.theme-tall + content.gap);
+                            width: content.card;
+                            height: content.theme-tall;
+                            name: theme.name;
+                            picture: theme.picture;
+                            on: i == root.theme;
+                            clicked => {
+                                root.pick-theme(i);
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Colours");
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-xs;
+                        for color[i] in root.colors: Rectangle {
+                            horizontal-stretch: 1;
+                            min-width: 40px;
+                            height: Theme.control-height;
+                            border-radius: Theme.radius-sm;
+                            border-width: root.open-color == i ? 2px : Theme.hairline;
+                            border-color: root.open-color == i ? Theme.accent : Theme.border;
+                            background: color.value;
+                            accessible-role: button;
+                            accessible-label: color.name;
+                            accessible-value: color.hex;
+                            accessible-action-default => {
+                                root.open-color = root.open-color == i ? -1 : i;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.open-color = root.open-color == i ? -1 : i;
+                                }
+                            }
+                        }
+                        Button {
+                            text: @tr("Back to the design's colours");
+                            icon: Icons.reset;
+                            flat: true;
+                            tooltip: self.text;
+                            enabled: root.own-colors;
+                            clicked => {
+                                root.reset-colors();
+                            }
+                        }
+                    }
+                    for color[i] in root.colors: VerticalLayout {
+                        if root.open-color == i: VerticalLayout {
+                            padding-top: Theme.space-xs;
+                            spacing: 2px;
+                            Label {
+                                text: color.name;
+                            }
+                            ColorPicker {
+                                max-width: 320px;
+                                label: color.name;
+                                value: color.value;
+                                hex: color.hex;
+                                changed(c) => {
+                                    root.pick-color(i, c);
+                                }
+                                hex-entered(text) => {
+                                    root.enter-color(i, text);
+                                }
+                            }
+                        }
+                    }
+                    Toggle {
+                        height: Theme.row-height;
+                        text: @tr("Moving backgrounds");
+                        checked: root.moves;
+                        controlled: true;
+                        toggled => {
+                            root.set-moves(!root.moves);
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Scenes to add");
+                    }
+                    Rectangle {
+                        height: ceil(root.parts.length / content.across) * (content.part-tall + content.gap) - content.gap;
+                        for part[i] in root.parts: Card {
+                            x: mod(i, content.across) * (content.card + content.gap);
+                            y: floor(i / content.across) * (content.part-tall + content.gap);
+                            width: content.card;
+                            height: content.part-tall;
+                            name: part.name;
+                            picture: part.picture;
+                            on: part.on;
+                            clicked => {
+                                root.toggle-part(i);
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Your camera");
+                    }
+                    Choice {
+                        label: @tr("Your camera");
+                        options: root.cameras;
+                        current: root.camera;
+                        chosen(i) => {
+                            root.choose-camera(i);
+                        }
+                        opened(top, height) => {
+                            scroll.reveal(top, height);
+                        }
+                    }
+                    if root.cameras.length < 2: Label {
+                        text: @tr("There is no camera in your scenes yet. Add it first if it should get a frame.");
+                    }
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("Game or screen");
+                    }
+                    Choice {
+                        label: @tr("Game or screen");
+                        options: root.games;
+                        current: root.game;
+                        chosen(i) => {
+                            root.choose-game(i);
+                        }
+                        opened(top, height) => {
+                            scroll.reveal(top, height);
+                        }
+                    }
+                    if root.game == 0: Label {
+                        text: @tr("Without one, add your game to the scene later and move it to the bottom of the list.");
+                    }
+                }
+                Toggle {
+                    height: Theme.row-height;
+                    text: @tr("Alerts in the same font and colours");
+                    checked: root.alerts;
+                    controlled: true;
+                    toggled => {
+                        root.set-alerts(!root.alerts);
+                    }
+                }
+            }
+        }
+
+        if root.on-air: Label {
+            text: @tr("You are live or recording: the scenes are added, but the picture stays as it is.");
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.space-xs;
+            Button {
+                text: @tr("Close");
+                clicked => {
+                    root.close-window();
+                }
+            }
+            Button {
+                text: @tr("Add scenes");
+                primary: true;
+                enabled: root.chosen > 0;
+                clicked => {
+                    root.add();
+                }
+            }
+        }
+    }
+}

@@ -897,6 +897,8 @@ impl<'a> Engine<'a> {
                 name,
                 settings,
             } => self.create_source(scene, kind, &name, &settings),
+            C::AddScenes(new) => self.add_scenes(&new),
+            C::ListDesignParts => self.list_design_parts(),
             C::AddSceneSource(id) => self.add_scene_source(id),
             C::GroupSources(items) => self.group_sources(&items),
             C::Ungroup(id) => self.ungroup(id),
@@ -2913,6 +2915,7 @@ mod bandwidth;
 mod browser_docks;
 mod cameras;
 mod captions;
+mod designs;
 mod dragging;
 mod editing;
 mod enhanced;

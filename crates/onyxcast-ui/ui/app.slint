@@ -605,6 +605,8 @@ export global App {
     in property <string> switcher-status;
     callback set-switcher(bool);
     callback show-switcher();
+    // The window with finished overlay designs.
+    callback show-overlays();
     // Whether redeemed channel points do something here, and the window
     // with the rewards.
     in property <bool> reward-actions-on: true;

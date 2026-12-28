@@ -141,6 +141,7 @@ pub(crate) fn source_type(feed: Arc<NamesFeed>) -> FrameSourceType {
         name: tr!("The Jar"),
         settings,
         hides: None,
+        gpu: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let (orders, inbox) = mpsc::channel();
             let source = JarSource {

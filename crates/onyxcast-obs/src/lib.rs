@@ -71,6 +71,7 @@ mod remux;
 mod restore;
 mod runtime;
 mod safe_areas;
+mod scenery;
 mod screenshot;
 mod selective;
 mod source_recording;
@@ -144,6 +145,7 @@ pub use remote::{MediaCommand, MediaState, free_disk_space, memory_used, source_
 pub use remux::{RemuxError, remux};
 pub use restore::ItemsChange;
 pub use runtime::RuntimePaths;
+pub use scenery::{Design, Scenery};
 pub use screenshot::Screenshot;
 pub use selective::WITHHELD_FILTER;
 pub use source_recording::SourceRecording;

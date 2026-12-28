@@ -144,6 +144,7 @@ pub(crate) fn source_type(feed: Arc<NamesFeed>) -> FrameSourceType {
         name: tr!("Stream Label"),
         settings,
         hides: Some(|settings, name| hides(Shows::from_id(&settings.string("shows")), name)),
+        gpu: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let (style, styles) = mpsc::channel();
             let source = LabelSource {

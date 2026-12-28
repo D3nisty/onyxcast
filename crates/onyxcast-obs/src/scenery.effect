@@ -1,0 +1,240 @@
+// Backgrounds, frames and panels (scenery.rs beside this file). Colours are
+// as stored (sRGB) and the result has straight alpha, as libobs blends
+// sources that say nothing else.
+
+uniform float4x4 ViewProj;
+// The size of the picture in pixels.
+uniform float2 size;
+// Where the movement is, from 0 to 1; what is at 1 is what was at 0, so it
+// goes round without a jump.
+uniform float turn;
+uniform float4 base;
+uniform float4 first;
+uniform float4 second;
+// Frames and panels: the line's width and the corners' radius in pixels.
+uniform float line_width;
+uniform float corner;
+// The corners are cut instead of round.
+uniform float cut;
+// How far the light around the line reaches, in pixels.
+uniform float glow;
+
+#define TAU 6.28318531
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv = v_in.uv;
+	return v_out;
+}
+
+float hash(float2 p)
+{
+	float3 q = frac(float3(p.x, p.y, p.x) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return frac((q.x + q.y) * q.z);
+}
+
+// So wide gradients show no steps.
+float3 dithered(float3 colour, float2 uv)
+{
+	return saturate(colour + (hash(uv * size) - 0.5) / 255.0);
+}
+
+// Coordinates as high as the picture, 0 in the middle.
+float2 centred(float2 uv)
+{
+	return (uv - 0.5) * float2(size.x / size.y, 1.0);
+}
+
+float blob(float2 p, float2 at, float reach)
+{
+	float2 d = (p - at) / reach;
+	return exp(-dot(d, d));
+}
+
+// Soft lights that drift.
+float4 PSAurora(VertData v_in) : TARGET
+{
+	float2 p = centred(v_in.uv);
+	float t = turn * TAU;
+	float a = blob(p, float2(-0.55 + 0.18 * sin(t * 3.0), -0.28 + 0.12 * cos(t * 2.0)), 0.55);
+	float b = blob(p, float2(0.60 + 0.15 * cos(t * 2.0), 0.30 + 0.14 * sin(t * 3.0)), 0.60);
+	float c = blob(p, float2(0.25 * sin(t * 2.0 + 1.0), -0.45 + 0.10 * sin(t * 4.0)), 0.40);
+	float3 colour = lerp(base.rgb, first.rgb, a * 0.75);
+	colour = lerp(colour, second.rgb, b * 0.70);
+	colour = lerp(colour, lerp(first.rgb, second.rgb, 0.5), c * 0.35);
+	return float4(dithered(colour, v_in.uv), 1.0);
+}
+
+// A grid that runs to the horizon, and a sun behind it.
+float4 PSGrid(VertData v_in) : TARGET
+{
+	float2 p = centred(v_in.uv);
+	float horizon = 0.10;
+	float3 colour = lerp(base.rgb, first.rgb, 0.35 * saturate(1.0 - abs(p.y - horizon) * 2.2));
+	float2 s = p - float2(0.0, -0.10);
+	float away = length(s) - 0.24;
+	float px = 1.0 / size.y;
+	float slats = 1.0;
+	if (s.y > 0.0)
+		slats = smoothstep(0.0, 2.0 * px, abs(frac(s.y * 22.0) - 0.5) / 22.0 - s.y * 0.045);
+	float sun = saturate(0.5 - away / (1.5 * px)) * slats * step(p.y, horizon);
+	colour = lerp(colour, second.rgb, 0.35 * exp(-max(away, 0.0) * 7.0) * step(p.y, horizon));
+	colour = lerp(colour, lerp(first.rgb, second.rgb, saturate(0.5 - s.y * 2.0)), sun);
+	if (p.y > horizon) {
+		float depth = 0.16 / (p.y - horizon + 0.004);
+		float2 g = float2(p.x * depth * 5.0, depth * 5.0 + turn * 60.0);
+		float2 width = fwidth(g) * 0.9 + 0.012;
+		float2 near = abs(frac(g - 0.5) - 0.5);
+		float2 lines = saturate(1.0 - near / width);
+		float strength = max(lines.x, lines.y) * saturate((p.y - horizon) * 7.0);
+		float light = exp(-min(near.x, near.y) * 9.0) * 0.18 * saturate((p.y - horizon) * 4.0);
+		colour = lerp(base.rgb, first.rgb, saturate(strength * 0.9 + light));
+	}
+	return float4(dithered(colour, v_in.uv), 1.0);
+}
+
+// Bubbles that rise.
+float4 PSBubbles(VertData v_in) : TARGET
+{
+	float3 colour = lerp(first.rgb, second.rgb, saturate(v_in.uv.y * 0.8 + v_in.uv.x * 0.2));
+	colour = lerp(colour, base.rgb, base.a * 0.55);
+	float px = 1.0 / size.y;
+	for (int layer = 0; layer < 3; layer++) {
+		float cells = 3.0 + layer * 2.0;
+		float2 p = float2(v_in.uv.x * size.x / size.y, v_in.uv.y) * cells;
+		// Whole cells in one turn, so it closes.
+		p.y += turn * (8.0 - layer * 2.0) * 2.0;
+		float2 cell = floor(p);
+		float row = cell.y - floor(cell.y / 16.0) * 16.0;
+		for (int side = -1; side <= 1; side++) {
+			float2 at = float2(cell.x + side, row) + layer * 57.0;
+			float chance = hash(at);
+			float2 middle = float2(cell.x + side + 0.5 + 0.35 * (hash(at + 7.7) - 0.5)
+				+ 0.12 * sin(turn * TAU * 6.0 + chance * TAU),
+				cell.y + 0.5 + 0.34 * (hash(at + 13.9) - 0.5));
+			// It stays in its row.
+			float radius = 0.09 + 0.23 * hash(at + 3.1);
+			float away = length(p - middle) - radius;
+			float edge = px * cells;
+			float disc = saturate(0.5 - away / edge);
+			float rim = saturate(1.0 - abs(away + 0.02) / 0.025);
+			if (chance > 0.35)
+				colour = lerp(colour, float3(1.0, 1.0, 1.0), disc * 0.13 + rim * disc * 0.22);
+		}
+	}
+	return float4(dithered(colour, v_in.uv), 1.0);
+}
+
+// Slanted bands.
+float4 PSStripes(VertData v_in) : TARGET
+{
+	float2 p = centred(v_in.uv);
+	float along = p.x * 0.80 + p.y * 0.60;
+	float across = along * 3.0 - turn * 12.0;
+	float wide = abs(frac(across) - 0.5) * 2.0;
+	float soft = fwidth(across) * 2.0;
+	float band = smoothstep(0.62 - soft, 0.62 + soft, wide);
+	float thin = saturate(1.0 - abs(wide - 0.50) / (soft + 0.012));
+	float3 colour = lerp(base.rgb, first.rgb, 0.10 + 0.16 * band);
+	float side = smoothstep(0.15, 1.05, abs(along) + 0.25 * p.y);
+	colour = lerp(colour, lerp(first.rgb, second.rgb, saturate(v_in.uv.x)), side * (0.25 + 0.45 * band));
+	colour = lerp(colour, second.rgb, thin * 0.55 * side);
+	return float4(dithered(colour, v_in.uv), 1.0);
+}
+
+// Stars in front of two clouds of colour.
+float4 PSStars(VertData v_in) : TARGET
+{
+	float2 p = centred(v_in.uv);
+	float t = turn * TAU;
+	float haze = blob(p, float2(-0.35 + 0.08 * sin(t), 0.15), 0.60) * 0.40;
+	float far = blob(p, float2(0.45, -0.20 + 0.06 * cos(t)), 0.55) * 0.35;
+	float3 colour = lerp(lerp(base.rgb, first.rgb, haze), second.rgb, far);
+	for (int layer = 0; layer < 3; layer++) {
+		float cells = 14.0 + layer * 12.0;
+		float2 q = float2(v_in.uv.x * size.x / size.y, v_in.uv.y) * cells + layer * 31.0;
+		float2 cell = floor(q);
+		float chance = hash(cell);
+		float2 at = 0.2 + 0.6 * float2(hash(cell + 11.3), hash(cell + 5.9));
+		float radius = (0.05 + 0.05 * hash(cell + 2.2)) * (1.0 + layer * 0.25);
+		float shine = saturate(1.0 - length(frac(q) - at) / radius);
+		float twinkle = 0.55 + 0.45 * sin(t * floor(8.0 + 16.0 * hash(cell + 9.1)) + chance * TAU);
+		if (chance > 0.55)
+			colour += shine * shine * twinkle * (0.9 - layer * 0.2);
+	}
+	return float4(dithered(colour, v_in.uv), 1.0);
+}
+
+// Two colours, calm.
+float4 PSPlain(VertData v_in) : TARGET
+{
+	float2 p = centred(v_in.uv);
+	float way = saturate(0.5 + (p.x * 0.45 + p.y * 0.55) + 0.06 * sin(turn * TAU));
+	float3 colour = lerp(first.rgb, second.rgb, smoothstep(0.0, 1.0, way));
+	float dark = saturate(0.55 + 0.35 * length(p));
+	colour = lerp(colour, base.rgb, dark);
+	return float4(dithered(colour, v_in.uv), 1.0);
+}
+
+// The way to the box's edge, negative inside; the corners are round or cut.
+float box(float2 p, float2 room, float radius)
+{
+	float2 q = abs(p) - room;
+	if (cut > 0.5) {
+		float slanted = (q.x + q.y + radius) * 0.70710678;
+		return max(max(q.x, q.y), slanted);
+	}
+	q += radius;
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+// Both colours along the edge; the light goes round.
+float3 edge_colour(float2 p)
+{
+	float way = atan2(p.y, p.x) / TAU + turn * 12.0;
+	return lerp(first.rgb, second.rgb, 0.5 + 0.5 * sin(way * TAU));
+}
+
+float4 edged(float2 uv, float inside)
+{
+	float2 p = (uv - 0.5) * size;
+	float2 room = size * 0.5 - glow - 1.0;
+	float away = box(p, room, min(corner, min(room.x, room.y)));
+	float shape = saturate(0.5 - away);
+	float hole = saturate(0.5 - (away + line_width));
+	float rim = shape - hole;
+	float light = glow > 0.5 ? exp(-max(away, 0.0) * 3.2 / glow) * saturate(1.0 - away / glow) * 0.55 * (1.0 - shape) : 0.0;
+	float3 lit = edge_colour(p);
+	float alpha = max(rim, light) * lerp(first.a, second.a, 0.5);
+	float below = hole * inside;
+	float all = alpha + below * (1.0 - alpha);
+	float3 colour = (lit * alpha + base.rgb * below * (1.0 - alpha)) / max(all, 0.0001);
+	return float4(colour, all);
+}
+
+float4 PSFrame(VertData v_in) : TARGET
+{
+	return edged(v_in.uv, 0.0);
+}
+
+float4 PSPanel(VertData v_in) : TARGET
+{
+	return edged(v_in.uv, base.a);
+}
+
+technique Aurora  { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSAurora(v_in); } }
+technique Grid    { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSGrid(v_in); } }
+technique Bubbles { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSBubbles(v_in); } }
+technique Stripes { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSStripes(v_in); } }
+technique Stars   { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSStars(v_in); } }
+technique Plain   { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSPlain(v_in); } }
+technique Frame   { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSFrame(v_in); } }
+technique Panel   { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSPanel(v_in); } }

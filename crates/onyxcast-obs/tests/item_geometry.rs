@@ -146,6 +146,7 @@ fn boxes_are_where_libobs_draws() {
         name: "Pattern",
         settings: Vec::new(),
         hides: None,
+        gpu: false,
         create: Arc::new(pattern),
     });
     {

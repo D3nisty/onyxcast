@@ -1077,6 +1077,22 @@ Viewers ask for a video and it plays in the stream, as Streamlabs' "Media Share"
 
 **Testing:** `tools/video-mock.mjs` stands in for both sites (`ONYXCAST_VIDEO_MOCK`, debug builds only; its head lists the made-up videos); `cargo test -p onyxcast-core --test video_page -- --ignored` plays a page with libobs.
 
+### 5.53 Overlay designs
+
+Finished scenes in one look, as the overlay themes of Streamlabs, but made of Onyxcast's own sources and without downloads: no picture or video file belongs to a design, everything can be moved and changed afterwards, and it fits any canvas.
+
+- **The window** (`ui/overlays.slint`, `overlay_window.rs`; the palette below the scene list, or a scene's menu): pick one of six designs, change its three colours, pick the scenes, the camera and the game. Small pictures of the scenes follow every change. "Add scenes" makes them in one step that undo takes away as one.
+- **A design** (`overlays.rs`) is a background, three colours, a font and a kind of corners. **The scenes:** Starting soon (countdown that starts with the scene), Game with camera, Just chatting (camera and chat; one below the other on an upright canvas), Break, The end (credits). Scenes there are stay as they are; names in use get a number.
+- **Camera and game** are sources there are already, shown in the new scenes too (a camera opens only once). The app never opens a camera or a game capture by itself for this. Without a camera its frame is left out.
+- **While live or recording** the scenes are only added; the picture stays. In studio mode the first one comes into the preview.
+- **Alerts** can get the same font and colours (off at first; the default look of §5.7 changes, which undo doesn't cover, as for all settings).
+- **The source "Background & Frame"** (`scenery`, `scenery_source.rs`): six backgrounds, a frame for a camera or a game and a panel to put text on, also for scenes of one's own. The graphics card paints it (`onyxcast-obs/src/scenery.rs`, `scenery.effect`): a type of §5.37's kind with `gpu: true` hands over what it shows once and costs the processor nothing after that. All movement closes after two minutes, so it never jumps. The shader is compiled when the first such source comes and goes with the last.
+- **Round frames:** a camera's corners can't be cut off without a filter on the camera itself, which would change it everywhere. So the line lies over the picture's edge, and its corners are only as large as the line can cover.
+- **The core** knows nothing of designs: `Command::AddScenes` takes scenes with their sources, places and settings (`designs.rs`), `Command::ListDesignParts` asks for the canvas, cameras and games there are.
+- The small pictures are drawn by the processor (`overlay_preview.rs`), a little simpler than the shader. A change to a background belongs in both.
+
+**Testing:** `cargo test -p onyxcast-core --test designs -- --ignored` paints every background and undoes the scenes; with `ONYXCAST_DESIGN_SHOTS` set to a folder it leaves the pictures there, as does the unit test of `overlay_preview.rs`.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
