@@ -67,12 +67,19 @@ pub(crate) struct State {
     pick: RefCell<Option<Binding>>,
 }
 
+/// The app's actions there are on this system.
+fn actions() -> impl Iterator<Item = HotkeyAction> {
+    HotkeyAction::ALL
+        .into_iter()
+        .filter(|&a| !(crate::MAC && a == HotkeyAction::ToggleVirtualCamera))
+}
+
 /// Every bound hotkey: the app's actions, then the scenes and the quick
 /// transitions of the collection, and the camera presets.
 fn bound(shell: &Shell) -> Vec<(Binding, String)> {
     let settings = shell.settings.borrow();
-    let actions = (HotkeyAction::ALL.into_iter())
-        .filter_map(|a| Some((Binding::Action(a), settings.hotkeys.get(a)?.to_owned())));
+    let actions =
+        actions().filter_map(|a| Some((Binding::Action(a), settings.hotkeys.get(a)?.to_owned())));
     let scenes = shell.hotkey_state.scenes.borrow();
     let scenes = (scenes.iter()).filter_map(|s| Some((Binding::Scene(s.id), s.hotkey.clone()?)));
     let items = shell.hotkey_state.items.borrow();
@@ -246,7 +253,7 @@ pub(crate) fn named(shell: &Shell) -> Vec<(String, Binding)> {
         let name = format!("camera_preset.{}", p.name);
         (name, Binding::CameraPreset(p.id.clone()))
     });
-    (HotkeyAction::ALL.into_iter())
+    actions()
         .map(|a| (a.key().to_owned(), Binding::Action(a)))
         .chain((scenes.iter()).map(|s| (format!("scene.{}", s.name), Binding::Scene(s.id))))
         .chain(items)
@@ -321,7 +328,7 @@ fn entries(
         value: hotkeys.get(a).unwrap_or_default().to_owned(),
         foldable: false,
     };
-    let mut actions: Vec<HotkeyAction> = HotkeyAction::ALL.to_vec();
+    let mut actions: Vec<HotkeyAction> = actions().collect();
     actions.sort_by_key(|a| match a {
         HotkeyAction::ToggleMute(c) => AudioChannel::ALL.iter().position(|x| x == c),
         _ => None,
@@ -748,7 +755,7 @@ mod tests {
             .collect();
         assert_eq!(audio, channels.iter().collect::<Vec<_>>());
         // Every action is listed once.
-        for action in HotkeyAction::ALL {
+        for action in actions() {
             let n = list
                 .iter()
                 .filter(|e| e.binding == Binding::Action(action))

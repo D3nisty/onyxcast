@@ -173,6 +173,7 @@ pub(crate) fn checked_update(source: &Source, changes: &Data) -> Option<Data> {
 }
 
 /// Takes damaged pictures out of saved sources and their filters, in place.
+/// To be called for all that libobs is going to load.
 ///
 /// # Safety
 /// `sources` must be a live array that nothing else uses meanwhile.
@@ -190,7 +191,10 @@ pub(crate) unsafe fn clean_saved(sources: *mut sys::obs_data_array_t) {
                 clean_saved(filters);
                 sys::obs_data_array_release(filters);
             }
-            let Some(key) = picture_key(&text(source.as_ptr(), c"id")) else {
+            let id = text(source.as_ptr(), c"id");
+            #[cfg(target_os = "macos")]
+            crate::mac::browser::prepare(&id);
+            let Some(key) = picture_key(&id) else {
                 continue;
             };
             let settings = sys::obs_data_get_obj(source.as_ptr(), c"settings".as_ptr());

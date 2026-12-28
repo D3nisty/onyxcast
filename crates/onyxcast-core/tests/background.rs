@@ -7,7 +7,7 @@
 //! No audio device is opened. What the filter does to a picture is tested in
 //! `onyxcast-obs`.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -61,7 +61,7 @@ fn names(filters: &SourceFilters) -> Vec<&str> {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn it_is_offered_changed_and_saved() {
     let dir = std::env::temp_dir().join(format!("onyxcast-background-{}", std::process::id()));
     let (tx, rx) = mpsc::channel();

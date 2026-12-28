@@ -7,7 +7,7 @@
 //! No sound, camera or window: the clip is silent and not monitored, and
 //! both audio channels are off.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -149,7 +149,7 @@ fn silence(path: &Path, ms: u32) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn viewers_change_the_scenes_for_a_while() {
     let dir = std::env::temp_dir().join(format!("onyxcast-rewards-{}", std::process::id()));
     let scenes = dir.join("scenes");

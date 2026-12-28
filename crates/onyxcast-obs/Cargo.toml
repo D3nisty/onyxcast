@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 log = "0.4.35"
-object = { version = "0.41.1", default-features = false, features = ["read_core", "pe", "std"] }
+object = { version = "0.41.1", default-features = false, features = ["read_core", "macho", "pe", "std"] }
 onyxcast-obs-sys.workspace = true
 png = "0.18.1"
 
@@ -35,6 +35,40 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The versions Slint and rfd bring along anyway.
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+libc = "0.2.191"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-text = "0.3.2"
+objc2-foundation = "0.3.2"
+security-framework = "3.7.0"
+
+# Tests that need the main thread, see `tests/main_thread`.
+[[test]]
+name = "display"
+harness = false
+
+[[test]]
+name = "multiview"
+harness = false
+
+[[test]]
+name = "projector"
+harness = false
+
+[[test]]
+name = "record"
+harness = false
+
+[[test]]
+name = "web_tooltip"
+harness = false
 
 [lints]
 workspace = true

@@ -2,14 +2,15 @@
 //! YouTube Music, Apple Music, a browser or any other player that tells
 //! Windows what it plays (the media keys overlay), as a card with the
 //! cover, title, artist, time and a progress bar. No browser and no
-//! accounts: Windows' media sessions (GSMTC) give everything.
+//! accounts: Windows' media sessions (GSMTC) give everything. On a Mac
+//! Spotify and Music are asked (`mac/players.rs`).
 //!
 //! One thread watches the media sessions for every Now Playing source;
 //! each source has a thread that picks a player and draws its card.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use onyxcast_core::{
     Frame, FrameSink, FrameSource, FrameSourceType, LiveChoices, Setting, SettingsView,
@@ -23,6 +24,7 @@ use crate::draw::{Canvas, Glyphs, Ink, rgba};
 pub(crate) const NOW_PLAYING_SOURCE: &str = onyxcast_core::NOW_PLAYING_SOURCE;
 
 /// How often the media sessions are read.
+#[cfg(windows)]
 const POLL: Duration = Duration::from_millis(500);
 /// Redraws while the card moves (bars, time, fading), and otherwise.
 const TICK: Duration = Duration::from_millis(33);
@@ -270,9 +272,15 @@ impl Pick {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "mac/players.rs"]
+mod sessions;
+
+#[cfg(windows)]
 mod sessions {
     use super::*;
     use std::collections::HashMap;
+    use std::time::{SystemTime, UNIX_EPOCH};
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -519,6 +527,7 @@ pub(crate) fn source_type() -> FrameSourceType {
         ],
         hides: None,
         gpu: false,
+        linear: false,
         create: Arc::new(|sink| -> Box<dyn FrameSource> {
             let (style, rx) = mpsc::channel();
             let watch = watch().clone();

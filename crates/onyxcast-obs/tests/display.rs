@@ -7,7 +7,9 @@
 //! The display renders into a hidden window that is never shown, so it
 //! takes no focus and puts nothing on the screen.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod main_thread;
 
 use std::time::Duration;
 
@@ -15,13 +17,31 @@ use onyxcast_obs::{
     AudioSettings, Context, NativeWindow, PreviewView, RuntimePaths, StartupOptions, VideoSettings,
     outstanding_allocations,
 };
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
+/// A hidden projector: any window does.
+#[cfg(target_os = "macos")]
+struct HiddenWindow(onyxcast_obs::ProjectorWindow);
+
+#[cfg(target_os = "macos")]
+impl HiddenWindow {
+    fn new() -> Self {
+        Self(onyxcast_obs::ProjectorWindow::new("Hidden", |_| {}).unwrap())
+    }
+
+    fn handle(&self) -> NativeWindow {
+        self.0.view()
+    }
+}
+
 /// A hidden top-level window of the system's `STATIC` class, destroyed on drop.
+#[cfg(windows)]
 struct HiddenWindow(windows_sys::Win32::Foundation::HWND);
 
+#[cfg(windows)]
 impl HiddenWindow {
     fn new() -> Self {
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
@@ -52,6 +72,7 @@ impl HiddenWindow {
     }
 }
 
+#[cfg(windows)]
 impl Drop for HiddenWindow {
     fn drop(&mut self) {
         // SAFETY: the window is ours and lives on this thread.
@@ -59,10 +80,16 @@ impl Drop for HiddenWindow {
     }
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn display_with_safe_areas_drops_cleanly() {
-    let window = HiddenWindow::new();
+fn main() {
+    main_thread::run(
+        "display_with_safe_areas_drops_cleanly",
+        HiddenWindow::new,
+        HiddenWindow::handle,
+        display_with_safe_areas_drops_cleanly,
+    );
+}
+
+fn display_with_safe_areas_drops_cleanly(window: NativeWindow) {
     let ctx = Context::startup(StartupOptions::new(RuntimePaths::dev())).unwrap();
     ctx.reset_audio(&AudioSettings::default()).unwrap();
     ctx.reset_video(&VideoSettings {
@@ -76,7 +103,7 @@ fn display_with_safe_areas_drops_cleanly() {
     .unwrap();
 
     let display = ctx
-        .create_display(window.handle(), 320, 180, [0x1C, 0x1C, 0x1F])
+        .create_display(window, 320, 180, [0x1C, 0x1C, 0x1F])
         .unwrap();
     display.set_safe_areas(true);
     display.set_safe_area_color([0xFF, 0xD4, 0x00, 0xFF]);
@@ -100,6 +127,5 @@ fn display_with_safe_areas_drops_cleanly() {
     drop(display);
 
     drop(ctx);
-    drop(window);
     assert_eq!(outstanding_allocations(), 0, "libobs leaked memory");
 }

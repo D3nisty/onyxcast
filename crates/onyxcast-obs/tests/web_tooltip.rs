@@ -1,12 +1,14 @@
 //! The tooltip of a web page (an element with a `title` under the pointer)
-//! must not bring the program down (`src/qt_core.rs`). Needs a Direct3D 11
-//! GPU, so it is ignored by default:
+//! must not bring the program down (`src/qt_core.rs`). Needs a GPU,
+//! so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test web_tooltip -- --ignored
 //!
 //! A failure here is a crash of the whole test program.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod main_thread;
 
 use std::time::{Duration, Instant};
 
@@ -20,9 +22,16 @@ const PAGE: &str = "data:text/html,<body style='margin:0' title='A tooltip'>\
     <div id=a title='Another' style='background:red;height:180px' \
     onmousemove=\"this.style.background='lime'\"></div></body>";
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn a_page_with_a_tooltip() {
+fn main() {
+    main_thread::run(
+        "a_page_with_a_tooltip",
+        || {},
+        |()| {},
+        a_page_with_a_tooltip,
+    );
+}
+
+fn a_page_with_a_tooltip((): ()) {
     let runtime = RuntimePaths::dev();
     let ctx = Context::startup(StartupOptions::new(runtime.clone())).unwrap();
     ctx.reset_audio(&AudioSettings::default()).unwrap();

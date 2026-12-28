@@ -264,7 +264,7 @@ fn speak(shell: &Shell, number: u32, volume: f32, made: Result<(PathBuf, Duratio
         Err(why) => {
             log::warn!("an alert can't be read: {why}");
             if (shell.alerts.told.borrow_mut()).insert("speech".into()) {
-                shell.notice(&tr!("Windows can't read the alerts aloud: {0}", why));
+                shell.notice(&tr!("The alerts can't be read aloud: {0}", why));
             }
             return;
         }
@@ -297,7 +297,7 @@ fn speak(shell: &Shell, number: u32, volume: f32, made: Result<(PathBuf, Duratio
 pub(crate) fn voices(shell: &Shell, chosen: &str) -> (Vec<slint::SharedString>, usize) {
     let found = speech::voices();
     let mut names: Vec<String> = found.iter().map(|(name, _)| name.clone()).collect();
-    let mut labels: Vec<slint::SharedString> = vec![tr!("The voice Windows uses").into()];
+    let mut labels: Vec<slint::SharedString> = vec![tr!("The voice of the system").into()];
     labels.extend((found.iter()).map(|(name, language)| format!("{name} ({language})").into()));
     let at = if chosen.is_empty() {
         0

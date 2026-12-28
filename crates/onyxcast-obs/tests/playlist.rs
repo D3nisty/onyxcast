@@ -1,13 +1,13 @@
 //! The playlist and the slide show's list with real files: what plays shows
 //! in the picture (each clip has a colour) and in the sound's level (each
-//! sound has one); nothing is heard. Needs a Direct3D 11 GPU, so it is
+//! sound has one); nothing is heard. Needs a GPU, so it is
 //! ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test playlist -- --ignored
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
@@ -177,7 +177,7 @@ impl Stage<'_> {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn plays_one_after_another() {
     let files = Files::make();
     let runtime = RuntimePaths::dev();

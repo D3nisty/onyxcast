@@ -3,6 +3,9 @@
 //! This crate is the engine boundary (see `docs/concept.md` §2): nothing above
 //! it sees libobs types or raw pointers.
 //!
+//! The modules are for Windows and hold for macOS too, unless `mac/` has one
+//! with the same name: that one is used there, and has the same functions.
+//!
 //! Lifetime rules:
 //! - [`Context`] is the running core. Create it first, drop it last.
 //! - Handles ([`Source`], [`Scene`], [`SceneItem`], [`Encoder`], [`Output`],
@@ -18,7 +21,7 @@
 //!   second core that loads plugins leaks a few allocations. OBS never
 //!   restarts its core in-process either.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod audio_tap;
 mod background;
@@ -28,26 +31,35 @@ mod child_process;
 mod clock;
 mod collection;
 mod context;
+#[cfg_attr(target_os = "macos", path = "mac/credentials.rs")]
 mod credentials;
 mod custom;
 mod cut;
 mod data;
 mod display;
 mod filters;
+#[cfg_attr(target_os = "macos", path = "mac/fonts.rs")]
 mod fonts;
+#[cfg_attr(target_os = "macos", path = "mac/front.rs")]
 mod front;
 mod geometry;
 mod gif_length;
+#[cfg_attr(target_os = "macos", path = "mac/global_hotkeys.rs")]
+mod global_hotkeys;
 mod groups;
 mod hotkeys;
 mod image_plan;
 mod image_transition;
+#[cfg_attr(target_os = "macos", path = "mac/instance.rs")]
 mod instance;
 mod interact;
 mod item_transitions;
+#[cfg_attr(target_os = "macos", path = "mac/locale.rs")]
 mod locale;
 mod logging;
 mod look;
+#[cfg(target_os = "macos")]
+mod mac;
 mod meter;
 mod modules;
 mod move_plan;
@@ -56,15 +68,19 @@ mod multitrack;
 mod multiview;
 mod objects;
 mod pc_report;
+#[cfg_attr(target_os = "macos", path = "mac/picture_loads.rs")]
 mod picture_loads;
 mod pictures;
 mod playlist;
 mod playlist_plan;
 mod process;
+#[cfg_attr(target_os = "macos", path = "mac/projector.rs")]
 mod projector;
 mod properties;
 mod push;
+#[cfg_attr(target_os = "macos", path = "mac/qt_core.rs")]
 mod qt_core;
+#[cfg_attr(target_os = "macos", path = "mac/recycle.rs")]
 mod recycle;
 mod remote;
 mod remux;
@@ -76,6 +92,7 @@ mod screenshot;
 mod selective;
 mod source_recording;
 mod speech;
+#[cfg_attr(target_os = "macos", path = "mac/spout.rs")]
 mod spout;
 mod stage;
 mod sync_offset;
@@ -85,7 +102,9 @@ mod upload_test;
 mod view;
 mod virtualcam;
 mod voice_gate;
+#[cfg_attr(target_os = "macos", path = "mac/window.rs")]
 mod window;
+mod window_facts;
 
 use std::ffi::CStr;
 use std::fmt;
@@ -100,7 +119,7 @@ pub use clock::{LocalTime, clock_ns, local_clock, local_time, utc_offset_minutes
 pub use context::{AudioSettings, Context, RenderStats, StartupOptions, VideoSettings};
 pub use credentials::{delete_secret, list_secrets, load_secret, store_secret};
 pub use custom::{
-    Frame, FrameSink, FrameSource, FrameSourceType, LiveChoices, Setting, SettingsView,
+    FontChoice, Frame, FrameSink, FrameSource, FrameSourceType, LiveChoices, Setting, SettingsView,
 };
 pub use cut::{CutError, cut_video};
 pub use data::Data;
@@ -109,8 +128,9 @@ pub use filters::FilterType;
 pub use fonts::{drawable_font_families, font_families};
 pub use front::{AppWindow, FrontWatch, open_windows};
 pub use geometry::{ItemBox, Turn, lies_on_its_side, nearest_quarter};
+pub use global_hotkeys::GlobalHotkeys;
 pub use groups::{HeldSize, Matrix, Place};
-pub use hotkeys::{Accelerator, GlobalHotkeys};
+pub use hotkeys::Accelerator;
 pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
 };
@@ -123,6 +143,10 @@ pub use item_transitions::ItemTurn;
 pub use locale::user_ui_language;
 pub use logging::keep_out_of_logs;
 pub use look::{Blending, Deinterlacing, Interlacing, ItemLook, Scaling};
+#[cfg(target_os = "macos")]
+pub use mac::text::{TextAlign, TextBox, TextLook, draw_text};
+#[cfg(target_os = "macos")]
+pub use mac::{join_serving, main_thread_serves};
 pub use meter::{CpuUsage, Level, METER_CHANNELS, MeterLevels, VolMeter};
 pub use modules::ModuleReport;
 pub use move_transition::{MOVE_TRANSITION, MoveTransitionTexts};
@@ -164,14 +188,16 @@ pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
 pub use voice_gate::{
     AUTO_MARGIN_DB, GATE_MAX_DB, GATE_MIN_DB, GateLevels, GateMode, VOICE_GATE_FILTER, VoiceGate,
 };
+#[cfg(target_os = "macos")]
+pub use window::title_bar_height;
 pub use window::{
-    ForegroundWindow, Monitor, NativeView, PreviewWindow, WindowPlacement,
-    activate_if_app_in_front, activate_instead, bring_to_front, client_origin, cursor_position,
-    enforce_min_size, foreground_window, is_foreground, is_minimized, is_on_a_monitor, is_visible,
-    make_popup, monitor_scale, monitors, own_foreground_window, restored_rect, set_dark_title_bar,
-    set_owner, set_window_enabled, show_again, started_without_activation, window_at,
-    window_placement, work_area, z_depth,
+    NativeView, PreviewWindow, activate_if_app_in_front, activate_instead, bring_to_front,
+    client_origin, cursor_position, enforce_min_size, foreground_window, is_foreground,
+    is_minimized, is_on_a_monitor, is_visible, make_popup, monitor_scale, monitors,
+    own_foreground_window, restored_rect, set_dark_title_bar, set_owner, set_window_enabled,
+    show_again, started_without_activation, window_at, window_placement, work_area, z_depth,
 };
+pub use window_facts::{ForegroundWindow, Monitor, WindowPlacement};
 
 /// Errors from the libobs wrapper.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +263,16 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// On Windows any thread can do anything with its windows.
+#[cfg(windows)]
+pub fn main_thread_serves() {}
+
+/// Waits for `thread` to end.
+#[cfg(windows)]
+pub fn join_serving<T>(thread: std::thread::JoinHandle<T>) -> std::thread::Result<T> {
+    thread.join()
+}
+
 /// The version of the libobs that is actually loaded, e.g. `"33.0.3"`.
 pub fn version() -> &'static str {
     // SAFETY: returns a pointer to a static, NUL-terminated string inside
@@ -249,6 +285,7 @@ pub fn version() -> &'static str {
 /// few it keeps on purpose for the whole process (its data-path list).
 /// Should be 0 after a clean shutdown once all [`Data`] objects are dropped;
 /// anything else is a reference leak.
+#[allow(clippy::useless_conversion, reason = "a C long is shorter on Windows")]
 pub fn outstanding_allocations() -> i64 {
     // SAFETY: no preconditions; reads a global counter.
     i64::from(unsafe { sys::bnum_allocs() }) - context::persistent_allocations()

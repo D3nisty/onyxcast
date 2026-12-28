@@ -1,17 +1,21 @@
 //! Helper programs that must not outlive Onyxcast.
 
+#[cfg(windows)]
 use std::process::Child;
+
+#[cfg(target_os = "macos")]
+pub use crate::mac::child_process::ChildGuard;
 
 /// A job that ends its process when it is dropped, and so also when
 /// Onyxcast ends in any way, a crash included.
+#[cfg(windows)]
 #[derive(Debug)]
 pub struct ChildGuard {
-    #[cfg(windows)]
     _job: std::os::windows::io::OwnedHandle,
 }
 
+#[cfg(windows)]
 impl ChildGuard {
-    #[cfg(windows)]
     pub fn new(child: &Child) -> std::io::Result<Self> {
         use std::io::Error;
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -49,11 +53,6 @@ impl ChildGuard {
         } else {
             Err(Error::last_os_error())
         }
-    }
-
-    #[cfg(not(windows))]
-    pub fn new(_: &Child) -> std::io::Result<Self> {
-        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 

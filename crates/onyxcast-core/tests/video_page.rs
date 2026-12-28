@@ -5,7 +5,10 @@
 //!
 //!     cargo test -p onyxcast-core --test video_page -- --ignored
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+#[path = "../../onyxcast-obs/tests/main_thread/mod.rs"]
+mod main_thread;
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -96,9 +99,17 @@ impl App {
     }
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn a_page_over_the_scenes() {
+fn main() {
+    // Pages need the main thread on a Mac.
+    main_thread::run(
+        "a_page_over_the_scenes",
+        || (),
+        |()| (),
+        a_page_over_the_scenes,
+    );
+}
+
+fn a_page_over_the_scenes((): ()) {
     let folder = std::env::temp_dir().join(format!("onyxcast-video-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let mut audio = AudioSettings::default();

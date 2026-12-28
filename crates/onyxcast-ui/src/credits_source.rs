@@ -117,6 +117,7 @@ pub(crate) fn source_type(feed: Arc<NamesFeed>) -> FrameSourceType {
         settings,
         hides: None,
         gpu: false,
+        linear: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let shared = Shared::new(State::default());
             let (own, feed) = (shared.clone(), feed.clone());

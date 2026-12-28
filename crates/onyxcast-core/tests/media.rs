@@ -6,7 +6,7 @@
 //!
 //! No sound is heard and no microphone or window used.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -78,7 +78,7 @@ impl Heard {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn lists_are_set_and_played() {
     let dir = std::env::temp_dir().join(format!("onyxcast-media-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("scenes")).unwrap();

@@ -1,14 +1,14 @@
 //! The image transition with real pictures: it starts as the old scene, ends
 //! as the new one, and the picture covers the change. Held at a given moment
 //! and read back from the program; the sound is read from the program's
-//! mix, nothing plays it. Needs a Direct3D 11 GPU, so it is ignored by
+//! mix, nothing plays it. Needs a GPU, so it is ignored by
 //! default:
 //!
 //!     cargo test -p onyxcast-obs --test image_transition -- --ignored
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -299,7 +299,7 @@ fn scene(name: &str, items: &[(&str, u32, u32)]) -> String {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn pictures_between_scenes() {
     let files = Files::make();
     let runtime = RuntimePaths::dev();

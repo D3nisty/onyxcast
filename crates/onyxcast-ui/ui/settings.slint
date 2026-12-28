@@ -15,7 +15,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, FormRow, HotkeyField, Icons, ListRow, Slider, StackingRow, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, FormRow, HotkeyField, Icons, Os, ListRow, Slider, StackingRow, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { App } from "app.slint";
 import { Choice as DropDown } from "properties.slint";
 import { LanguagePicker } from "language.slint";
@@ -1243,7 +1243,7 @@ export component SettingsWindow inherits Window {
                         text: @tr("NOTIFICATION AREA");
                     }
                     Toggle {
-                        text: @tr("Show an icon beside the clock");
+                        text: Os.mac ? @tr("Show an icon in the menu bar") : @tr("Show an icon beside the clock");
                         controlled: true;
                         checked: App.tray-icon;
                         toggled => {
@@ -1251,7 +1251,7 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     Toggle {
-                        text: @tr("Minimise to the icon instead of the taskbar");
+                        text: Os.mac ? @tr("Minimise to the icon instead of the Dock") : @tr("Minimise to the icon instead of the taskbar");
                         controlled: true;
                         enabled: App.tray-icon;
                         checked: App.tray-minimize;
@@ -1793,7 +1793,7 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     key-hint := Hint {
-                        text: @tr("The key is kept in the Windows Credential Manager, never in a file or log. For WHIP it is the bearer token.");
+                        text: @tr("The key is kept in the system's password store, never in a file or log. For WHIP it is the bearer token.");
                     }
                     reconnect-row := StackingRow {
                         stacked: root.language-stacked;
@@ -1864,7 +1864,7 @@ export component SettingsWindow inherits Window {
                             }
                         }
                         if root.servers-measurable: Hint {
-                            text: @tr("Every viewer can then pick a quality, also without Twitch making them. This PC encodes all of them, so it needs a strong graphics card and more upload. Twitch decides which ones when you go live and gets a description of this PC for that: graphics cards, processor, memory and Windows. If it doesn't work, you stream in one quality as usual.");
+                            text: @tr("Every viewer can then pick a quality, also without Twitch making them. This PC encodes all of them, so it needs a strong graphics card and more upload. Twitch decides which ones when you go live and gets a description of this PC for that: graphics cards, processor, memory and operating system. If it doesn't work, you stream in one quality as usual.");
                         }
                         if root.servers-measurable && root.enhanced-enabled: StackingRow {
                             stacked: root.language-stacked;
@@ -1927,7 +1927,7 @@ export component SettingsWindow inherits Window {
                         label: @tr("Video encoder");
                         Choice {
                             options: ["auto", "nvenc", "x264"];
-                            labels: [@tr("Auto"), root.nvenc-available ? @tr("NVENC") : @tr("NVENC (n/a)"), @tr("x264 (CPU)")];
+                            labels: [@tr("Auto"), Os.mac ? @tr("Apple H.264") : root.nvenc-available ? @tr("NVENC") : @tr("NVENC (n/a)"), @tr("x264 (CPU)")];
                             value <=> root.encoder;
                         }
                     }
@@ -2169,7 +2169,7 @@ export component SettingsWindow inherits Window {
                         label: @tr("Vertical encoder");
                         Choice {
                             options: ["main", "auto", "nvenc", "x264"];
-                            labels: [@tr("As main"), @tr("Auto"), root.nvenc-available ? @tr("NVENC") : @tr("NVENC (n/a)"), @tr("x264 (CPU)")];
+                            labels: [@tr("As main"), @tr("Auto"), Os.mac ? @tr("Apple H.264") : root.nvenc-available ? @tr("NVENC") : @tr("NVENC (n/a)"), @tr("x264 (CPU)")];
                             value <=> root.vertical-encoder;
                         }
                     }
@@ -2279,7 +2279,7 @@ export component SettingsWindow inherits Window {
                         text: @tr("ACCOUNTS");
                     }
                     Hint {
-                        text: @tr("Twitch: chat, activity and the stream title. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the Windows Credential Manager, never in a file or log.");
+                        text: @tr("Twitch: chat, activity and the stream title. Register an app at dev.twitch.tv (client type “Public”, redirect URL http://localhost) and paste its Client ID. Logins and tokens are kept in the system's password store, never in a file or log.");
                     }
                     client-id-row := StackingRow {
                         stacked: root.language-stacked;
@@ -2589,7 +2589,7 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     speech-hint := Hint {
-                        text: @tr("Voices of Windows read on this PC, after the alert's sound; the alert stays until they are done. A link is read as “link”, symbols are left out. More voices: Windows' settings, Time & language, Speech. A hotkey can skip an alert.");
+                        text: Os.mac ? @tr("Voices of macOS read on this Mac, after the alert's sound; the alert stays until they are done. A link is read as “link”, symbols are left out. More voices: System Settings, Accessibility, Read & Speak. A hotkey can skip an alert.") : @tr("Voices of Windows read on this PC, after the alert's sound; the alert stays until they are done. A link is read as “link”, symbols are left out. More voices: Windows' settings, Time & language, Speech. A hotkey can skip an alert.");
                     }
 
                     Gap { }
@@ -2835,7 +2835,7 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     remote-access-hint := Hint {
-                        text: root.remote-access == "network" ? @tr("Other devices in your network can connect with the password. Windows may ask whether Onyxcast may use the network: allow private networks. The connection isn't encrypted, so don't use this in a public network.") : @tr("Only programs on this PC can connect. Choose the local network for a phone or tablet.");
+                        text: root.remote-access == "network" ? @tr("Other devices in your network can connect with the password. If you are asked whether Onyxcast may use the network, allow it (in Windows: private networks). The connection isn't encrypted, so don't use this in a public network.") : @tr("Only programs on this PC can connect. Choose the local network for a phone or tablet.");
                     }
                     remote-password-row := StackingRow {
                         stacked: root.width < 480px;
@@ -2894,7 +2894,7 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     remote-password-hint := Hint {
-                        text: @tr("A password is always needed. It is kept in the Windows Credential Manager, never in a file or log.");
+                        text: @tr("A password is always needed. It is kept in the system's password store, never in a file or log.");
                     }
                 }
 

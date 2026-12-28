@@ -6,7 +6,7 @@
 //!
 //! No sound, microphone or window: both audio channels are off.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -56,7 +56,7 @@ fn saved_with(dir: &Path, sync: i64) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn an_offset_is_kept_in_the_collection() {
     let dir = std::env::temp_dir().join(format!("onyxcast-sync-{}", std::process::id()));
     let scenes = dir.join("scenes");

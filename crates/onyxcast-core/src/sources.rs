@@ -3,6 +3,8 @@
 use onyxcast_i18n::tr;
 use onyxcast_obs::{Context, Data, PLAYLIST_SOURCE, SPOUT_SOURCE, Source};
 
+use crate::platform;
+
 /// The libobs type id of the chat source; the UI registers the type
 /// (see [`crate::CoreConfig::frame_sources`]).
 pub const CHAT_SOURCE: &str = "onyxcast_chat";
@@ -40,7 +42,7 @@ pub enum SourceKind {
     Display,
     /// One application window.
     Window,
-    /// Any fullscreen game.
+    /// Any fullscreen game; on a Mac one app with all its windows.
     Game,
     /// The first video capture device (webcam, capture card).
     Camera,
@@ -73,7 +75,8 @@ pub enum SourceKind {
     NowPlaying,
     /// A picture that talks when the mic hears the streamer.
     PngTuber,
-    /// VTube Studio or another Spout2 sender, with transparency.
+    /// VTube Studio or another Spout2 sender (Syphon on a Mac), with
+    /// transparency.
     VTubeStudio,
     /// A countdown or a stopwatch.
     Timer,
@@ -206,6 +209,9 @@ impl SourceKind {
         match self {
             SourceKind::Display => tr!("a whole monitor"),
             SourceKind::Window => tr!("apps, browsers, Steam"),
+            SourceKind::Game if cfg!(target_os = "macos") => {
+                tr!("a game or app with all its windows")
+            }
             SourceKind::Game => tr!("fullscreen games"),
             SourceKind::Camera => tr!("webcam, capture card"),
             SourceKind::Image => tr!("picture file"),
@@ -222,6 +228,9 @@ impl SourceKind {
             SourceKind::Captions => tr!("what you say, as text"),
             SourceKind::NowPlaying => tr!("the song playing, with its cover"),
             SourceKind::PngTuber => tr!("a picture that talks with your mic"),
+            SourceKind::VTubeStudio if cfg!(target_os = "macos") => {
+                tr!("your avatar via Syphon, transparent")
+            }
             SourceKind::VTubeStudio => tr!("your avatar via Spout2, transparent"),
             SourceKind::Timer => tr!("time until the start, or running"),
             SourceKind::Label => tr!("latest follower, sub or tip"),
@@ -273,7 +282,21 @@ impl SourceKind {
             && matches!(name, "width" | "height")
     }
 
-    /// The kind whose libobs type is `type_id` (unversioned), if any.
+    /// The kind `source` is of, if any. Kinds that share a libobs type, as
+    /// on a Mac, are told apart by what the source captures.
+    pub(crate) fn of(source: &Source) -> Option<Self> {
+        let first = Self::from_type_id(&source.type_id())?;
+        if platform::capture_type(first).is_none() {
+            return Some(first);
+        }
+        let captures = Some(source.setting_int("type"));
+        (Self::ALL.into_iter())
+            .find(|k| k.type_id() == first.type_id() && platform::capture_type(*k) == captures)
+            .or(Some(first))
+    }
+
+    /// The kind whose libobs type is `type_id` (unversioned), if any; the
+    /// first one if several share it.
     pub(crate) fn from_type_id(type_id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| {
             let own = k.type_id();
@@ -288,10 +311,10 @@ impl SourceKind {
     /// The libobs source type id.
     pub(crate) fn type_id(self) -> &'static str {
         match self {
-            SourceKind::Display => "monitor_capture",
-            SourceKind::Window => "window_capture",
-            SourceKind::Game => "game_capture",
-            SourceKind::Camera => "dshow_input",
+            SourceKind::Display => platform::DISPLAY,
+            SourceKind::Window => platform::WINDOW,
+            SourceKind::Game => platform::GAME,
+            SourceKind::Camera => platform::CAMERA,
             SourceKind::Image => "image_source",
             SourceKind::Slideshow => "slideshow_v2",
             SourceKind::Media => "ffmpeg_source",
@@ -299,9 +322,9 @@ impl SourceKind {
             SourceKind::Color => "color_source_v3",
             SourceKind::Text => "text_gdiplus_v3",
             SourceKind::Browser => "browser_source",
-            SourceKind::AudioInput => "wasapi_input_capture",
-            SourceKind::AudioOutput => "wasapi_output_capture",
-            SourceKind::AppAudio => "wasapi_process_output_capture",
+            SourceKind::AudioInput => platform::AUDIO_INPUT,
+            SourceKind::AudioOutput => platform::AUDIO_OUTPUT,
+            SourceKind::AppAudio => platform::APP_AUDIO,
             SourceKind::Chat => CHAT_SOURCE,
             SourceKind::Captions => CAPTIONS_SOURCE,
             SourceKind::NowPlaying => NOW_PLAYING_SOURCE,
@@ -381,10 +404,21 @@ impl SourceKind {
             | SourceKind::Wheel
             | SourceKind::Jar => Data::new(),
         };
+        let settings = match platform::capture_type(self) {
+            Some(captures) => settings.set_int("type", captures),
+            None => settings,
+        };
         let source = ctx
             .create_source(self.type_id(), name, &settings)
             .map_err(|e| e.to_string())?;
         match self {
+            #[cfg(target_os = "macos")]
+            SourceKind::Display => {
+                let primary = onyxcast_obs::monitors().into_iter().next();
+                let primary = primary.ok_or("no display found to capture")?;
+                source.update(&Data::new().set_string("display_uuid", &primary.device));
+            }
+            #[cfg(windows)]
             SourceKind::Display => {
                 // monitor_capture starts with no display selected. Pick the
                 // primary one, at virtual position 0,0 (labels look like
@@ -399,9 +433,9 @@ impl SourceKind {
                 source.update(&Data::new().set_string("monitor_id", &primary.1));
             }
             SourceKind::Camera => {
-                let devices = list_choices(&source, "video_device_id");
+                let devices = list_choices(&source, platform::CAMERA_DEVICE);
                 let first = devices.first().ok_or("no video capture device found")?;
-                source.update(&Data::new().set_string("video_device_id", &first.1));
+                source.update(&Data::new().set_string(platform::CAMERA_DEVICE, &first.1));
             }
             // A window capture starts with no window chosen, so nothing
             // private shows before the user picks one in Properties.

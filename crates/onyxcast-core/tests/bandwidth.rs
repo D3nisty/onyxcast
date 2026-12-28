@@ -7,7 +7,7 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(all(windows, debug_assertions))]
+#![cfg(all(any(windows, target_os = "macos"), debug_assertions))]
 
 mod rtmp;
 
@@ -144,7 +144,7 @@ fn slow_line(target: &str, kbps: usize) -> String {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn upload_test_and_fallback() {
     let folder = std::env::temp_dir().join(format!("onyxcast-bandwidth-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

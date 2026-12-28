@@ -8,7 +8,7 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod rtmp;
 
@@ -106,7 +106,7 @@ fn destination(name: &str, server: String, enabled: bool) -> Destination {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn several_destinations() {
     let folder = std::env::temp_dir().join(format!("onyxcast-multi-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

@@ -79,7 +79,9 @@ impl Manifest {
         }
         // The script lives inside the plugin's folder.
         let script = std::path::Path::new(&manifest.script);
+        // A drive is only a folder's name on a Mac; a plugin is for both.
         if script.is_absolute()
+            || manifest.script.contains(':')
             || script
                 .components()
                 .any(|c| !matches!(c, std::path::Component::Normal(_)))

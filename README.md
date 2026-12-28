@@ -1,6 +1,6 @@
 # Onyxcast
 
-A themeable streaming and recording client for Windows, written in Rust. It uses libobs, the engine behind OBS Studio, and replaces OBS's Qt interface with its own UI that you can customise with themes, layouts and docking.
+A themeable streaming and recording client for Windows and macOS, written in Rust. It uses libobs, the engine behind OBS Studio, and replaces OBS's Qt interface with its own UI that you can customise with themes, layouts and docking.
 
 ## Download
 
@@ -50,15 +50,29 @@ cargo test -p onyxcast-core --test captions -- --ignored    # live captions from
 
 `fetch-obs` puts the pinned OBS release (see `crates/onyxcast-obs-sys/obs-pin.toml`) into `third_party/obs/<version>/` and checks its SHA-256. The build script makes `obs.dll` and its dependencies available to `cargo run` and `cargo test`, and copies them next to `target/<profile>/onyxcast.exe`.
 
-### Test versions for testers
+## Building (macOS)
+
+macOS 13 or newer. Prerequisites: [Rust](https://rustup.rs) via rustup and Xcode's command line tools (`xcode-select --install`).
 
 ```sh
-cargo xtask package     # build a release: target/dist/Onyxcast-<version>-win64.zip and -setup.exe
+cargo xtask fetch-obs   # download and verify the pinned OBS release, once
+cargo run               # open the Onyxcast window
+cargo test --workspace  # the tests that need a GPU run as on Windows, one by one
+ONYXCAST_BACKGROUND=1 cargo run    # keeps its windows under those of other apps, for tests
+```
+
+macOS asks for the microphone, the camera and screen recording in the name of the program that started Onyxcast, such as the terminal. The virtual camera, Sony cameras and `onyxcast record` are Windows only; concept §8.6 lists all differences.
+
+## Test versions for testers
+
+```sh
+cargo xtask package     # build a release: target/dist/Onyxcast-<version>-win64.zip and -setup.exe,
+                        # on a Mac Onyxcast.app and Onyxcast-<version>-macos-<arch>.dmg
 ```
 
 Testers either run the installer (for their own account, no administrator needed) or unpack the zip anywhere and start `Onyxcast.exe`; the README inside explains the rest (in English and German). For a test version, set a version with a suffix in `Cargo.toml` (`version = "0.2.0-beta.1"`), commit, and push the tag `v0.2.0-beta.1`: the Release workflow then publishes both as a GitHub pre-release. `cargo xtask icon` re-renders the icon from `crates/onyxcast/assets/onyxcast.svg`. With `--camera <folder>` the camera helper for Sony cameras goes in too (`helpers/sony-camera/README.md`). See concept §8.4.
 
-### Updating libobs
+## Updating libobs
 
 1. Change the version, URLs and SHA-256 hashes in `crates/onyxcast-obs-sys/obs-pin.toml`.
 2. Run `cargo xtask fetch-obs`, then `cargo xtask bindgen`.

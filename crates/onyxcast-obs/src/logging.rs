@@ -38,12 +38,14 @@ pub(crate) fn install() {
     unsafe { sys::base_set_log_handler(Some(handler), std::ptr::null_mut()) };
 }
 
-unsafe extern "C" fn handler(
-    level: c_int,
-    format: *const c_char,
-    args: sys::va_list,
-    _: *mut c_void,
-) {
+#[cfg(windows)]
+type Arguments = sys::va_list;
+
+/// A pointer on every kind of Mac; the bindings are made for Intel's.
+#[cfg(target_os = "macos")]
+type Arguments = *mut sys::__va_list_tag;
+
+unsafe extern "C" fn handler(level: c_int, format: *const c_char, args: Arguments, _: *mut c_void) {
     let level = match level as u32 {
         l if l <= sys::LOG_ERROR as u32 => log::Level::Error,
         l if l <= sys::LOG_WARNING as u32 => log::Level::Warn,

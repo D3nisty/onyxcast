@@ -7,7 +7,9 @@
 //! No sound, camera or window: both audio channels are off, and clips are
 //! not monitored.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -17,7 +19,6 @@ use onyxcast_core::{
     AUDIO_DISABLED, AudioSettings, Clip, ClipLook, ClipPart, ClipPlace, ClipTime, Command, Core,
     CoreConfig, Event, ReplayState, cut_video, saved_replays,
 };
-use onyxcast_obs::RuntimePaths;
 
 struct App {
     core: Core,
@@ -76,17 +77,11 @@ impl App {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn a_replay_is_saved_played_and_cut() {
     let dir = std::env::temp_dir().join(format!("onyxcast-highlights-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // libobs writes files through a helper it looks for beside the exe.
-    let helper = std::env::current_exe().unwrap();
-    let helper = helper.with_file_name("obs-ffmpeg-mux.exe");
-    if !helper.exists() {
-        let from = RuntimePaths::dev().bin_dir.join("obs-ffmpeg-mux.exe");
-        std::fs::copy(from, &helper).unwrap();
-    }
+    helpers::stage();
     let (tx, rx) = mpsc::channel();
     let config = CoreConfig {
         plugin_config_dir: Some(dir.join("plugin-config")),

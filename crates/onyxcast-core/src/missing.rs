@@ -21,7 +21,8 @@ pub struct UsedFile {
     pub used_by: Vec<String>,
 }
 
-/// Whether a setting is the full path of a file or folder on this PC.
+/// Whether a setting is the full path of a file or folder on this PC, or on
+/// a Mac also of one on the PC its scenes came from.
 /// Relative ones, addresses, command lines and devices
 /// (`…:\\?\usb#vid_…`) aren't.
 fn is_path(text: &str) -> bool {
@@ -34,7 +35,22 @@ fn is_path(text: &str) -> bool {
         && !slash(bytes[3]);
     let share =
         bytes.len() > 4 && slash(bytes[0]) && slash(bytes[1]) && bytes[2].is_ascii_alphanumeric();
-    (drive || share) && !text.contains(['\n', '\r', '\0', '"', '<', '>', '|', '*', '?'])
+    let windows =
+        (drive || share) && !text.contains(['\n', '\r', '\0', '"', '<', '>', '|', '*', '?']);
+    windows || (cfg!(target_os = "macos") && is_mac_path(text))
+}
+
+/// Paths look like the end of an address there (`/live/1`): so the first
+/// folder has to exist, as `/Users` and `/Volumes` do for every file.
+fn is_mac_path(text: &str) -> bool {
+    let Some((first, rest)) = text.strip_prefix('/').and_then(|t| t.split_once('/')) else {
+        return false;
+    };
+    !first.is_empty()
+        && !rest.is_empty()
+        && !rest.starts_with('/')
+        && !text.contains(['\n', '\r', '\0'])
+        && Path::new("/").join(first).is_dir()
 }
 
 /// Every path in `settings`, once each.
@@ -176,6 +192,17 @@ mod tests {
             "body { background: url(C:/a.png); }",
             "C:/a.png|C:/b.png",
         ] {
+            assert!(!is_path(text), "{text}");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn paths_of_a_mac() {
+        for path in ["/Users/a/Übergang.png", "/Volumes/Clips/Why?.mp4"] {
+            assert!(is_path(path), "{path}");
+        }
+        for text in ["/", "/Users", "/live/1", "/Users/", "/Users/a\n/b"] {
             assert!(!is_path(text), "{text}");
         }
     }

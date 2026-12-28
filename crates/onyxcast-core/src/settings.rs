@@ -83,7 +83,7 @@ pub struct Settings {
     /// the preview (`docs/concept.md` §3.3).
     pub lock_preview: bool,
     /// The Twitch connection (`docs/concept.md` §5.6). The login itself is
-    /// in the Windows Credential Manager, never here.
+    /// in the system's password store, never here.
     pub twitch: TwitchSettings,
     pub youtube: YouTubeSettings,
     pub kick: KickSettings,
@@ -511,7 +511,7 @@ pub struct LibraryCategory {
 }
 
 /// A browser dock. Layout files name its panel `browser:<id>`. Its address
-/// is kept in the Windows Credential Manager (`Onyxcast/browser-dock/<id>`),
+/// is kept in the system's password store (`Onyxcast/browser-dock/<id>`),
 /// not in the settings file, since some carry a token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1207,9 +1207,10 @@ impl Default for Settings {
     }
 }
 
-/// `%APPDATA%\Onyxcast`, where settings, themes and layouts live.
+/// `%APPDATA%\Onyxcast`, on a Mac `~/Library/Application Support/Onyxcast`:
+/// where settings, themes and layouts live.
 pub fn app_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Onyxcast"))
+    crate::platform::settings_dir().map(|dir| dir.join("Onyxcast"))
 }
 
 impl Settings {

@@ -1,5 +1,8 @@
 //! Questions about other processes, for game capture and OBS Studio.
 
+#[cfg(target_os = "macos")]
+pub use crate::mac::process::{is_process_out_of_reach, is_process_running, running_programs};
+
 /// Whether a running process with this file name (e.g. `game.exe`) can't
 /// be opened the way game capture needs: it runs as administrator while
 /// Onyxcast doesn't, or is protected. `false` if no such process runs.
@@ -84,27 +87,11 @@ fn find_process(mut is: impl FnMut(&str) -> bool) -> Option<u32> {
     }
 }
 
-#[cfg(not(windows))]
-pub fn is_process_out_of_reach(_exe: &str) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-pub fn is_process_running(_exe: &str) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-pub fn running_programs() -> std::collections::HashSet<String> {
-    Default::default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(windows)]
     fn finds_this_process() {
         let me = std::env::current_exe().unwrap();
         let name = me.file_name().unwrap().to_string_lossy().to_uppercase();

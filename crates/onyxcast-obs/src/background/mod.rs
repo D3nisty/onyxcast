@@ -211,6 +211,13 @@ impl Shared {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn below_normal_priority() {
+    // SAFETY: only concerns this very thread.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
+}
+
+#[cfg(windows)]
 fn below_normal_priority() {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
@@ -224,7 +231,6 @@ fn below_normal_priority() {
 /// The shader and its parameters. The parameters belong to the effect.
 struct Effect {
     raw: *mut sys::gs_effect_t,
-    image: *mut sys::gs_eparam_t,
     guide: *mut sys::gs_eparam_t,
     mask: *mut sys::gs_eparam_t,
     behind: *mut sys::gs_eparam_t,
@@ -253,7 +259,6 @@ impl Effect {
             let param = |name: &CStr| sys::gs_effect_get_param_by_name(raw, name.as_ptr());
             Some(Self {
                 raw,
-                image: param(c"image"),
                 guide: param(c"guide"),
                 mask: param(c"mask"),
                 behind: param(c"behind"),
@@ -626,7 +631,6 @@ impl Gpu {
             // Blending in linear light, as libobs does for every filter that
             // says OBS_SOURCE_SRGB.
             let set_picture = || {
-                sys::gs_effect_set_texture_srgb(effect.image, picture);
                 sys::gs_effect_set_texture(effect.guide, picture);
                 let (low, high) = mask::edge(settings.threshold, settings.softness);
                 sys::gs_effect_set_vec2(effect.edge, &vec2(low, high));

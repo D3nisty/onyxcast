@@ -1,5 +1,5 @@
 //! Push-to-talk and push-to-mute, with libobs' own switches and hotkeys:
-//! it asks Windows 40 times a second whether the key is down. A game that
+//! it asks the system 40 times a second whether the key is down. A game that
 //! has the focus gets the key as always, unlike with [`GlobalHotkeys`].
 //!
 //! [`GlobalHotkeys`]: crate::GlobalHotkeys
@@ -10,6 +10,7 @@ use std::ptr::NonNull;
 use std::str::FromStr;
 
 use onyxcast_obs_sys as sys;
+#[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
     VK_SHIFT, VkKeyScanW,
@@ -43,6 +44,15 @@ const MORE_KEYS: &[(&str, u16, &str)] = &[
     ("Key0xDD", 0xDD, "BRACKETRIGHT"),
     ("Key0xDE", 0xDE, "APOSTROPHE"),
     ("Key0xE2", 0xE2, "BACKSLASH_RT102"),
+];
+
+/// What libobs calls some of these keys on the other system, and which it
+/// says for them on macOS. Scene collections come from both.
+const NAMES_ON_MACS: &[(u16, &str)] = &[
+    (0xBB, "EQUAL"),
+    (0xC0, "DEAD_GRAVE"),
+    (0xDE, "QUOTE"),
+    (0xE2, "SECTION"),
 ];
 
 /// A key to hold down: like an [`Accelerator`], but also a mouse button,
@@ -91,24 +101,14 @@ impl PushKey {
     /// The key that types `sign` on this keyboard, with these modifiers
     /// (not those that the sign itself takes).
     pub fn typing(sign: char, mods: [bool; 4]) -> Option<Self> {
-        let sign = u16::try_from(u32::from(sign)).ok()?;
-        // SAFETY: only looks into the keyboard layout.
-        let found = unsafe { VkKeyScanW(sign) };
-        let key = Self::new(mods, (found & 0xFF) as u16);
-        (found != -1 && key.known()).then_some(key)
+        let key = Self::new(mods, key_typing(sign)?);
+        key.known().then_some(key)
     }
 
     /// The key or button that is down right now, with its modifiers. Unlike
     /// what a window is told, it knows the number pad from the digits.
     pub fn down() -> Option<Self> {
-        // SAFETY: only reads the state of a key.
-        let is_down = |vk: u16| unsafe { GetAsyncKeyState(vk.into()) } < 0;
-        let mods = [
-            is_down(VK_CONTROL),
-            is_down(VK_MENU),
-            is_down(VK_SHIFT),
-            is_down(VK_LWIN) || is_down(VK_RWIN),
-        ];
+        let mods = mods_down();
         (3..=0xFE)
             .map(|key| Self::new(mods, key))
             .find(|key| key.known() && is_down(key.key))
@@ -134,10 +134,15 @@ impl PushKey {
     }
 
     fn obs_key(self) -> Option<String> {
+        if cfg!(target_os = "macos")
+            && let Some((_, name)) = NAMES_ON_MACS.iter().find(|k| k.0 == self.key)
+        {
+            return Some(format!("OBS_KEY_{name}"));
+        }
         match MORE_KEYS.iter().find(|k| k.1 == self.key) {
             Some(k) => Some(format!("OBS_KEY_{}", k.2)),
             None if self.key == 0 => Some("OBS_KEY_NONE".into()),
-            None => self.accelerator().obs_key(),
+            None => self.on_board().accelerator().obs_key(),
         }
     }
 
@@ -148,10 +153,42 @@ impl PushKey {
         if name == "NONE" {
             return Self::modifiers(mods);
         }
+        if let Some(k) = NAMES_ON_MACS.iter().find(|k| k.1 == name) {
+            return Some(Self::new(mods, k.0));
+        }
         match MORE_KEYS.iter().find(|k| k.2 == name) {
             Some(k) => Some(Self::new(mods, k.1)),
-            None => Accelerator::from_obs(key, mods).map(|a| Self::new(mods, a.key)),
+            None => Accelerator::from_obs(key, mods).map(|a| Self::new(mods, a.key).as_typed()),
         }
+    }
+
+    /// libobs on macOS names a letter by its place on an American keyboard,
+    /// not by what is on it.
+    #[cfg(target_os = "macos")]
+    fn on_board(self) -> Self {
+        let letter = crate::mac::keys::american_letter(self.key);
+        match letter.filter(|_| (0x41..=0x5A).contains(&self.key)) {
+            Some(letter) => Self::new(self.mods(), letter as u16),
+            None => self,
+        }
+    }
+
+    /// The other way round.
+    #[cfg(target_os = "macos")]
+    fn as_typed(self) -> Self {
+        let key = u8::try_from(self.key).ok().map(char::from);
+        let key = key.and_then(crate::mac::keys::from_american_letter);
+        Self::new(self.mods(), key.unwrap_or(self.key))
+    }
+
+    #[cfg(windows)]
+    fn on_board(self) -> Self {
+        self
+    }
+
+    #[cfg(windows)]
+    fn as_typed(self) -> Self {
+        self
     }
 
     /// How it is shown: with the sign the key has on this keyboard.
@@ -159,10 +196,7 @@ impl PushKey {
         if self.key < 0xBA || self.key > 0xE2 {
             return self.to_string();
         }
-        // SAFETY: only looks into the keyboard layout. The top bit marks a
-        // dead key such as ^.
-        let sign = unsafe { MapVirtualKeyW(self.key.into(), MAPVK_VK_TO_CHAR) } & 0x7FFF_FFFF;
-        match char::from_u32(sign).filter(|c| !c.is_control()) {
+        match sign_of(self.key) {
             Some(sign) => format!("{}{sign}", Self { key: 0, ..self }.start()),
             None => self.to_string(),
         }
@@ -192,6 +226,44 @@ impl PushKey {
             .collect()
     }
 }
+
+/// The key that types `sign`.
+#[cfg(windows)]
+fn key_typing(sign: char) -> Option<u16> {
+    let sign = u16::try_from(u32::from(sign)).ok()?;
+    // SAFETY: only looks into the keyboard layout.
+    let found = unsafe { VkKeyScanW(sign) };
+    (found != -1).then_some((found & 0xFF) as u16)
+}
+
+/// The sign on a key.
+#[cfg(windows)]
+fn sign_of(key: u16) -> Option<char> {
+    // SAFETY: only looks into the keyboard layout. The top bit marks a
+    // dead key such as ^.
+    let sign = unsafe { MapVirtualKeyW(key.into(), MAPVK_VK_TO_CHAR) } & 0x7FFF_FFFF;
+    char::from_u32(sign).filter(|c| !c.is_control())
+}
+
+#[cfg(windows)]
+fn is_down(key: u16) -> bool {
+    // SAFETY: only reads the state of a key.
+    unsafe { GetAsyncKeyState(key.into()) < 0 }
+}
+
+/// The modifiers that are down (Ctrl, Alt, Shift, Win).
+#[cfg(windows)]
+fn mods_down() -> [bool; 4] {
+    [
+        is_down(VK_CONTROL),
+        is_down(VK_MENU),
+        is_down(VK_SHIFT),
+        is_down(VK_LWIN) || is_down(VK_RWIN),
+    ]
+}
+
+#[cfg(target_os = "macos")]
+use crate::mac::keys::{is_down, key_typing, mods_down, sign_of};
 
 /// As it is saved; the same on every keyboard.
 impl fmt::Display for PushKey {
@@ -420,11 +492,17 @@ mod tests {
             ("V", "OBS_KEY_V"),
             ("Ctrl+Mouse4", "OBS_KEY_MOUSE4"),
             ("Shift", "OBS_KEY_NONE"),
+            #[cfg(windows)]
             ("Key0xE2", "OBS_KEY_BACKSLASH_RT102"),
+            #[cfg(target_os = "macos")]
+            ("Key0xE2", "OBS_KEY_SECTION"),
             ("Alt+Num5", "OBS_KEY_NUM5"),
         ] {
             assert_eq!(key(text).obs_key().as_deref(), Some(obs));
             assert_eq!(PushKey::from_obs(obs, key(text).mods()), Some(key(text)));
+        }
+        for name in ["OBS_KEY_BACKSLASH_RT102", "OBS_KEY_SECTION"] {
+            assert_eq!(PushKey::from_obs(name, [false; 4]), Some(key("Key0xE2")));
         }
         assert_eq!(PushKey::from_obs("OBS_KEY_NONE", [false; 4]), None);
         assert_eq!(PushKey::from_obs("OBS_KEY_MOUSE17", [false; 4]), None);

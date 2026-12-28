@@ -27,9 +27,15 @@ pub use manifest::{API_VERSION, MAX_PANELS, Manifest, PanelDef, check_id};
 
 use std::path::{Path, PathBuf};
 
-/// `%APPDATA%\Onyxcast\plugins`.
+/// `%APPDATA%\Onyxcast\plugins`, on a Mac
+/// `~/Library/Application Support/Onyxcast/plugins`.
 pub fn default_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Onyxcast").join("plugins"))
+    let settings = if cfg!(target_os = "macos") {
+        std::env::home_dir()?.join("Library/Application Support")
+    } else {
+        PathBuf::from(std::env::var_os("APPDATA")?)
+    };
+    Some(settings.join("Onyxcast").join("plugins"))
 }
 
 /// A plugin folder that could not be loaded, and why.

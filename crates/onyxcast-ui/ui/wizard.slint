@@ -4,7 +4,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, TextField, Toggle } from "widgets.slint";
+import { Button, Icons, Os, TextField, Toggle } from "widgets.slint";
 import { Choice } from "properties.slint";
 
 // A line of the PC check, or a setting in the summary.
@@ -241,7 +241,8 @@ export component WizardWindow inherits Window {
                                 root.choose-purpose(2);
                             }
                         }
-                        Purpose {
+                        // OBS' camera for a Mac only works with OBS itself.
+                        if !Os.mac: Purpose {
                             icon: Icons.camera;
                             text: @tr("Only the virtual camera");
                             detail: @tr("Your scenes as a webcam in video calls.");
@@ -336,7 +337,7 @@ export component WizardWindow inherits Window {
                             text: @tr("You find it on Twitch under Creator Dashboard → Settings → Stream. Logging in to Twitch in Onyxcast is for chat and alerts and doesn't include the key.");
                         }
                         Muted {
-                            text: @tr("The key is kept in the Windows Credential Manager, never in a file or log.");
+                            text: @tr("The key is kept in the system's password store, never in a file or log.");
                         }
                     }
 
@@ -443,7 +444,7 @@ export component WizardWindow inherits Window {
                         }
                     }
                     if root.page == "audio": Muted {
-                        text: @tr("“Default” follows what is set in Windows. More devices are under Settings → Audio.");
+                        text: Os.mac ? @tr("“Default” is the Mac's own microphone, never the one of headphones, and for the desktop everything that is played. More devices are under Settings → Audio.") : @tr("“Default” follows what is set in Windows. More devices are under Settings → Audio.");
                     }
 
                     // Summary -------------------------------------------------------

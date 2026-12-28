@@ -8,7 +8,9 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,7 +24,7 @@ use onyxcast_core::{
     RecordingState, SceneId, SceneInfo, ShownIn, SourceInfo, SourceKind, Transform,
     TransformChange, VideoEncoder,
 };
-use onyxcast_obs::{RuntimePaths, outstanding_allocations};
+use onyxcast_obs::outstanding_allocations;
 use onyxcast_remote::{Action, State};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -331,14 +333,9 @@ fn at(x: f32, y: f32) -> TransformChange {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn groups_and_scenes_in_scenes() {
-    for helper in ["obs-ffmpeg-mux.exe", "obs-nvenc-test.exe"] {
-        let target = std::env::current_exe().unwrap().with_file_name(helper);
-        if !target.is_file() {
-            std::fs::copy(RuntimePaths::dev().bin_dir.join(helper), &target).unwrap();
-        }
-    }
+    helpers::stage();
     let folder = std::env::temp_dir().join(format!("onyxcast-groups-{}", std::process::id()));
     let scenes_dir = folder.join("scenes");
     std::fs::create_dir_all(&folder).unwrap();

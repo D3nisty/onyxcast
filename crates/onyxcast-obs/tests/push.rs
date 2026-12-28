@@ -1,12 +1,12 @@
 //! Push-to-talk, push-to-mute and the balance, measured in libobs' mix.
-//! Needs a Direct3D 11 GPU, so it is ignored by default:
+//! Needs a GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test push -- --ignored
 //!
 //! Nothing is played: the mix only goes to this test. No key is pressed
 //! either: libobs is told of one (F24, so that nobody presses it meanwhile).
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -87,7 +87,7 @@ fn heard(on: bool) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn a_key_opens_and_closes_the_sound() {
     let file = std::env::temp_dir().join(format!("onyxcast-push-{}.wav", std::process::id()));
     write_tone(&file);

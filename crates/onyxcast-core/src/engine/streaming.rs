@@ -16,13 +16,14 @@ use onyxcast_i18n::tr;
 use onyxcast_obs::{Canvas, Data, Encoder, Output, Service};
 
 use super::enhanced::{Again, Asking, TRACKS_STOP, Tracks, ends_qualities};
-use super::{Engine, NVENC, STOP_TIMEOUT, encoder_label, stop_reason};
+use super::{Engine, STOP_TIMEOUT, encoder_label, stop_reason};
 use crate::bandwidth::fallback_servers;
 use crate::captions::stream::StreamText;
 use crate::destinations::{
     Destination, load_destination_key, main_destination_name, upload_warning,
 };
 use crate::enhanced::Plan;
+use crate::platform;
 use crate::profile::{self, StreamProtocol, StreamSettings};
 use crate::{
     DestinationInfo, DestinationState, DestinationStats, Event, MAIN_DESTINATION, Picture,
@@ -497,8 +498,8 @@ impl Engine<'_> {
             .set_int("bitrate", i64::from(enc.video_bitrate_kbps))
             .set_int("keyint_sec", i64::from(enc.keyframe_secs))
             .set_int("bf", b_frames);
-        video_settings = if encoder_id == NVENC {
-            video_settings.set_string("preset", "p5")
+        video_settings = if encoder_id == platform::H264 {
+            platform::h264_stream(video_settings, b_frames)
         } else {
             let opts = if b_frames == 0 { "bframes=0" } else { "" };
             video_settings

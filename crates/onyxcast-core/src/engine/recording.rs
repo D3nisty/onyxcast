@@ -15,7 +15,7 @@ use super::{Engine, Recording, isolated};
 #[cfg(doc)]
 use crate::profile::RecordingFormat;
 use crate::profile::RecordingSettings;
-use crate::{Event, Picture, RecordingState};
+use crate::{Event, Picture, RecordingState, platform};
 
 /// OBS's file names: `2026-12-19 14-03-27.mkv`.
 const FILE_NAME_FORMAT: &str = "%CCYY-%MM-%DD %hh-%mm-%ss";
@@ -126,7 +126,7 @@ impl VerticalFile {
 
     fn follow_files(&mut self) {
         while let Some(next) = self.output.next_file() {
-            self.path = PathBuf::from(next.replace('/', "\\"));
+            self.path = platform::own_path(&next);
         }
     }
 }
@@ -298,7 +298,7 @@ impl Engine<'_> {
         let mut finished = Vec::new();
         let mut begun = Vec::new();
         while let Some((next, frames)) = recording.output.next_file_at() {
-            let next = PathBuf::from(next.replace('/', "\\"));
+            let next = platform::own_path(&next);
             begun.push((next.clone(), frames));
             finished.push(std::mem::replace(&mut recording.path, next));
         }

@@ -1,12 +1,12 @@
 //! Phase 5 engine test: audio meters, mute and volume, a stream through a
 //! service to a local UDP socket, a failed RTMP connection, the stream
-//! delay setting, render and CPU stats. Needs a Direct3D 11 GPU, so it is ignored by default:
+//! delay setting, render and CPU stats. Needs a GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test stream -- --ignored --nocapture
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::net::{TcpListener, UdpSocket};
 use std::path::Path;
@@ -18,6 +18,10 @@ use onyxcast_obs::{
 };
 
 fn stage_helpers(runtime: &RuntimePaths) {
+    // On macOS `RuntimePaths::dev` does that.
+    if !cfg!(windows) {
+        return;
+    }
     let exe_dir = std::env::current_exe()
         .unwrap()
         .parent()
@@ -71,7 +75,7 @@ fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn meters_stream_and_stats() {
     let runtime = RuntimePaths::dev();
     stage_helpers(&runtime);

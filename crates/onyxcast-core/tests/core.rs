@@ -6,7 +6,12 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+#[path = "../../onyxcast-obs/tests/main_thread/mod.rs"]
+mod main_thread;
+
+mod helpers;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -24,8 +29,8 @@ use onyxcast_core::{
     InteractInfo, InteractMouse, KeyEvent, Modifiers, MouseButton, TransitionState,
     VirtualCameraState,
 };
-use onyxcast_core::{ProjectorTarget, ProjectorWindow};
-use onyxcast_obs::{RuntimePaths, outstanding_allocations};
+use onyxcast_core::{NativeWindow, ProjectorTarget, ProjectorWindow};
+use onyxcast_obs::outstanding_allocations;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -112,26 +117,21 @@ fn recording(rx: &mpsc::Receiver<Event>) -> RecordingState {
     })
 }
 
-/// obs-ffmpeg starts its muxer from the folder of the running executable;
-/// a test binary lives elsewhere, so the helpers go next to it.
-fn stage_helpers(runtime: &RuntimePaths) {
-    let exe_dir = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    for helper in ["obs-ffmpeg-mux.exe", "obs-nvenc-test.exe"] {
-        let target = exe_dir.join(helper);
-        if !target.exists() {
-            std::fs::copy(runtime.bin_dir.join(helper), &target).unwrap();
-        }
-    }
+/// A projector window's view and its size.
+type View = (NativeWindow, (u32, u32));
+
+fn main() {
+    // Pages and windows need the main thread on a Mac.
+    main_thread::run(
+        "scenes_sources_and_recording",
+        || [(); 3].map(|()| ProjectorWindow::new("Projector test", |_| {}).unwrap()),
+        |windows| windows.each_ref().map(|w| (w.view(), w.view_size())),
+        scenes_sources_and_recording,
+    );
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn scenes_sources_and_recording() {
-    stage_helpers(&RuntimePaths::dev());
+fn scenes_sources_and_recording(windows: [View; 3]) {
+    helpers::stage();
     let recordings =
         std::env::temp_dir().join(format!("onyxcast-core-test-{}", std::process::id()));
     std::fs::create_dir_all(&recordings).unwrap();
@@ -140,12 +140,13 @@ fn scenes_sources_and_recording() {
     // browser plugin's cache (CEF allows one process per cache folder).
     let plugin_config = recordings.join("plugin-config");
     // rtmp-services leaks one allocation the first time it fills an empty
-    // cache folder (upstream bug). Allow exactly that.
+    // cache folder, under Windows (upstream bug). Allow exactly that.
     let known_leaks = i64::from(
-        !plugin_config
-            .join("rtmp-services")
-            .join("services.json")
-            .exists(),
+        cfg!(windows)
+            && !plugin_config
+                .join("rtmp-services")
+                .join("services.json")
+                .exists(),
     );
 
     let (tx, rx) = mpsc::channel();
@@ -625,7 +626,7 @@ fn scenes_sources_and_recording() {
 
     transitions(&core, &rx, &scenes_dir);
     studio(&core, &rx, &scenes_dir);
-    projectors(&core, &rx);
+    projectors(&core, &rx, windows);
     replay(&core, &rx, &recordings);
     virtual_camera(&core, &rx);
     collections(&core, &rx, &scenes_dir, mic);
@@ -1207,6 +1208,7 @@ fn test_frame_source() -> FrameSourceType {
         }],
         hides: None,
         gpu: false,
+        linear: false,
         create: std::sync::Arc::new(|sink| Box::new(Red(sink))),
     }
 }
@@ -1417,11 +1419,7 @@ fn studio(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::Path)
 /// notice, when its scene goes; a program projector closes when asked; one
 /// for a source that doesn't exist closes at once. The windows are hidden
 /// projector windows that are never shown (one swap chain each).
-fn projectors(core: &Core, rx: &mpsc::Receiver<Event>) {
-    let windows: Vec<ProjectorWindow> = (0..3)
-        .map(|_| ProjectorWindow::new("Projector test", |_| {}).unwrap())
-        .collect();
-    let (width, height) = windows[0].view_size();
+fn projectors(core: &Core, rx: &mpsc::Receiver<Event>, windows: [View; 3]) {
     core.send(Command::AddScene);
     let (all, _) = scenes(rx);
     let scene = *all.last().unwrap();
@@ -1432,10 +1430,11 @@ fn projectors(core: &Core, rx: &mpsc::Receiver<Event>) {
         (2, ProjectorTarget::Program),
         (3, ProjectorTarget::Source("Nothing like it".into())),
     ] {
+        let (window, (width, height)) = windows[id as usize - 1];
         core.send(Command::AttachProjector {
             id,
             target,
-            window: windows[id as usize - 1].view(),
+            window,
             width,
             height,
         });
@@ -1471,8 +1470,6 @@ fn projectors(core: &Core, rx: &mpsc::Receiver<Event>) {
     assert_eq!(closed(rx), 1);
     core.send(Command::CloseProjector(2));
     assert_eq!(closed(rx), 2);
-    // The displays are gone, so the windows may go.
-    drop(windows);
 }
 
 fn replay_state(rx: &mpsc::Receiver<Event>) -> ReplayState {

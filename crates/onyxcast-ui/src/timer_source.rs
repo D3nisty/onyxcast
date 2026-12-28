@@ -132,6 +132,7 @@ pub(crate) fn source_type(timers: Arc<Timers>) -> FrameSourceType {
         settings,
         hides: Some(|settings, name| hides(&settings.string("mode"), name)),
         gpu: false,
+        linear: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let shared = Shared::new(State::default());
             timers.add(&shared);

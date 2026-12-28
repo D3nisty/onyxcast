@@ -24,10 +24,13 @@ use onyxcast_core::{
     Monitor, NativeWindow, WindowSettings, foreground_window, is_foreground, monitor_scale,
     monitors, window_placement, work_area,
 };
+#[cfg(windows)]
+use slint::PhysicalPosition;
 use slint::winit_030::WinitWindowAccessor;
+#[cfg(windows)]
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
-use slint::winit_030::winit::window::Icon;
-use slint::{ComponentHandle, LogicalSize, PhysicalPosition, Timer, TimerMode};
+use slint::winit_030::winit::window::WindowAttributes;
+use slint::{ComponentHandle, LogicalSize, Timer, TimerMode};
 
 use crate::{Shell, native_handle};
 
@@ -82,25 +85,25 @@ pub(crate) fn starts_in_background() -> bool {
         || foreground_window().is_some_and(|window| window.is_fullscreen_app())
 }
 
+/// Whether a debug build on a Mac is being tested behind the other apps'
+/// windows (`ONYXCAST_BACKGROUND=1`). Nothing may then take the focus, and
+/// nothing moves without end: what drives the app waits for it to rest.
+pub(crate) fn stays_behind() -> bool {
+    crate::MAC && onyxcast_core::started_without_activation()
+}
+
 /// Selects Slint's backend (winit with the software renderer, as without
 /// selecting one) with a hook that creates the first window, the main
 /// window, without activation when `background`. Call before any Slint
 /// window exists.
 pub(crate) fn select_backend(background: bool) {
     CREATE_INACTIVE.set(background);
-    let selected = slint::BackendSelector::new()
+    let selector = slint::BackendSelector::new();
+    #[cfg(target_os = "macos")]
+    let selector = selector.with_winit_event_loop_builder(event_loop(background));
+    let selected = selector
         .with_winit_window_attributes_hook(|attributes| {
-            // Every window gets the app's icon (title bar, taskbar, Alt+Tab).
-            let attributes = match app_icon() {
-                Some(icon) => attributes
-                    .with_window_icon(Some(icon.clone()))
-                    .with_taskbar_icon(Some(icon)),
-                None => attributes,
-            };
-            let attributes = match CREATE_OWNED_BY.take() {
-                Some(owner) => attributes.with_owner_window(owner.0),
-                None => attributes,
-            };
+            let attributes = own_attributes(attributes, CREATE_OWNED_BY.take());
             if CREATE_INACTIVE.replace(false) {
                 MAIN_INACTIVE.set(true);
                 attributes.with_active(false)
@@ -127,19 +130,59 @@ pub(crate) fn select_backend(background: bool) {
     }
 }
 
-/// The icon embedded in the executable (resource 1, see
-/// `crates/onyxcast/build.rs`); none in test binaries.
-fn app_icon() -> Option<Icon> {
+/// Gives a window the app's icon (title bar, taskbar, Alt+Tab) and its
+/// owner.
+#[cfg(windows)]
+fn own_attributes(attributes: WindowAttributes, owner: Option<NativeWindow>) -> WindowAttributes {
+    use slint::winit_030::winit::window::Icon;
     thread_local! {
+        /// The one embedded in the executable (resource 1, see
+        /// `crates/onyxcast/build.rs`); none in test binaries.
         static ICON: Option<Icon> = Icon::from_resource(1, None).ok();
     }
-    ICON.with(Clone::clone)
+    let attributes = match ICON.with(Clone::clone) {
+        Some(icon) => attributes
+            .with_window_icon(Some(icon.clone()))
+            .with_taskbar_icon(Some(icon)),
+        None => attributes,
+    };
+    match owner {
+        Some(owner) => attributes.with_owner_window(owner.0),
+        None => attributes,
+    }
+}
+
+/// On a Mac the app has an icon, not its windows, and a window gets its
+/// owner once it exists (`onyxcast_core::set_owner`).
+#[cfg(target_os = "macos")]
+fn own_attributes(attributes: WindowAttributes, _: Option<NativeWindow>) -> WindowAttributes {
+    use slint::winit_030::winit::window::WindowLevel;
+    if stays_behind() {
+        attributes.with_window_level(WindowLevel::AlwaysOnBottom)
+    } else {
+        attributes
+    }
+}
+
+/// The event loop of a Mac: winit brings the whole app to the front when it
+/// starts, unless told not to.
+#[cfg(target_os = "macos")]
+fn event_loop(background: bool) -> slint::winit_030::EventLoopBuilder {
+    use slint::winit_030::winit::event_loop::EventLoop;
+    use slint::winit_030::winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+    let mut builder = EventLoop::with_user_event();
+    builder.with_activate_ignoring_other_apps(!background);
+    if stays_behind() {
+        // No icon in the Dock either.
+        builder.with_activation_policy(ActivationPolicy::Accessory);
+    }
+    builder
 }
 
 /// Brings the main window forward when it comes back from mini mode: a
 /// window created without activation is shown that way every time.
 pub(crate) fn activate_main(shell: &Shell) {
-    if MAIN_INACTIVE.get() {
+    if MAIN_INACTIVE.get() && !stays_behind() {
         shell
             .main
             .window()
@@ -270,6 +313,32 @@ pub(crate) fn capture(window: &slint::Window) -> Option<WindowSettings> {
     })
 }
 
+/// Puts the outer top-left corner of a window at a point in physical
+/// pixels; `framed`: the window has a title bar.
+#[cfg(windows)]
+pub(crate) fn put(window: &slint::Window, (x, y): (i32, i32), _framed: bool) {
+    window.set_position(PhysicalPosition::new(x, y));
+}
+
+/// The same on a Mac, where physical pixels are points times the primary
+/// screen's scale. winit would divide by another screen's scale, so it gets
+/// the points. And it takes the position of a window that doesn't exist yet
+/// for that of its content: without the title bar's height, every start
+/// would open the window that much higher.
+#[cfg(target_os = "macos")]
+pub(crate) fn put(window: &slint::Window, (x, y): (i32, i32), framed: bool) {
+    let scale = monitor_scale(0, 0).max(0.1);
+    let title_bar = if framed && native_handle(window).is_none() {
+        onyxcast_core::title_bar_height() as f32
+    } else {
+        0.0
+    };
+    window.set_position(slint::LogicalPosition::new(
+        x as f32 / scale,
+        y as f32 / scale + title_bar,
+    ));
+}
+
 /// Puts a window that has not been shown yet where `saved` says. Only
 /// sets what the window is created with; showing it stays with the
 /// caller. `background`: the app starts behind a fullscreen app, so a
@@ -279,7 +348,7 @@ pub(crate) fn apply(window: &slint::Window, saved: &WindowSettings, background: 
     let Some(place) = restore_place(saved, &monitors(), primary, monitor_scale(0, 0)) else {
         return;
     };
-    window.set_position(PhysicalPosition::new(place.x, place.y));
+    put(window, (place.x, place.y), true);
     window.set_size(LogicalSize::new(place.width, place.height));
     if saved.maximized {
         if background {

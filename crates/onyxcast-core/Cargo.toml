@@ -19,5 +19,30 @@ toml = "1.2.3"
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 
+# Tests that need the main thread, see `onyxcast-obs/tests/main_thread`.
+[[test]]
+name = "core"
+harness = false
+
+[[test]]
+name = "guests"
+harness = false
+
+[[test]]
+name = "multiview"
+harness = false
+
+[[test]]
+name = "selective_recording"
+harness = false
+
+[[test]]
+name = "vertical"
+harness = false
+
+[[test]]
+name = "video_page"
+harness = false
+
 [lints]
 workspace = true

@@ -383,9 +383,7 @@ fn has_phrase(name: &[String], phrase: &str) -> bool {
 /// The `services.json` of the libobs runtime this process uses.
 pub fn services_file() -> PathBuf {
     onyxcast_obs::RuntimePaths::detect()
-        .plugins_dir
-        .join("rtmp-services")
-        .join("data")
+        .plugin_data_dir("rtmp-services")
         .join("services.json")
 }
 
@@ -803,11 +801,10 @@ mod tests {
     #[test]
     fn shipped_file() {
         let path = onyxcast_obs::RuntimePaths::dev()
-            .plugins_dir
-            .join("rtmp-services")
-            .join("data")
+            .plugin_data_dir("rtmp-services")
             .join("services.json");
-        if !path.is_file() {
+        // Only without a runtime at all: with one, a missing file is a bug.
+        if !onyxcast_obs::RuntimePaths::dev().is_complete() {
             eprintln!("skipped: {} is missing", path.display());
             return;
         }

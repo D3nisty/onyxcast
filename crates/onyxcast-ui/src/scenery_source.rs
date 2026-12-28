@@ -105,6 +105,7 @@ pub(crate) fn source_type() -> FrameSourceType {
         ],
         hides: Some(|settings, name| hides(from_id(&settings.string("design")), name)),
         gpu: true,
+        linear: false,
         create: Arc::new(|sink| -> Box<dyn FrameSource> { Box::new(ScenerySource(sink)) }),
     }
 }

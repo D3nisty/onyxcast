@@ -4,7 +4,7 @@
 //!
 //!     cargo test -p onyxcast-core --test transitions -- --ignored
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -95,7 +95,7 @@ fn item<'f>(file: &'f Value, name: &str, index: usize) -> &'f Value {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn move_and_source_transitions() {
     let dir = std::env::temp_dir().join(format!("onyxcast-transitions-{}", std::process::id()));
     let scenes_dir = dir.join("scenes");

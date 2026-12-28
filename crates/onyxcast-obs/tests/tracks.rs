@@ -1,12 +1,12 @@
 //! Multi-track recording: two AAC encoders on mixer tracks 1 and 2 give an
 //! MKV with two audio streams, as a profile recording two tracks does.
-//! Needs a Direct3D 11 GPU, so it is ignored by default:
+//! Needs a GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test tracks -- --ignored
 //!
 //! libobs allows one core per process, so this file starts it only once.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::time::Duration;
 
@@ -14,6 +14,10 @@ use onyxcast_obs::{AudioSettings, Context, Data, RuntimePaths, StartupOptions, V
 
 /// As in `record.rs`: obs-ffmpeg starts its muxer from the test's folder.
 fn stage_helpers(runtime: &RuntimePaths) {
+    // On macOS `RuntimePaths::dev` does that.
+    if !cfg!(windows) {
+        return;
+    }
     let exe_dir = std::env::current_exe()
         .unwrap()
         .parent()
@@ -26,7 +30,7 @@ fn stage_helpers(runtime: &RuntimePaths) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn records_two_audio_tracks_to_mkv() {
     let runtime = RuntimePaths::dev();
     stage_helpers(&runtime);

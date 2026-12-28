@@ -9,7 +9,10 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(all(windows, debug_assertions))]
+#![cfg(any(windows, target_os = "macos"))]
+
+#[path = "../../onyxcast-obs/tests/main_thread/mod.rs"]
+mod main_thread;
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -134,9 +137,15 @@ fn stored(id: &str) -> Option<String> {
     load_secret(&format!("Onyxcast/guest/{id}")).unwrap()
 }
 
-#[test]
-#[ignore = "needs a GPU and ONYXCAST_GUEST_MOCK"]
-fn guests() {
+fn main() {
+    // Chromium needs the main thread on a Mac.
+    main_thread::run("guests", || (), |()| (), guests);
+}
+
+fn guests((): ()) {
+    if !cfg!(debug_assertions) {
+        panic!("only a debug build asks ONYXCAST_GUEST_MOCK");
+    }
     let Ok(base) = std::env::var("ONYXCAST_GUEST_MOCK") else {
         panic!("set ONYXCAST_GUEST_MOCK=http://127.0.0.1:8198");
     };

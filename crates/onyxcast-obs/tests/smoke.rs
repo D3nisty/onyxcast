@@ -1,7 +1,7 @@
 //! Phase 0 smoke test: the real obs.dll loads, starts and shuts down cleanly.
 //! Needs `cargo xtask fetch-obs` to have run.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use onyxcast_obs::{
     Context, Error, PINNED_VERSION, RuntimePaths, StartupOptions, outstanding_allocations, version,

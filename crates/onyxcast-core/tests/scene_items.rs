@@ -7,7 +7,7 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -146,7 +146,7 @@ fn scene_json(file: &Path, name: &str) -> Value {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn turning_and_hotkeys() {
     let folder = std::env::temp_dir().join(format!("onyxcast-items-{}", std::process::id()));
     let scenes_dir = folder.join("scenes");

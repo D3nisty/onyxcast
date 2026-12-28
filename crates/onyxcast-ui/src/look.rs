@@ -10,10 +10,52 @@ use onyxcast_i18n::tr;
 use crate::draw::{Canvas, Glyphs, Ink, fonts, rgba};
 
 /// The font of the app's other sources.
-pub(crate) const DEFAULT_FONT: &str = "Segoe UI";
+pub(crate) const DEFAULT_FONT: &str = if cfg!(target_os = "macos") {
+    "Helvetica Neue"
+} else {
+    "Segoe UI"
+};
 
 /// The fonts to choose from, with their files for regular and bold text.
-/// Impact has only the one.
+/// Impact has only the one. macOS has the same ones, but Consolas.
+#[cfg(target_os = "macos")]
+const FONTS: [(&str, &str, &str); 8] = [
+    (DEFAULT_FONT, "", ""),
+    (
+        "Arial",
+        "Supplemental/Arial.ttf",
+        "Supplemental/Arial Bold.ttf",
+    ),
+    (
+        "Comic Sans MS",
+        "Supplemental/Comic Sans MS.ttf",
+        "Supplemental/Comic Sans MS Bold.ttf",
+    ),
+    (
+        "Georgia",
+        "Supplemental/Georgia.ttf",
+        "Supplemental/Georgia Bold.ttf",
+    ),
+    (
+        "Impact",
+        "Supplemental/Impact.ttf",
+        "Supplemental/Impact.ttf",
+    ),
+    ("Menlo", "Menlo.ttc", "Menlo.ttc#1"),
+    (
+        "Trebuchet MS",
+        "Supplemental/Trebuchet MS.ttf",
+        "Supplemental/Trebuchet MS Bold.ttf",
+    ),
+    (
+        "Verdana",
+        "Supplemental/Verdana.ttf",
+        "Supplemental/Verdana Bold.ttf",
+    ),
+];
+
+/// See above.
+#[cfg(windows)]
 const FONTS: [(&str, &str, &str); 8] = [
     (DEFAULT_FONT, "segoeui.ttf", "segoeuib.ttf"),
     ("Arial", "arial.ttf", "arialbd.ttf"),
@@ -33,8 +75,14 @@ pub(crate) fn font_names() -> Vec<String> {
         .collect()
 }
 
-/// The file to draw with; `None`: Segoe UI.
+/// The file to draw with; `None`: the default font.
 pub(crate) fn font_file(name: &str, bold: bool) -> Option<&'static str> {
+    // A collection from Windows may name this one.
+    let name = if cfg!(target_os = "macos") && name == "Consolas" {
+        "Menlo"
+    } else {
+        name
+    };
     let (_, regular, heavy) = (FONTS.iter()).find(|f| f.0 == name && f.0 != DEFAULT_FONT)?;
     Some(if bold { heavy } else { regular })
 }

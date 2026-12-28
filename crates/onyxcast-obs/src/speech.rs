@@ -12,7 +12,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use windows_sys::Win32::Foundation::{GetLastError, HMODULE};
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::{GetLastError, HMODULE as Module};
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
     LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -21,8 +23,16 @@ use windows_sys::Win32::System::LibraryLoader::{
 /// The version of sherpa-onnx the declarations here are from.
 pub const SPEECH_LIBRARY_VERSION: &str = "2.0.4";
 /// The library's files; the first one loads the second.
-pub const SPEECH_LIBRARY: &str = "sherpa-onnx-c-api.dll";
-pub const SPEECH_RUNTIME: &str = "onnxruntime.dll";
+pub const SPEECH_LIBRARY: &str = if cfg!(windows) {
+    "sherpa-onnx-c-api.dll"
+} else {
+    "libsherpa-onnx-c-api.dylib"
+};
+pub const SPEECH_RUNTIME: &str = if cfg!(windows) {
+    "onnxruntime.dll"
+} else {
+    "libonnxruntime.dylib"
+};
 
 /// The sample rate the models work with. Other rates are converted.
 const MODEL_RATE: i32 = 16_000;
@@ -46,7 +56,7 @@ impl fmt::Display for SpeechError {
         match self {
             Self::Library(code) => write!(f, "the speech library did not load (error {code})"),
             Self::OtherRuntime(path) => {
-                write!(f, "another onnxruntime.dll is in use: {}", path.display())
+                write!(f, "another {SPEECH_RUNTIME} is in use: {}", path.display())
             }
             Self::Version(found) => write!(f, "speech library {found} is not supported"),
             Self::Model => f.write_str("the speech model did not load"),
@@ -162,12 +172,45 @@ struct Api {
 /// Runtime keeps threads and state of its own that don't survive that.
 static LOADED: Mutex<Option<Api>> = Mutex::new(None);
 
+#[cfg(target_os = "macos")]
+type Module = std::ptr::NonNull<c_void>;
+
+#[cfg(target_os = "macos")]
+fn load_dll(path: &Path) -> Result<Module, SpeechError> {
+    crate::mac::library::open(path).ok_or(SpeechError::Library(0))
+}
+
+/// The file of a library this process has already loaded under `name`.
+#[cfg(target_os = "macos")]
+fn loaded_dll(name: &str) -> Option<PathBuf> {
+    (crate::mac::library::loaded().into_iter()).find(|p| p.file_name() == Some(name.as_ref()))
+}
+
+#[cfg(target_os = "macos")]
+fn function(module: Module, name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
+    let found = crate::mac::library::symbol(module, name)?;
+    // SAFETY: a function; the caller gives it its own type.
+    Some(unsafe {
+        std::mem::transmute::<std::ptr::NonNull<c_void>, unsafe extern "system" fn() -> isize>(
+            found,
+        )
+    })
+}
+
+#[cfg(windows)]
+fn function(module: Module, name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
+    // SAFETY: the module stays loaded; name is NUL-terminated.
+    unsafe { GetProcAddress(module, name.as_ptr().cast()) }
+}
+
+#[cfg(windows)]
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt as _;
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-fn load_dll(path: &Path) -> Result<HMODULE, SpeechError> {
+#[cfg(windows)]
+fn load_dll(path: &Path) -> Result<Module, SpeechError> {
     let name = wide(path);
     // SAFETY: a NUL-terminated absolute path; what it needs is searched in
     // its own folder and System32 only.
@@ -186,6 +229,7 @@ fn load_dll(path: &Path) -> Result<HMODULE, SpeechError> {
 }
 
 /// The file of a DLL this process has already loaded under `name`.
+#[cfg(windows)]
 fn loaded_dll(name: &str) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt as _;
     let name = wide(Path::new(name));
@@ -215,8 +259,7 @@ fn load(dir: &Path) -> Result<Api, SpeechError> {
     load_dll(&dir.join(SPEECH_RUNTIME))?;
     let module = load_dll(&dir.join(SPEECH_LIBRARY))?;
     let symbol = |name: &CStr| {
-        // SAFETY: the module stays loaded; name is NUL-terminated.
-        unsafe { GetProcAddress(module, name.as_ptr().cast()) }
+        function(module, name)
             .ok_or_else(|| SpeechError::Version(name.to_string_lossy().into_owned()))
     };
     // SAFETY: each function has the signature c-api.h declares for its name

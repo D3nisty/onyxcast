@@ -2,7 +2,7 @@
 // second, upright picture, arranged by mouse like the main preview.
 
 import { Theme } from "theme.slint";
-import { Button, Icons } from "widgets.slint";
+import { Button, Icons, Os } from "widgets.slint";
 import { PreviewArea } from "preview_area.slint";
 import { App } from "app.slint";
 
@@ -85,7 +85,7 @@ export component VerticalPanel inherits Rectangle {
                 icon: Icons.zoom;
                 text: @tr("{} %", App.vertical-zoom);
                 show-text: true;
-                accessible-description: @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, Ctrl + wheel zooms");
+                accessible-description: Os.mac ? @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, ⌘ + wheel zooms") : @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, Ctrl + wheel zooms");
                 clicked => {
                     App.preview-fit(true);
                 }

@@ -8,13 +8,16 @@
 //!     cargo test -p onyxcast-core --test captions -- --ignored --nocapture
 //!
 //! `ONYXCAST_SPEECH_DIR` is the folder the app downloads to
-//! (`%APPDATA%\Onyxcast\speech`), `ONYXCAST_SPEECH_WAV` one with `de.wav`
+//! (`%APPDATA%\Onyxcast\speech`, on a Mac
+//! `~/Library/Application Support/Onyxcast/speech`), `ONYXCAST_SPEECH_WAV` one with `de.wav`
 //! and `en.wav`, about 40 s of speech each, and what is said in `de.txt`
 //! and `en.txt`.
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 mod rtmp;
 
@@ -29,7 +32,7 @@ use onyxcast_core::{
     SourceKind, SpeechFiles, SpeechFinder, StreamState, VideoEncoder, caption_channel,
     delete_other_destination_keys, delete_stream_key, store_destination_key, store_stream_key,
 };
-use onyxcast_obs::{RuntimePaths, clock_ns, outstanding_allocations};
+use onyxcast_obs::{clock_ns, outstanding_allocations};
 use rtmp::RtmpServer;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -221,7 +224,15 @@ fn subtitles(path: &Path) -> Vec<(u64, u64, String)> {
 }
 
 fn memory() -> String {
-    let filter = format!("PID eq {}", std::process::id());
+    let id = std::process::id();
+    if cfg!(target_os = "macos") {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &id.to_string()])
+            .output()
+            .unwrap();
+        return format!("{} K", String::from_utf8_lossy(&out.stdout).trim());
+    }
+    let filter = format!("PID eq {id}");
     let out = std::process::Command::new("tasklist")
         .args(["/FI", &filter, "/FO", "CSV", "/NH"])
         .output()
@@ -248,16 +259,7 @@ fn captions_from_sound_files() {
     let folder = std::env::temp_dir().join(format!("onyxcast-captions-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let recordings = folder.join("recordings");
-    // libobs looks for its recording helper next to the program.
-    let exe_dir = std::env::current_exe().unwrap();
-    let helper = exe_dir.with_file_name("obs-ffmpeg-mux.exe");
-    if !helper.exists() {
-        std::fs::copy(
-            RuntimePaths::dev().bin_dir.join("obs-ffmpeg-mux.exe"),
-            &helper,
-        )
-        .unwrap();
-    }
+    helpers::stage();
 
     let main = RtmpServer::start();
     let second = RtmpServer::start();
@@ -472,7 +474,9 @@ fn captions_from_sound_files() {
         app.core.send(Command::SetCaptions(settings.clone()));
         let before = feed.snapshot().1.last().map_or(0, |c| c.id);
         let started = app.play(&name, video);
-        app.wait(Duration::from_secs(9));
+        // Long enough for the second subtitle that begins in the part: the
+        // first may begin with a word the pause has cut in two.
+        app.wait(Duration::from_secs(14));
         let again: Vec<Caption> = (feed.snapshot().1.into_iter())
             .filter(|c| c.id > before)
             .collect();
@@ -496,6 +500,8 @@ fn captions_from_sound_files() {
             text(&again)
         );
         app.remove(&name);
+        // Sound that follows at once goes on with the same caption.
+        app.wait(Duration::from_secs(1));
     }
 
     // --- English, on a stream that is 4 s late -----------------------------------------

@@ -4,9 +4,11 @@
 //! Everything here is `unsafe` and mirrors the C API one-to-one. Use the
 //! `onyxcast-obs` crate instead, unless you are writing that crate.
 //!
-//! All functions are linked from `obs.dll` with `raw-dylib`. At run time
-//! `obs.dll` and its dependencies must sit next to the executable; the build
-//! script puts them there during development.
+//! On Windows all functions are linked from `obs.dll` with `raw-dylib`. At
+//! run time `obs.dll` and its dependencies must sit next to the executable.
+//! On macOS they come from `libobs.framework`, which must be in the folder
+//! `Frameworks` beside the executable's own, as in any app bundle. The build
+//! script puts all of that in place during development.
 
 #![allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
 #![allow(clippy::all, clippy::undocumented_unsafe_blocks)]
@@ -15,9 +17,13 @@
 #[cfg(windows)]
 include!("bindings.rs");
 
+#[cfg(target_os = "macos")]
+include!("bindings_macos.rs");
+
 /// The libobs version these bindings were generated from.
 pub const PINNED_VERSION: &str = env!("ONYXCAST_OBS_VERSION");
 
-/// The fetched OBS release folder (`third_party/obs/<version>/windows-x64`).
+/// The fetched OBS release: `third_party/obs/<version>/windows-x64`, or the
+/// `Contents` of `OBS.app` in `macos-arm64` or `macos-x64` there.
 /// Only meaningful during development, before Onyxcast has its own installer.
 pub const DEV_RUNTIME_DIR: &str = env!("ONYXCAST_OBS_RUNTIME");

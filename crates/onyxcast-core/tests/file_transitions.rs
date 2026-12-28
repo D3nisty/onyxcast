@@ -4,7 +4,7 @@
 //!
 //!     cargo test -p onyxcast-core --test file_transitions -- --ignored
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -155,7 +155,7 @@ fn gif() -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn transitions_from_files() {
     let dir = std::env::temp_dir().join(format!("onyxcast-files-{}", std::process::id()));
     let scenes_dir = dir.join("scenes");

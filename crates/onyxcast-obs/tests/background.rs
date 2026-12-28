@@ -1,10 +1,10 @@
 //! The background removal filter in libobs: on a drawn person in front of a
 //! drawn room, over a magenta canvas that shows where the picture became
-//! transparent. Needs a Direct3D 11 GPU, so it is ignored by default:
+//! transparent. Needs a GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test background -- --ignored --nocapture
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod figure;
 
@@ -82,7 +82,7 @@ fn share(
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn removes_and_blurs_the_background() {
     let runtime = RuntimePaths::dev();
     let ctx = Context::startup(StartupOptions::new(runtime.clone())).unwrap();

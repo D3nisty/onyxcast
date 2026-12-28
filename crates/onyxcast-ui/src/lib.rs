@@ -10,7 +10,7 @@
 //! native child window that the UI keeps over the area the layout reserves
 //! for it, in whichever window that is; libobs renders into it directly.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 // The windows in ui/, compiled in a crate of their own.
 pub(crate) use onyxcast_ui_slint::*;
@@ -124,6 +124,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::docking::{Dock, Host};
+
+/// A few texts and keys differ on a Mac.
+pub(crate) const MAC: bool = cfg!(target_os = "macos");
 
 /// UI-thread state that core events and callbacks share.
 pub(crate) struct Shell {
@@ -334,6 +337,13 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     window_places::select_backend(background);
     let main = MainWindow::new()?;
     fonts::add_cjk_fallbacks();
+    #[cfg(target_os = "macos")]
+    {
+        fonts::add_icons();
+        // The engine makes its windows on this thread, which runs the event
+        // loop below.
+        onyxcast_core::main_thread_serves();
+    }
 
     let settings_path = Settings::default_path();
     let mut settings = settings_path
@@ -868,7 +878,12 @@ pub(crate) fn frame_sources(
 pub(crate) fn native_handle(window: &slint::Window) -> Option<NativeWindow> {
     let handle = window.window_handle();
     match handle.window_handle().ok()?.as_raw() {
+        #[cfg(windows)]
         RawWindowHandle::Win32(win32) => Some(NativeWindow(win32.hwnd.get())),
+        #[cfg(target_os = "macos")]
+        RawWindowHandle::AppKit(appkit) => Some(NativeWindow(
+            appkit.ns_view.as_ptr().expose_provenance() as _,
+        )),
         _ => None,
     }
 }
@@ -1131,8 +1146,15 @@ pub(crate) fn style_window(window: &dyn AppWindow, tokens: &Tokens) {
     }
 }
 
+/// The app's own font, which has them at the same code points.
+#[cfg(target_os = "macos")]
+fn icon_font() -> &'static str {
+    fonts::ICONS
+}
+
 /// Windows' icon font: Segoe Fluent Icons (Windows 11), or Segoe MDL2
 /// Assets (Windows 10), which has the same glyphs at the same code points.
+#[cfg(windows)]
 fn icon_font() -> &'static str {
     static FONT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     FONT.get_or_init(|| {

@@ -909,7 +909,7 @@ fn the_file_keeps_everything_and_takes_anything() {
     assert_eq!(
         read.rules[0].when,
         SwitchWhen::Running {
-            program: "play.exe".into()
+            program: program_name("play")
         }
     );
     assert_eq!(read.rules[1].when, SwitchWhen::Time { minute: 1439 });

@@ -659,7 +659,7 @@ fn store_camera(shell: &Shell) {
             return problem(
                 shell,
                 &tr!(
-                    "The password could not be saved in the Windows Credential Manager: {0}",
+                    "The password could not be saved in the system's password store: {0}",
                     err
                 ),
             );

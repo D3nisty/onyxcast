@@ -23,6 +23,8 @@
 //!
 //! `onyxcast.exe` must sit in `bin/64bit`: libobs starts its helper
 //! programs (`obs-ffmpeg-mux.exe`) from the executable's folder.
+//!
+//! On a Mac it makes something else: `package_mac.rs`.
 
 use std::fs;
 use std::io::Read;
@@ -33,11 +35,11 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::{Artifact, Pin, fetch, workspace_root};
+use crate::{Artifact, Pin, fetch, package_mac, workspace_root};
 
 /// Plugins that only work inside the OBS frontend (the app skips them at
 /// load time anyway), left out to keep the package small.
-const FRONTEND_ONLY: &[&str] = &[
+pub(crate) const FRONTEND_ONLY: &[&str] = &[
     "aja-output-ui",
     "decklink-captions",
     "decklink-output-ui",
@@ -55,6 +57,9 @@ fn left_out(path: &Path) -> bool {
 }
 
 pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
+    if cfg!(target_os = "macos") {
+        return package_mac::run(pin, args);
+    }
     let (mut build, mut installer, mut camera) = (true, true, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -76,6 +81,7 @@ pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
             .current_dir(&root)
             .env_remove("RUSTFLAGS")
             .env("CARGO_ENCODED_RUSTFLAGS", without_private_paths(&root))
+            .env("ONYXCAST_PACKAGE", "1")
             .args([
                 "build",
                 "--release",
@@ -169,7 +175,7 @@ pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn report(file: &Path) -> Result<()> {
+pub(crate) fn report(file: &Path) -> Result<()> {
     println!(
         "packed {} ({:.0} MB)\nSHA-256 {}",
         file.display(),
@@ -231,10 +237,11 @@ fn numeric_version(version: &str) -> String {
 }
 
 /// Flags for rustc that shorten the paths panic messages and logs carry:
-/// they would tell every tester the name of the Windows account that built
+/// they would tell every tester the name of the account that built
 /// the program. Separated by 0x1F, as cargo wants them.
-fn without_private_paths(root: &Path) -> String {
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+pub(crate) fn without_private_paths(root: &Path) -> String {
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(home).map(PathBuf::from);
     let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     let cargo = cargo_home.or_else(|| Some(home.as_ref()?.join(".cargo")));
     // The last one that fits wins.

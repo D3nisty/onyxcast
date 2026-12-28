@@ -127,7 +127,7 @@ impl Engine<'_> {
         let name = self.free_name(&name);
         let note = Note::new(options);
         let secret = GuestSecret::new()
-            .ok_or_else(|| tr!("Windows gave no random numbers for the link").to_owned())?;
+            .ok_or_else(|| tr!("The system gave no random numbers for the link").to_owned())?;
         // Made whole before it is in a scene: that saves the collection,
         // which must know by then that this page is a secret.
         let source = (self.ctx)
@@ -149,7 +149,7 @@ impl Engine<'_> {
         monitoring::choose(&source, options.sound == GuestSound::Mixer);
         secret.store(&note.id).map_err(|err| {
             tr!(
-                "the link could not be saved in the Windows Credential Manager: {0}",
+                "the link could not be saved in the system's password store: {0}",
                 err
             )
         })?;
@@ -205,11 +205,11 @@ impl Engine<'_> {
             return;
         }
         let Some(secret) = GuestSecret::new() else {
-            return self.notice(tr!("Windows gave no random numbers for the link"));
+            return self.notice(tr!("The system gave no random numbers for the link"));
         };
         if let Err(err) = secret.store(id) {
             return self.notice(tr!(
-                "The link could not be saved in the Windows Credential Manager: {0}",
+                "The link could not be saved in the system's password store: {0}",
                 err
             ));
         }

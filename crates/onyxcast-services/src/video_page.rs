@@ -314,7 +314,7 @@ document.getElementById('clip').addEventListener('load',
     format!(
         "<!doctype html><html><head><meta charset=utf-8><title>Onyxcast</title><style>
 html, body {{ margin: 0; height: 100%; background: #000; overflow: hidden; }}
-body {{ display: flex; flex-direction: column; color: #fff; font: 600 36px 'Segoe UI', sans-serif; }}
+body {{ display: flex; flex-direction: column; color: #fff; font: 600 36px 'Segoe UI', system-ui, sans-serif; }}
 #video {{ flex: 1; min-height: 0; }}
 iframe {{ display: block; width: 100%; height: 100%; border: 0; }}
 #line {{ padding: 8px 18px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}

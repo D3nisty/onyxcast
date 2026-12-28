@@ -33,8 +33,7 @@ use onyxcast_core::{
 use onyxcast_i18n::{tr, trc};
 use slint::platform::WindowEvent;
 use slint::{
-    CloseRequestResponse, ComponentHandle, Model, ModelRc, PhysicalPosition, PhysicalSize, Timer,
-    TimerMode, VecModel,
+    CloseRequestResponse, ComponentHandle, Model, ModelRc, PhysicalSize, Timer, TimerMode, VecModel,
 };
 
 use crate::dock::PanelId;
@@ -45,8 +44,8 @@ use crate::preview_zoom::{Preview, Zoom, with_zoom};
 use crate::projectors::ScreenLabel;
 use crate::watch::ChannelAction;
 use crate::{
-    App, AppWindow, ContextMenu, MenuRow, RenameWindow, Shell, current_shell, defer, native_handle,
-    style_window,
+    App, AppWindow, ContextMenu, MAC, MenuRow, RenameWindow, Shell, current_shell, defer,
+    native_handle, style_window,
 };
 
 /// Glyphs of the icon font, as `Icons` in ui/widgets.slint has them.
@@ -1446,10 +1445,10 @@ fn with_history(shell: &Shell, mut entries: Vec<Entry>) -> Vec<Entry> {
         Entry::separator(),
         Entry::new(&undo, icon::UNDO, Action::Undo)
             .enabled(can_undo)
-            .shortcut(tr!("Ctrl+Z")),
+            .shortcut(if MAC { "⌘Z" } else { tr!("Ctrl+Z") }),
         Entry::new(&redo, icon::REDO, Action::Redo)
             .enabled(can_redo)
-            .shortcut(tr!("Ctrl+Y")),
+            .shortcut(if MAC { "⇧⌘Z" } else { tr!("Ctrl+Y") }),
     ]);
     entries
 }
@@ -1726,6 +1725,10 @@ fn menu_handles(shell: &Shell) -> (Option<NativeWindow>, Option<NativeWindow>) {
 /// activation after all, or back in the menu; the submenu's first show
 /// activates it for a moment), or a menu has been opened anew since.
 fn deactivated(to: Option<NativeWindow>) {
+    // Never active in the first place.
+    if crate::window_places::stays_behind() {
+        return;
+    }
     if let Some(shell) = current_shell() {
         let serial = shell.menus.serial.get();
         log::debug!("menu deactivated (serial {serial}, to {to:?})");
@@ -1823,7 +1826,7 @@ fn fit(shell: &Shell, window: &ContextMenu) {
     let (x, y) = place(at, (width, height), area);
     let slint_window = window.window();
     slint_window.set_size(PhysicalSize::new(width as u32, height as u32));
-    slint_window.set_position(PhysicalPosition::new(x, y));
+    crate::window_places::put(slint_window, (x, y), false);
     menus.placed.set(Some((x, y, width, height)));
 }
 
@@ -1852,7 +1855,7 @@ fn fit_submenu(shell: &Shell, window: &ContextMenu) {
     let (x, y) = place_submenu(parent, row_y, (width, height), area);
     let slint_window = window.window();
     slint_window.set_size(PhysicalSize::new(width as u32, height as u32));
-    slint_window.set_position(PhysicalPosition::new(x, y));
+    crate::window_places::put(slint_window, (x, y), false);
 }
 
 /// A window laid its rows out anew or its scale changed (Slint gives a new
@@ -2393,7 +2396,7 @@ fn open_rename(shell: &Shell, target: RenameTarget) {
             (RENAME_SIZE.1 * scale) as i32,
         );
         let (x, y) = place(at, size, area);
-        window.window().set_position(PhysicalPosition::new(x, y));
+        crate::window_places::put(window.window(), (x, y), true);
     }
     crate::docking::show(shell, window);
     window.invoke_focus_name();

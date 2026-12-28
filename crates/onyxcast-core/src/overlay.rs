@@ -73,7 +73,6 @@ const GOAL_FILL: i64 = 0xFFFF_5C7C;
 pub(crate) struct Overlay {
     /// Keeps the one on a second canvas active.
     active: Option<ActiveSource>,
-    scene: Scene,
     // Back to front.
     goal_back: Option<Part>,
     goal_fill: Option<Part>,
@@ -83,6 +82,9 @@ pub(crate) struct Overlay {
     /// What the card shows, until it goes; `None` also if it is only heard.
     alert: Option<AlertView>,
     goal: Option<GoalView>,
+    /// Last, so it is let go last: the parts take themselves out of it, and
+    /// libobs destroys a scene nobody holds on a thread of its own.
+    scene: Scene,
 }
 
 impl Overlay {

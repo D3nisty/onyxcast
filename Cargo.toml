@@ -60,6 +60,17 @@ undocumented_unsafe_blocks = "warn"
 [profile.dev.package.onyxcast-obs]
 opt-level = 2
 
+# These draw the window, pixel by pixel. Unoptimized, one frame of a window
+# on a Retina screen takes so long that the app hardly answers.
+[profile.dev.package.i-slint-renderer-software]
+opt-level = 2
+
+[profile.dev.package.i-slint-core]
+opt-level = 2
+
+[profile.dev.package.i-slint-backend-winit]
+opt-level = 2
+
 # Generated code nobody steps through; debug info costs gigabytes to compile.
 [profile.dev.package.onyxcast-ui-base]
 debug = false

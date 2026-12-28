@@ -31,6 +31,8 @@ rfd = "0.18.0"
 fontdue = "0.9"
 # Which characters a font has, without loading it; fontdue brings it.
 ttf-parser = "0.25"
+
+[target.'cfg(windows)'.dependencies]
 # Now Playing: what Spotify, YouTube Music, Apple Music, … play, from
 # Windows' media sessions (GSMTC). Its voices read alerts aloud. WinRT calls
 # need no unsafe code.

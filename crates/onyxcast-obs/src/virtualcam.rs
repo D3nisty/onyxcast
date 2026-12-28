@@ -4,6 +4,7 @@
 //! administrator rights once (as OBS' installer does).
 
 use std::io;
+#[cfg(windows)]
 use std::path::{Path, PathBuf};
 
 use crate::{Context, RuntimePaths};
@@ -29,14 +30,30 @@ impl Context {
     }
 }
 
+/// macOS only takes a camera from a system extension that Apple let the
+/// app's own developers sign, inside that very app. OBS' belongs to OBS.
+#[cfg(target_os = "macos")]
+pub fn is_virtual_camera_installed() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+pub fn install_virtual_camera(_runtime: &RuntimePaths) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "macOS has no virtual camera for Onyxcast",
+    ))
+}
+
 /// The camera filter's class, as OBS registers it.
 #[cfg(windows)]
 const CLSID_KEY: &str = r"SOFTWARE\Classes\CLSID\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}";
 
 /// The 32- and 64-bit camera filters of this runtime (32-bit apps load the
 /// 32-bit one).
+#[cfg(windows)]
 fn modules(runtime: &RuntimePaths) -> [PathBuf; 2] {
-    let dir = runtime.plugins_dir.join("win-dshow").join("data");
+    let dir = runtime.plugin_data_dir("win-dshow");
     ["32", "64"].map(|bits| dir.join(format!("obs-virtualcam-module{bits}.dll")))
 }
 
@@ -91,6 +108,7 @@ pub fn install_virtual_camera(runtime: &RuntimePaths) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn regsvr32(module: &Path) -> String {
     format!("regsvr32.exe /i /s \"{}\"", module.display())
 }
@@ -141,7 +159,7 @@ fn run_elevated(file: &str, parameters: &str) -> io::Result<u32> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

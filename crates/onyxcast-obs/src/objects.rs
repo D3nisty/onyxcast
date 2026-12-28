@@ -217,6 +217,19 @@ impl Source {
         })
     }
 
+    /// A whole number setting (or its default); 0 when unset.
+    pub fn setting_int(&self, key: &str) -> i64 {
+        let key = crate::data::cstring(key);
+        // SAFETY: the source is live; obs_source_get_settings returns a new
+        // reference, which the Data wrapper releases after the read.
+        let raw = unsafe { sys::obs_source_get_settings(self.as_ptr()) };
+        NonNull::new(raw).map_or(0, |raw| {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call.
+            unsafe { sys::obs_data_get_int(data.as_ptr(), key.as_ptr()) }
+        })
+    }
+
     /// A string setting (or its default); empty when unset.
     pub fn setting_string(&self, key: &str) -> String {
         let key = crate::data::cstring(key);
@@ -963,6 +976,22 @@ impl SceneItem {
         self.set_crop(t.crop);
         // SAFETY: the item is live; ends the deferral begun above.
         unsafe { sys::obs_sceneitem_defer_update_end(item) };
+        self.hold_mirrored();
+    }
+
+    /// Has a mirrored item held at its top left. libobs works out where
+    /// others are drawn by putting a negative width into an unsigned number,
+    /// which is 0 on ARM: the picture would be beside its box.
+    pub(crate) fn hold_mirrored(&self) {
+        if !cfg!(target_arch = "aarch64") {
+            return;
+        }
+        let (t, size) = (self.transform(), self.cropped_size());
+        let mirrored = t.scale_x < 0.0 || t.scale_y < 0.0;
+        let elsewhere = t.alignment != align::LEFT | align::TOP;
+        if mirrored && elsewhere && t.bounds == BoundsKind::None && size.0 > 0.0 && size.1 > 0.0 {
+            self.set_transform(&t.placed(&t.item_box(size), size));
+        }
     }
 
     pub(crate) fn raw(&self) -> *mut sys::obs_sceneitem_t {

@@ -5,6 +5,7 @@ mod fetch;
 mod i18n;
 mod icon;
 mod package;
+mod package_mac;
 
 use std::path::{Path, PathBuf};
 
@@ -17,8 +18,9 @@ Usage: cargo xtask <task>
 Tasks:
   fetch-obs   Download and verify the pinned OBS release (binaries + sources)
               into third_party/obs/<version>/
-  bindgen     Regenerate crates/onyxcast-obs-sys/src/bindings.rs from the
-              pinned libobs headers (needs libclang, e.g. LLVM installed)
+  bindgen     Regenerate crates/onyxcast-obs-sys/src/bindings.rs (on a Mac:
+              bindings_macos.rs) from the pinned libobs headers (needs
+              libclang, e.g. LLVM installed; on a Mac, Xcode has it)
   i18n        Update the translation catalogs from the sources' @tr/tr!
               texts (crates/onyxcast-ui/translations). Options:
               --with <file.po>  also take translations from that catalog
@@ -31,6 +33,10 @@ Tasks:
               --no-build        pack what target/release has
               --no-installer    only the zip
               --camera <folder> add the camera helper in it, with its licences
+              On a Mac it makes Onyxcast.app and, unless --no-installer,
+              Onyxcast-<version>-macos-<arch>.dmg. Options there:
+              --no-build, --no-installer and
+              --sign <identity> sign it with that certificate
 ";
 
 fn main() -> Result<()> {
@@ -57,6 +63,10 @@ pub struct Pin {
     pub version: String,
     #[serde(rename = "windows-x64")]
     pub windows_x64: Artifact,
+    #[serde(rename = "macos-arm64")]
+    pub macos_arm64: Artifact,
+    #[serde(rename = "macos-x64")]
+    pub macos_x64: Artifact,
     pub sources: Artifact,
 }
 

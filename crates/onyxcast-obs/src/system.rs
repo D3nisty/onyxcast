@@ -4,11 +4,16 @@
 use std::ffi::{CStr, c_char, c_void};
 
 use onyxcast_obs_sys as sys;
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+#[cfg(windows)]
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 
 use crate::Context;
+#[cfg(target_os = "macos")]
+pub use crate::mac::system::{cpu_name, refresh_rate};
 
 impl Context {
     /// The names of the graphics cards, as libobs numbers them: the first
@@ -39,6 +44,7 @@ impl Context {
 
 /// The processor's name, e.g. "AMD Ryzen 7 5800X 8-Core Processor"; empty if
 /// Windows doesn't say.
+#[cfg(windows)]
 pub fn cpu_name() -> String {
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let key = wide("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0");
@@ -67,6 +73,7 @@ pub fn cpu_name() -> String {
 
 /// The refresh rate a monitor runs at, in Hz. `device` is
 /// [`Monitor::device`](crate::Monitor::device).
+#[cfg(windows)]
 pub fn refresh_rate(device: &str) -> Option<u32> {
     let device: Vec<u16> = device.encode_utf16().chain(Some(0)).collect();
     let mut mode = DEVMODEW {

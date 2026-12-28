@@ -109,6 +109,46 @@ impl SettingsView<'_> {
             std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned()
         }
     }
+
+    /// Of a [`Setting::Font`].
+    pub fn font(&self, name: &str) -> FontChoice {
+        let name = cstring(name);
+        // SAFETY: as in `int`; libobs returns a reference of our own, which
+        // is let go once the parts are copied.
+        unsafe {
+            let raw = sys::obs_data_get_obj(self.raw, name.as_ptr());
+            if raw.is_null() {
+                return FontChoice::default();
+            }
+            let font = SettingsView {
+                raw,
+                _life: std::marker::PhantomData,
+            };
+            let flags = font.int("flags");
+            let has = |flag: u32| flags & i64::from(flag) != 0;
+            let choice = FontChoice {
+                family: font.string("face"),
+                size: u32::try_from(font.int("size")).unwrap_or(0),
+                bold: has(sys::OBS_FONT_BOLD),
+                italic: has(sys::OBS_FONT_ITALIC),
+                underline: has(sys::OBS_FONT_UNDERLINE),
+                strikeout: has(sys::OBS_FONT_STRIKEOUT),
+            };
+            sys::obs_data_release(raw);
+            choice
+        }
+    }
+}
+
+/// A font as sources save it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FontChoice {
+    pub family: String,
+    pub size: u32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikeout: bool,
 }
 
 /// One setting of a frame source type, as shown in Properties.
@@ -134,6 +174,26 @@ pub enum Setting {
         name: &'static str,
         label: &'static str,
         default: u32,
+    },
+    /// A colour without opacity, stored as 0xBBGGRR.
+    Rgb {
+        name: &'static str,
+        label: &'static str,
+        default: u32,
+    },
+    /// A font family with its size and style ([`SettingsView::font`]).
+    Font {
+        name: &'static str,
+        label: &'static str,
+        family: &'static str,
+        size: u32,
+    },
+    /// One of the choices, each a number with its text.
+    Number {
+        name: &'static str,
+        label: &'static str,
+        choices: Vec<(i64, &'static str)>,
+        default: i64,
     },
     /// A file, chosen with "Browse…"; `filter` like Qt's, e.g.
     /// `"Images (*.png *.gif);;All files (*.*)"`. Starts empty.
@@ -189,6 +249,9 @@ impl Setting {
             Self::Int { name, .. }
             | Self::Bool { name, .. }
             | Self::Color { name, .. }
+            | Self::Rgb { name, .. }
+            | Self::Font { name, .. }
+            | Self::Number { name, .. }
             | Self::Path { name, .. }
             | Self::List { name, .. }
             | Self::Live { name, .. }
@@ -232,7 +295,8 @@ type Create = dyn Fn(FrameSink) -> Box<dyn FrameSource> + Send + Sync;
 /// A source type whose instances draw their own pictures.
 #[derive(Clone)]
 pub struct FrameSourceType {
-    /// The libobs type id, e.g. `"onyxcast_chat"`.
+    /// The libobs type id, e.g. `"onyxcast_chat"`. One that ends in `_v2`,
+    /// `_v3` … is a later version of the type without it, as libobs has them.
     pub id: &'static str,
     /// The name shown to the user.
     pub name: &'static str,
@@ -242,6 +306,9 @@ pub struct FrameSourceType {
     pub hides: Option<fn(&SettingsView<'_>, &str) -> bool>,
     /// Its instances use [`FrameSink::paint`], not [`FrameSink::show`].
     pub gpu: bool,
+    /// Half see-through edges are mixed by light, as OBS' own Text source
+    /// has it, rather than by the numbers of the colours.
+    pub linear: bool,
     pub create: Arc<Create>,
 }
 
@@ -323,6 +390,8 @@ pub(crate) fn set_texts(kind: &FrameSourceType) {
                 } => (*name, *label, *suffix),
                 Setting::Bool { name, label, .. }
                 | Setting::Color { name, label, .. }
+                | Setting::Rgb { name, label, .. }
+                | Setting::Number { name, label, .. }
                 | Setting::Live { name, label, .. }
                 | Setting::Button { name, label }
                 | Setting::Info { name, text: label } => (*name, *label, ""),
@@ -350,6 +419,12 @@ pub(crate) fn set_texts(kind: &FrameSourceType) {
                     label,
                     default,
                     ..
+                }
+                | Setting::Font {
+                    name,
+                    label,
+                    family: default,
+                    ..
                 } => (*name, *label, *default),
             };
             (s.clone(), cstring(name), cstring(label), cstring(suffix))
@@ -372,16 +447,20 @@ pub(crate) fn register(kind: &FrameSourceType) {
         gpu: kind.gpu,
         create: kind.create.clone(),
     }));
+    let (plain, version) = versioned(kind.id);
     // libobs keeps a pointer to the id: it lives as long as the program.
-    let id = Box::leak(cstring(kind.id).into_boxed_c_str());
+    let id = Box::leak(cstring(plain).into_boxed_c_str());
     // Without the second flag libobs draws a type with an effect of its own.
-    let output_flags = if kind.gpu {
-        sys::OBS_SOURCE_VIDEO | sys::OBS_SOURCE_CUSTOM_DRAW
-    } else {
-        sys::OBS_SOURCE_VIDEO
-    };
+    let mut output_flags = sys::OBS_SOURCE_VIDEO;
+    if kind.gpu {
+        output_flags |= sys::OBS_SOURCE_CUSTOM_DRAW;
+    }
+    if kind.linear {
+        output_flags |= sys::OBS_SOURCE_SRGB;
+    }
     let info = sys::obs_source_info {
         id: id.as_ptr(),
+        version,
         type_: sys::OBS_SOURCE_TYPE_INPUT,
         output_flags,
         get_name: Some(get_name),
@@ -406,6 +485,13 @@ pub(crate) fn register(kind: &FrameSourceType) {
     // the call and libobs copies it. The id string and type_data stay
     // alive: the id is leaked, type_data is freed by free_type_data.
     unsafe { sys::obs_register_source_s(&info, std::mem::size_of::<sys::obs_source_info>()) };
+}
+
+/// An id without its version, and the version; 0 if it has none.
+fn versioned(id: &str) -> (&str, u32) {
+    id.rsplit_once("_v")
+        .and_then(|(plain, version)| Some((plain, version.parse().ok()?)))
+        .unwrap_or((id, 0))
 }
 
 unsafe extern "C" fn get_name(type_data: *mut c_void) -> *const c_char {
@@ -433,7 +519,17 @@ unsafe extern "C" fn get_defaults(type_data: *mut c_void, settings: *mut sys::ob
                 Setting::Bool { default, .. } => {
                     sys::obs_data_set_default_bool(settings, name.as_ptr(), *default);
                 }
-                Setting::Color { default, .. } => {
+                Setting::Number { default, .. } => {
+                    sys::obs_data_set_default_int(settings, name.as_ptr(), *default);
+                }
+                Setting::Font { size, .. } => {
+                    let font = sys::obs_data_create();
+                    sys::obs_data_set_default_string(font, c"face".as_ptr(), suffix.as_ptr());
+                    sys::obs_data_set_default_int(font, c"size".as_ptr(), i64::from(*size));
+                    sys::obs_data_set_default_obj(settings, name.as_ptr(), font);
+                    sys::obs_data_release(font);
+                }
+                Setting::Color { default, .. } | Setting::Rgb { default, .. } => {
                     sys::obs_data_set_default_int(settings, name.as_ptr(), i64::from(*default));
                 }
                 Setting::Path { .. } | Setting::Live { .. } => {
@@ -479,6 +575,25 @@ unsafe extern "C" fn get_properties(
                 }
                 Setting::Color { .. } => {
                     sys::obs_properties_add_color_alpha(props, name.as_ptr(), label.as_ptr());
+                }
+                Setting::Rgb { .. } => {
+                    sys::obs_properties_add_color(props, name.as_ptr(), label.as_ptr());
+                }
+                Setting::Font { .. } => {
+                    sys::obs_properties_add_font(props, name.as_ptr(), label.as_ptr());
+                }
+                Setting::Number { choices, .. } => {
+                    let list = sys::obs_properties_add_list(
+                        props,
+                        name.as_ptr(),
+                        label.as_ptr(),
+                        sys::OBS_COMBO_TYPE_LIST,
+                        sys::OBS_COMBO_FORMAT_INT,
+                    );
+                    for (value, text) in choices {
+                        let text = cstring(text);
+                        sys::obs_property_list_add_int(list, text.as_ptr(), *value);
+                    }
                 }
                 Setting::Path { .. } => {
                     sys::obs_properties_add_path(
@@ -744,4 +859,14 @@ unsafe extern "C" fn video_render(data: *mut c_void, _effect: *mut sys::gs_effec
 
 fn cstring(text: &str) -> CString {
     CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn versions_of_types() {
+        assert_eq!(super::versioned("text_gdiplus_v3"), ("text_gdiplus", 3));
+        assert_eq!(super::versioned("onyxcast_chat"), ("onyxcast_chat", 0));
+        assert_eq!(super::versioned("x_viewer"), ("x_viewer", 0));
+    }
 }

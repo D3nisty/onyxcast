@@ -7,7 +7,9 @@
 //! No sound, camera or window: the clip is silent, both audio channels are
 //! off, and the stream goes to a server of this test on 127.0.0.1.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 mod rtmp;
 
@@ -20,7 +22,7 @@ use onyxcast_core::{
     RecordingState, RuleProblem, StreamState, SwitchRule, SwitchWhen, SwitcherChange,
     SwitcherState, VideoEncoder,
 };
-use onyxcast_obs::{FrontWatch, RuntimePaths};
+use onyxcast_obs::FrontWatch;
 use rtmp::RtmpServer;
 use serde_json::{Value, json};
 
@@ -167,15 +169,10 @@ fn silence(path: &Path, ms: u32) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn rules_switch_the_scenes() {
-    // obs-ffmpeg starts its muxer from the folder of the executable.
+    helpers::stage();
     let exe = std::env::current_exe().unwrap();
-    let muxer = exe.with_file_name("obs-ffmpeg-mux.exe");
-    if !muxer.exists() {
-        let from = RuntimePaths::dev().bin_dir.join("obs-ffmpeg-mux.exe");
-        std::fs::copy(from, &muxer).unwrap();
-    }
     let dir = std::env::temp_dir().join(format!("onyxcast-switching-{}", std::process::id()));
     let scenes = dir.join("scenes");
     std::fs::create_dir_all(&scenes).unwrap();

@@ -7,6 +7,11 @@ import { Theme } from "theme.slint";
 // Icon glyphs of Windows' icon font (Segoe Fluent Icons on Windows 11,
 // Segoe MDL2 Assets on Windows 10: same code points). Rust sets
 // Theme.family-icon to whichever is installed.
+// Texts and parts that differ on a Mac.
+export global Os {
+    out property <bool> mac: Platform.os == OperatingSystemType.macos;
+}
+
 export global Icons {
     out property <string> add: "\u{E710}";
     out property <string> remove: "\u{E74D}";
@@ -1145,7 +1150,7 @@ export component HotkeyField inherits Rectangle {
     Text {
         x: Theme.space-sm;
         width: parent.width - 2 * Theme.space-sm;
-        text: focus.has-focus ? (root.any-key ? @tr("Press a key or mouse button…") : @tr("Press keys… (Del clears, Esc cancels)")) : root.value == "" ? @tr("Not set") : root.value;
+        text: focus.has-focus ? (root.any-key ? @tr("Press a key or mouse button…") : Os.mac ? @tr("Press keys… (⌫ clears, Esc cancels)") : @tr("Press keys… (Del clears, Esc cancels)")) : root.value == "" ? @tr("Not set") : root.value;
         color: focus.has-focus || root.value == "" ? Theme.fg-muted : Theme.fg-primary;
         font-family: root.value != "" && !focus.has-focus ? Theme.family-mono : Theme.family-ui;
         font-size: Theme.size-md;

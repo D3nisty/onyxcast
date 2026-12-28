@@ -1,2 +1,12 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# libobs and what comes with it, as in an app bundle; during development the
+# build script of onyxcast-obs-sys puts links there. Cargo has the tests in
+# `build/<package>/<hash>/out`: the second path is for those, and
+# `cargo xtask` takes it out of what is shipped.
+[target.'cfg(target_os = "macos")']
+rustflags = [
+    "-C", "link-arg=-Wl,-rpath,@executable_path/../Frameworks",
+    "-C", "link-arg=-Wl,-rpath,@executable_path/../../../../Frameworks",
+]

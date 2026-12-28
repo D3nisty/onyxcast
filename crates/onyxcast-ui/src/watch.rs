@@ -20,8 +20,8 @@ use onyxcast_services::{
     WatchRequest, WatchState,
 };
 use slint::{
-    CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, PhysicalPosition, PhysicalSize,
-    Timer, TimerMode, VecModel,
+    CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, PhysicalSize, Timer, TimerMode,
+    VecModel,
 };
 
 use crate::browser_docks::{PLAYER, POINTS, SECOND};
@@ -1094,7 +1094,7 @@ fn enter_full(shell: &Shell, slot: usize) {
         CloseRequestResponse::KeepWindowShown
     });
     let place = move |window: &slint::Window| {
-        window.set_position(PhysicalPosition::new(left, top));
+        crate::window_places::put(window, (left, top), false);
         window.set_size(PhysicalSize::new(
             (right - left).unsigned_abs(),
             (bottom - top).unsigned_abs(),

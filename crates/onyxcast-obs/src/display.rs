@@ -18,7 +18,8 @@ use crate::objects::item_box;
 use crate::view::PreviewView;
 use crate::{AsSource, Canvas, SceneItem};
 
-/// A native window handle (`HWND`) as a plain number, so it can be sent to
+/// A native window handle (`HWND`; on macOS a view, for a window the one
+/// with its content) as a plain number, so it can be sent to
 /// the thread that owns the libobs core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NativeWindow(pub isize);
@@ -63,7 +64,7 @@ const DEFAULT_SAFE_AREA_COLOR: [u8; 4] = [0xFF, 0xFF, 0xFF, 0x99];
 impl Display {
     /// # Safety
     /// libobs must be running. `window` is only handed to DXGI, which
-    /// rejects invalid handles.
+    /// rejects invalid handles; on macOS that is done here.
     pub(crate) unsafe fn create(
         window: NativeWindow,
         width: u32,
@@ -71,9 +72,7 @@ impl Display {
         background: u32,
     ) -> Option<Self> {
         let init = sys::gs_init_data {
-            window: sys::gs_window {
-                hwnd: window.0 as *mut c_void,
-            },
+            window: native_window(window),
             cx: width.max(1),
             cy: height.max(1),
             num_backbuffers: 0,
@@ -94,7 +93,7 @@ impl Display {
         // The callback's param is the shared state, which lives until after
         // the display is destroyed (see Drop).
         let raw = unsafe {
-            let raw = sys::obs_display_create(&init, background);
+            let raw = create_native(&init, window, background);
             if !raw.is_null() {
                 sys::obs_display_add_draw_callback(raw, Some(draw_main), shared.cast());
             }
@@ -255,7 +254,7 @@ impl Drop for Display {
             // obs_display_destroy waits for the graphics thread.
             unsafe {
                 sys::obs_display_remove_draw_callback(raw, Some(draw_main), shared.cast());
-                sys::obs_display_destroy(raw);
+                destroy_native(raw);
                 let item = *(*shared)
                     .selection
                     .lock()
@@ -273,6 +272,89 @@ impl Drop for Display {
             drop(unsafe { Box::from_raw(shared) });
         }
     }
+}
+
+pub(crate) fn native_window(window: NativeWindow) -> sys::gs_window {
+    #[cfg(windows)]
+    return sys::gs_window {
+        hwnd: window.0 as *mut c_void,
+    };
+    #[cfg(target_os = "macos")]
+    return sys::gs_window {
+        view: window.0 as sys::id,
+    };
+}
+
+/// # Safety
+/// As for [`Display::create`].
+#[cfg(windows)]
+pub(crate) unsafe fn create_native(
+    init: &sys::gs_init_data,
+    _window: NativeWindow,
+    background: u32,
+) -> *mut sys::obs_display_t {
+    // SAFETY: per the contract.
+    unsafe { sys::obs_display_create(init, background) }
+}
+
+/// On the main thread: the renderer attaches itself to the view.
+///
+/// # Safety
+/// As for [`Display::create`].
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn create_native(
+    init: &sys::gs_init_data,
+    window: NativeWindow,
+    background: u32,
+) -> *mut sys::obs_display_t {
+    struct Shared<T>(T);
+    // SAFETY: used by one thread after the other: this one waits.
+    unsafe impl<T> Send for Shared<T> {}
+    impl<T> Shared<T> {
+        fn get(self) -> T {
+            self.0
+        }
+    }
+    let init = Shared(init);
+    let made = crate::mac::run_on_main(move || {
+        if !crate::window::is_live(window) {
+            log::warn!("no display: its view is gone");
+            return Shared(std::ptr::null_mut());
+        }
+        // SAFETY: per the contract, and the view exists until this returns.
+        Shared(unsafe { sys::obs_display_create(init.get(), background) })
+    });
+    made.get()
+}
+
+/// # Safety
+/// `display` must be live and never used again.
+#[cfg(windows)]
+pub(crate) unsafe fn destroy_native(display: *mut sys::obs_display_t) {
+    // SAFETY: per the contract.
+    unsafe { sys::obs_display_destroy(display) };
+}
+
+/// On macOS the renderer has the main thread adjust itself to a new size
+/// some time later, and doesn't take that back. So this waits until the main
+/// thread has nothing left of it to do.
+///
+/// # Safety
+/// As above.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn destroy_native(display: *mut sys::obs_display_t) {
+    let display = display as usize;
+    // SAFETY: per the contract. Once switched off and out of the graphics
+    // context it isn't drawn any more, which is what makes it ask for that.
+    unsafe {
+        sys::obs_display_set_enabled(display as *mut sys::obs_display_t, false);
+        sys::obs_enter_graphics();
+        sys::obs_leave_graphics();
+    }
+    crate::mac::run_on_main(move || {
+        // SAFETY: per the contract.
+        unsafe { sys::obs_display_destroy(display as *mut sys::obs_display_t) };
+    });
 }
 
 /// Undoes what [`Display::set_source`] took: showing, then the reference.
