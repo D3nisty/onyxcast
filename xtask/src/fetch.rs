@@ -33,7 +33,7 @@ pub fn run(pin: &Pin) -> Result<()> {
 
 /// `only`: extract just the archive members matching this pattern, and strip
 /// the archive's top-level folder.
-fn fetch_and_extract(
+pub fn fetch_and_extract(
     art: &Artifact,
     downloads: &Path,
     dest: &Path,

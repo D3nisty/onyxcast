@@ -26,8 +26,10 @@ Tasks:
   icon        Render crates/onyxcast/assets/onyxcast.svg into onyxcast.ico
               and onyxcast.png
   package     Build a release and pack it for testers into
-              target/dist/Onyxcast-<version>-win64.zip. Options:
+              target/dist/Onyxcast-<version>-win64.zip, and make the
+              installer Onyxcast-<version>-setup.exe of it. Options:
               --no-build        pack what target/release has
+              --no-installer    only the zip
               --camera <folder> add the camera helper in it, with its licences
 ";
 

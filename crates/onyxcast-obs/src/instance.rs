@@ -59,6 +59,20 @@ pub fn claim_instance(name: &str) -> io::Result<Option<InstanceLock>> {
     Ok((error != ERROR_ALREADY_EXISTS).then_some(lock))
 }
 
+/// Shows other programs that some Onyxcast runs, whatever its settings
+/// folder: the installer looks for a mutex of this name. Until the result is
+/// dropped; several processes can hold it at once.
+pub fn mark_running(name: &str) -> io::Result<InstanceLock> {
+    let wide = wide(OsStr::new(name));
+    // SAFETY: plain Win32 call; the name is NUL-terminated and outlives it,
+    // and null security attributes mean the defaults.
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(InstanceLock(handle))
+}
+
 /// The event a second start of the instance `name` sets.
 fn second_start_event(name: &str) -> Vec<u16> {
     wide(OsStr::new(&format!("{name}-show")))
@@ -238,6 +252,17 @@ mod tests {
             assert!(asked.recv_timeout(wait).is_ok());
         }
         assert!(asked.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_mark_stays_while_anybody_holds_it() {
+        let name = instance_name(&format!("onyxcast-mark-{}", std::process::id()));
+        let first = mark_running(&name).unwrap();
+        let second = mark_running(&name).unwrap();
+        drop(first);
+        assert!(claim_instance(&name).unwrap().is_none());
+        drop(second);
+        assert!(claim_instance(&name).unwrap().is_some());
     }
 
     #[test]

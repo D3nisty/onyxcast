@@ -116,7 +116,7 @@ pub use image_transition::{
 };
 pub use instance::{
     InstanceLock, ask_running_instance, bring_instance_forward, claim_instance, instance_name,
-    on_second_start,
+    mark_running, on_second_start,
 };
 pub use interact::{KeyEvent, Modifiers, MouseButton};
 pub use item_transitions::ItemTurn;

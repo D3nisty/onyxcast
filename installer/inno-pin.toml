@@ -1,0 +1,6 @@
+# The Inno Setup that `cargo xtask package` compiles onyxcast.iss with: the
+# unofficial NuGet package of the official release, as that one needs no
+# installing. Its programs carry the signature of Inno Setup's makers.
+version = "7.1.1"
+url = "https://api.nuget.org/v3-flatcontainer/tools.innosetup/7.1.1/tools.innosetup.7.1.1.nupkg"
+sha256 = "116cc1548c861f2f9bb9aef9b3017ed834e49804b6435853a8b6ba2e8f76ba67"

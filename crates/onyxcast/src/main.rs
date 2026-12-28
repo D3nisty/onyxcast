@@ -92,6 +92,9 @@ fn run_window() -> ExitCode {
             None
         }
     };
+    // The installer looks for this name (installer/onyxcast.iss).
+    let _running = onyxcast_obs::mark_running(r"Local\Onyxcast")
+        .inspect_err(|err| eprintln!("warning: the installer won't see this Onyxcast: {err}"));
     // Only now: rotating would delete the running copy's logs otherwise.
     let file = dir.and_then(|d| match logs::open(&d.join("logs"), &stamp()) {
         Ok((tee, _)) => Some(tee),

@@ -17,6 +17,10 @@
 //! with Sony's libraries and their licences (`helpers/sony-camera/README.md`),
 //! goes in as `bin/64bit/sony-camera`.
 //!
+//! The same folder also becomes `Onyxcast-<version>-setup.exe`, an installer
+//! (`installer/onyxcast.iss`) made with a pinned Inno Setup, which is
+//! downloaded on the first run. `--no-installer` leaves it out.
+//!
 //! `onyxcast.exe` must sit in `bin/64bit`: libobs starts its helper
 //! programs (`obs-ffmpeg-mux.exe`) from the executable's folder.
 
@@ -26,9 +30,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::{Pin, workspace_root};
+use crate::{Artifact, Pin, fetch, workspace_root};
 
 /// Plugins that only work inside the OBS frontend (the app skips them at
 /// load time anyway), left out to keep the package small.
@@ -50,11 +55,12 @@ fn left_out(path: &Path) -> bool {
 }
 
 pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
-    let (mut build, mut camera) = (true, None);
+    let (mut build, mut installer, mut camera) = (true, true, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--no-build" => build = false,
+            "--no-installer" => installer = false,
             "--camera" => {
                 let folder = PathBuf::from(args.next().context("--camera needs a folder")?);
                 check_camera_helper(&folder)?;
@@ -156,14 +162,72 @@ pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
     if !status.success() {
         bail!("packing {} failed", zip.display());
     }
-    let size = fs::metadata(&zip)?.len();
+    report(&zip)?;
+    if installer {
+        report(&make_installer(version, &out, &dist)?)?;
+    }
+    Ok(())
+}
+
+fn report(file: &Path) -> Result<()> {
     println!(
         "packed {} ({:.0} MB)\nSHA-256 {}",
-        zip.display(),
-        size as f64 / 1_048_576.0,
-        sha256(&zip)?
+        file.display(),
+        fs::metadata(file)?.len() as f64 / 1_048_576.0,
+        sha256(file)?
     );
     Ok(())
+}
+
+/// `installer/inno-pin.toml`.
+#[derive(Deserialize)]
+struct InnoPin {
+    version: String,
+    #[serde(flatten)]
+    package: Artifact,
+}
+
+/// Makes the installer of the packed folder `source` in `dist`.
+fn make_installer(version: &str, source: &Path, dist: &Path) -> Result<PathBuf> {
+    let root = workspace_root();
+    let folder = root.join("installer");
+    let pin: InnoPin = toml::from_str(&fs::read_to_string(folder.join("inno-pin.toml"))?)
+        .context("parsing installer/inno-pin.toml")?;
+    let inno = root.join("third_party").join("inno").join(&pin.version);
+    let downloads = inno.join("downloads");
+    fs::create_dir_all(&downloads)?;
+    let tools = inno.join("package");
+    fetch::fetch_and_extract(&pin.package, &downloads, &tools, None)?;
+
+    println!("making the installer (takes a few minutes)");
+    let define = |name: &str, value: &str| format!("/D{name}={value}");
+    let status = Command::new(tools.join("tools").join("ISCC.exe"))
+        .arg("/Qp")
+        .arg(define("Version", version))
+        .arg(define("Numeric", &numeric_version(version)))
+        .arg(define("Source", &source.display().to_string()))
+        .arg(define(
+            "Icon",
+            &(root.join("crates/onyxcast/assets/onyxcast.ico").display())
+                .to_string()
+                .replace('/', "\\"),
+        ))
+        .arg(format!("/O{}", dist.display()))
+        .arg(folder.join("onyxcast.iss"))
+        .status()
+        .context("running ISCC.exe")?;
+    if !status.success() {
+        bail!("making the installer failed");
+    }
+    Ok(dist.join(format!("Onyxcast-{version}-setup.exe")))
+}
+
+/// `0.2.0-beta.1` → `0.2.0.0`, as Windows wants the version of a program.
+fn numeric_version(version: &str) -> String {
+    let core = version.split(['-', '+']).next().unwrap_or("0");
+    let mut parts: Vec<&str> = core.split('.').collect();
+    parts.resize(4, "0");
+    parts.join(".")
 }
 
 /// Flags for rustc that shorten the paths panic messages and logs carry:
@@ -381,3 +445,26 @@ The SDK also has parts under open source licences, whose texts are in the
 folder licenses: libssh2, libusb (GNU LGPL 2.1), OpenSSL and OpenCV. Sony
 offers their source code with the SDK; ask whoever gave you this program.
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_for_windows() {
+        assert_eq!(numeric_version("0.2.0-beta.1"), "0.2.0.0");
+        assert_eq!(numeric_version("1.12.3"), "1.12.3.0");
+    }
+
+    /// The app holds the lock the installer looks for.
+    #[test]
+    fn the_installer_sees_a_running_app() {
+        let root = workspace_root();
+        let script = fs::read_to_string(root.join("installer/onyxcast.iss")).unwrap();
+        let name = (script.lines())
+            .find_map(|line| line.strip_prefix("AppMutex="))
+            .unwrap();
+        let app = fs::read_to_string(root.join("crates/onyxcast/src/main.rs")).unwrap();
+        assert!(app.contains(&format!("r\"{name}\"")), "{name}");
+    }
+}
