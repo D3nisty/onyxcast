@@ -157,6 +157,7 @@ pub(crate) fn run(
             engine.send_selection();
         }
         engine.run_highlights();
+        engine.run_soundboard();
         engine.show_remote(false);
         engine.sync_captions();
         engine.tell_picture_problems();
@@ -415,6 +416,7 @@ struct Engine<'a> {
     rewarding: rewards::Rewarding,
     highlights: highlights::Highlights,
     video_request: video::Video,
+    soundboard: soundboard::Soundboard,
     history: undo::History,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -591,6 +593,7 @@ impl<'a> Engine<'a> {
             rewarding: Default::default(),
             highlights: Default::default(),
             video_request: Default::default(),
+            soundboard: Default::default(),
             history: Default::default(),
             overlay,
             alerts_leave: false,
@@ -931,6 +934,9 @@ impl<'a> Engine<'a> {
             C::SetClipLook(look) => self.set_clip_look(look),
             C::ShowVideoPage(page) => self.show_video_page(page.as_deref()),
             C::SetVideoLook(look) => self.set_video_look(look),
+            C::SetSoundboard(settings) => self.set_soundboard(settings),
+            C::PressSound(id) => self.press_sound(id),
+            C::StopSounds => self.stop_sounds(),
             C::OpenClip(file) => self.open_clip(file.as_deref()),
             C::AttachClipView {
                 window,
@@ -1107,6 +1113,7 @@ impl<'a> Engine<'a> {
             .chain(self.switching.look_in())
             .chain(self.rewarding.look_in())
             .chain(self.highlights.look_in())
+            .chain(self.soundboard.look_in())
             .chain(self.history_look_in())
             .chain(self.groups_wait())
             .chain(self.alerts_wait())
@@ -2772,6 +2779,7 @@ impl<'a> Engine<'a> {
         self.overlay = None;
         self.shut_down_rewards();
         self.shut_down_highlights();
+        self.stop_sounds();
         self.program_view = None;
         self.interact_view = None;
         self.browser_docks.clear();
@@ -2949,6 +2957,7 @@ mod rewards;
 mod screenshot;
 mod second;
 mod selective;
+mod soundboard;
 mod streaming;
 mod studio;
 mod switching;

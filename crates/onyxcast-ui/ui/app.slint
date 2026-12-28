@@ -87,6 +87,16 @@ export struct VideoRow {
     waits: bool,
 }
 
+// A button of the soundboard (docs/concept.md §5.54).
+export struct SoundRow {
+    id: int,
+    name: string,
+    // "Ctrl+F1", or empty.
+    hotkey: string,
+    repeats: bool,
+    plays: bool,
+}
+
 // One property of the selected source (docs/concept.md §5.2). `kind`:
 // "bool", "int", "float", "text", "multiline", "password", "info", "path",
 // "list", "color", "font" or "button".
@@ -173,7 +183,7 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, watch-channels, watch-player, watch-chat, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -1046,6 +1056,39 @@ export global App {
     callback set-video-place(int);
     // true: the slider was let go.
     callback set-video-volume(float, bool);
+    // The Soundboard panel (src/soundboard.rs), by SoundRow.id.
+    in property <[SoundRow]> sounds;
+    // Any of them.
+    in property <bool> sounds-play;
+    in-out property <float> board-volume;
+    in property <bool> board-heard;
+    // The sound whose settings show (0: none), and these.
+    in property <int> sound-edited;
+    in-out property <string> sound-name;
+    in property <string> sound-file;
+    in property <string> sound-problem;
+    in-out property <float> sound-volume;
+    in property <bool> sound-repeats;
+    in property <bool> sound-starts-over;
+    in property <string> sound-hotkey;
+    in property <bool> sound-plays;
+    in property <bool> sound-first;
+    in property <bool> sound-last;
+    callback sound-press(int);
+    callback sounds-stop();
+    callback sounds-add();
+    callback sound-edit(int);
+    // These are about the sound whose settings show. true: towards the end.
+    callback sound-move(bool);
+    callback sound-remove();
+    callback sound-choose-file();
+    callback sound-set-hotkey();
+    callback set-sound-name(string);
+    // true: the slider was let go.
+    callback set-sound-volume(float, bool);
+    callback set-sound-flag(string, bool);
+    callback set-board-volume(float, bool);
+    callback set-board-heard(bool);
     callback set-source-visible(int, bool);
     // OBS's padlock: a locked source can't be moved or resized in the preview.
     callback set-source-locked(int, bool);

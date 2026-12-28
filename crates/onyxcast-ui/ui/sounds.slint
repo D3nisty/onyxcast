@@ -1,0 +1,371 @@
+// The Soundboard panel (docs/concept.md §5.54): a button for each sound,
+// which plays it in the stream. With the settings open a button shows its
+// sound's instead. Rust (src/soundboard.rs) has the list and saves changes
+// as they are made.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Heading, Hint, Label, Problem } from "acts.slint";
+import { App, SoundRow } from "app.slint";
+
+component Pad inherits Rectangle {
+    in property <SoundRow> item;
+    // A click shows the sound's settings.
+    in property <bool> edits;
+    in property <bool> enabled: true;
+
+    function press() {
+        if root.edits {
+            App.sound-edit(root.item.id);
+        } else if root.enabled {
+            App.sound-press(root.item.id);
+        }
+    }
+
+    border-radius: Theme.radius-md;
+    border-width: focus.has-focus ? 2px : root.item.plays ? 1px : 0px;
+    border-color: focus.has-focus ? Theme.focus : Theme.accent;
+    background: root.item.plays
+        ? Theme.accent.with-alpha(touch.has-hover ? 0.38 : 0.28)
+        : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised.brighter(0.15) : Theme.bg-raised;
+    accessible-role: button;
+    accessible-label: root.edits ? @tr("Change {}", root.item.name) : root.item.name;
+    accessible-description: root.item.hotkey;
+    accessible-enabled: root.edits || root.enabled;
+    accessible-checkable: !root.edits;
+    accessible-checked: !root.edits && root.item.plays;
+    accessible-action-default => {
+        root.press();
+    }
+
+    VerticalLayout {
+        padding: Theme.space-xs;
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        alignment: center;
+        label := Text {
+            min-width: 0px;
+            text: root.item.name;
+            color: root.edits || root.enabled ? Theme.fg-primary : Theme.fg-muted;
+            font-size: Theme.size-md;
+            font-weight: 500;
+            horizontal-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.item.hotkey != "" || root.item.repeats: HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-xs;
+            if root.item.repeats: Text {
+                text: Icons.reset;
+                font-family: Theme.family-icon;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            if root.item.hotkey != "": Text {
+                min-width: 0px;
+                text: root.item.hotkey;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: root.edits || root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            focus.focus();
+            root.press();
+        }
+    }
+    // The TouchArea focuses it (see Button).
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.press();
+                return accept;
+            }
+            reject
+        }
+    }
+    // The whole name, where the button cuts it short.
+    if label.preferred-width > label.width + 0.5px: Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.item.name;
+                    color: Theme.fg-primary;
+                    font-family: Theme.family-ui;
+                    font-size: Theme.size-sm;
+                    max-width: 280px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// The settings of one sound.
+component SoundEditor inherits VerticalLayout {
+    spacing: Theme.space-xs;
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            icon: Icons.back;
+            text: @tr("Back to all sounds");
+            tooltip: self.text;
+            flat: true;
+            clicked => {
+                App.sound-edit(0);
+            }
+        }
+        Heading {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: App.sound-name;
+            vertical-alignment: center;
+        }
+        Button {
+            icon: App.sound-plays ? Icons.stop : Icons.play;
+            text: App.sound-plays ? @tr("Stop the sound") : @tr("Play it in the stream");
+            tooltip: self.text;
+            enabled: App.engine-ready;
+            clicked => {
+                App.sound-press(App.sound-edited);
+            }
+        }
+    }
+    Label {
+        text: @tr("Name");
+    }
+    TextField {
+        label: @tr("Name");
+        text <=> App.sound-name;
+        edited(text) => {
+            App.set-sound-name(text);
+        }
+    }
+    Label {
+        text: @tr("File");
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: App.sound-file;
+            color: Theme.fg-primary;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Button {
+            text: @tr("Choose…");
+            clicked => {
+                App.sound-choose-file();
+            }
+        }
+    }
+    if App.sound-problem != "": Problem {
+        text: App.sound-problem;
+    }
+    Label {
+        text: @tr("Volume");
+    }
+    Slider {
+        label: @tr("Volume");
+        value <=> App.sound-volume;
+        changed(value) => {
+            App.set-sound-volume(value, false);
+        }
+        released => {
+            App.set-sound-volume(App.sound-volume, true);
+        }
+    }
+    Toggle {
+        text: @tr("Repeat until I stop it");
+        checked: App.sound-repeats;
+        controlled: true;
+        toggled => {
+            App.set-sound-flag("repeats", !App.sound-repeats);
+        }
+    }
+    Toggle {
+        text: @tr("Start over when pressed again");
+        checked: App.sound-starts-over;
+        controlled: true;
+        toggled => {
+            App.set-sound-flag("starts-over", !App.sound-starts-over);
+        }
+    }
+    Hint {
+        text: App.sound-starts-over ? @tr("“Stop all” ends it.") : @tr("Pressed again, it stops.");
+    }
+    Label {
+        text: @tr("Hotkey");
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: App.sound-hotkey == "" ? @tr("Not set") : App.sound-hotkey;
+            color: App.sound-hotkey == "" ? Theme.fg-muted : Theme.fg-primary;
+            font-size: Theme.size-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Button {
+            text: @tr("Set hotkey…");
+            clicked => {
+                App.sound-set-hotkey();
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-top: Theme.space-sm;
+        spacing: Theme.space-xs;
+        Button {
+            icon: Icons.up;
+            text: @tr("Move forward");
+            tooltip: self.text;
+            enabled: !App.sound-first;
+            clicked => {
+                App.sound-move(false);
+            }
+        }
+        Button {
+            icon: Icons.down;
+            text: @tr("Move back");
+            tooltip: self.text;
+            enabled: !App.sound-last;
+            clicked => {
+                App.sound-move(true);
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Button {
+            icon: Icons.remove;
+            text: @tr("Remove from the board");
+            tooltip: @tr("Remove from the board; the file stays");
+            clicked => {
+                App.sound-remove();
+            }
+        }
+    }
+}
+
+export component SoundboardPanel inherits Panel {
+    property <bool> options;
+    title: @tr("SOUNDBOARD");
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            horizontal-stretch: 1;
+            icon: Icons.stop;
+            text: @tr("Stop all");
+            show-text: true;
+            enabled: App.sounds-play;
+            clicked => {
+                App.sounds-stop();
+            }
+        }
+        Button {
+            icon: Icons.add;
+            text: @tr("Add sounds…");
+            tooltip: self.text;
+            clicked => {
+                App.sounds-add();
+            }
+        }
+        Button {
+            icon: Icons.settings;
+            text: @tr("Volume, and changing sounds");
+            tooltip: self.text;
+            toggle: true;
+            checked: root.options;
+            clicked => {
+                root.options = !root.options;
+                App.sound-edit(0);
+            }
+        }
+    }
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            // As many buttons beside each other as fit.
+            property <length> room: scroll.visible-width - 12px;
+            property <length> gap: Theme.space-xs;
+            property <int> across: max(1, floor((self.room + self.gap) / (104px + self.gap)));
+            property <length> wide: (self.room + self.gap) / self.across - self.gap;
+            property <length> tall: Theme.control-height + 18px;
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            if root.options && App.sound-edited != 0: SoundEditor { }
+            if root.options && App.sound-edited == 0: VerticalLayout {
+                spacing: Theme.space-xs;
+                padding-bottom: Theme.space-sm;
+                Label {
+                    text: @tr("Volume of all sounds");
+                }
+                Slider {
+                    label: @tr("Volume of all sounds");
+                    value <=> App.board-volume;
+                    changed(value) => {
+                        App.set-board-volume(value, false);
+                    }
+                    released => {
+                        App.set-board-volume(App.board-volume, true);
+                    }
+                }
+                Toggle {
+                    text: @tr("I hear sounds too");
+                    checked: App.board-heard;
+                    controlled: true;
+                    toggled => {
+                        App.set-board-heard(!App.board-heard);
+                    }
+                }
+                if App.sounds.length > 0: Hint {
+                    text: @tr("Click a sound to change it.");
+                }
+            }
+            if App.sounds.length > 0 && !(root.options && App.sound-edited != 0): Rectangle {
+                height: ceil(App.sounds.length / content.across) * (content.tall + content.gap) - content.gap;
+                for sound[i] in App.sounds: Pad {
+                    x: mod(i, content.across) * (content.wide + content.gap);
+                    y: floor(i / content.across) * (content.tall + content.gap);
+                    width: content.wide;
+                    height: content.tall;
+                    item: sound;
+                    edits: root.options;
+                    enabled: App.engine-ready;
+                }
+            }
+            if App.sounds.length == 0: Hint {
+                text: @tr("Add sound files with the plus sign. Each one gets a button here, and a hotkey if you like, and plays in your stream.");
+            }
+        }
+    }
+}

@@ -47,6 +47,7 @@ mod recommend;
 mod rewards;
 mod selective;
 mod settings;
+mod soundboard;
 mod sources;
 mod speech;
 mod stream_services;
@@ -166,6 +167,7 @@ pub use settings::{
     TraySettings, TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WatchSettings,
     WatchedChannel, WindowSettings, app_dir, default_device,
 };
+pub use soundboard::{BoardSound, SoundboardSettings};
 pub use sources::{
     CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, JAR_SOURCE, LABEL_SOURCE,
     LOL_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SCENERY_SOURCE, SourceKind, TIMER_SOURCE,
@@ -536,6 +538,13 @@ pub enum Command {
     ShowVideoPage(Option<String>),
     /// How it plays, also the one that does.
     SetVideoLook(ClipLook),
+    /// The soundboard (`docs/concept.md` §5.54), also for what plays.
+    SetSoundboard(SoundboardSettings),
+    /// A sound's button or hotkey: plays it, or stops it if it plays (or
+    /// begins it anew, as its settings say). By its id.
+    PressSound(u32),
+    /// Stops every sound of the soundboard.
+    StopSounds,
     /// Opens a file in the Trim window's view, or lets go of it. Told about
     /// with [`Event::ClipTime`].
     OpenClip(Option<PathBuf>),
@@ -1322,6 +1331,7 @@ impl Command {
             Self::RewardActions(RewardsChange::Save(actions)) => {
                 format!("RewardActions(Save({} actions))", actions.acts.len())
             }
+            Self::SetSoundboard(board) => format!("SetSoundboard({} sounds)", board.sounds.len()),
             Self::ExchangeFiles(moved) => format!("ExchangeFiles({} files)", moved.len()),
             other => format!("{other:?}"),
         }
@@ -1448,6 +1458,8 @@ pub enum Event {
     ClipPlays(Option<PathBuf>),
     /// Where the Trim window's clip is.
     ClipTime(ClipTime),
+    /// The sounds of the soundboard that play now, by their ids.
+    SoundsPlay(Vec<u32>),
     VirtualCamera(VirtualCameraState),
     /// The source asked for with [`Command::ShowInteract`]; `None` when it
     /// is gone or none was asked for.

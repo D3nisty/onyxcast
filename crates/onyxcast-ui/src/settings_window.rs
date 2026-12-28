@@ -580,6 +580,8 @@ pub(crate) enum Scroll {
     Captions,
     /// The Hotkeys tab with just what shows and hides this source.
     ItemHotkey(ItemId),
+    /// With just the hotkey of this sound of the soundboard.
+    SoundHotkey(u32),
     /// The General tab's NEW VERSIONS section.
     Updates,
 }
@@ -599,7 +601,9 @@ fn scroll(window: &SettingsWindow, to: Scroll) {
         }
         Scroll::Vertical => window.invoke_show_option(Tab::Video.index(), "vertical".into()),
         Scroll::Captions => window.invoke_show_option(Tab::Captions.index(), "captions".into()),
-        Scroll::ItemHotkey(_) => window.invoke_show_option(Tab::Hotkeys.index(), "hotkey".into()),
+        Scroll::ItemHotkey(_) | Scroll::SoundHotkey(_) => {
+            window.invoke_show_option(Tab::Hotkeys.index(), "hotkey".into());
+        }
         Scroll::Updates => window.invoke_show_option(Tab::General.index(), "updates".into()),
     }
 }
@@ -640,8 +644,12 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
         window.invoke_scroll_to_top();
         let tab = Tab::from_key(&shell.settings.borrow().settings_window.tab);
         window.set_tab(tab.index());
-        if let Scroll::ItemHotkey(item) = to {
-            crate::hotkeys::pick_item(shell, window, item);
+        match to {
+            Scroll::ItemHotkey(item) => {
+                crate::hotkeys::pick_item(shell, window, item);
+            }
+            Scroll::SoundHotkey(id) => crate::hotkeys::pick_sound(shell, window, id),
+            _ => {}
         }
         scroll(window, to);
         show(shell, window);
@@ -1576,6 +1584,7 @@ fn save(shell: &Shell) {
     shell.save_settings();
     crate::alerts::update_goal(shell);
     crate::camera::hotkeys_changed(shell);
+    crate::soundboard::show(shell);
     crate::remote::set_port(shell, port);
     crate::captions::set_hidden(shell, &w.get_captions_hidden());
     let streaming = *shell.live.stream.borrow() != StreamState::Idle;
@@ -1802,6 +1811,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::SpinWheel => crate::widgets::spin(shell),
         HotkeyAction::SkipAlert => crate::alerts::skip(shell),
         HotkeyAction::SkipVideo => crate::video_requests::skip(shell),
+        HotkeyAction::StopSounds => crate::soundboard::stop(shell),
         HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),
         HotkeyAction::TimerReset => crate::widgets::timers(shell, Timers::reset),
         HotkeyAction::CounterWin => crate::widgets::count(shell, Change::Win),

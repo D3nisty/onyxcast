@@ -194,6 +194,7 @@ mod tests {
                     | PanelId::Captions
                     | PanelId::Highlights
                     | PanelId::VideoRequests
+                    | PanelId::Soundboard
                     | PanelId::WatchChannels
                     | PanelId::WatchPlayer
                     | PanelId::WatchChat

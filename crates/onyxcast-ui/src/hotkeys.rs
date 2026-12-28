@@ -11,9 +11,9 @@ use std::cell::{Cell, RefCell};
 use std::str::FromStr;
 
 use onyxcast_core::{
-    Accelerator, AudioChannel, CameraPreset, Command, GlobalHotkeys, HotkeyAction, HotkeyGroup,
-    HotkeySettings, ItemHotkeyInfo, ItemHotkeys, ItemId, QuickTransition, SceneId, SceneInfo,
-    SceneItemHotkeys, Settings, TransitionState,
+    Accelerator, AudioChannel, BoardSound, CameraPreset, Command, GlobalHotkeys, HotkeyAction,
+    HotkeyGroup, HotkeySettings, ItemHotkeyInfo, ItemHotkeys, ItemId, QuickTransition, SceneId,
+    SceneInfo, SceneItemHotkeys, Settings, TransitionState,
 };
 use onyxcast_i18n::tr;
 use slint::Model;
@@ -36,6 +36,8 @@ pub(crate) enum Binding {
     Quick(u32),
     /// Applies a camera preset (by id).
     CameraPreset(String),
+    /// Presses a sound's button on the soundboard (by id).
+    Sound(u32),
 }
 
 impl Binding {
@@ -75,7 +77,7 @@ fn actions() -> impl Iterator<Item = HotkeyAction> {
 }
 
 /// Every bound hotkey: the app's actions, then the scenes and the quick
-/// transitions of the collection, and the camera presets.
+/// transitions of the collection, the camera presets and the soundboard.
 fn bound(shell: &Shell) -> Vec<(Binding, String)> {
     let settings = shell.settings.borrow();
     let actions =
@@ -91,9 +93,12 @@ fn bound(shell: &Shell) -> Vec<(Binding, String)> {
         .filter_map(|q| Some((Binding::Quick(q.id), q.hotkey.clone()?)));
     let presets = (settings.camera.presets.iter())
         .filter_map(|p| Some((Binding::CameraPreset(p.id.clone()), p.hotkey.clone()?)));
+    let sounds = (settings.soundboard.sounds.iter())
+        .filter_map(|s| Some((Binding::Sound(s.id), s.hotkey.clone()?)));
     (actions.chain(scenes).chain(items))
         .chain(quick)
         .chain(presets)
+        .chain(sounds)
         .collect()
 }
 
@@ -229,12 +234,13 @@ pub(crate) fn run(shell: &Shell, binding: &Binding) {
             shell.commands.send(Command::QuickTransition(*id));
         }
         Binding::CameraPreset(id) => crate::camera::apply_preset(shell, id),
+        Binding::Sound(id) => crate::soundboard::press(shell, *id),
     }
 }
 
 /// Every hotkey there is, bound or not, with its name for remote control:
-/// the same in every language, a scene's, a source's and a camera preset's
-/// with its name.
+/// the same in every language, a scene's, a source's, a camera preset's and
+/// a sound's with its name.
 pub(crate) fn named(shell: &Shell) -> Vec<(String, Binding)> {
     let scenes = shell.hotkey_state.scenes.borrow();
     let items = shell.hotkey_state.items.borrow();
@@ -253,12 +259,17 @@ pub(crate) fn named(shell: &Shell) -> Vec<(String, Binding)> {
         let name = format!("camera_preset.{}", p.name);
         (name, Binding::CameraPreset(p.id.clone()))
     });
+    let sounds = (settings.soundboard.sounds.iter()).map(|s| {
+        let name = format!("sound.{}", crate::soundboard::name(s));
+        (name, Binding::Sound(s.id))
+    });
     actions()
         .map(|a| (a.key().to_owned(), Binding::Action(a)))
         .chain((scenes.iter()).map(|s| (format!("scene.{}", s.name), Binding::Scene(s.id))))
         .chain(items)
         .chain(quick.map(|q| (format!("quick_transition.{}", q.id), Binding::Quick(q.id))))
         .chain(presets)
+        .chain(sounds)
         .collect()
 }
 
@@ -331,7 +342,8 @@ fn entries(
     let mut actions: Vec<HotkeyAction> = actions().collect();
     actions.sort_by_key(|a| match a {
         HotkeyAction::ToggleMute(c) => AudioChannel::ALL.iter().position(|x| x == c),
-        _ => None,
+        // Before the sounds it stops.
+        _ => Some(usize::MAX),
     });
     let of = |group| (actions.iter()).filter(move |a| a.group() == group);
     let mut list: Vec<Entry> = of(HotkeyGroup::General).map(|&a| action(a)).collect();
@@ -356,7 +368,8 @@ fn entries(
     list
 }
 
-/// [`entries`] with the camera presets, after the app's own actions.
+/// [`entries`] with the camera presets, after the app's own actions, and
+/// the soundboard at the end.
 fn all_entries(shell: &Shell) -> Vec<Entry> {
     let settings = shell.settings.borrow();
     let scenes = shell.hotkey_state.scenes.borrow();
@@ -367,6 +380,7 @@ fn all_entries(shell: &Shell) -> Vec<Entry> {
     let at = general.count();
     let presets = settings.camera.presets.iter().map(preset_entry);
     list.splice(at..at, presets);
+    list.extend(settings.soundboard.sounds.iter().map(sound_entry));
     list
 }
 
@@ -394,6 +408,16 @@ fn preset_entry(preset: &CameraPreset) -> Entry {
         group: HotkeyGroup::General,
         label: tr!("Camera preset: {0}", preset.name),
         value: preset.hotkey.clone().unwrap_or_default(),
+        foldable: false,
+    }
+}
+
+fn sound_entry(sound: &BoardSound) -> Entry {
+    Entry {
+        binding: Binding::Sound(sound.id),
+        group: HotkeyGroup::Audio,
+        label: tr!("Sound: {0}", crate::soundboard::name(sound)),
+        value: sound.hotkey.clone().unwrap_or_default(),
         foldable: false,
     }
 }
@@ -562,6 +586,15 @@ pub(crate) fn pick_item(shell: &Shell, w: &SettingsWindow, item: ItemId) -> bool
     index.is_some()
 }
 
+/// The same for a sound of the soundboard.
+pub(crate) fn pick_sound(shell: &Shell, w: &SettingsWindow, id: u32) {
+    let sound = Binding::Sound(id);
+    let index = (shell.hotkey_state.rows.borrow().iter()).position(|b| *b == sound);
+    if let Some(index) = index {
+        pick(shell, w, index);
+    }
+}
+
 /// Empties the filter and shows every hotkey: when the window closes, so
 /// it opens with the whole list (QA F51).
 pub(crate) fn clear_filter(shell: &Shell, w: &SettingsWindow) {
@@ -576,8 +609,8 @@ pub(crate) fn search_started(shell: &Shell, w: &SettingsWindow) {
     }
 }
 
-/// Takes the list into the settings (the app's actions and the camera
-/// presets) and sends the collection's changed hotkeys to the core, which
+/// Takes the list into the settings (the app's actions, the camera presets
+/// and the soundboard) and sends the collection's changed hotkeys to the core, which
 /// saves them there.
 pub(crate) fn store(shell: &Shell, w: &SettingsWindow, settings: &mut Settings) {
     let hotkeys = &mut settings.hotkeys;
@@ -600,6 +633,11 @@ pub(crate) fn store(shell: &Shell, w: &SettingsWindow, settings: &mut Settings) 
                 let mut presets = settings.camera.presets.iter_mut();
                 if let Some(preset) = presets.find(|p| p.id == *id) {
                     preset.hotkey = value;
+                }
+            }
+            Binding::Sound(id) => {
+                if let Some(sound) = settings.soundboard.get_mut(*id) {
+                    sound.hotkey = value;
                 }
             }
             Binding::Scene(id) => {
@@ -745,13 +783,15 @@ mod tests {
             find(&Binding::Action(HotkeyAction::Screenshot)).value,
             "Ctrl+F12"
         );
-        // Mute hotkeys for all six channels, in the mixer's order.
+        // Mute hotkeys for all six channels, in the mixer's order; then the
+        // soundboard's.
         let audio: Vec<&Binding> = (list.iter())
             .filter(|e| e.group == HotkeyGroup::Audio)
             .map(|e| &e.binding)
             .collect();
         let channels: Vec<Binding> = (AudioChannel::ALL.into_iter())
             .map(|c| Binding::Action(HotkeyAction::ToggleMute(c)))
+            .chain([Binding::Action(HotkeyAction::StopSounds)])
             .collect();
         assert_eq!(audio, channels.iter().collect::<Vec<_>>());
         // Every action is listed once.
