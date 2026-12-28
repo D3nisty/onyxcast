@@ -1093,6 +1093,18 @@ Finished scenes in one look, as the overlay themes of Streamlabs, but made of On
 
 **Testing:** `cargo test -p onyxcast-core --test designs -- --ignored` paints every background and undoes the scenes; with `ONYXCAST_DESIGN_SHOTS` set to a folder it leaves the pictures there, as does the unit test of `overlay_preview.rs`.
 
+### 5.54 Soundboard
+
+Sounds at the press of a button: the panel **Soundboard** (`ui/sounds.slint`, `src/soundboard.rs`; in the library only) has a button for each, and each can have a global hotkey.
+
+- **Playing:** several sounds play at once. A button pressed again stops its sound, or begins it anew if its settings say so; one that repeats plays until it is stopped. "Stop all" is a button and a hotkey (`stop_sounds`).
+- **Adding:** several files at once (MP3, WAV, OGG, Opus, FLAC, M4A, AAC, WMA), each named after its file; 100 at most. With the settings open a button shows its sound's settings instead of playing: name, file, volume, repeating, its place on the board. There is a volume for all sounds too, and whether the streamer hears them (on at first).
+- **Hotkeys** are set in the settings window, as those of sources: "Set hotkey…" opens it at the sound. There they are in the group Audio, and clashes show. Remote control (§5.25) knows them as `sound.<name>`.
+- **They belong to the app** (`[soundboard]` in `settings.toml`), not to the scene collection: the same sounds are there whatever is streamed. So undo doesn't cover them.
+- **How they play** (`engine/soundboard.rs`): FFmpeg's media source of libobs, one for each sound that plays, in a private scene on output channel 12. They are on all audio tracks and never in the picture. While nothing plays there is neither scene nor source, and the core looks after them (every 100 ms) only while one does. A file that is gone or can't be played says so.
+
+**Testing:** `cargo test -p onyxcast-core --test soundboard -- --ignored` plays, stops and records sounds with libobs, without a sound on the PC.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1333,3 +1345,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-28 | **macOS** (§8.6): no longer a non-goal, as development moved to a MacBook. The Windows code stays as it is and gets Mac twins behind the same functions, instead of a layer for every system over both. |
 | 2026-12-28 | On a Mac the default microphone is the built-in one, whatever macOS says (§8.6). |
 | 2026-12-28 | Browser sources on a Mac get one page after the other (§8.6), after random crashes in the core test: a page replaced while it was being made was never closed. |
+| 2026-12-28 | **Soundboard** (§5.54): the sounds are the app's, not a collection's, and play outside every scene, as viewers' sounds do. No extra mixer channel for them: the board has its own volume. |

@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    ClipLook, GuestSettings, MultiviewSettings, ShownIn, SpeechSettings, VideoRequestSettings,
-    alert_look,
+    ClipLook, GuestSettings, MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings,
+    VideoRequestSettings, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -113,6 +113,9 @@ pub struct Settings {
     /// Videos viewers ask for (`docs/concept.md` §5.52).
     #[serde(skip_serializing_if = "VideoRequestSettings::is_default")]
     pub video_requests: VideoRequestSettings,
+    /// Sounds at the press of a button (`docs/concept.md` §5.54).
+    #[serde(skip_serializing_if = "SoundboardSettings::is_default")]
+    pub soundboard: SoundboardSettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -821,6 +824,7 @@ pub struct HotkeySettings {
     pub spin_wheel: Option<String>,
     pub skip_alert: Option<String>,
     pub skip_video: Option<String>,
+    pub stop_sounds: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -881,6 +885,8 @@ pub enum HotkeyAction {
     SkipAlert,
     /// Ends the video viewers asked for; the next one comes.
     SkipVideo,
+    /// Silences the soundboard.
+    StopSounds,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -915,7 +921,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -952,6 +958,7 @@ impl HotkeyAction {
         Self::SpinWheel,
         Self::SkipAlert,
         Self::SkipVideo,
+        Self::StopSounds,
     ];
 
     pub fn label(self) -> &'static str {
@@ -994,6 +1001,7 @@ impl HotkeyAction {
             Self::SpinWheel => tr!("Spin the wheel"),
             Self::SkipAlert => tr!("Skip the alert that shows"),
             Self::SkipVideo => tr!("End the video viewers asked for"),
+            Self::StopSounds => tr!("Stop all sounds of the soundboard"),
         }
     }
 
@@ -1039,12 +1047,13 @@ impl HotkeyAction {
             Self::SpinWheel => "spin_wheel",
             Self::SkipAlert => "skip_alert",
             Self::SkipVideo => "skip_video",
+            Self::StopSounds => "stop_sounds",
         }
     }
 
     pub fn group(self) -> HotkeyGroup {
         match self {
-            Self::ToggleMute(_) => HotkeyGroup::Audio,
+            Self::ToggleMute(_) | Self::StopSounds => HotkeyGroup::Audio,
             Self::Transition => HotkeyGroup::Transitions,
             Self::ToggleSceneSwitcher => HotkeyGroup::Scenes,
             _ => HotkeyGroup::General,
@@ -1094,6 +1103,7 @@ impl HotkeySettings {
             HotkeyAction::SpinWheel => &self.spin_wheel,
             HotkeyAction::SkipAlert => &self.skip_alert,
             HotkeyAction::SkipVideo => &self.skip_video,
+            HotkeyAction::StopSounds => &self.stop_sounds,
         }
     }
 
@@ -1130,6 +1140,7 @@ impl HotkeySettings {
             HotkeyAction::SpinWheel => &mut self.spin_wheel,
             HotkeyAction::SkipAlert => &mut self.skip_alert,
             HotkeyAction::SkipVideo => &mut self.skip_video,
+            HotkeyAction::StopSounds => &mut self.stop_sounds,
         }
     }
 
@@ -1188,6 +1199,7 @@ impl Default for Settings {
             tray: TraySettings::default(),
             highlights: ClipLook::default(),
             video_requests: VideoRequestSettings::default(),
+            soundboard: SoundboardSettings::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

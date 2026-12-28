@@ -423,6 +423,9 @@ impl Engine<'_> {
             | C::SetClipLook(_)
             | C::ShowVideoPage(_)
             | C::SetVideoLook(_)
+            | C::SetSoundboard(_)
+            | C::PressSound(_)
+            | C::StopSounds
             | C::OpenClip(_)
             | C::AttachClipView { .. }
             | C::ResizeClipView { .. }

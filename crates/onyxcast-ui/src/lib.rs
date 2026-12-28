@@ -86,6 +86,7 @@ mod selective;
 mod services;
 mod settings_window;
 mod shoutouts;
+mod soundboard;
 mod speech;
 mod sync_offset;
 mod theming;
@@ -230,6 +231,7 @@ pub(crate) struct Shell {
     highlights: highlights::State,
     /// Videos viewers ask for.
     video_requests: video_requests::State,
+    soundboard: soundboard::State,
     captions: captions::Captions,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
@@ -478,6 +480,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         guests: guests::State::default(),
         highlights: highlights::State::default(),
         video_requests: video_requests::State::default(),
+        soundboard: soundboard::State::default(),
         captions,
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
@@ -517,6 +520,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     lol_auto::start(&shell);
     highlights::start(&shell);
     video_requests::start(&shell);
+    soundboard::start(&shell);
     watch::start(&shell);
     services::start(&shell);
     remote::update(&shell);
@@ -830,6 +834,7 @@ impl Shell {
         guests::refresh_texts(self);
         highlights::refresh_texts(self);
         video_requests::refresh_texts(self);
+        soundboard::refresh_texts(self);
         captions::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
@@ -995,6 +1000,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     guests::bind_app(shell, app);
     highlights::bind_app(shell, app);
     video_requests::bind_app(shell, app);
+    soundboard::bind_app(shell, app);
     captions::bind_app(app);
     undo::bind_app(shell, app);
     properties::bind_app(shell, app);
@@ -1390,6 +1396,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::ReplaySaved(_) => highlights::changed(shell),
         Event::ClipPlays(file) => highlights::playing(shell, file),
         Event::ClipTime(time) => highlights::time(shell, time),
+        Event::SoundsPlay(ids) => soundboard::playing(shell, ids),
         Event::VirtualCamera(state) => shell.each_app(|app| {
             app.set_vcam_installed(state.installed);
             app.set_vcam_installing(state.installing);

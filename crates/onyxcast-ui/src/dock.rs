@@ -210,6 +210,8 @@ pub enum PanelId {
     Highlights,
     /// Videos viewers ask for (`crate::video_requests`).
     VideoRequests,
+    /// Sounds at the press of a button (`crate::soundboard`).
+    Soundboard,
     /// Other people's channels (`crate::watch`): the list, the player and
     /// their chats.
     WatchChannels,
@@ -295,7 +297,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -314,12 +316,13 @@ impl PanelId {
         Self::Captions,
         Self::Highlights,
         Self::VideoRequests,
+        Self::Soundboard,
         Self::WatchChannels,
         Self::WatchPlayer,
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 21] = [
+    const NAMES: [&'static str; 22] = [
         "preview",
         "scenes",
         "sources",
@@ -338,6 +341,7 @@ impl PanelId {
         "captions",
         "highlights",
         "video-requests",
+        "soundboard",
         "watch-channels",
         "watch-player",
         "watch-chat",
@@ -443,6 +447,7 @@ impl PanelId {
             Self::Captions => tr!("Captions").into(),
             Self::Highlights => tr!("Highlights").into(),
             Self::VideoRequests => tr!("Video Requests").into(),
+            Self::Soundboard => tr!("Soundboard").into(),
             Self::WatchChannels => tr!("Channels").into(),
             Self::WatchPlayer => tr!("Player").into(),
             Self::WatchChat => tr!("Channel Chat").into(),
@@ -490,7 +495,7 @@ impl PanelId {
             | Self::Camera
             | Self::Multiview
             | Self::Guests => "Production",
-            Self::Mixer => "Audio",
+            Self::Mixer | Self::Soundboard => "Audio",
             Self::Controls | Self::Stats | Self::Captions | Self::Highlights => "Live",
             Self::Chat
             | Self::Activity
