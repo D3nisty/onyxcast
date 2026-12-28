@@ -291,12 +291,15 @@ impl SwitchWhen {
     }
 }
 
-/// A program's file name as Windows reports it: without folders and
-/// quotes, and with `.exe` if there is no extension.
+/// A program's file name as the system reports it: without folders and
+/// quotes, and on Windows with `.exe` if there is no extension.
 fn program_name(typed: &str) -> String {
     let name = typed.trim().trim_matches('"');
     let name = name.rsplit(['\\', '/']).next().unwrap_or_default().trim();
-    if name.is_empty() || name.contains('.') {
+    if cfg!(target_os = "macos") {
+        // Finder shows apps without it, the Terminal with it.
+        name.strip_suffix(".app").unwrap_or(name).to_owned()
+    } else if name.is_empty() || name.contains('.') {
         name.to_owned()
     } else {
         format!("{name}.exe")

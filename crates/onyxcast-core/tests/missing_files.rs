@@ -4,7 +4,7 @@
 //!
 //!     cargo test -p onyxcast-core --test missing_files -- --ignored
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -55,7 +55,7 @@ fn text(path: &Path) -> String {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn moved_files_are_found_and_exchanged() {
     let dir = std::env::temp_dir().join(format!("onyxcast-missing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

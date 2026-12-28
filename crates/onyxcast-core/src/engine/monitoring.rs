@@ -16,7 +16,7 @@ use crate::mixer::{
     MONITORING_HELD, default_monitoring_device, monitoring_device, only_for_streamer,
     plays_on_monitor, would_echo,
 };
-use crate::{AUDIO_DEFAULT, AudioChannel, AudioId};
+use crate::{AUDIO_DEFAULT, AudioChannel, AudioId, SourceKind};
 
 /// How often a chosen monitoring device is looked for: it may be unplugged
 /// or come back. The default device needs no looking.
@@ -95,9 +95,10 @@ pub(super) fn choose(source: &Source, on: bool) {
 }
 
 /// The output device a source records, if it is one that records what a
-/// device plays.
+/// device plays. On a Mac that is always the computer's sound, which the
+/// default device plays.
 fn captured_output(source: &Source) -> Option<String> {
-    (source.type_id() == "wasapi_output_capture")
+    (SourceKind::of(source) == Some(SourceKind::AudioOutput))
         .then(|| or_default(&source.setting_string("device_id")))
 }
 

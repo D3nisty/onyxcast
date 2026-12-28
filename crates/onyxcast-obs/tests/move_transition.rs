@@ -1,13 +1,13 @@
 //! The Move transition, frame by frame: it starts as the old scene, ends as
 //! the new one, and what is in both is on its way in between. Held at a
-//! given moment and read back from the program. Needs a Direct3D 11 GPU, so
+//! given moment and read back from the program. Needs a GPU, so
 //! it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test move_transition -- --ignored
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -196,7 +196,7 @@ const BLACK: [u8; 3] = [0, 0, 0];
 const HALF: u8 = 188;
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn moves_between_scenes() {
     let runtime = RuntimePaths::dev();
     let ctx = Context::startup(StartupOptions::new(runtime.clone())).unwrap();
@@ -209,6 +209,7 @@ fn moves_between_scenes() {
         settings: Vec::new(),
         hides: None,
         gpu: false,
+        linear: false,
         create: Arc::new(pattern),
     });
     ctx.register_move_transition(&MoveTransitionTexts {

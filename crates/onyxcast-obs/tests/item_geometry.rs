@@ -1,12 +1,12 @@
 //! Where items are drawn, against `SceneItem::item_box`: turned, mirrored,
 //! cropped and in bounding boxes, read back from the program. Needs a
-//! Direct3D 11 GPU, so it is ignored by default:
+//! GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test item_geometry -- --ignored
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -127,7 +127,7 @@ fn near(a: &ItemBox, b: &ItemBox) -> bool {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn boxes_are_where_libobs_draws() {
     let runtime = RuntimePaths::dev();
     let ctx = Context::startup(StartupOptions::new(runtime.clone())).unwrap();
@@ -147,6 +147,7 @@ fn boxes_are_where_libobs_draws() {
         settings: Vec::new(),
         hides: None,
         gpu: false,
+        linear: false,
         create: Arc::new(pattern),
     });
     {

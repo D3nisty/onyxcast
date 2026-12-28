@@ -5,6 +5,7 @@
 
 use std::fs::File;
 use std::io::BufWriter;
+use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -46,6 +47,30 @@ pub fn run() -> Result<()> {
         .map_err(|e| anyhow!("writing {}: {e}", png_path.display()))?;
     println!("wrote {} and {}", ico_path.display(), png_path.display());
     Ok(())
+}
+
+/// The icon as a PNG of `size` pixels for the Mac, whose icons keep more
+/// room around them: 824 of 1024 pixels, where the SVG fills 928.
+pub fn mac_png(size: u32, path: &Path) -> Result<()> {
+    let svg = workspace_root().join("crates/onyxcast/assets/onyxcast.svg");
+    let data = std::fs::read(&svg).with_context(|| format!("reading {}", svg.display()))?;
+    let tree = usvg::Tree::from_data(
+        &data,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )?;
+    let mut pixmap = Pixmap::new(size, size).ok_or_else(|| anyhow!("bad size {size}"))?;
+    let (whole, share) = (size as f32, 824.0 / 928.0);
+    let scale = whole * share / tree.size().width();
+    let margin = whole * (1.0 - share) / 2.0;
+    resvg::render(
+        &tree,
+        Transform::from_scale(scale, scale).post_translate(margin, margin),
+        &mut pixmap.as_mut(),
+    );
+    pixmap
+        .save_png(path)
+        .map_err(|e| anyhow!("writing {}: {e}", path.display()))
 }
 
 fn pixmap(tree: &usvg::Tree, size: u32) -> Result<Pixmap> {

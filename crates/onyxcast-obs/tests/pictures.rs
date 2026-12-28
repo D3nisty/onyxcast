@@ -1,12 +1,12 @@
 //! Pictures libobs can't show as they are: a damaged GIF, which would hang
 //! it, never reaches a source, and an animated WebP is reported. Needs a
-//! Direct3D 11 GPU, so it is ignored by default:
+//! GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test pictures -- --ignored
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -95,7 +95,7 @@ impl Drop for Files {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn pictures_libobs_cannot_show() {
     let dir = std::env::temp_dir().join(format!("onyxcast-bad-pictures-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

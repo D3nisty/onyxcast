@@ -5,18 +5,19 @@
 use onyxcast_obs::{Data, ListItem};
 
 use super::Engine;
+use crate::platform;
 use crate::{AUDIO_DEFAULT, AUDIO_DISABLED, AudioChannel, AudioState, Event};
 
 /// The source type of a mixer channel and its libobs output channel
 /// (OBS's channels: 1–2 desktop audio, 3–6 mic/aux).
 pub(super) fn source_type(channel: AudioChannel) -> (&'static str, u32) {
     match channel {
-        AudioChannel::Desktop => ("wasapi_output_capture", 1),
-        AudioChannel::Desktop2 => ("wasapi_output_capture", 2),
-        AudioChannel::Mic => ("wasapi_input_capture", 3),
-        AudioChannel::Mic2 => ("wasapi_input_capture", 4),
-        AudioChannel::Mic3 => ("wasapi_input_capture", 5),
-        AudioChannel::Mic4 => ("wasapi_input_capture", 6),
+        AudioChannel::Desktop => (platform::AUDIO_OUTPUT, 1),
+        AudioChannel::Desktop2 => (platform::AUDIO_OUTPUT, 2),
+        AudioChannel::Mic => (platform::AUDIO_INPUT, 3),
+        AudioChannel::Mic2 => (platform::AUDIO_INPUT, 4),
+        AudioChannel::Mic3 => (platform::AUDIO_INPUT, 5),
+        AudioChannel::Mic4 => (platform::AUDIO_INPUT, 6),
     }
 }
 
@@ -132,14 +133,14 @@ mod tests {
     fn channels_use_obs_slots() {
         assert_eq!(
             source_type(AudioChannel::Desktop),
-            ("wasapi_output_capture", 1)
+            (platform::AUDIO_OUTPUT, 1)
         );
-        assert_eq!(source_type(AudioChannel::Mic), ("wasapi_input_capture", 3));
+        assert_eq!(source_type(AudioChannel::Mic), (platform::AUDIO_INPUT, 3));
         assert_eq!(
             source_type(AudioChannel::Desktop2),
-            ("wasapi_output_capture", 2)
+            (platform::AUDIO_OUTPUT, 2)
         );
-        assert_eq!(source_type(AudioChannel::Mic4), ("wasapi_input_capture", 6));
+        assert_eq!(source_type(AudioChannel::Mic4), (platform::AUDIO_INPUT, 6));
         // Every channel has its own slot.
         let mut slots: Vec<u32> = AudioChannel::ALL.map(|c| source_type(c).1).to_vec();
         slots.dedup();

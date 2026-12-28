@@ -10,7 +10,9 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 mod rtmp;
 
@@ -24,7 +26,7 @@ use onyxcast_core::{
     RecordingState, ReplayState, StreamQuality, StreamState, TWITCH, VideoEncoder,
     delete_other_destination_keys, store_stream_key,
 };
-use onyxcast_obs::{RuntimePaths, outstanding_allocations};
+use onyxcast_obs::outstanding_allocations;
 use rtmp::{Publisher, RtmpServer};
 use serde_json::{Value, json};
 
@@ -229,20 +231,13 @@ fn check_one_quality(p: &Publisher) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn enhanced_broadcasting() {
     log::set_logger(&LOG).unwrap();
     log::set_max_level(log::LevelFilter::Debug);
     let folder = std::env::temp_dir().join(format!("onyxcast-enhanced-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    // libobs starts its helper programs from the executable's folder.
-    let exe = std::env::current_exe().unwrap();
-    for helper in ["obs-ffmpeg-mux.exe", "obs-nvenc-test.exe"] {
-        let target = exe.with_file_name(helper);
-        if !target.exists() {
-            std::fs::copy(RuntimePaths::dev().bin_dir.join(helper), &target).unwrap();
-        }
-    }
+    helpers::stage();
     // rtmp-services leaks one allocation the first time it fills an empty
     // cache folder (upstream bug).
     let known_leaks = 1;
@@ -362,7 +357,14 @@ fn enhanced_broadcasting() {
         assert_eq!(question["authentication"], KEY);
         assert_eq!(question["preferences"]["maximum_video_tracks"], 3);
         assert_eq!(question["preferences"]["canvases"][0]["width"], 640);
-        assert!(question["capabilities"]["gpu"][0]["driver_version"].is_string());
+        let card = &question["capabilities"]["gpu"][0];
+        // Those of a Mac are part of the system.
+        let known = if cfg!(windows) {
+            "driver_version"
+        } else {
+            "model"
+        };
+        assert!(card[known].is_string(), "{card}");
     }
 
     // --- A dropout: all of them come back -------------------------------------
@@ -495,7 +497,14 @@ fn enhanced_broadcasting() {
     // --- The graphics card's encoder, if there is one -------------------------------
     println!("NVENC: {}", app.nvenc);
     if app.nvenc {
-        say(Some(answer(&main.url(), "obs_nvenc_h264_tex")));
+        say(Some(answer(
+            &main.url(),
+            if cfg!(windows) {
+                "obs_nvenc_h264_tex"
+            } else {
+                "com.apple.videotoolbox.videoencoder.ave.avc"
+            },
+        )));
         app.start("live with NVENC");
         app.keyframes("three qualities from NVENC", &main, 3, 4);
         assert!(!app.noticed("Enhanced"), "{:?}", app.notices);

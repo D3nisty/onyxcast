@@ -161,7 +161,7 @@ fn host_of(authority: &str) -> String {
     host.to_ascii_lowercase()
 }
 
-/// Where a dock's address is kept in the Windows Credential Manager.
+/// Where a dock's address is kept in the system's password store.
 fn url_target(id: &str) -> String {
     format!("Onyxcast/browser-dock/{id}")
 }
@@ -687,7 +687,7 @@ fn save(shell: &Shell) {
     if !store_url(&id, &url) {
         if let Some(window) = &*docks.window.borrow() {
             window.set_problem(
-                tr!("Could not store the address in the Windows Credential Manager.").into(),
+                tr!("Could not store the address in the system's password store.").into(),
             );
         }
         return;
@@ -803,8 +803,8 @@ fn import_obs(shell: &Shell) {
     if failed > 0 {
         text.push(' ');
         text.push_str(&trn!(
-            "{n} couldn't be stored in the Windows Credential Manager.",
-            "{n} couldn't be stored in the Windows Credential Manager.",
+            "{n} couldn't be stored in the system's password store.",
+            "{n} couldn't be stored in the system's password store.",
             failed
         ));
     }

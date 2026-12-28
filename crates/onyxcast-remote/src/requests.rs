@@ -197,8 +197,8 @@ pub(crate) fn run(name: &str, call: &Call) -> Result<Option<Value>> {
             "rpcVersion": 1,
             "availableRequests": REQUESTS,
             "supportedImageFormats": ["png", "jpg", "jpeg"],
-            "platform": "windows",
-            "platformDescription": "Windows (Onyxcast)",
+            "platform": std::env::consts::OS,
+            "platformDescription": if cfg!(windows) { "Windows (Onyxcast)" } else { "macOS (Onyxcast)" },
         }),
         "GetStats" => call.stats_json()?,
         "BroadcastCustomEvent" => {

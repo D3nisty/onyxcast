@@ -1,5 +1,5 @@
 //! Reading alerts aloud (`docs/concept.md` §5.7) with the voices that come
-//! with Windows. They speak on this PC; nothing is sent anywhere.
+//! with Windows or macOS. They speak on this PC; nothing is sent anywhere.
 //!
 //! What viewers write never goes to the log, and the files with the speech
 //! are gone once their alert is.
@@ -10,9 +10,6 @@ use std::time::Duration;
 
 use onyxcast_core::{AlertEvent, SpeechSettings, SpeechText};
 use onyxcast_i18n::tr;
-use windows::Media::SpeechSynthesis::{SpeechSynthesizer, VoiceInformation};
-use windows::Storage::Streams::DataReader;
-use windows::core::{HSTRING, Result as WinResult};
 
 /// The longest text that is read, in characters.
 const MAX_TEXT: usize = 400;
@@ -134,32 +131,77 @@ fn is_cheer(word: &str) -> bool {
 
 // --- Voices ------------------------------------------------------------------------
 
-/// The names of the voices on this PC, each with its language.
-pub(crate) fn voices() -> Vec<(String, String)> {
-    let all = || -> WinResult<Vec<(String, String)>> {
-        (SpeechSynthesizer::AllVoices()?.into_iter())
-            .map(|v| {
-                let name = v.DisplayName()?.to_string_lossy();
-                Ok((name, v.Language()?.to_string_lossy()))
-            })
-            .collect()
-    };
-    all().unwrap_or_else(|e| {
-        log::warn!("no voices to read alerts with: {e}");
-        Vec::new()
-    })
-}
+#[cfg(target_os = "macos")]
+#[path = "mac/voices.rs"]
+mod system;
 
-fn voice(name: &str) -> Option<VoiceInformation> {
-    (SpeechSynthesizer::AllVoices().ok()?.into_iter())
-        .find(|v| v.DisplayName().is_ok_and(|n| n.to_string_lossy() == name))
+use system::speak;
+pub(crate) use system::voices;
+
+#[cfg(windows)]
+mod system {
+    use onyxcast_core::SpeechSettings;
+    use windows::Media::SpeechSynthesis::{SpeechSynthesizer, VoiceInformation};
+    use windows::Storage::Streams::DataReader;
+    use windows::core::{HSTRING, Result as WinResult};
+
+    use super::Say;
+
+    /// The names of the voices on this PC, each with its language.
+    pub(crate) fn voices() -> Vec<(String, String)> {
+        let all = || -> WinResult<Vec<(String, String)>> {
+            (SpeechSynthesizer::AllVoices()?.into_iter())
+                .map(|v| {
+                    let name = v.DisplayName()?.to_string_lossy();
+                    Ok((name, v.Language()?.to_string_lossy()))
+                })
+                .collect()
+        };
+        all().unwrap_or_else(|e| {
+            log::warn!("no voices to read alerts with: {e}");
+            Vec::new()
+        })
+    }
+
+    fn voice(name: &str) -> Option<VoiceInformation> {
+        (SpeechSynthesizer::AllVoices().ok()?.into_iter())
+            .find(|v| v.DisplayName().is_ok_and(|n| n.to_string_lossy() == name))
+    }
+
+    /// A WAV file of it.
+    pub(super) fn speak(say: &Say) -> Result<Vec<u8>, String> {
+        synthesize(say).map_err(|e| e.message())
+    }
+
+    fn synthesize(say: &Say) -> WinResult<Vec<u8>> {
+        let speaker = SpeechSynthesizer::new()?;
+        // A voice that is gone: the one Windows uses.
+        if let Some(voice) = Some(&say.voice)
+            .filter(|v| !v.is_empty())
+            .and_then(|v| voice(v))
+        {
+            speaker.SetVoice(&voice)?;
+        }
+        let (slowest, fastest) = SpeechSettings::SPEED;
+        let speed = f64::from(say.speed.clamp(slowest, fastest)) / 100.0;
+        speaker.Options()?.SetSpeakingRate(speed)?;
+        let stream = speaker
+            .SynthesizeTextToStreamAsync(&HSTRING::from(&say.text))?
+            .join()?;
+        let reader = DataReader::CreateDataReader(&stream)?;
+        let size = u32::try_from(stream.Size()?).unwrap_or(u32::MAX);
+        let loaded = reader.LoadAsync(size)?.join()?;
+        let mut sound = vec![0; loaded as usize];
+        reader.ReadBytes(&mut sound)?;
+        Ok(sound)
+    }
 }
 
 /// Makes a file of it and says how long it is. Takes a moment, so not on
 /// the UI's thread.
 pub(crate) fn make(say: &Say) -> Result<(PathBuf, Duration), String> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
-    let sound = speak(say).map_err(|e| e.message())?;
+    let sound = speak(say)?;
     let long = length(&sound).ok_or("not a WAV file")?;
     tidy();
     let folder = folder().ok_or("no folder for it")?;
@@ -169,29 +211,6 @@ pub(crate) fn make(say: &Say) -> Result<(PathBuf, Duration), String> {
         .and_then(|()| std::fs::write(&file, sound))
         .map_err(|e| e.to_string())?;
     Ok((file, long))
-}
-
-fn speak(say: &Say) -> WinResult<Vec<u8>> {
-    let speaker = SpeechSynthesizer::new()?;
-    // A voice that is gone: the one Windows uses.
-    if let Some(voice) = Some(&say.voice)
-        .filter(|v| !v.is_empty())
-        .and_then(|v| voice(v))
-    {
-        speaker.SetVoice(&voice)?;
-    }
-    let (slowest, fastest) = SpeechSettings::SPEED;
-    let speed = f64::from(say.speed.clamp(slowest, fastest)) / 100.0;
-    speaker.Options()?.SetSpeakingRate(speed)?;
-    let stream = speaker
-        .SynthesizeTextToStreamAsync(&HSTRING::from(&say.text))?
-        .join()?;
-    let reader = DataReader::CreateDataReader(&stream)?;
-    let size = u32::try_from(stream.Size()?).unwrap_or(u32::MAX);
-    let loaded = reader.LoadAsync(size)?.join()?;
-    let mut sound = vec![0; loaded as usize];
-    reader.ReadBytes(&mut sound)?;
-    Ok(sound)
 }
 
 /// How long a WAV file plays.
@@ -303,7 +322,7 @@ mod tests {
 
     /// Makes no sound: it only looks at what would be heard.
     #[test]
-    fn windows_speaks() {
+    fn the_system_speaks() {
         if voices().is_empty() {
             return;
         }

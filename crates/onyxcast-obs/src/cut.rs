@@ -12,6 +12,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
 };
@@ -119,9 +120,9 @@ macro_rules! api {
         impl Api {
             fn load() -> Result<Self, CutError> {
                 let libraries = Libraries {
-                    avformat: module("avformat-62.dll")?,
-                    avcodec: module("avcodec-62.dll")?,
-                    avutil: module("avutil-60.dll")?,
+                    avformat: module("avformat", "62")?,
+                    avcodec: module("avcodec", "62")?,
+                    avutil: module("avutil", "60")?,
                 };
                 // SAFETY: each function has the signature FFmpeg's headers
                 // declare for its name in this major version, which is in
@@ -193,8 +194,19 @@ impl std::fmt::Display for CutError {
 
 impl std::error::Error for CutError {}
 
-fn module(name: &str) -> Result<*mut c_void, CutError> {
-    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+#[cfg(target_os = "macos")]
+fn module(name: &str, _version: &str) -> Result<*mut c_void, CutError> {
+    let file = format!("@rpath/lib{name}.dylib");
+    let library = crate::mac::library::open(file.as_ref()).ok_or(CutError::Library)?;
+    Ok(library.as_ptr())
+}
+
+#[cfg(windows)]
+fn module(name: &str, version: &str) -> Result<*mut c_void, CutError> {
+    let name: Vec<u16> = format!("{name}-{version}.dll")
+        .encode_utf16()
+        .chain([0])
+        .collect();
     // SAFETY: a NUL-terminated name; the libraries are next to the app, and
     // usually loaded already. They are never unloaded.
     let module =
@@ -206,6 +218,25 @@ fn module(name: &str) -> Result<*mut c_void, CutError> {
 }
 
 /// `name` ends with a NUL.
+#[cfg(target_os = "macos")]
+fn symbol(
+    module: *mut c_void,
+    name: &str,
+) -> Result<unsafe extern "system" fn() -> isize, CutError> {
+    let name = CStr::from_bytes_with_nul(name.as_bytes()).map_err(|_| CutError::Library)?;
+    let found = std::ptr::NonNull::new(module)
+        .and_then(|m| crate::mac::library::symbol(m, name))
+        .ok_or(CutError::Library)?;
+    // SAFETY: a function; the caller gives it its own type.
+    Ok(unsafe {
+        std::mem::transmute::<std::ptr::NonNull<c_void>, unsafe extern "system" fn() -> isize>(
+            found,
+        )
+    })
+}
+
+/// `name` ends with a NUL.
+#[cfg(windows)]
 fn symbol(
     module: *mut c_void,
     name: &str,

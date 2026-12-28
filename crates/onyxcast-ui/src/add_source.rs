@@ -14,7 +14,7 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 
 use crate::docking::{Host, place_near_main};
 use crate::{
-    AddSourceWindow, SceneRow, Shell, SourceKindRow, current_shell, defer, init_window,
+    AddSourceWindow, MAC, SceneRow, Shell, SourceKindRow, current_shell, defer, init_window,
     native_handle,
 };
 
@@ -98,9 +98,31 @@ fn guide(kind: SourceKind) -> Guide {
             [
                 tr!("Add it, then choose the window under Window."),
                 tr!("Keep the app open; minimised windows show nothing."),
-                tr!("If it stays black, try another Capture Method."),
+                if MAC {
+                    tr!(
+                        "If it stays black, allow Onyxcast to record the screen in System Settings."
+                    )
+                } else {
+                    tr!("If it stays black, try another Capture Method.")
+                },
             ],
-            tr!("For fullscreen games, Game Capture is faster and smoother."),
+            if MAC {
+                tr!("Does it open more windows? Game Capture shows an app with all of them.")
+            } else {
+                tr!("For fullscreen games, Game Capture is faster and smoother.")
+            },
+        ),
+        K::Game if MAC => (
+            C::Capture,
+            tr!(
+                "Shows a game or another app with all its windows, and nothing else that is on the screen."
+            ),
+            [
+                tr!("Start your game."),
+                tr!("Add it, then choose the game under Application."),
+                tr!("If it stays black, allow Onyxcast to record the screen in System Settings."),
+            ],
+            tr!("Application Audio Capture brings only its sound."),
         ),
         K::Game => (
             C::Capture,
@@ -250,7 +272,11 @@ fn guide(kind: SourceKind) -> Guide {
                 tr!("Add it, then choose the app's window."),
                 tr!("Mute the desktop sound if you only want this app."),
             ],
-            tr!("Needs Windows 10 version 2004 or newer."),
+            if MAC {
+                tr!("macOS asks once whether Onyxcast may record the screen; that includes sound.")
+            } else {
+                tr!("Needs Windows 10 version 2004 or newer.")
+            },
         ),
         K::Chat => (
             C::Stream,
@@ -276,7 +302,13 @@ fn guide(kind: SourceKind) -> Guide {
                 ),
                 tr!("It hides itself when nothing is playing, if you want."),
             ],
-            tr!("It reads what Windows shows in its media controls, so no login is needed."),
+            if MAC {
+                tr!(
+                    "On a Mac it works with Spotify and Music; macOS asks once whether Onyxcast may ask them."
+                )
+            } else {
+                tr!("It reads what Windows shows in its media controls, so no login is needed.")
+            },
         ),
         K::Captions => (
             C::Stream,
@@ -426,15 +458,29 @@ fn guide(kind: SourceKind) -> Guide {
         ),
         K::VTubeStudio => (
             C::Camera,
-            tr!(
-                "Your VTube Studio avatar with a transparent background, through Spout2: sharp and without a green screen."
-            ),
+            if MAC {
+                tr!(
+                    "Your VTube Studio avatar with a transparent background, through Syphon: sharp and without a green screen."
+                )
+            } else {
+                tr!(
+                    "Your VTube Studio avatar with a transparent background, through Spout2: sharp and without a green screen."
+                )
+            },
             [
-                tr!("In VTube Studio, turn on Spout2 output in the settings."),
+                if MAC {
+                    tr!("In VTube Studio, turn on Syphon output in the settings.")
+                } else {
+                    tr!("In VTube Studio, turn on Spout2 output in the settings.")
+                },
                 tr!("Add it; it finds VTube Studio by itself."),
                 tr!("Place your avatar in the preview."),
             ],
-            tr!("Other apps that send Spout2 work too; choose them under Sender."),
+            if MAC {
+                tr!("Other apps that send Syphon work too; choose them under Source.")
+            } else {
+                tr!("Other apps that send Spout2 work too; choose them under Sender.")
+            },
         ),
     };
     Guide {
@@ -677,7 +723,7 @@ pub(crate) fn open(shell: &Shell) {
         if let Some(first) = shell.add_source.rows.row_data(0) {
             window.set_current(first);
         }
-        window.set_showing(true);
+        window.set_showing(!crate::window_places::stays_behind());
         crate::docking::show(shell, window);
     }
 }

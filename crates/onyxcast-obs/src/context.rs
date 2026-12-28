@@ -149,6 +149,7 @@ pub struct Context {
 /// from [`outstanding_allocations`](crate::outstanding_allocations).
 static DATA_PATHS: Mutex<(Vec<CString>, i64)> = Mutex::new((Vec::new(), 0));
 
+#[allow(clippy::useless_conversion, reason = "a C long is shorter on Windows")]
 fn register_data_path(path: CString) {
     let mut paths = DATA_PATHS.lock().unwrap_or_else(|e| e.into_inner());
     if paths.0.contains(&path) {
@@ -250,10 +251,11 @@ impl Context {
         unsafe { sys::obs_initialized() }
     }
 
-    /// Sets up (or changes) the video pipeline on Direct3D 11.
+    /// Sets up (or changes) the video pipeline on Direct3D 11, on macOS on
+    /// OpenGL.
     /// Fails while an output is active.
     pub fn reset_video(&self, settings: &VideoSettings) -> Result<(), Error> {
-        let module = c"libobs-d3d11";
+        let module = graphics_module();
         let mut ovi = sys::obs_video_info {
             graphics_module: module.as_ptr(),
             fps_num: settings.fps_num,
@@ -269,8 +271,8 @@ impl Context {
             range: sys::VIDEO_RANGE_PARTIAL,
             scale_type: sys::OBS_SCALE_BICUBIC,
         };
-        // SAFETY: ovi is fully initialised and only read during the call;
-        // the module name is a static C string. libobs is running (&self).
+        // SAFETY: ovi is fully initialised and only read during the call, as
+        // is the module name. libobs is running (&self).
         let code = unsafe { sys::obs_reset_video(&mut ovi) };
         match code {
             0 => Ok(()),
@@ -350,6 +352,8 @@ impl Context {
 
     /// Creates an input source, e.g. `monitor_capture`.
     pub fn create_source(&self, id: &str, name: &str, settings: &Data) -> Result<Source, Error> {
+        #[cfg(target_os = "macos")]
+        crate::mac::browser::prepare(id);
         let clean = crate::pictures::checked(id, settings, "");
         let settings = clean.as_ref().unwrap_or(settings);
         let (cid, cname) = (cstring(id), cstring(name));
@@ -378,6 +382,8 @@ impl Context {
         name: &str,
         settings: &Data,
     ) -> Result<Source, Error> {
+        #[cfg(target_os = "macos")]
+        crate::mac::browser::prepare(id);
         let clean = crate::pictures::checked(id, settings, "");
         let settings = clean.as_ref().unwrap_or(settings);
         let (cid, cname) = (cstring(id), cstring(name));
@@ -535,8 +541,8 @@ impl Context {
         background: [u8; 3],
     ) -> Result<Display, Error> {
         let [r, g, b] = background;
-        // SAFETY: libobs is running (&self). The window handle is only
-        // passed to DXGI, which validates it.
+        // SAFETY: libobs is running (&self). The window handle is checked by
+        // DXGI, or on macOS in there.
         unsafe { Display::create(window, width, height, display_color(r, g, b)) }.ok_or(
             Error::CreateFailed {
                 kind: "display",
@@ -588,6 +594,10 @@ impl Context {
     /// audio devices, as OBS's global audio settings list them). Empty if
     /// the type or the property is unknown.
     pub fn type_list_items(&self, type_id: &str, property: &str) -> Vec<crate::ListItem> {
+        // These two of macOS crash when they are asked without a source.
+        if ["screen_capture", "sck_audio_capture"].contains(&type_id) {
+            return Vec::new();
+        }
         let id = cstring(type_id);
         // SAFETY: libobs is running and the id is valid for the call.
         // obs_get_source_properties returns a new properties object (or
@@ -619,10 +629,24 @@ impl Drop for Context {
             sys::obs_enum_scenes(Some(remove_source), ptr::null_mut());
             sys::obs_enum_sources(Some(remove_source), ptr::null_mut());
             while sys::obs_wait_for_destroy_queue() {}
-            sys::obs_shutdown();
+            shut_down();
         }
         *generation = 0;
     }
+}
+
+/// # Safety
+/// libobs must be running, and nobody else use it.
+unsafe fn shut_down() {
+    // SAFETY: per the contract.
+    #[cfg(windows)]
+    unsafe {
+        sys::obs_shutdown();
+    }
+    // Chromium ends with its plugin, on the thread it was started on.
+    // SAFETY: per the contract.
+    #[cfg(target_os = "macos")]
+    crate::mac::run_on_main(|| unsafe { sys::obs_shutdown() });
 }
 
 unsafe extern "C" fn remove_source(
@@ -654,10 +678,41 @@ fn enum_ids(mut next: impl FnMut(usize, *mut *const c_char) -> bool) -> Vec<Stri
     ids
 }
 
+#[cfg(windows)]
+fn graphics_module() -> CString {
+    c"libobs-d3d11".into()
+}
+
+/// OBS' own choice on macOS, too: it calls its Metal renderer experimental.
+/// `ONYXCAST_RENDERER=metal` takes that one.
+#[cfg(target_os = "macos")]
+fn graphics_module() -> CString {
+    let metal = std::env::var_os("ONYXCAST_RENDERER").is_some_and(|r| r == "metal");
+    let name = if metal {
+        "libobs-metal.dylib"
+    } else {
+        "libobs-opengl.dylib"
+    };
+    // Beside libobs.framework, wherever that was found.
+    let file = (crate::mac::library::loaded().into_iter())
+        .find(|p| p.file_name() == Some("libobs".as_ref()))
+        .and_then(|p| {
+            let framework = (p.ancestors()).find(|a| a.ends_with("libobs.framework"))?;
+            Some(framework.parent()?.join(name))
+        });
+    let file = file.unwrap_or_else(|| name.into());
+    path_cstring(&file).unwrap_or_else(|_| c"libobs-opengl.dylib".into())
+}
+
+/// Only Windows has to be told where libraries are.
+#[cfg(target_os = "macos")]
+pub(crate) fn add_dll_directory(_dir: &Path) {}
+
 /// libobs loads plugins and the D3D11 renderer with
 /// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, which ignores PATH. Registering the
 /// runtime's bin folder lets their dependencies resolve wherever the
 /// executable lives.
+#[cfg(windows)]
 pub(crate) fn add_dll_directory(dir: &Path) {
     use std::os::windows::ffi::OsStrExt;
 

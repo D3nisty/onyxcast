@@ -1,6 +1,6 @@
 //! Drawing for the sources Onyxcast paints itself (chat, Now Playing,
 //! PNGTuber, captions): straight-alpha RGBA canvases, shapes and text from the
-//! Windows fonts.
+//! fonts of Windows or macOS.
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -12,6 +12,23 @@ use onyxcast_core::Frame;
 // --- Fonts ---------------------------------------------------------------------
 
 /// The regular font first, then fallbacks for other scripts and symbols.
+/// `#1` is the second font of a collection.
+#[cfg(target_os = "macos")]
+const REGULAR_FONTS: [&str; 7] = [
+    "HelveticaNeue.ttc",
+    "Supplemental/Arial Unicode.ttf",
+    "Apple Symbols.ttf",
+    "Hiragino Sans GB.ttc",
+    "AppleSDGothicNeo.ttc",
+    "Kohinoor.ttc",
+    "GeezaPro.ttc",
+];
+#[cfg(target_os = "macos")]
+const BOLD_FONT: &str = "HelveticaNeue.ttc#1";
+
+#[cfg(windows)]
+const BOLD_FONT: &str = "segoeuib.ttf";
+#[cfg(windows)]
 const REGULAR_FONTS: [&str; 7] = [
     "segoeui.ttf",
     "seguisym.ttf",
@@ -34,6 +51,11 @@ pub(crate) struct Fonts {
     bold: OnceLock<Option<fontdue::Font>>,
     /// The characters of the regular fonts that were asked for one.
     characters: [OnceLock<Vec<RangeInclusive<u32>>>; REGULAR_FONTS.len()],
+}
+
+/// A file and which of its fonts, of `name.ttc#1`.
+fn file_and_index(name: &str) -> (&str, u32) {
+    (name.split_once('#')).map_or((name, 0), |(file, i)| (file, i.parse().unwrap_or(0)))
 }
 
 /// The characters `font` has, as sorted ranges.
@@ -77,14 +99,19 @@ impl Fonts {
         ranges.get(next).is_some_and(|r| r.contains(&ch))
     }
 
-    /// Whether Windows has the font `file`.
+    /// Whether the system has the font `file`.
     pub(crate) fn has(&self, file: &str) -> bool {
-        self.dir.join(file).is_file()
+        self.dir.join(file_and_index(file).0).is_file()
     }
 
     fn load(&self, file: &str) -> Option<fontdue::Font> {
-        let bytes = std::fs::read(self.dir.join(file)).ok()?;
-        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok();
+        let (name, collection_index) = file_and_index(file);
+        let bytes = std::fs::read(self.dir.join(name)).ok()?;
+        let settings = fontdue::FontSettings {
+            collection_index,
+            ..Default::default()
+        };
+        let font = fontdue::Font::from_bytes(bytes, settings).ok();
         log::info!("drawn sources: loaded {file}");
         font
     }
@@ -96,7 +123,7 @@ impl Fonts {
     }
 
     fn bold(&self) -> Option<&fontdue::Font> {
-        self.bold.get_or_init(|| self.load("segoeuib.ttf")).as_ref()
+        self.bold.get_or_init(|| self.load(BOLD_FONT)).as_ref()
     }
 
     /// The first regular font that exists: draws "missing" boxes and gives
@@ -109,6 +136,9 @@ impl Fonts {
 pub(crate) fn fonts() -> &'static Fonts {
     static FONTS: OnceLock<Fonts> = OnceLock::new();
     FONTS.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        let dir = PathBuf::from("/System/Library/Fonts");
+        #[cfg(windows)]
         let dir = std::env::var_os("WINDIR")
             .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
             .join("Fonts");
@@ -161,6 +191,65 @@ pub(crate) struct Glyphs {
     /// Asked before the usual fonts, bold or not.
     own: Option<fontdue::Font>,
     cache: HashMap<(usize, char, u32), (fontdue::Metrics, Vec<u8>)>,
+    /// The colours of the emoji among them (straight RGBA).
+    pictures: HashMap<(usize, char, u32), Vec<u8>>,
+}
+
+/// A size as the cache has it.
+fn tenths(px: f32) -> u32 {
+    (px * 10.0) as u32
+}
+
+/// The cache's number for emoji that aren't drawn with outlines.
+const EMOJI: usize = usize::MAX - 1;
+
+/// An emoji as a picture; `None`: the usual fonts draw it.
+#[cfg(windows)]
+fn emoji(_: char, _: f32) -> Option<(fontdue::Metrics, Vec<u8>, Vec<u8>)> {
+    None
+}
+
+/// An emoji as a picture (its place, what it covers and its colours);
+/// `None`: `ch` is none. The emoji font of macOS has no outlines.
+#[cfg(target_os = "macos")]
+fn emoji(ch: char, px: f32) -> Option<(fontdue::Metrics, Vec<u8>, Vec<u8>)> {
+    use onyxcast_core::{TextAlign, TextLook, draw_text};
+    // Marks that join emoji or colour them have no picture themselves.
+    if matches!(ch, '\u{200D}' | '\u{FE00}'..='\u{FE0F}') {
+        return Some((fontdue::Metrics::default(), Vec::new(), Vec::new()));
+    }
+    if !('\u{1F000}'..='\u{1FAFF}').contains(&ch) {
+        return None;
+    }
+    let frame = draw_text(&TextLook {
+        text: ch.into(),
+        family: "Apple Color Emoji".into(),
+        size: px.round().max(1.0) as u32,
+        bold: false,
+        italic: false,
+        underline: false,
+        strikeout: false,
+        color: [255; 4],
+        gradient: None,
+        background: [0; 4],
+        outline: None,
+        align: TextAlign::Start,
+        valign: TextAlign::Start,
+        vertical: false,
+        fixed: None,
+        antialiasing: true,
+    });
+    let covers = frame.rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+    let (width, height) = (frame.width as usize, frame.height as usize);
+    let metrics = fontdue::Metrics {
+        // In the middle of a line, as the letters beside it are.
+        ymin: (px * 0.36 - height as f32 / 2.0).round() as i32,
+        width,
+        height,
+        advance_width: width as f32,
+        ..Default::default()
+    };
+    Some((metrics, covers, frame.rgba))
 }
 
 /// The cache's number for a font chosen with [`Glyphs::use_font`].
@@ -172,6 +261,7 @@ impl Glyphs {
     pub(crate) fn use_font(&mut self, file: Option<&str>) {
         self.own = file.and_then(|file| fonts().load(file));
         self.cache.clear();
+        self.pictures.clear();
     }
 
     pub(crate) fn glyph(
@@ -183,8 +273,20 @@ impl Glyphs {
         let own = (self.own.as_ref())
             .filter(|f| f.lookup_glyph_index(ch) != 0)
             .map(|f| (OWN, f));
+        if own.is_none() {
+            let key = (EMOJI, ch, tenths(px));
+            if !self.cache.contains_key(&key)
+                && let Some((metrics, covers, colours)) = emoji(ch, px)
+            {
+                self.cache.insert(key, (metrics, covers));
+                self.pictures.insert(key, colours);
+            }
+            if self.cache.contains_key(&key) {
+                return self.cache.get(&key);
+            }
+        }
         let (index, font) = own.or_else(|| font_for(fonts(), ch, bold))?;
-        let key = (index, ch, (px * 10.0) as u32);
+        let key = (index, ch, tenths(px));
         Some(
             self.cache
                 .entry(key)
@@ -227,12 +329,20 @@ impl Glyphs {
         for &(shift, color, strength) in passes {
             let mut pen = x;
             for ch in text.chars() {
-                let Some((m, coverage)) = self.glyph(ch, ink.bold, px) else {
+                let Some((m, _)) = self.glyph(ch, ink.bold, px) else {
                     continue;
                 };
+                let m = *m;
                 let gx = (pen + m.xmin as f32 + shift).round() as i32;
                 let gy = (baseline - m.ymin as f32 - m.height as f32 + shift).round() as i32;
-                if gx + (m.width as i32) >= clip.0 && gx <= clip.1 {
+                let picture =
+                    (self.pictures.get(&(EMOJI, ch, tenths(px)))).filter(|_| shift == 0.0);
+                if gx + (m.width as i32) < clip.0 || gx > clip.1 {
+                    // Outside.
+                } else if let Some(picture) = picture {
+                    let alpha = ink.alpha * strength;
+                    canvas.coloured(picture, m.width, (gx, gy), alpha, clip);
+                } else if let Some((_, coverage)) = self.glyph(ch, ink.bold, px) {
                     canvas.coverage(
                         coverage,
                         m.width,
@@ -391,6 +501,25 @@ impl Canvas {
                 }
                 let a = f32::from(bitmap[row * w + col]) / 255.0 * alpha;
                 self.blend(px, y + row as i32, color, a);
+            }
+        }
+    }
+
+    /// A picture `w` pixels wide at `x`, `y`, only between the columns
+    /// `clip.0` and `clip.1`.
+    fn coloured(
+        &mut self,
+        rgba: &[u8],
+        w: usize,
+        (x, y): (i32, i32),
+        alpha: f32,
+        clip: (i32, i32),
+    ) {
+        for (i, &[r, g, b, a]) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let px = x + (i % w) as i32;
+            if (clip.0..clip.1).contains(&px) {
+                let a = f32::from(a) / 255.0 * alpha;
+                self.blend(px, y + (i / w) as i32, [r, g, b].map(f32::from), a);
             }
         }
     }
@@ -665,13 +794,13 @@ mod tests {
             characters: Default::default(),
         };
         if fonts.regular(0).is_none() {
-            return; // No Segoe UI here.
+            return; // No fonts here.
         }
-        // Latin text needs only Segoe UI: the CJK fallbacks stay unloaded.
+        // Latin text needs only the first: the CJK fallbacks stay unloaded.
         assert_eq!(font_for(&fonts, 'a', false).map(|(i, _)| i), Some(1));
         assert!(fonts.regular[1..].iter().all(|f| f.get().is_none()));
         assert!(fonts.bold.get().is_none());
-        // A character Segoe UI lacks loads only the fallback that has it,
+        // A character it lacks loads only the fallback that has it,
         // and one that no font has loads none.
         let loaded = || {
             (fonts.regular[1..].iter())
@@ -689,6 +818,38 @@ mod tests {
             assert_ne!(font.lookup_glyph_index('漢'), 0);
             assert_eq!(loaded(), 1);
         }
+    }
+
+    /// The emoji font of macOS has pictures, no outlines.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn emoji_have_their_colours() {
+        let mut glyphs = Glyphs::default();
+        let mut canvas = Canvas::new(80, 40, [0; 4]);
+        let ink = Ink {
+            bold: false,
+            px: 30.0,
+            color: [0, 0, 255],
+            alpha: 1.0,
+            shadow: true,
+        };
+        glyphs.draw(&mut canvas, "😀a", ink, (0.0, 0.0, 40.0), (0.0, 80.0));
+        let yellow = |(x, y)| {
+            let [r, g, b, a] = canvas.pixel(x, y);
+            r > 200 && g > 150 && b < 150 && a == 255
+        };
+        let found = (0..80).flat_map(|x| (0..40).map(move |y| (x, y)));
+        let rows: Vec<u32> = found.filter(|&at| yellow(at)).map(|(_, y)| y).collect();
+        let (top, bottom) = (rows.iter().min().unwrap(), rows.iter().max().unwrap());
+        assert!(
+            *top >= 3 && *bottom <= 37 && bottom - top > 15,
+            "{top} {bottom}"
+        );
+        // No box for the mark that says "in colour".
+        assert_eq!(
+            glyphs.text_width("😀\u{FE0F}", false, 30.0),
+            glyphs.text_width("😀", false, 30.0)
+        );
     }
 
     #[test]

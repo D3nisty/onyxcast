@@ -6,7 +6,9 @@
 //!
 //! No sound, microphone or window: both audio channels are off.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -16,7 +18,6 @@ use onyxcast_core::{
     AUDIO_DISABLED, AudioSettings, Command, Core, CoreConfig, Event, FileCodec, Profile,
     RecordingFormat, RecordingState, ReplayState,
 };
-use onyxcast_obs::RuntimePaths;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -39,13 +40,17 @@ fn wait_for<T>(rx: &mpsc::Receiver<Event>, what: impl Fn(Event) -> Option<T>) ->
 /// four letters of its video track.
 #[track_caller]
 fn holds(path: &Path, codec: FileCodec) {
-    // Replays are still written by FFmpeg, which doesn't use Apple's.
+    // Replays are still written by FFmpeg, which uses Apple's only there.
     let replay = path
         .file_name()
         .unwrap()
         .to_string_lossy()
         .starts_with("Replay");
-    let hevc = if replay { "hev1" } else { "hvc1" };
+    let hevc = if replay && cfg!(windows) {
+        "hev1"
+    } else {
+        "hvc1"
+    };
     let bytes = std::fs::read(path).unwrap();
     let mkv = path.extension().unwrap() == "mkv";
     let marks: [(FileCodec, &str); 3] = if mkv {
@@ -69,16 +74,9 @@ fn holds(path: &Path, codec: FileCodec) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn files_have_the_codec_chosen() {
-    // libobs looks for its helpers beside the program.
-    let exe = std::env::current_exe().unwrap();
-    for helper in ["obs-ffmpeg-mux.exe", "obs-nvenc-test.exe"] {
-        let to = exe.with_file_name(helper);
-        if !to.exists() {
-            std::fs::copy(RuntimePaths::dev().bin_dir.join(helper), &to).unwrap();
-        }
-    }
+    helpers::stage();
     let dir = std::env::temp_dir().join(format!("onyxcast-codecs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (tx, rx) = mpsc::channel();

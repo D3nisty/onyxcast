@@ -1,14 +1,14 @@
 //! Pausing and splitting a recording, as the Controls panel does: record
 //! a colour source to MKV, pause for 1 s, resume, split once by hand and
 //! stop. Two files must exist, and the first must be about 1 s shorter
-//! than the time it took. Needs a Direct3D 11 GPU, so it is ignored by
+//! than the time it took. Needs a GPU, so it is ignored by
 //! default:
 //!
 //!     cargo test -p onyxcast-obs --test pause_split -- --ignored
 //!
 //! libobs allows one core per process, so this file starts it only once.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -20,6 +20,10 @@ use onyxcast_obs::{
 
 /// As in `record.rs`: obs-ffmpeg starts its muxer from the test's folder.
 fn stage_helpers(runtime: &RuntimePaths) {
+    // On macOS `RuntimePaths::dev` does that.
+    if !cfg!(windows) {
+        return;
+    }
     let exe_dir = std::env::current_exe()
         .unwrap()
         .parent()
@@ -46,7 +50,7 @@ fn wait_next_file(output: &Output, timeout: Duration) -> Option<String> {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn pauses_and_splits_a_recording() {
     let runtime = RuntimePaths::dev();
     stage_helpers(&runtime);

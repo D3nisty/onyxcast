@@ -37,26 +37,84 @@ struct Item {
 }
 
 const ENGINE_DIR: &str = "engine-2.0.4";
-const ENGINE_URL: &str = "https://api.nuget.org/v3-flatcontainer/org.k2fsa.sherpa.onnx.runtime.win-x64/2.0.4/org.k2fsa.sherpa.onnx.runtime.win-x64.2.0.4.nupkg";
-/// A zip file.
-const ENGINE: Item = Item {
-    name: "engine.nupkg",
-    size: 9_050_858,
-    sha256: "0be6ec94ff038281433a58a7f88d28f44efd33f6b2e7d72d2200e02df3f7d40d",
-};
-const ENGINE_FOLDER: &str = "runtimes/win-x64/native/";
-const ENGINE_FILES: [Item; 2] = [
-    Item {
-        name: "onnxruntime.dll",
-        size: 17_799_168,
-        sha256: "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25",
-    },
-    Item {
-        name: "sherpa-onnx-c-api.dll",
-        size: 5_864_960,
-        sha256: "ed3560d8abd22766f97c873c00e51701fa92be2a2b9a20646e21a8cde681fb6a",
-    },
-];
+// The package of this system; each has its own libraries.
+#[cfg(windows)]
+mod engine {
+    use super::Item;
+
+    pub const URL: &str = "https://api.nuget.org/v3-flatcontainer/org.k2fsa.sherpa.onnx.runtime.win-x64/2.0.4/org.k2fsa.sherpa.onnx.runtime.win-x64.2.0.4.nupkg";
+    /// A zip file.
+    pub const PACKAGE: Item = Item {
+        name: "engine.nupkg",
+        size: 9_050_858,
+        sha256: "0be6ec94ff038281433a58a7f88d28f44efd33f6b2e7d72d2200e02df3f7d40d",
+    };
+    pub const FOLDER: &str = "runtimes/win-x64/native/";
+    pub const FILES: [Item; 2] = [
+        Item {
+            name: "onnxruntime.dll",
+            size: 17_799_168,
+            sha256: "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25",
+        },
+        Item {
+            name: "sherpa-onnx-c-api.dll",
+            size: 5_864_960,
+            sha256: "ed3560d8abd22766f97c873c00e51701fa92be2a2b9a20646e21a8cde681fb6a",
+        },
+    ];
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod engine {
+    use super::Item;
+
+    pub const URL: &str = "https://api.nuget.org/v3-flatcontainer/org.k2fsa.sherpa.onnx.runtime.osx-arm64/2.0.4/org.k2fsa.sherpa.onnx.runtime.osx-arm64.2.0.4.nupkg";
+    /// A zip file.
+    pub const PACKAGE: Item = Item {
+        name: "engine.nupkg",
+        size: 10_642_702,
+        sha256: "25f092730705c8d9f8edbab94d18a8984c938675f4410d97b2652929f94f7b77",
+    };
+    pub const FOLDER: &str = "runtimes/osx-arm64/native/";
+    pub const FILES: [Item; 2] = [
+        Item {
+            name: "libonnxruntime.dylib",
+            size: 29_006_384,
+            sha256: "b0613d0ae53199a83b05fa48e169211498e9d40d54beaa372068ebe5ec5b0929",
+        },
+        Item {
+            name: "libsherpa-onnx-c-api.dylib",
+            size: 7_013_208,
+            sha256: "90cd8573438f4e84134d8930843e7fbb0c99ecd0395021cb4983f78c1a1c99a5",
+        },
+    ];
+}
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+mod engine {
+    use super::Item;
+
+    pub const URL: &str = "https://api.nuget.org/v3-flatcontainer/org.k2fsa.sherpa.onnx.runtime.osx-x64/2.0.4/org.k2fsa.sherpa.onnx.runtime.osx-x64.2.0.4.nupkg";
+    /// A zip file.
+    pub const PACKAGE: Item = Item {
+        name: "engine.nupkg",
+        size: 11_891_886,
+        sha256: "a05fa6501b3536d9360af9b8496019286f7f7b96e1a5a9f70fe8f17438260e70",
+    };
+    pub const FOLDER: &str = "runtimes/osx-x64/native/";
+    pub const FILES: [Item; 2] = [
+        Item {
+            name: "libonnxruntime.dylib",
+            size: 32_315_856,
+            sha256: "2bf27180c09e6fd3f407c9ab25205ebf1ff95f2d53bfa35e35409b5849e0ac70",
+        },
+        Item {
+            name: "libsherpa-onnx-c-api.dylib",
+            size: 7_473_632,
+            sha256: "76320176b87407da9c2900bf5e70ca34527150bf4fe6f436bbfbaff258162799",
+        },
+    ];
+}
 
 struct Model {
     /// The language, as in the captions' settings.
@@ -136,7 +194,7 @@ fn model(key: &str) -> Option<&'static Model> {
 /// The checked files for a language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpeechPaths {
-    /// The folder with the library's DLLs.
+    /// The folder with the library's files.
     pub library_dir: PathBuf,
     pub encoder: PathBuf,
     pub decoder: PathBuf,
@@ -216,12 +274,17 @@ impl SpeechStore {
             .filter(|f| !has_size(&dir, f))
             .map(|f| f.size)
             .sum();
-        files + if self.has_engine() { 0 } else { ENGINE.size }
+        files
+            + if self.has_engine() {
+                0
+            } else {
+                engine::PACKAGE.size
+            }
     }
 
     fn has_engine(&self) -> bool {
         let dir = self.dir.join(ENGINE_DIR);
-        ENGINE_FILES.iter().all(|f| has_size(&dir, f))
+        engine::FILES.iter().all(|f| has_size(&dir, f))
     }
 
     /// The files for the language `key`, read through and compared with
@@ -231,14 +294,14 @@ impl SpeechStore {
         let model = model(key)
             .filter(|_| self.is_installed(key))
             .ok_or_else(|| tr!("The speech model for this language is not downloaded yet"))?;
-        let (engine, dir) = (self.dir.join(ENGINE_DIR), self.dir.join(model.dir));
+        let (library, dir) = (self.dir.join(ENGINE_DIR), self.dir.join(model.dir));
         let intact = |dir: &Path, files: &[Item]| files.iter().all(|f| is_intact(dir, f));
-        if !intact(&engine, &ENGINE_FILES) || !intact(&dir, &model.files) {
+        if !intact(&library, &engine::FILES) || !intact(&dir, &model.files) {
             return Err(tr!("The speech model is damaged; delete it and download it again").into());
         }
         let [encoder, decoder, joiner, tokens] = model.files.each_ref().map(|f| dir.join(f.name));
         Ok(SpeechPaths {
-            library_dir: engine,
+            library_dir: library,
             encoder,
             decoder,
             joiner,
@@ -293,11 +356,18 @@ impl SpeechStore {
             let dir = self.dir.join(ENGINE_DIR);
             fs::create_dir_all(&dir)?;
             let mut package = Vec::new();
-            source.fetch(ENGINE_URL, "", &ENGINE, &mut package, cancel, &mut progress)?;
-            for file in &ENGINE_FILES {
+            source.fetch(
+                engine::URL,
+                "",
+                &engine::PACKAGE,
+                &mut package,
+                cancel,
+                &mut progress,
+            )?;
+            for file in &engine::FILES {
                 let bytes = unzip(
                     &package,
-                    &format!("{ENGINE_FOLDER}{}", file.name),
+                    &format!("{}{}", engine::FOLDER, file.name),
                     file.size,
                 )
                 .filter(|bytes| hash(bytes) == file.sha256)
@@ -707,14 +777,16 @@ mod tests {
         let store = SpeechStore::new(folder.0.join("speech"));
         for key in ["de", "en"] {
             assert!(!store.is_installed(key));
-            assert_eq!(store.download_size(key) / 1_000_000, 80);
+            // The engine differs with the system.
+            let model = store.download_size(key) - engine::PACKAGE.size;
+            assert_eq!(model / 1_000_000, 71);
             assert!(store.check(key).unwrap_err().contains("not downloaded"));
             store.delete(key).unwrap();
         }
         assert_eq!(store.download_size("fr"), 0);
         // The right size alone isn't enough.
         let model = model("de").unwrap();
-        for (dir, files) in [(ENGINE_DIR, &ENGINE_FILES[..]), (model.dir, &model.files)] {
+        for (dir, files) in [(ENGINE_DIR, &engine::FILES[..]), (model.dir, &model.files)] {
             let dir = store.dir.join(dir);
             fs::create_dir_all(&dir).unwrap();
             for file in files {
@@ -790,7 +862,7 @@ mod tests {
             assert_eq!(states.last(), Some(&SpeechDownload::Done));
             assert!(states.contains(&SpeechDownload::Running { done: total, total }));
             let paths = store.check(key).unwrap();
-            assert!(paths.library_dir.join("sherpa-onnx-c-api.dll").is_file());
+            assert!(paths.library_dir.join(engine::FILES[1].name).is_file());
             assert!(
                 !fs::read_dir(paths.encoder.parent().unwrap())
                     .unwrap()

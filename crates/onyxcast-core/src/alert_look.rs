@@ -8,7 +8,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{AlertSettings, AlertSound, OverlayPosition};
 
-/// The font of alerts and the goal bar, there on every Windows.
+/// The font of alerts and the goal bar, there on every Windows. A Mac draws
+/// it with its own one (`onyxcast_obs::draw_text`), so that settings move
+/// between the two.
 pub const ALERT_FONT: &str = "Segoe UI";
 
 /// A colour without transparency; `"#RRGGBB"` in files.

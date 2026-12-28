@@ -1,17 +1,28 @@
 //! A multiview's pictures, frames and names, and that a scene shows only
-//! while a tile has it. Its window is never shown. Needs a Direct3D 11 GPU,
+//! while a tile has it. Its window is never shown. Needs a GPU,
 //! so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test multiview -- --ignored
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod main_thread;
 
 use std::time::Duration;
 
 use onyxcast_obs::{
-    AsSource, AudioSettings, Context, Data, ProjectorWindow, RuntimePaths, Scene, Screenshot,
-    Source, StartupOptions, Tile, TilePicture, VideoSettings,
+    AsSource, AudioSettings, Context, Data, NativeWindow, ProjectorWindow, RuntimePaths, Scene,
+    Screenshot, Source, StartupOptions, Tile, TilePicture, VideoSettings,
 };
+
+#[cfg(windows)]
+const TEXT: &str = "text_gdiplus_v3";
+#[cfg(windows)]
+const FACE: &str = "Segoe UI";
+#[cfg(target_os = "macos")]
+const TEXT: &str = "text_ft2_source_v2";
+#[cfg(target_os = "macos")]
+const FACE: &str = "Helvetica Neue";
 
 /// 0xAABBGGRR.
 const RED: i64 = 0xFF00_00FF;
@@ -38,9 +49,16 @@ fn is(shot: &Screenshot, (x, y): (u32, u32), rgb: [u8; 3]) {
     assert!(near, "{r},{g},{b} at {x},{y}, not {rgb:?}");
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn tiles_with_frames_and_names() {
+fn main() {
+    main_thread::run(
+        "tiles_with_frames_and_names",
+        || ProjectorWindow::new("Multiview test", |_| {}).unwrap(),
+        ProjectorWindow::view,
+        tiles_with_frames_and_names,
+    );
+}
+
+fn tiles_with_frames_and_names(window: NativeWindow) {
     let runtime = RuntimePaths::dev();
     let ctx = Context::startup(StartupOptions::new(runtime.clone())).unwrap();
     ctx.reset_audio(&AudioSettings::default()).unwrap();
@@ -58,21 +76,14 @@ fn tiles_with_frames_and_names() {
         let (red, red_colour) = scene(&ctx, "Red", RED);
         let (green, green_colour) = scene(&ctx, "Green", GREEN);
         ctx.set_output_source(0, Some(&red));
-        let font = Data::new()
-            .set_string("face", "Segoe UI")
-            .set_int("size", 24);
+        let font = Data::new().set_string("face", FACE).set_int("size", 24);
         let settings = Data::new()
             .set_string("text", "Green")
             .set_obj("font", &font)
             .set_int("color", 0x00FF_FFFF);
-        let name = ctx
-            .create_private_source("text_gdiplus_v3", "name", &settings)
-            .unwrap();
+        let name = ctx.create_private_source(TEXT, "name", &settings).unwrap();
 
-        let window = ProjectorWindow::new("Multiview test", |_| {}).unwrap();
-        let view = ctx
-            .create_multiview(window.view(), 660, 200, [0, 0, 0])
-            .unwrap();
+        let view = ctx.create_multiview(window, 660, 200, [0, 0, 0]).unwrap();
         let tiles = [
             Tile {
                 rect: (0, 0, 324, 184),

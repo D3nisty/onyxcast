@@ -7,7 +7,7 @@
 //!
 //! libobs allows one core per process, so this file starts it only once.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ fn tone_wav() -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU and plays a tone"]
+#[ignore = "needs a GPU and plays a tone"]
 fn media_source_monitoring_and_restart() {
     let runtime = RuntimePaths::dev();
     let file = std::env::temp_dir().join(format!("onyxcast-tone-{}.wav", std::process::id()));

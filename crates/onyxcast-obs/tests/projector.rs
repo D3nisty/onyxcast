@@ -1,6 +1,6 @@
 //! A projector's display for a scene renders into a projector window's view
 //! for a while, is turned off and on as when minimised, and is dropped
-//! cleanly, with no libobs allocations left. Needs a Direct3D 11 GPU, so it
+//! cleanly, with no libobs allocations left. Needs a GPU, so it
 //! is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test projector -- --ignored
@@ -8,19 +8,27 @@
 //! The projector window is created hidden and never shown, so it takes no
 //! focus and puts nothing on the screen.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod main_thread;
 
 use std::time::Duration;
 
 use onyxcast_obs::{
-    AudioSettings, Context, ProjectorWindow, RuntimePaths, StartupOptions, VideoSettings,
-    outstanding_allocations,
+    AudioSettings, Context, NativeWindow, ProjectorWindow, RuntimePaths, StartupOptions,
+    VideoSettings, outstanding_allocations,
 };
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn hidden_scene_projector_drops_cleanly() {
-    let window = ProjectorWindow::new("Windowed Projector (Scene) - Test", |_| {}).unwrap();
+fn main() {
+    main_thread::run(
+        "hidden_scene_projector_drops_cleanly",
+        || ProjectorWindow::new("Windowed Projector (Scene) - Test", |_| {}).unwrap(),
+        |window| (window.view(), window.view_size()),
+        hidden_scene_projector_drops_cleanly,
+    );
+}
+
+fn hidden_scene_projector_drops_cleanly((view, (width, height)): (NativeWindow, (u32, u32))) {
     let ctx = Context::startup(StartupOptions::new(RuntimePaths::dev())).unwrap();
     ctx.reset_audio(&AudioSettings::default()).unwrap();
     ctx.reset_video(&VideoSettings {
@@ -34,10 +42,7 @@ fn hidden_scene_projector_drops_cleanly() {
     .unwrap();
 
     let scene = ctx.create_scene("Projected").unwrap();
-    let (width, height) = window.view_size();
-    let display = ctx
-        .create_display(window.view(), width, height, [0, 0, 0])
-        .unwrap();
+    let display = ctx.create_display(view, width, height, [0, 0, 0]).unwrap();
     display.set_source(Some(&scene));
     std::thread::sleep(Duration::from_millis(300));
     // Minimised: no rendering; restored at another size.
@@ -54,6 +59,5 @@ fn hidden_scene_projector_drops_cleanly() {
     drop(scene);
 
     drop(ctx);
-    drop(window);
     assert_eq!(outstanding_allocations(), 0, "libobs leaked memory");
 }

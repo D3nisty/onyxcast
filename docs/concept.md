@@ -4,11 +4,11 @@ Status: concept, agreed 2026-12-17. This document is the reference for all phase
 
 ## 1. What Onyxcast is
 
-Onyxcast is a personal streaming and recording client for Windows. It works like OBS Studio but has its own UI written in Rust, which you can customise with themes, layouts and docking.
+Onyxcast is a personal streaming and recording client for Windows and macOS. It works like OBS Studio but has its own UI written in Rust, which you can customise with themes, layouts and docking.
 
 - **Engine:** libobs, the engine OBS Studio uses, linked directly into the app. Capture, compositing, encoding, audio and outputs all run in libobs.
 - **UI:** Slint, licensed under GPLv3. It replaces OBS's Qt frontend completely.
-- **Platform:** Windows 10/11 x64 first. The dev machine has an NVIDIA GPU and an AMD CPU, so NVENC is the main hardware encoder.
+- **Platform:** Windows 10/11 x64 first. The dev machine has an NVIDIA GPU and an AMD CPU, so NVENC is the main hardware encoder. macOS 13 or newer since 2026-12-28 (§8.6), developed on an M1 Pro. Where this document names a part of Windows, §8.6 says what a Mac has instead.
 - **License:** GPL-3.0-or-later for all of Onyxcast's own code (see §9).
 
 ### Goals
@@ -20,7 +20,7 @@ Onyxcast is a personal streaming and recording client for Windows. It works like
 ### Non-goals (for now)
 - Lower capture or encoding cost than OBS. With libobs these cost the same as in OBS (see §2).
 - Supporting OBS *frontend* plugins (the ones that use Qt docks and `obs-frontend-api`).
-- macOS and Linux. Nothing should rule them out, but they aren't tested or shipped.
+- Linux. Nothing should rule it out, but it isn't tested or shipped.
 - Becoming a drop-in replacement for OBS for every user.
 
 ## 2. The engine choice and what it costs
@@ -1191,7 +1191,7 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 
 ### 8.3 Repo conventions
 - A Cargo workspace with `resolver = "2"`. The edition and versions are set once at workspace level.
-- `rustfmt` and `clippy -D warnings` must pass. CI runs on GitHub Actions (`windows-latest`): build, test, clippy.
+- `rustfmt` and `clippy -D warnings` must pass. CI runs on GitHub Actions (`windows-latest` and `macos-latest`): build, test, clippy.
 - `unsafe` is allowed only in `-obs-sys` and `-obs`, and every block needs a `// SAFETY:` comment.
 
 ### 8.4 Icon and test versions
@@ -1211,6 +1211,22 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 - **The answer isn't trusted:** only version and notes are used, bounded in size, the notes as plain text. The page's address is built from the version and opens only on a click. An empty list or a 404 means there is no newer version; other failures are logged, and said only after "Check now".
 - **Settings:** `[updates]` in `settings.toml` (`check`, `last_check`, the known version with its notes, `skipped`).
 - **Testing:** `tools/update-mock.mjs` with `ONYXCAST_UPDATE_MOCK`, in debug builds only. A debug build without it never asks by itself, only with "Check now".
+
+### 8.6 macOS
+- **Same app, own parts:** the engine, the core and the UI are the same code. What differs sits behind the same functions: in `onyxcast-obs` a whole module has a Mac twin in `src/mac/`, in `onyxcast-core` everything about the system is in `src/platform.rs`, and in the UI `crate::MAC` and `Os.mac` choose texts and hide what a Mac doesn't have.
+- **libobs:** the official OBS app of the pinned version for arm64 or x64. The bindings are generated on a Mac (`bindings_macos.rs`). During development the build script links `Frameworks` of that app to `target/`; `RuntimePaths` finds the same layout inside `Onyxcast.app`.
+- **Renderer:** OpenGL, as in OBS. `ONYXCAST_RENDERER=metal` tries OBS' experimental Metal renderer.
+- **Main thread:** AppKit only works there, and some plugins hand work to it and wait. The UI says so with `main_thread_serves()` before its event loop, and stopping the core keeps serving it.
+- **Plugins** are patched in memory after loading where they don't do what Onyxcast needs (`picture_loads::redirect`, one entry of the plugin's own address table): the browser's command line and pages, the microphone and the key frames below.
+- **Sources:** screen, window and app capture are one libobs type (`screen_capture`), app audio is `sck_audio_capture`, cameras `macos-avcapture`, VTube Studio comes through Syphon. Text is drawn by our own source with CoreText under the ids of the Windows one, so scene collections with text work on both. **Not translated:** the captures of a collection made on the other system.
+- **Microphone:** "Default" is the Mac's built-in one, not the system's default input. Opening a Bluetooth headset's microphone turns its sound into telephone quality, and macOS makes it the default as soon as it connects. A headset's microphone is used only if it is chosen.
+- **Browser sources:** Chromium runs on the main thread and makes a source's page there, which can take a moment. obs-browser forgets a page that is replaced while it is being made; it stays, draws into a source that is gone and ends the program. So `browser_updates.rs` holds back what a source is told until its page is there. OBS has the same fault on every system; on Windows, where Chromium has a thread of its own, it hasn't shown up, and nothing is changed there.
+- **Encoders:** Apple's H.264 and HEVC (VideoToolbox) and x264. For Enhanced Broadcasting (§5) every quality needs its key frames at the same moments; Apple's encoder treats the interval as an upper limit, so `key_frames.rs` asks for each one.
+- **Icons:** Segoe Fluent Icons belongs to Windows. `crates/onyxcast-ui/assets/icons` has the icons the app uses from Microsoft's free Fluent UI System Icons (MIT), at the same code points; a test checks that none is missing.
+- **Secrets** are in the login keychain. Global hotkeys use Carbon's, which need no permission.
+- **Not on the Mac:** the virtual camera (a system extension that Apple ties to a paid signature), the Sony camera helper, `onyxcast record`, and "Now playing" from browsers: macOS only lets us ask Music and Spotify.
+- **Test version:** `cargo xtask package` makes `Onyxcast.app` and `Onyxcast-<version>-macos-<arch>.dmg` (`xtask/src/package_mac.rs`): the OBS app's layout without OBS' own program, updater, scripts and virtual camera, an `Info.plist` with the reasons macOS shows when it asks for camera, microphone and so on, and an ad-hoc signature. So macOS refuses the first start until the user allows it, and forgets the permissions with each new build; `--sign <identity>` takes a certificate. Not notarized.
+- **Testing:** `ONYXCAST_BACKGROUND=1` keeps a debug build's windows under those of all other apps, without the focus or an icon in the Dock.
 
 ## 9. Licensing and naming
 - Onyxcast is licensed **GPL-3.0-or-later**. That's compatible with libobs (GPL-2.0-or-later) and with Slint under GPLv3.
@@ -1314,3 +1330,6 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-24 | **Channel points** (§5.35): rewards act on scenes, sources, sounds and the replay buffer. The actions belong to the scene collection, the switch for all of them to the app. What a viewer shows for a while is never saved or undone, a scene the streamer chose always stays, and the points go back when nothing could be done. |
 | 2026-12-24 | **A look and sound for each kind of alert** (§5.7): a default look, own ones per event, steps by amount and texts with placeholders. Still libobs alone: sources per alert, moved in libobs' own tick, so nothing runs while no alert shows. The default look stays where the old settings were, for older files and versions. |
 | 2026-12-24 | **Chat moderation** (§5.34) for Twitch from the Chat panel. A removed message leaves the stream's picture at once, which matters more than the panel; it stays in the panel, greyed out, so the streamer knows what happened. AutoMod's held messages stay apart until Twitch sends them as ordinary ones. |
+| 2026-12-28 | **macOS** (§8.6): no longer a non-goal, as development moved to a MacBook. The Windows code stays as it is and gets Mac twins behind the same functions, instead of a layer for every system over both. |
+| 2026-12-28 | On a Mac the default microphone is the built-in one, whatever macOS says (§8.6). |
+| 2026-12-28 | Browser sources on a Mac get one page after the other (§8.6), after random crashes in the core test: a page replaced while it was being made was never closed. |

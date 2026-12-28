@@ -2,7 +2,7 @@
 //!
 //! Without arguments it opens the main window (phase 2). `onyxcast record`
 //! is the headless proof of concept from phase 1. The window runs once per
-//! settings folder and logs to `%APPDATA%\Onyxcast\logs` as well as stderr.
+//! settings folder and logs to its `logs` as well as stderr.
 
 #[cfg(windows)]
 mod record;
@@ -11,6 +11,7 @@ mod logs;
 
 use std::process::ExitCode;
 
+#[cfg(windows)]
 const USAGE: &str = "\
 Usage:
   onyxcast                    Open the Onyxcast window
@@ -23,6 +24,16 @@ Options for `record`:
   --encoder <E>          auto | nvenc | x264 (default auto: NVENC if available)
   --source <S>           monitor | game (default monitor; game = any fullscreen game)
   --no-audio             Don't record desktop audio
+
+Log detail: set RUST_LOG, e.g. RUST_LOG=libobs=info.
+";
+
+/// The headless recorder has never been more than a test on Windows.
+#[cfg(not(windows))]
+const USAGE: &str = "\
+Usage:
+  onyxcast                    Open the Onyxcast window
+  onyxcast version            Print the Onyxcast and libobs versions
 
 Log detail: set RUST_LOG, e.g. RUST_LOG=libobs=info.
 ";
@@ -47,14 +58,8 @@ fn init_logging(file: Option<logs::Tee>) {
     builder.init();
 }
 
-/// `%APPDATA%\Onyxcast`, where the settings live.
-#[cfg(windows)]
-fn settings_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("Onyxcast"))
-}
-
 /// The local time as log file names have it: `YYYY-MM-DD_HH-MM-SS`.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn stamp() -> String {
     match onyxcast_obs::local_time(std::time::SystemTime::now()) {
         Some(t) => format!(
@@ -67,9 +72,9 @@ fn stamp() -> String {
 
 /// Opens the window, once per settings folder: a second start brings the
 /// running one forward and ends (docs/concept.md §3).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn run_window() -> ExitCode {
-    let dir = settings_dir();
+    let dir = onyxcast_core::app_dir();
     let key = dir
         .as_ref()
         .map_or_else(String::new, |d| d.display().to_string());
@@ -129,7 +134,7 @@ fn run_window() -> ExitCode {
 // from the manifest that build.rs embeds.
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if args.is_empty() {
         return run_window();
     }
@@ -164,7 +169,7 @@ fn main() -> ExitCode {
 
 fn print_version() {
     println!("Onyxcast {}", env!("CARGO_PKG_VERSION"));
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     println!(
         "libobs {} (pinned {})",
         onyxcast_obs::version(),

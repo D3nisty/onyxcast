@@ -15,9 +15,7 @@ use onyxcast_core::{
     set_window_enabled,
 };
 use slint::winit_030::{WinitWindowAccessor, winit::window::WindowButtons};
-use slint::{
-    CloseRequestResponse, ComponentHandle, ModelRc, PhysicalPosition, SharedString, VecModel,
-};
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::docking::show;
 use crate::{ConfirmWindow, Shell, defer, native_handle, style_window};
@@ -190,9 +188,7 @@ fn centre_on(shell: &Shell, window: &ConfirmWindow, parent: Option<NativeWindow>
     let (x, y, w, h) = rect;
     let at = (x + (w - width) / 2, y + (h - height) / 2);
     if is_on_a_monitor(at.0, at.1) {
-        window
-            .window()
-            .set_position(PhysicalPosition::new(at.0, at.1));
+        crate::window_places::put(window.window(), at, true);
     }
 }
 

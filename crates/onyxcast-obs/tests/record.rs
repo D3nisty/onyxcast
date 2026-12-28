@@ -1,11 +1,13 @@
 //! Phase 1 pipeline test: plugins, a scene, x264 + AAC into MKV, clean
-//! shutdown. Needs a Direct3D 11 GPU, so it is ignored by default:
+//! shutdown. Needs a GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test record -- --ignored
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod main_thread;
 
 use std::time::Duration;
 
@@ -18,6 +20,10 @@ use onyxcast_obs::{
 /// running executable. onyxcast.exe gets them from the build script; a test
 /// binary lives elsewhere, so it puts them next to itself.
 fn stage_helpers(runtime: &RuntimePaths) {
+    // On macOS `RuntimePaths::dev` does that.
+    if !cfg!(windows) {
+        return;
+    }
     let exe_dir = std::env::current_exe()
         .unwrap()
         .parent()
@@ -31,9 +37,26 @@ fn stage_helpers(runtime: &RuntimePaths) {
     }
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn record_color_source_to_mkv() {
+#[cfg(windows)]
+const SOUND: [&str; 2] = ["wasapi_output_capture", "wasapi_input_capture"];
+#[cfg(target_os = "macos")]
+const SOUND: [&str; 2] = ["coreaudio_output_capture", "coreaudio_input_capture"];
+
+#[cfg(windows)]
+const CAMERAS: &str = "win-dshow";
+#[cfg(target_os = "macos")]
+const CAMERAS: &str = "mac-avcapture";
+
+fn main() {
+    main_thread::run(
+        "record_color_source_to_mkv",
+        || {},
+        |()| {},
+        record_color_source_to_mkv,
+    );
+}
+
+fn record_color_source_to_mkv((): ()) {
     if std::env::var_os("DEBUG_LOG").is_some() {
         let _ = log::set_logger(&Stderr);
         log::set_max_level(log::LevelFilter::Debug);
@@ -45,9 +68,11 @@ fn record_color_source_to_mkv() {
 
     let options = StartupOptions::new(runtime.clone());
     // rtmp-services leaks one allocation the first time it fills an empty
-    // cache folder (upstream bug, once per config folder). Allow exactly that.
+    // cache folder, under Windows (upstream bug, once per config folder).
+    // Allow exactly that.
     let config = options.module_config_dir.clone().unwrap();
-    let known_leaks = i64::from(!config.join("rtmp-services").join("services.json").exists());
+    let known_leaks =
+        i64::from(cfg!(windows) && !config.join("rtmp-services").join("services.json").exists());
 
     let ctx = Context::startup(options).unwrap();
     let video = VideoSettings {
@@ -63,7 +88,7 @@ fn record_color_source_to_mkv() {
 
     let report = ctx.load_modules(&runtime, &[]);
     println!("{report}");
-    for needed in ["image-source", "obs-ffmpeg", "obs-x264", "win-dshow"] {
+    for needed in ["image-source", "obs-ffmpeg", "obs-x264", CAMERAS] {
         assert!(
             report.loaded.iter().any(|m| m == needed),
             "{needed} not loaded"
@@ -76,7 +101,7 @@ fn record_color_source_to_mkv() {
 
     // The audio devices, as the settings list them. The list starts with
     // "Default"; a PC without speakers or a mic has no more.
-    for kind in ["wasapi_output_capture", "wasapi_input_capture"] {
+    for kind in SOUND {
         let devices = ctx.type_list_items(kind, "device_id");
         println!("{kind}: {devices:?}");
         assert!(devices.iter().any(|d| d.value == "default"), "{kind}");

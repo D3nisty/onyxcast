@@ -12,10 +12,11 @@ use std::ptr::NonNull;
 use std::sync::Mutex;
 
 use onyxcast_obs_sys as sys;
+#[cfg(windows)]
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 
 use crate::context::{current_generation, release_if_alive};
-use crate::display::display_color;
+use crate::display::{create_native, destroy_native, display_color, native_window};
 use crate::screenshot::render_to_screenshot;
 use crate::{AsSource, Context, Error, NativeWindow, Screenshot, Source};
 
@@ -125,9 +126,7 @@ impl Context {
         [r, g, b]: [u8; 3],
     ) -> Result<Multiview, Error> {
         let init = sys::gs_init_data {
-            window: sys::gs_window {
-                hwnd: window.0 as *mut c_void,
-            },
+            window: native_window(window),
             cx: width.max(1),
             cy: height.max(1),
             num_backbuffers: 0,
@@ -140,7 +139,7 @@ impl Context {
         // validates the window. The callback's param lives until after the
         // display is destroyed (see Drop).
         let raw = unsafe {
-            let raw = sys::obs_display_create(&init, display_color(r, g, b));
+            let raw = create_native(&init, window, display_color(r, g, b));
             if !raw.is_null() {
                 sys::obs_display_add_draw_callback(raw, Some(draw), tiles.cast());
             }
@@ -223,11 +222,11 @@ impl Drop for Multiview {
         release_if_alive(self.generation, "Multiview", || {
             destroyed = true;
             // SAFETY: the display is live and ours. Without the callback
-            // nobody reads the tiles; obs_display_destroy waits for the
+            // nobody reads the tiles; destroying it waits for the
             // graphics thread.
             unsafe {
                 sys::obs_display_remove_draw_callback(raw, Some(draw), tiles.cast());
-                sys::obs_display_destroy(raw);
+                destroy_native(raw);
             }
         });
         if destroyed {
@@ -243,7 +242,11 @@ impl Drop for Multiview {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub use crate::window::window_scale;
+
 /// The scale factor of a window's monitor (1.0 at 96 dpi).
+#[cfg(windows)]
 pub fn window_scale(window: NativeWindow) -> f32 {
     // SAFETY: a plain query; a dead window gives 0.
     let dpi = unsafe { GetDpiForWindow(window.0 as _) };

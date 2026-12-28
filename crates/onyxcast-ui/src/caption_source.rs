@@ -98,6 +98,7 @@ pub(crate) fn source_type(feed: Arc<CaptionFeed>) -> FrameSourceType {
         ],
         hides: None,
         gpu: false,
+        linear: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let (style, styles) = mpsc::channel();
             let source = CaptionSource {
@@ -456,14 +457,20 @@ mod tests {
 
     #[test]
     fn fonts_can_be_chosen() {
-        assert_eq!(font_file("Arial", true), Some("arialbd.ttf"));
         assert_eq!(font_file(DEFAULT_FONT, true), None);
         assert_eq!(font_file("Gone Sans", false), None);
-        if fonts().has("arial.ttf") && fonts().has("impact.ttf") {
+        let file = |name, bold| font_file(name, bold).unwrap();
+        let [arial, bold, impact] = [
+            file("Arial", false),
+            file("Arial", true),
+            file("Impact", true),
+        ];
+        assert_ne!(arial, bold);
+        if fonts().has(arial) && fonts().has(impact) {
             let mut painter = Painter::default();
-            painter.glyphs.use_font(Some("arial.ttf"));
+            painter.glyphs.use_font(Some(arial));
             let arial = painter.glyphs.text_width("Hello", false, 40.0);
-            painter.glyphs.use_font(Some("impact.ttf"));
+            painter.glyphs.use_font(Some(impact));
             assert_ne!(painter.glyphs.text_width("Hello", false, 40.0), arial);
         }
     }

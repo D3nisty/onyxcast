@@ -7,6 +7,7 @@
 
 use onyxcast_i18n::tr;
 
+use crate::platform;
 use crate::{PcInfo, Profile, Recommended, ServiceLimits, VideoEncoder, VideoProfile};
 
 /// What the user wants to do.
@@ -77,7 +78,7 @@ impl Advised {
         match self {
             Self::Canvas => format!("{}×{}", v.base_width, v.base_height),
             Self::Picture => tr!("{0}×{1} at {2} FPS", v.output_width, v.output_height, v.fps),
-            Self::Encoder if uses_nvenc(e.video, nvenc) => "NVENC H.264".into(),
+            Self::Encoder if uses_nvenc(e.video, nvenc) => platform::H264_LABEL.into(),
             Self::Encoder => "x264".into(),
             Self::VideoBitrate => tr!("{0} kb/s, constant", e.video_bitrate_kbps),
             Self::Keyframes => tr!("every {0} s", e.keyframe_secs),

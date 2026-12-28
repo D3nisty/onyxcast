@@ -16,7 +16,7 @@
 //!
 //! [`Context`]: onyxcast_obs::Context
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod alert_card;
 mod alert_look;
@@ -41,6 +41,7 @@ mod missing;
 mod mixer;
 mod multiview;
 mod overlay;
+mod platform;
 mod profile;
 mod recommend;
 mod rewards;
@@ -50,6 +51,8 @@ mod sources;
 mod speech;
 mod stream_services;
 mod switcher;
+#[cfg(target_os = "macos")]
+mod text_source;
 mod undo;
 mod vertical;
 mod video_requests;
@@ -139,6 +142,8 @@ pub use onyxcast_obs::{Design, Scenery};
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use onyxcast_obs::{MediaState, PLAYLIST_SOURCE};
+#[cfg(target_os = "macos")]
+pub use onyxcast_obs::{TextAlign, TextLook, draw_text, main_thread_serves, title_bar_height};
 use onyxcast_remote::{Action, Failure, Reply, Sink, status};
 pub use overlay::{AlertView, GoalView};
 pub use profile::{
@@ -1401,7 +1406,8 @@ pub enum Event {
     Ready {
         /// The video encoder the profile uses, e.g. `"NVENC H.264"`.
         encoder: String,
-        /// Whether this PC can encode with NVENC.
+        /// Whether this PC can encode H.264 with NVENC, or a Mac with
+        /// Apple's encoder.
         nvenc: bool,
         /// Whether its graphics card can write files in HEVC and AV1.
         hevc: bool,
@@ -1588,30 +1594,23 @@ pub struct CoreConfig {
 
 impl Default for CoreConfig {
     fn default() -> Self {
-        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-        let videos = std::env::var_os("USERPROFILE")
-            .map(|home| PathBuf::from(home).join("Videos"))
-            .filter(|dir| dir.is_dir())
-            .unwrap_or_else(|| PathBuf::from("."));
+        let own = settings::app_dir();
+        let videos = platform::videos_dir().unwrap_or_else(|| PathBuf::from("."));
         Self {
-            plugin_config_dir: appdata
-                .as_ref()
-                .map(|d| d.join("Onyxcast").join("plugin_config")),
+            plugin_config_dir: own.as_ref().map(|d| d.join("plugin_config")),
             recordings_dir: std::path::absolute(&videos).unwrap_or(videos),
             profile_name: DEFAULT_PROFILE.into(),
             profile: Profile::default(),
             audio: AudioSettings::default(),
             scenes_dir: None,
             collection: DEFAULT_COLLECTION.into(),
-            user_plugin_dirs: std::env::var_os("ProgramData")
-                .map(|d| vec![PathBuf::from(d).join("onyxcast").join("plugins")])
-                .unwrap_or_default(),
+            user_plugin_dirs: platform::shared_plugins_dir().into_iter().collect(),
             frame_sources: Vec::new(),
             locale: "en-US".into(),
             enhanced: None,
             pc_report_allowed: false,
             captions: CaptionConfig::default(),
-            mixer_filters: appdata.map(|d| d.join("Onyxcast").join("mixer-filters.json")),
+            mixer_filters: own.map(|d| d.join("mixer-filters.json")),
         }
     }
 }
@@ -1621,7 +1620,8 @@ impl Default for CoreConfig {
 pub struct PcInfo {
     /// The graphics cards; the first one renders the video.
     pub graphics: Vec<String>,
-    /// Whether streams and recordings can be encoded with NVENC.
+    /// Whether streams and recordings can be encoded with NVENC, or on a
+    /// Mac with Apple's encoder.
     pub nvenc: bool,
     /// The graphics card can also encode HEVC and AV1.
     pub hevc: bool,
@@ -1752,7 +1752,8 @@ impl Core {
         };
         // Shutdown must not be dropped like a command when the queue is full.
         let _ = self.commands.0.send(Message::Shutdown);
-        if thread.join().is_err() {
+        // On a Mac the engine still needs this thread while it shuts down.
+        if onyxcast_obs::join_serving(thread).is_err() {
             log::error!("the core thread panicked");
         }
     }

@@ -1,7 +1,8 @@
 //! `cargo xtask fetch-obs`: download, verify and extract the pinned OBS release.
 //!
-//! Uses the `curl.exe` and `tar.exe` that ship with Windows 10/11, so no HTTP
-//! or archive crates are needed. Archives are cached in `downloads/` and their
+//! Uses the `curl` and `tar` that ship with Windows 10/11 and macOS (there
+//! also `hdiutil` and `ditto`, for the disk image), so no HTTP or archive
+//! crates are needed. Archives are cached in `downloads/` and their
 //! SHA-256 is checked against `obs-pin.toml` before anything is extracted.
 
 use std::fs;
@@ -22,7 +23,16 @@ pub fn run(pin: &Pin) -> Result<()> {
     let downloads = dir.join("downloads");
     fs::create_dir_all(&downloads)?;
 
-    fetch_and_extract(&pin.windows_x64, &downloads, &dir.join("windows-x64"), None)?;
+    if cfg!(target_os = "macos") {
+        let (release, name) = if cfg!(target_arch = "aarch64") {
+            (&pin.macos_arm64, "macos-arm64")
+        } else {
+            (&pin.macos_x64, "macos-x64")
+        };
+        fetch_and_extract(release, &downloads, &dir.join(name), None)?;
+    } else {
+        fetch_and_extract(&pin.windows_x64, &downloads, &dir.join("windows-x64"), None)?;
+    }
     // Only the libobs headers are needed. The full tree also has symlinks that
     // Windows tar.exe cannot create.
     fetch_and_extract(&pin.sources, &downloads, &dir.join("src"), Some("*/libobs"))?;
@@ -54,7 +64,7 @@ pub fn fetch_and_extract(
     if !archive.exists() || sha256_of(&archive)? != art.sha256 {
         println!("downloading {}", art.url);
         let partial = archive.with_extension("part");
-        let status = Command::new(system_tool("curl.exe"))
+        let status = Command::new(system_tool("curl"))
             .args([
                 "--fail",
                 "--location",
@@ -66,7 +76,7 @@ pub fn fetch_and_extract(
             .arg(&partial)
             .arg(&art.url)
             .status()
-            .context("running curl.exe")?;
+            .context("running curl")?;
         ensure!(status.success(), "download failed: {}", art.url);
         fs::rename(&partial, &archive)?;
     }
@@ -86,15 +96,51 @@ pub fn fetch_and_extract(
     }
     fs::create_dir_all(dest)?;
     println!("extracting to {}", dest.display());
-    let mut cmd = Command::new(system_tool("tar.exe"));
+    if archive.extension().is_some_and(|e| e == "dmg") {
+        copy_app(&archive, dest)?;
+        fs::write(dest.join(MARKER), &art.sha256)?;
+        return Ok(());
+    }
+    let mut cmd = Command::new(system_tool("tar"));
     cmd.arg("-xf").arg(&archive).arg("-C").arg(dest);
     if let Some(pattern) = only {
         cmd.args(["--strip-components", "1", pattern]);
     }
-    let status = cmd.status().context("running tar.exe")?;
+    let status = cmd.status().context("running tar")?;
     ensure!(status.success(), "extracting {} failed", archive.display());
 
     fs::write(dest.join(MARKER), &art.sha256)?;
+    Ok(())
+}
+
+/// Copies `OBS.app` out of a disk image, signatures and links included.
+fn copy_app(image: &Path, dest: &Path) -> Result<()> {
+    let mount = dest.join("image");
+    fs::create_dir_all(&mount)?;
+    let status = Command::new("/usr/bin/hdiutil")
+        .args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"])
+        .arg(&mount)
+        .arg(image)
+        .status()
+        .context("running hdiutil")?;
+    ensure!(status.success(), "opening {} failed", image.display());
+    let copied = Command::new("/usr/bin/ditto")
+        .arg(mount.join("OBS.app"))
+        .arg(dest.join("OBS.app"))
+        .status();
+    // Whatever came of the copy, the image must not stay open.
+    let closed = Command::new("/usr/bin/hdiutil")
+        .args(["detach", "-quiet"])
+        .arg(&mount)
+        .status()
+        .context("running hdiutil")?;
+    ensure!(
+        copied.context("running ditto")?.success(),
+        "copying OBS.app out of {} failed",
+        image.display()
+    );
+    ensure!(closed.success(), "closing {} failed", mount.display());
+    fs::remove_dir(&mount)?;
     Ok(())
 }
 
@@ -116,11 +162,18 @@ fn sha256_of(path: &Path) -> Result<String> {
         .collect())
 }
 
-/// Windows' own copy of a tool. Git Bash puts GNU tar first on PATH, and GNU
-/// tar can't extract zip files, so we never rely on PATH lookup here.
+/// The system's own copy of a tool. On Windows, Git Bash puts GNU tar first
+/// on PATH, and GNU tar can't extract zip files, so we never rely on PATH
+/// lookup here.
 fn system_tool(name: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    PathBuf::from(root).join("System32").join(name)
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        PathBuf::from(root)
+            .join("System32")
+            .join(format!("{name}.exe"))
+    } else {
+        Path::new("/usr/bin").join(name)
+    }
 }
 
 #[cfg(test)]

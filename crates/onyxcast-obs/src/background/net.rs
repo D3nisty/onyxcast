@@ -98,7 +98,7 @@ pub(crate) struct Net {
     /// The input's (and the mask's) size.
     pub(crate) width: usize,
     pub(crate) height: usize,
-    /// AVX2 and FMA are there.
+    /// AVX2 and FMA (or, on ARM, NEON) are there.
     pub(super) fast: bool,
 }
 
@@ -119,16 +119,17 @@ impl Net {
     /// (background) to 1 (person).
     pub(crate) fn run(&mut self) -> &[f32] {
         if self.fast {
-            // SAFETY: `fast` says this CPU has both features.
-            unsafe { self.run_avx2() };
+            // SAFETY: `fast` says this CPU has the features.
+            unsafe { self.run_fast() };
         } else {
             self.run_with::<false>();
         }
         &self.buffers[self.output][..self.width * self.height]
     }
 
-    #[target_feature(enable = "avx2,fma")]
-    fn run_avx2(&mut self) {
+    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+    #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+    fn run_fast(&mut self) {
         self.run_with::<true>();
     }
 
@@ -236,7 +237,8 @@ impl Step {
 
 /// The inner loops by hand for CPUs with AVX2 and FMA: the compiler doesn't
 /// reliably turn fused multiply-adds in loops into vectors.
-mod avx2 {
+#[cfg(target_arch = "x86_64")]
+mod simd {
     use std::arch::x86_64::{
         _mm256_fmadd_ps, _mm256_loadu_ps, _mm256_set1_ps, _mm256_setzero_ps, _mm256_storeu_ps,
     };
@@ -295,6 +297,68 @@ mod avx2 {
     }
 }
 
+/// The same for ARM, whose registers are half as wide.
+#[cfg(target_arch = "aarch64")]
+mod simd {
+    use std::arch::aarch64::{vdupq_n_f32, vfmaq_f32, vfmaq_n_f32, vld1q_f32, vst1q_f32};
+
+    use super::LANES;
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    pub(super) fn sums<const N: usize>(
+        rows: &[&[f32]; N],
+        weights: &[[f32; LANES]],
+    ) -> [[f32; LANES]; N] {
+        let mut parts = [[vdupq_n_f32(0.0); LANES / 4]; N];
+        for (i, weights) in weights.iter().enumerate() {
+            let weights = weights.as_chunks::<4>().0;
+            // SAFETY: each chunk is 4 values, as long as a load.
+            let w: [_; LANES / 4] =
+                std::array::from_fn(|k| unsafe { vld1q_f32(weights[k].as_ptr()) });
+            for p in 0..N {
+                let v = rows[p][i];
+                for k in 0..LANES / 4 {
+                    parts[p][k] = vfmaq_n_f32(parts[p][k], w[k], v);
+                }
+            }
+        }
+        let mut sums = [[0.0; LANES]; N];
+        for (sums, parts) in sums.iter_mut().zip(&parts) {
+            for (to, part) in sums.as_chunks_mut::<4>().0.iter_mut().zip(parts) {
+                // SAFETY: each chunk is 4 values, as long as a store.
+                unsafe { vst1q_f32(to.as_mut_ptr(), *part) };
+            }
+        }
+        sums
+    }
+
+    /// Four at a time.
+    #[inline]
+    #[target_feature(enable = "neon")]
+    pub(super) fn add_products(a: &[f32], b: &[f32], sums: &mut [f32]) {
+        let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+        for ((a, b), s) in a.iter().zip(b).zip(sums.as_chunks_mut::<4>().0) {
+            // SAFETY: each chunk is 4 values, as long as a load or store.
+            unsafe {
+                let (a, b) = (vld1q_f32(a.as_ptr()), vld1q_f32(b.as_ptr()));
+                let sum = vfmaq_f32(vld1q_f32(s.as_ptr()), a, b);
+                vst1q_f32(s.as_mut_ptr(), sum);
+            }
+        }
+    }
+}
+
+/// Whether this CPU can do what [`simd`] needs.
+fn is_fast() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("fma");
+    // Every one that macOS runs on.
+    #[cfg(target_arch = "aarch64")]
+    return std::arch::is_aarch64_feature_detected!("neon");
+}
+
 /// Of a multiple of 8 values.
 #[inline(always)]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
@@ -343,8 +407,8 @@ fn pixels<const N: usize, const FMA: bool>(
     let rows: [&[f32]; N] = std::array::from_fn(|p| &a[p * c..(p + 1) * c]);
     for (panel, weights) in weights.chunks_exact(c).enumerate() {
         let sums = if FMA {
-            // SAFETY: only compiled in for CPUs with AVX2 and FMA.
-            unsafe { avx2::sums(&rows, weights) }
+            // SAFETY: only compiled in for CPUs with these features.
+            unsafe { simd::sums(&rows, weights) }
         } else {
             let mut sums = [[0.0f32; LANES]; N];
             for (i, weights) in weights.iter().enumerate() {
@@ -439,8 +503,8 @@ fn channels<const N: usize, const FMA: bool>(
             let a = &a[kx * c + from..][..N];
             let w = &w[kx * c + from..][..N];
             if FMA {
-                // SAFETY: only compiled in for CPUs with AVX2 and FMA.
-                unsafe { avx2::add_products(a, w, &mut sums) };
+                // SAFETY: only compiled in for CPUs with these features.
+                unsafe { simd::add_products(a, w, &mut sums) };
             } else {
                 for i in 0..N {
                     sums[i] += a[i] * w[i];
@@ -882,8 +946,7 @@ impl Model {
             output,
             width: input.w,
             height: input.h,
-            fast: std::arch::is_x86_feature_detected!("avx2")
-                && std::arch::is_x86_feature_detected!("fma"),
+            fast: is_fast(),
         })
     }
 

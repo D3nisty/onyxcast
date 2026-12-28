@@ -1,13 +1,13 @@
 //! The sync offset, measured in libobs' mix: a film's sound clicks once a
 //! second, and the click after a change comes that much later or earlier.
-//! Needs a Direct3D 11 GPU, so it is ignored by default:
+//! Needs a GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test sync_offset -- --ignored
 //!
 //! Nothing is played: the mix only goes to this test. libobs allows one
 //! core per process, so this file starts it only once.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -68,7 +68,7 @@ fn write_clicks(path: &Path) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn a_changed_offset_moves_the_sound_in_the_mix() {
     let file = std::env::temp_dir().join(format!("onyxcast-clicks-{}.wav", std::process::id()));
     write_clicks(&file);

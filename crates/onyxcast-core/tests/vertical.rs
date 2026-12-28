@@ -8,7 +8,12 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+#[path = "../../onyxcast-obs/tests/main_thread/mod.rs"]
+mod main_thread;
+
+mod helpers;
 
 mod rtmp;
 
@@ -25,7 +30,7 @@ use onyxcast_core::{
     VerticalPicture, VideoEncoder, delete_other_destination_keys, store_destination_key,
     store_stream_key,
 };
-use onyxcast_obs::{RuntimePaths, outstanding_allocations};
+use onyxcast_obs::{NativeWindow, outstanding_allocations};
 use rtmp::RtmpServer;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -212,21 +217,17 @@ fn files(folder: &Path, part: &str) -> Vec<PathBuf> {
     files
 }
 
-/// libobs starts its muxer and looks for NVENC with programs in the
-/// running one's folder.
-fn copy_helpers() {
-    for helper in ["obs-ffmpeg-mux.exe", "obs-nvenc-test.exe"] {
-        let target = std::env::current_exe().unwrap().with_file_name(helper);
-        if !target.is_file() {
-            std::fs::copy(RuntimePaths::dev().bin_dir.join(helper), &target).unwrap();
-        }
-    }
+fn main() {
+    main_thread::run(
+        "vertical_picture",
+        || ProjectorWindow::new("Vertical test", |_| {}).unwrap(),
+        |window| (window.view(), window.view_size()),
+        vertical_picture,
+    );
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn vertical_picture() {
-    copy_helpers();
+fn vertical_picture((window, window_size): (NativeWindow, (u32, u32))) {
+    helpers::stage();
     let folder = std::env::temp_dir().join(format!("onyxcast-vertical-{}", std::process::id()));
     let scenes_dir = folder.join("scenes");
     std::fs::create_dir_all(&folder).unwrap();
@@ -341,10 +342,9 @@ fn vertical_picture() {
     app.is_at("Blue", (680.0, 1720.0, 400.0, 200.0));
 
     // Its preview draws into a window that is never shown.
-    let window = ProjectorWindow::new("Vertical test", |_| {}).unwrap();
-    let (width, height) = window.view_size();
+    let (width, height) = window_size;
     app.core.send(Command::AttachVertical {
-        window: window.view(),
+        window,
         width,
         height,
     });
@@ -685,7 +685,6 @@ fn vertical_picture() {
     app.until("on", |a| a.vertical.flatten().is_some());
 
     app.core.shutdown();
-    drop(window);
     let leaked = outstanding_allocations();
     store_stream_key(PROFILE, "").unwrap();
     delete_other_destination_keys(PROFILE, &[]).unwrap();

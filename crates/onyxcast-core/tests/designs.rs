@@ -7,7 +7,9 @@
 //!
 //! With `ONYXCAST_DESIGN_SHOTS` set to a folder the pictures stay there.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 use std::path::Path;
 use std::sync::{Arc, mpsc};
@@ -20,7 +22,7 @@ use onyxcast_core::{
     Profile, SCENERY_SOURCE, SceneInfo, Scenery, SettingsView, SourceInfo, SourceKind, Spot,
     VideoEncoder,
 };
-use onyxcast_obs::{RuntimePaths, outstanding_allocations};
+use onyxcast_obs::outstanding_allocations;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const WIDTH: u32 = 1280;
@@ -54,6 +56,7 @@ fn scenery() -> FrameSourceType {
         settings: Vec::new(),
         hides: None,
         gpu: true,
+        linear: false,
         create: Arc::new(|sink| -> Box<dyn FrameSource> { Box::new(Painter(sink)) }),
     }
 }
@@ -168,14 +171,9 @@ fn off(a: &RgbImage, b: &RgbImage) -> usize {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn designs_are_painted_and_undone() {
-    for helper in ["obs-ffmpeg-mux.exe", "obs-nvenc-test.exe"] {
-        let target = std::env::current_exe().unwrap().with_file_name(helper);
-        if !target.is_file() {
-            std::fs::copy(RuntimePaths::dev().bin_dir.join(helper), &target).unwrap();
-        }
-    }
+    helpers::stage();
     let shots = std::env::var_os("ONYXCAST_DESIGN_SHOTS");
     let keep = |name: &str, shot: &RgbImage| {
         if let Some(folder) = &shots {
@@ -341,8 +339,14 @@ fn designs_are_painted_and_undone() {
         let before = app.screenshot();
         assert_eq!(before.get_pixel(50, 50).0, [0, 255, 0]);
         app.wait(1500);
-        let after = app.screenshot();
-        let moved = off(&before, &after);
+        let mut after = app.screenshot();
+        let mut moved = off(&before, &after);
+        if moved == 0 {
+            // The grid looks the same again after exactly two seconds.
+            app.wait(700);
+            after = app.screenshot();
+            moved = off(&before, &after);
+        }
         println!("{name}: {moved} pixels moved");
         keep(&format!("{design:?}-moving"), &after);
         // Two colours only breathe.

@@ -7,7 +7,7 @@
 //! checking its import table for Qt or the OBS frontend API.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use onyxcast_obs_sys as sys;
 
@@ -44,15 +44,29 @@ impl fmt::Display for ModuleReport {
 /// Plugins that import Qt and the frontend API but whose sources work
 /// without them: obs-browser uses Qt only for OBS' browser docks and
 /// dialogs, and the frontend API does nothing without a frontend.
-const WORKS_WITHOUT_FRONTEND: &[&str] = &["obs-browser"];
+const WORKS_WITHOUT_FRONTEND: &[&str] = &[BROWSER];
+const BROWSER: &str = "obs-browser";
 
-/// DLLs whose presence in a plugin's imports means it needs the OBS frontend.
+#[cfg(target_os = "macos")]
+use crate::mac::run_on_main as on_main;
+
+#[cfg(windows)]
+fn on_main<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
+/// Libraries whose presence in a plugin's imports means it needs the OBS
+/// frontend.
 fn frontend_dependency(imports: &[String]) -> Option<&str> {
     imports
         .iter()
-        .find(|dll| {
-            let dll = dll.to_ascii_lowercase();
-            dll.starts_with("qt") || dll == "obs-frontend-api.dll" || dll == "obs-scripting.dll"
+        .find(|library| {
+            let library = library.to_ascii_lowercase();
+            // macOS has the path, too.
+            let name = library.rsplit('/').next().unwrap_or_default();
+            ["qt", "obs-frontend-api.", "obs-scripting."]
+                .iter()
+                .any(|start| name.starts_with(start))
         })
         .map(String::as_str)
 }
@@ -65,29 +79,56 @@ impl ModuleReport {
     }
 }
 
-/// Loads every plugin in `dir` (see [`plugin_dll`]).
+/// Loads every plugin in `dir` (see [`plugin_files`]).
 pub(crate) fn load_from_dir(dir: &Path) -> ModuleReport {
     load_from_dir_except(dir, &[])
 }
 
-/// Where a plugin folder keeps its DLL: `<name>/<name>.dll` (the layout of
-/// the bundled runtime) or `<name>/bin/64bit/<name>.dll` (the layout OBS
-/// uses for plugins installed under `%ProgramData%`). Data is always in
+/// A plugin's files.
+struct Files {
+    library: PathBuf,
+    data: PathBuf,
+}
+
+/// Where a plugin folder keeps them: `<name>/<name>.dll` (the layout of the
+/// bundled runtime) or `<name>/bin/64bit/<name>.dll` (the layout OBS uses
+/// for plugins installed under `%ProgramData%`). Data is always in
 /// `<name>/data`.
-fn plugin_dll(folder: &Path, name: &str) -> Option<std::path::PathBuf> {
+#[cfg(windows)]
+fn plugin_files(folder: &Path, name: &str) -> Option<Files> {
     let file = format!("{name}.dll");
-    [
+    let library = [
         folder.join(&file),
         folder.join("bin").join("64bit").join(&file),
     ]
     .into_iter()
-    .find(|p| p.is_file())
+    .find(|p| p.is_file())?;
+    let data = folder.join("data");
+    Some(Files { library, data })
+}
+
+/// Where a plugin bundle (`<name>.plugin`) keeps them.
+#[cfg(target_os = "macos")]
+fn plugin_files(folder: &Path, name: &str) -> Option<Files> {
+    let contents = folder.join("Contents");
+    let library = contents.join("MacOS").join(name);
+    let data = contents.join("Resources");
+    (library.is_file()).then_some(Files { library, data })
+}
+
+/// The plugin's name if `folder` is called like one.
+fn plugin_name(folder: &str) -> Option<&str> {
+    if cfg!(target_os = "macos") {
+        folder.strip_suffix(".plugin")
+    } else {
+        Some(folder)
+    }
 }
 
 /// Like [`load_from_dir`], leaving out plugins named like one in `loaded`.
 pub(crate) fn load_from_dir_except(dir: &Path, loaded: &[String]) -> ModuleReport {
     let mut report = ModuleReport::default();
-    let mut names: Vec<String> = match std::fs::read_dir(dir) {
+    let mut folders: Vec<String> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(Result::ok)
             .filter(|e| e.path().is_dir())
@@ -101,13 +142,16 @@ pub(crate) fn load_from_dir_except(dir: &Path, loaded: &[String]) -> ModuleRepor
             return report;
         }
     };
-    names.sort();
+    folders.sort();
 
-    for name in names {
-        let Some(bin) = plugin_dll(&dir.join(&name), &name) else {
+    for folder in folders {
+        let Some(name) = plugin_name(&folder).map(str::to_owned) else {
             continue;
         };
-        let data = dir.join(&name).join("data");
+        let Some(files) = plugin_files(&dir.join(&folder), &name) else {
+            continue;
+        };
+        let Files { library: bin, data } = files;
         if loaded.iter().any(|l| l.eq_ignore_ascii_case(&name)) {
             report
                 .skipped
@@ -118,7 +162,7 @@ pub(crate) fn load_from_dir_except(dir: &Path, loaded: &[String]) -> ModuleRepor
         if let Some(bin_dir) = bin.parent().filter(|p| p.ends_with("bin/64bit")) {
             crate::context::add_dll_directory(bin_dir);
         }
-        match pe_imports(&bin) {
+        match imports(&bin) {
             Ok(imports) => {
                 if let Some(dll) = frontend_dependency(&imports)
                     .filter(|_| !WORKS_WITHOUT_FRONTEND.contains(&name.as_str()))
@@ -133,11 +177,24 @@ pub(crate) fn load_from_dir_except(dir: &Path, loaded: &[String]) -> ModuleRepor
             Err(err) => {
                 report
                     .failed
-                    .push((name, format!("not a readable DLL: {err}")));
+                    .push((name, format!("not a readable library: {err}")));
                 continue;
             }
         }
-        match open_and_init(&bin, &data) {
+        #[cfg(target_os = "macos")]
+        if name == BROWSER && !crate::mac::has_main_thread() {
+            let why = "needs the app's event loop";
+            report.skipped.push((name, why.into()));
+            continue;
+        }
+        let opened = if name == BROWSER {
+            // On macOS, Chromium lives on the main thread, and the plugin
+            // wakes it with an object of the thread it is opened on.
+            on_main(|| open_and_init(&bin, &data))
+        } else {
+            open_and_init(&bin, &data)
+        };
+        match opened {
             Ok(()) => report.loaded.push(name),
             Err(why) => {
                 log::warn!("plugin {name} failed: {why}");
@@ -159,7 +216,7 @@ fn open_and_init(bin: &Path, data: &Path) -> Result<(), String> {
     let code = unsafe { sys::obs_open_module(&mut module, cbin.as_ptr(), cdata.as_ptr()) };
     let why = match code {
         0 => None,
-        sys::MODULE_FAILED_TO_OPEN => Some("the DLL or one of its dependencies failed to load"),
+        sys::MODULE_FAILED_TO_OPEN => Some("the library or one it needs failed to load"),
         sys::MODULE_MISSING_EXPORTS => Some("not an OBS plugin (missing exports)"),
         sys::MODULE_INCOMPATIBLE_VER => Some("built for a newer libobs"),
         sys::MODULE_HARDCODED_SKIP => Some("skipped by libobs"),
@@ -173,6 +230,25 @@ fn open_and_init(bin: &Path, data: &Path) -> Result<(), String> {
     if unsafe { crate::picture_loads::watch(sys::obs_get_module_lib(module)) } {
         log::debug!("{}: its pictures are looked at first", bin.display());
     }
+    #[cfg(target_os = "macos")]
+    if bin.ends_with(BROWSER) {
+        // SAFETY: as above.
+        unsafe {
+            let plugin = sys::obs_get_module_lib(module);
+            crate::mac::browser::point_to_files(plugin);
+            crate::mac::browser_updates::in_turn(plugin);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if bin.ends_with("mac-capture") {
+        // SAFETY: as above.
+        unsafe { crate::mac::microphone::prefer_built_in(sys::obs_get_module_lib(module)) };
+    }
+    #[cfg(target_os = "macos")]
+    if bin.ends_with("mac-videotoolbox") {
+        // SAFETY: as above.
+        unsafe { crate::mac::key_frames::align(sys::obs_get_module_lib(module)) };
+    }
     crate::qt_core::ensure();
     // SAFETY: `module` was just opened successfully. On failure libobs keeps
     // it in its list, marked not loaded, and frees it at shutdown.
@@ -184,7 +260,8 @@ fn open_and_init(bin: &Path, data: &Path) -> Result<(), String> {
 }
 
 /// Names of the DLLs a PE file imports.
-fn pe_imports(path: &Path) -> Result<Vec<String>, String> {
+#[cfg(windows)]
+fn imports(path: &Path) -> Result<Vec<String>, String> {
     use object::read::pe::PeFile64;
 
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -204,6 +281,40 @@ fn pe_imports(path: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Paths of the libraries a Mach-O file loads, for this kind of processor.
+#[cfg(target_os = "macos")]
+fn imports(path: &Path) -> Result<Vec<String>, String> {
+    use object::Endianness;
+    use object::macho;
+    use object::read::macho::{FatArch, MachHeader, MachOFatFile32};
+
+    let text = |e: object::Error| e.to_string();
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let mut data = &*bytes;
+    // One file for several kinds of processors.
+    if let Ok(fat) = MachOFatFile32::parse(data) {
+        let own = if cfg!(target_arch = "aarch64") {
+            object::Architecture::Aarch64
+        } else {
+            object::Architecture::X86_64
+        };
+        let arch = (fat.arches().iter().find(|a| a.architecture() == own))
+            .ok_or("not for this kind of Mac")?;
+        data = arch.data(&*bytes).map_err(text)?;
+    }
+    let header = macho::MachHeader64::<Endianness>::parse(data, 0).map_err(text)?;
+    let endian = header.endian().map_err(text)?;
+    let mut commands = header.load_commands(endian, data, 0).map_err(text)?;
+    let mut names = Vec::new();
+    while let Some(command) = commands.next().map_err(text)? {
+        if let Some(library) = command.dylib().map_err(text)? {
+            let name = command.string(endian, library.dylib.name).map_err(text)?;
+            names.push(String::from_utf8_lossy(name).into_owned());
+        }
+    }
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,18 +328,29 @@ mod tests {
             Some("Qt6Core.dll")
         );
         assert!(frontend_dependency(&s(&["OBS-FRONTEND-API.DLL"])).is_some());
+        let on_macs = "@rpath/QtCore.framework/Versions/A/QtCore";
+        assert_eq!(frontend_dependency(&s(&[on_macs])), Some(on_macs));
+        assert_eq!(
+            frontend_dependency(&s(&["@rpath/libobs.framework/Versions/A/libobs"])),
+            None
+        );
     }
 
     #[test]
     fn reads_real_plugin_imports() {
         let core = crate::RuntimePaths::dev().plugins_dir;
-        let Ok(imports) = pe_imports(&core.join("obs-x264").join("obs-x264.dll")) else {
+        let of = |name: &str| {
+            let folder = if cfg!(windows) { "" } else { ".plugin" };
+            let folder = core.join(format!("{name}{folder}"));
+            imports(&plugin_files(&folder, name)?.library).ok()
+        };
+        let Some(x264) = of("obs-x264") else {
             eprintln!("runtime not fetched; skipping");
             return;
         };
-        assert!(imports.iter().any(|d| d.eq_ignore_ascii_case("obs.dll")));
-        let browser = pe_imports(&core.join("obs-browser").join("obs-browser.dll")).unwrap();
-        assert!(frontend_dependency(&browser).is_some());
+        let libobs = ["obs.dll", "@rpath/libobs.framework/Versions/A/libobs"];
+        assert!((x264.iter()).any(|d| libobs.iter().any(|l| d.eq_ignore_ascii_case(l))));
+        assert!(frontend_dependency(&of("obs-browser").unwrap()).is_some());
         // ...but its sources work without it.
         assert!(WORKS_WITHOUT_FRONTEND.contains(&"obs-browser"));
     }

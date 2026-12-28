@@ -10,7 +10,7 @@ use onyxcast_obs::{Canvas, Data, Encoder, Output};
 
 use super::{Engine, STOP_TIMEOUT, stop_reason};
 use crate::highlights::REPLAY_NAME;
-use crate::{Event, ReplayState, profile};
+use crate::{Event, ReplayState, platform, profile};
 
 /// How long writing a replay may take before we give up waiting.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -157,7 +157,10 @@ impl Engine<'_> {
                     return;
                 }
                 log::info!("replay saved");
-                self.notice(tr!("Replay saved to {0}", path.replace('/', "\\")));
+                self.notice(tr!(
+                    "Replay saved to {0}",
+                    platform::own_path(&path).display()
+                ));
                 self.emit(Event::Replay(ReplayState::Active));
                 self.replay_written(Some(Path::new(&path)));
                 return;

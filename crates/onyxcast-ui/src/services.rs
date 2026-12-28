@@ -3,7 +3,7 @@
 //!
 //! The connections run on their own threads (onyxcast-services) and report
 //! [`ServiceEvent`]s, which are applied here on the UI thread. Their secrets
-//! go to the Windows Credential Manager as `Onyxcast/<name>`.
+//! go to the system's password store as `Onyxcast/<name>`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -51,7 +51,7 @@ const PLUGIN_CHAT_GAP: Duration = Duration::from_secs(2);
 /// Where the device login is approved, if Twitch sends no other page.
 const TWITCH_ACTIVATE: &str = "https://www.twitch.tv/activate";
 
-/// Secrets in the Windows Credential Manager.
+/// Secrets in the system's password store.
 struct Credentials;
 
 fn target(key: SecretKey) -> String {
@@ -421,8 +421,14 @@ pub(crate) fn open_activation_page(shell: &Shell) {
 pub(crate) fn open_browser(uri: &str) -> bool {
     // The URL protocol handler opens the default browser. explorer.exe
     // mishandles URLs with a query (`?device-code=…`) and opens Documents.
+    #[cfg(windows)]
     let opened = std::process::Command::new("rundll32.exe")
         .args(["url.dll,FileProtocolHandler", uri])
+        .spawn();
+    // By the address' scheme, never as a file or an option.
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("/usr/bin/open")
+        .args(["-u", uri])
         .spawn();
     if let Err(err) = &opened {
         log::warn!("cannot open the browser: {err}");

@@ -2,14 +2,8 @@
 //! when they are to be HEVC or AV1. Only the graphics card is asked: on the
 //! processor either would take a game's share of it.
 
-use onyxcast_obs::Data;
-
+use crate::platform;
 use crate::profile::FileCodec;
-
-/// libobs' encoders for a codec, the first one there is used: NVIDIA, AMD,
-/// Intel. A plugin only offers what the card in this PC can do.
-const HEVC: [&str; 3] = ["obs_nvenc_hevc_tex", "h265_texture_amf", "obs_qsv11_hevc"];
-const AV1: [&str; 3] = ["obs_nvenc_av1_tex", "av1_texture_amf", "obs_qsv11_av1"];
 
 /// This PC's encoders for files beside H.264.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,10 +15,10 @@ pub(crate) struct FileEncoders {
 impl FileEncoders {
     pub(crate) fn among(types: &[String]) -> Self {
         let first =
-            |ids: [&'static str; 3]| ids.into_iter().find(|id| types.iter().any(|t| t == id));
+            |ids: &[&'static str]| ids.iter().copied().find(|id| types.iter().any(|t| t == id));
         Self {
-            hevc: first(HEVC),
-            av1: first(AV1),
+            hevc: first(platform::HEVC),
+            av1: first(platform::AV1),
         }
     }
 
@@ -36,24 +30,6 @@ impl FileEncoders {
             FileCodec::Hevc => self.hevc,
             FileCodec::Av1 => self.av1,
         }
-    }
-}
-
-/// Constant quality for one of the encoders above.
-pub(crate) fn settings(encoder: &str, quality: i64) -> Data {
-    let settings = Data::new()
-        .set_string("rate_control", "CQP")
-        .set_int("cqp", quality);
-    if encoder.contains("nvenc") {
-        settings.set_string("preset", "p5")
-    } else if encoder.contains("amf") {
-        settings.set_string("preset", "quality")
-    } else {
-        // Intel's older versions have one for each kind of frame.
-        settings
-            .set_int("qpi", quality)
-            .set_int("qpp", quality)
-            .set_int("qpb", quality)
     }
 }
 
@@ -71,6 +47,16 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn a_mac_has_hevc() {
+        let mac = FileEncoders::among(&[platform::HEVC[0].to_owned(), "obs_x264".into()]);
+        assert_eq!(mac.of(FileCodec::Hevc), Some(platform::HEVC[0]));
+        assert_eq!(mac.of(FileCodec::Av1), None);
+        assert_eq!(FileEncoders::among(&[]), FileEncoders::default());
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn the_card_in_the_pc_is_used() {
         let among = |ids: &[&str]| {
             let types: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();

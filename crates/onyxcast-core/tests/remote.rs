@@ -6,7 +6,9 @@
 //! No sound, camera or window: both audio channels are off. The stream goes
 //! to RTMP servers of this test on 127.0.0.1.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 mod rtmp;
 
@@ -17,7 +19,6 @@ use onyxcast_core::{
     AUDIO_DISABLED, AudioSettings, Command, CommandSender, Core, CoreConfig, Destination, Event,
     Profile, SourceKind, VideoEncoder,
 };
-use onyxcast_obs::RuntimePaths;
 use onyxcast_remote::{
     Action, Failure, ItemKind, MediaState, RecordPhase, Reply, State, StreamPhase, TransformPatch,
     status,
@@ -79,19 +80,9 @@ impl Client {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn clients_see_and_change_the_app() {
-    // obs-ffmpeg starts its muxer from the folder of the executable.
-    let muxer = std::env::current_exe()
-        .unwrap()
-        .with_file_name("obs-ffmpeg-mux.exe");
-    if !muxer.exists() {
-        std::fs::copy(
-            RuntimePaths::dev().bin_dir.join("obs-ffmpeg-mux.exe"),
-            &muxer,
-        )
-        .unwrap();
-    }
+    helpers::stage();
     let dir = std::env::temp_dir().join(format!("onyxcast-remote-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let audio = AudioSettings {

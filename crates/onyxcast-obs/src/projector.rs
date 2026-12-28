@@ -29,36 +29,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::NativeWindow;
 use crate::window::{create_child, place, utf16z};
+pub use crate::window_facts::ProjectorEvent;
 
 const CLASS_NAME: &[u16] = &utf16z::<18>("OnyxcastProjector");
 
 /// The smallest a windowed projector gets, in physical pixels.
 const MIN_SIZE: (i32, i32) = (160, 90);
-
-/// What happens to a projector window. Reported on the UI thread, from
-/// inside its window procedure: handlers should only queue work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProjectorEvent {
-    /// The view's new size in physical pixels, or minimised.
-    Resized {
-        width: u32,
-        height: u32,
-        minimized: bool,
-    },
-    /// A move or resize by the user ended.
-    Moved,
-    /// The close button, Alt+F4 or the taskbar's Close. The window stays
-    /// until it is dropped.
-    Close,
-    /// Esc was pressed.
-    Escape,
-    /// The left button went down in the view (its physical pixels);
-    /// `double`: for the second time of a double click.
-    Click { at: (i32, i32), double: bool },
-    /// A right-click or the menu key: the window's menu, at the click
-    /// (physical screen pixels), or `None` for the menu key.
-    Menu { at: Option<(i32, i32)> },
-}
 
 type EventCallback = Rc<dyn Fn(ProjectorEvent)>;
 

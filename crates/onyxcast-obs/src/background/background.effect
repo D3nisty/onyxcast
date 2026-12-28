@@ -2,8 +2,6 @@
 // Pictures have premultiplied alpha.
 
 uniform float4x4 ViewProj;
-// The picture to draw, in the colours libobs blends in (linear light).
-uniform texture2d image;
 // The full-size picture with its colours as stored, as the mask was made
 // for them.
 uniform texture2d guide;
@@ -35,6 +33,17 @@ VertData VSDefault(VertData v_in)
 	return v_out;
 }
 
+// The picture in the colours libobs blends in (linear light). Not left to
+// the GPU: OpenGL has one setting for the whole texture, and it is read in
+// both ways here.
+float4 light(float2 uv)
+{
+	float4 stored = guide.Sample(linearClamp, uv);
+	float3 low = stored.rgb / 12.92;
+	float3 high = pow((stored.rgb + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+	return float4(lerp(low, high, step(0.04045, stored.rgb)), stored.a);
+}
+
 // How much of the person is at `uv`.
 float person(float2 uv)
 {
@@ -60,7 +69,7 @@ float4 PSShrink(VertData v_in) : TARGET
 // Only the background, so the blur doesn't smear the person into it.
 float4 PSBehind(VertData v_in) : TARGET
 {
-	float3 colour = image.Sample(linearClamp, v_in.uv).rgb;
+	float3 colour = light(v_in.uv).rgb;
 	float share = 1.0 - person(v_in.uv) * 0.999;
 	return float4(colour * share, share);
 }
@@ -82,12 +91,12 @@ float4 PSBlur(VertData v_in) : TARGET
 
 float4 PSRemove(VertData v_in) : TARGET
 {
-	return image.Sample(linearClamp, v_in.uv) * person(v_in.uv);
+	return light(v_in.uv) * person(v_in.uv);
 }
 
 float4 PSReplace(VertData v_in) : TARGET
 {
-	float4 front = image.Sample(linearClamp, v_in.uv);
+	float4 front = light(v_in.uv);
 	float4 back = behind.Sample(linearClamp, v_in.uv);
 	back.rgb /= max(back.a, 0.0001);
 	return float4(lerp(back.rgb, front.rgb, person(v_in.uv)), front.a);

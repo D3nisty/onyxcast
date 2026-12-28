@@ -800,6 +800,12 @@ fn pc_rows(pc: &PcInfo) -> Vec<WizardRow> {
     let unknown = || tr!("not known").to_owned();
     let or_unknown = |text: String| if text.is_empty() { unknown() } else { text };
     let encoder = match (pc.nvenc, pc.hevc, pc.av1) {
+        (true, ..) if crate::MAC => {
+            tr!(
+                "Encodes video in the chip's own part for it, so apps and games keep their speed. Onyxcast uses H.264, which every platform takes."
+            )
+        }
+        (false, ..) if crate::MAC => tr!("The processor encodes the video."),
         (true, true, true) => {
             tr!(
                 "Encodes video with NVENC, so games keep their speed. It can also do HEVC and AV1; Onyxcast uses H.264, which every platform takes."
@@ -959,7 +965,7 @@ fn summary(shell: &Shell, a: &Answers, plan: &Plan) -> (Vec<WizardRow>, Vec<Wiza
         let (key, note) = match plan.key {
             KeyPlan::Set => (
                 tr!("the new one"),
-                tr!("Kept in the Windows Credential Manager."),
+                tr!("Kept in the system's password store."),
             ),
             KeyPlan::Remove => (
                 tr!("removed"),
@@ -1299,7 +1305,8 @@ mod tests {
                 "129 GB free"
             ]
         );
-        assert!(rows[0].note.contains("AV1") && rows[1].note == "16 threads");
+        assert!(crate::MAC || rows[0].note.contains("AV1"));
+        assert_eq!(rows[1].note, "16 threads");
         let rows = pc_rows(&PcInfo::default());
         assert!(rows.iter().all(|r| r.value == "not known"));
         assert!(rows[0].note.contains("processor"));

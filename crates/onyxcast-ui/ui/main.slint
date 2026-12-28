@@ -4,7 +4,7 @@
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, Lamp, MeterBar } from "widgets.slint";
+import { Button, Icons, Os, Lamp, MeterBar } from "widgets.slint";
 import { App, AudioRow, GroupItem, PanelEntry, PanelRef, PresetItem, SceneRow, SplitterItem, TabItem } from "app.slint";
 import { DockGroup } from "dock.slint";
 import { Splitter } from "splitter.slint";
@@ -650,8 +650,9 @@ export component MainWindow inherits Window {
                 root.set-editing(false);
                 return accept;
             }
-            // Edit mode: Ctrl+Tab picks a group, arrows move it.
-            if App.editing && event.modifiers.control && (event.text == Key.Tab || event.text == Key.Backtab) {
+            // Edit mode: Ctrl+Tab picks a group, arrows move it. On a Mac
+            // `control` is ⌘, whose Tab belongs to the system.
+            if App.editing && (event.modifiers.control || (Os.mac && event.modifiers.meta)) && (event.text == Key.Tab || event.text == Key.Backtab) {
                 root.selected-box = root.grid-cycle(root.selected-box, event.text == Key.Backtab || event.modifiers.shift);
                 return accept;
             }
@@ -750,7 +751,7 @@ export component MainWindow inherits Window {
                             min-width: 0px;
                             min-height: 0px;
                             visible: self.width > 48px;
-                            text: root.grid-mode ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize.") : @tr("Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.");
+                            text: root.grid-mode && Os.mac ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: ⌃+Tab picks a panel, arrows move it, Shift+arrows resize.") : root.grid-mode ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize.") : @tr("Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.");
                             color: Theme.fg-muted;
                             font-size: Theme.size-sm;
                             // Top-aligned when it wraps past the bar: centred, it would show only the
@@ -1055,7 +1056,7 @@ export component MainWindow inherits Window {
                     if root.groups.length == 0: Text {
                         width: parent.width;
                         height: parent.height;
-                        text: App.editing ? @tr("Drag a panel from the library onto the layout.") : @tr("Every panel is hidden. Edit the layout (Ctrl+E) to add some.");
+                        text: App.editing ? @tr("Drag a panel from the library onto the layout.") : Os.mac ? @tr("Every panel is hidden. Edit the layout (⌘E) to add some.") : @tr("Every panel is hidden. Edit the layout (Ctrl+E) to add some.");
                         color: Theme.fg-muted;
                         horizontal-alignment: center;
                         vertical-alignment: center;

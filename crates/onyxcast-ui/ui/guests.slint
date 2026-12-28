@@ -283,7 +283,7 @@ export component GuestWindow inherits Window {
                         }
                     }
                     Hint {
-                        text: root.sound == 0 ? @tr("You can mute the guest like any channel, and hear them on the monitoring device. Use headphones, or your mic picks them up.") : root.sound == 1 ? @tr("Windows plays the guest, so the stream has them through Desktop Audio.") : @tr("For guests you hear in a call already, in Discord say. Otherwise they are on stream twice.");
+                        text: root.sound == 0 ? @tr("You can mute the guest like any channel, and hear them on the monitoring device. Use headphones, or your mic picks them up.") : root.sound == 1 ? @tr("This PC plays the guest, so the stream has them through Desktop Audio.") : @tr("For guests you hear in a call already, in Discord say. Otherwise they are on stream twice.");
                     }
 
                     Toggle {

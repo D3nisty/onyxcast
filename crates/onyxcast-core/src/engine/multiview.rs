@@ -100,7 +100,7 @@ fn text_color([r, g, b]: [u8; 3]) -> i64 {
 
 fn text_settings(text: &str, size: i64, color: i64) -> Data {
     let font = Data::new()
-        .set_string("face", "Segoe UI")
+        .set_string("face", crate::ALERT_FONT)
         .set_string("style", "Semibold")
         .set_int("size", size)
         .set_int("flags", 0);

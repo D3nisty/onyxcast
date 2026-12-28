@@ -6,15 +6,18 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+#[path = "../../onyxcast-obs/tests/main_thread/mod.rs"]
+mod main_thread;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
     AUDIO_DISABLED, AudioChannel, AudioSettings, BigPictures, Command, Core, CoreConfig, Event,
-    MULTIVIEW_PANEL, MultiviewSettings, ProjectorTarget, ProjectorWindow, SceneId, SceneInfo,
-    SourceKind,
+    MULTIVIEW_PANEL, MultiviewSettings, NativeWindow, ProjectorTarget, ProjectorWindow, SceneId,
+    SceneInfo, SourceKind,
 };
 use onyxcast_remote::State;
 
@@ -87,9 +90,16 @@ impl App {
     }
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn multiview() {
+fn main() {
+    main_thread::run(
+        "multiview",
+        || ProjectorWindow::new("Multiview test", |_| {}).unwrap(),
+        |window| (window.view(), window.view_size()),
+        multiview,
+    );
+}
+
+fn multiview((window, _): (NativeWindow, (u32, u32))) {
     let folder = std::env::temp_dir().join(format!("onyxcast-multiview-{}", std::process::id()));
     let scenes_dir = folder.join("scenes");
     let (tx, rx) = mpsc::channel();
@@ -148,11 +158,10 @@ fn multiview() {
         big: BigPictures::None,
         ..Default::default()
     }));
-    let window = ProjectorWindow::new("Multiview test", |_| {}).unwrap();
     app.core.send(Command::AttachProjector {
         id: MULTIVIEW_PANEL,
         target: ProjectorTarget::Multiview,
-        window: window.view(),
+        window,
         width: 900,
         height: 180,
     });
@@ -215,6 +224,5 @@ fn multiview() {
     app.core.send(Command::CloseProjector(MULTIVIEW_PANEL));
     app.until("only the live scene", |a| a.showing == ["One"]);
     app.core.shutdown();
-    drop(window);
     let _ = std::fs::remove_dir_all(folder);
 }

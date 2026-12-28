@@ -22,6 +22,7 @@ use crate::mixer::{
     Push, balance_within, fader_to_multiplier, multiplier_to_fader, sync_offset_within,
 };
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
+use crate::platform;
 use crate::profile::{self, FileCodec, Profile, VideoEncoder, VideoProfile};
 use crate::vertical::{Picture, Placement};
 use crate::{
@@ -34,7 +35,6 @@ use crate::{
 use dragging::{Drag, cropped, dragged};
 pub use dragging::{Handle, handle_at};
 
-const NVENC: &str = "obs_nvenc_h264_tex";
 const X264: &str = "obs_x264";
 
 /// The preview's background around the letterboxed canvas until the UI sends
@@ -227,7 +227,7 @@ impl ItemEntry {
         Self {
             id,
             name: source.name(),
-            kind: SourceKind::from_type_id(&type_id),
+            kind: SourceKind::of(&source),
             missing_plugin: type_name.is_none(),
             is_scene: type_id == "scene",
             type_name: type_name.unwrap_or(type_id),
@@ -473,6 +473,10 @@ impl<'a> Engine<'a> {
         for kind in &config.frame_sources {
             ctx.register_frame_source(kind);
         }
+        #[cfg(target_os = "macos")]
+        for kind in &crate::text_source::source_types() {
+            ctx.register_frame_source(kind);
+        }
         ctx.register_move_transition(&transitions::move_texts());
         ctx.register_image_transition(&file_transitions::image_texts());
         ctx.register_playlist(&media::playlist_texts());
@@ -496,11 +500,11 @@ impl<'a> Engine<'a> {
             .ok();
 
         let encoders = ctx.encoder_types();
-        let nvenc = encoders.iter().any(|id| id == NVENC);
+        let nvenc = encoders.iter().any(|id| id == platform::H264);
         let file_encoders = FileEncoders::among(&encoders);
         log::info!("besides H.264, files can be written with {file_encoders:?}");
         if !nvenc {
-            log::warn!("NVENC not available, encoding uses x264");
+            log::warn!("{} not available, encoding uses x264", platform::H264_LABEL);
         }
 
         let mut engine = Self {
@@ -691,6 +695,10 @@ impl<'a> Engine<'a> {
                     log::warn!("locale {locale}: {err}");
                 }
                 for kind in &kinds {
+                    self.ctx.set_frame_source_texts(kind);
+                }
+                #[cfg(target_os = "macos")]
+                for kind in &crate::text_source::source_types() {
                     self.ctx.set_frame_source_texts(kind);
                 }
                 self.ctx.set_background_texts(&background_texts());
@@ -1202,7 +1210,7 @@ impl<'a> Engine<'a> {
     /// The encoder for streams and recordings of `picture`.
     fn encoder_id_for(&self, picture: Picture) -> &'static str {
         match self.profile.encoder_for(picture).video {
-            VideoEncoder::Auto | VideoEncoder::Nvenc if self.nvenc => NVENC,
+            VideoEncoder::Auto | VideoEncoder::Nvenc if self.nvenc => platform::H264,
             _ => X264,
         }
     }
@@ -1241,7 +1249,10 @@ impl<'a> Engine<'a> {
             && profile.encoder.video == VideoEncoder::Nvenc
             && !self.nvenc
         {
-            self.notice(tr!("NVENC is not available on this PC; using x264"));
+            self.notice(tr!(
+                "{0} is not available on this PC; using x264",
+                platform::H264_LABEL
+            ));
         }
         let codec = profile.recording.codec;
         if self.profile.recording.codec != codec
@@ -2617,15 +2628,12 @@ impl<'a> Engine<'a> {
         let encoder_id = if software {
             X264
         } else if let Some(id) = self.file_encoders.of(self.profile.recording.codec) {
-            return (id, file_codec::settings(id, quality));
+            return (id, platform::file_encoder(id, quality));
         } else {
             self.encoder_id_for(picture)
         };
-        let settings = if encoder_id == NVENC {
-            Data::new()
-                .set_string("rate_control", "CQP")
-                .set_int("cqp", quality)
-                .set_string("preset", "p5")
+        let settings = if encoder_id == platform::H264 {
+            platform::h264_file(quality)
         } else {
             Data::new()
                 .set_string("rate_control", "CRF")
@@ -2823,7 +2831,7 @@ fn video_settings(video: &VideoProfile) -> VideoSettings {
 
 fn encoder_label(id: &str) -> &'static str {
     match id {
-        NVENC => "NVENC H.264",
+        platform::H264 => platform::H264_LABEL,
         X264 => "x264",
         _ => tr!("unknown encoder"),
     }

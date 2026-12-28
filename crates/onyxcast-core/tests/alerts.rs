@@ -5,7 +5,9 @@
 //! Needs `third_party/obs` and a graphics adapter, so it is ignored by
 //! default: `cargo test -p onyxcast-core --test alerts -- --ignored`
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -17,7 +19,7 @@ use onyxcast_core::{
     AudioSettings, Command, Core, CoreConfig, Event, OverlayPosition, Profile, RecordingState,
     ShownIn, SourceKind,
 };
-use onyxcast_obs::{RuntimePaths, outstanding_allocations};
+use onyxcast_obs::outstanding_allocations;
 
 const GRAY: Rgb<u8> = Rgb([128, 128, 128]);
 /// Until an alert surely stands or is gone.
@@ -200,13 +202,7 @@ fn alerts_in_the_picture() {
     let blue = folder.join("blue.png");
     (RgbImage::from_pixel(300, 200, Rgb([0, 0, 255])).save(&blue)).unwrap();
 
-    // obs-ffmpeg starts it from the folder of the running program.
-    let helper = std::env::current_exe().unwrap();
-    let helper = helper.with_file_name("obs-ffmpeg-mux.exe");
-    if !helper.exists() {
-        let from = RuntimePaths::dev().bin_dir.join("obs-ffmpeg-mux.exe");
-        std::fs::copy(from, helper).unwrap();
-    }
+    helpers::stage();
     let app = App::start(&folder);
     app.core.send(Command::CreateSource {
         scene: None,
@@ -291,6 +287,22 @@ fn names_in_color(app: &App, plain: &AlertView) -> RgbImage {
     single
 }
 
+/// Two pictures are the same, or it says how far apart they are.
+fn same(now: &RgbImage, expected: &RgbImage, what: &str) {
+    let apart = (now.pixels().zip(expected.pixels()))
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap_or(0));
+    let (count, most) = apart.fold((0, 0), |(n, most), d| (n + 1, d.max(most)));
+    if count > 0
+        && let Some(folder) = std::env::var_os("ONYXCAST_KEEP")
+    {
+        let folder = Path::new(&folder);
+        now.save(folder.join("now.png")).unwrap();
+        expected.save(folder.join("expected.png")).unwrap();
+    }
+    assert!(count == 0, "{what}: {count} pixels differ, by up to {most}");
+}
+
 /// At rest every animation ends in the very same picture, and it was a
 /// different one on the way there and back.
 fn coming_and_going(app: &App, plain: &AlertView, at_rest: &RgbImage) {
@@ -329,7 +341,11 @@ fn coming_and_going(app: &App, plain: &AlertView, at_rest: &RgbImage) {
                 app.show(&alert);
             });
             std::thread::sleep(SETTLED);
-            assert!(app.look() == at_rest, "{animation:?} {position:?}");
+            same(
+                &app.look(),
+                &at_rest,
+                &format!("{animation:?} {position:?}"),
+            );
             on_the_way("going", &|| {
                 app.show(&alert);
                 std::thread::sleep(SETTLED);

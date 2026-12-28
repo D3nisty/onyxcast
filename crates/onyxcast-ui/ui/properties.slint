@@ -7,7 +7,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Button, Icons, Os, Panel, Slider, TextField, Toggle } from "widgets.slint";
 import { App, CropRow, EntryRow, PropRow } from "app.slint";
 import { MediaBar } from "media.slint";
 
@@ -861,7 +861,7 @@ export component PropertiesPanel inherits Panel {
                     }
                 }
                 Text {
-                    text: @tr("Or drag it in the preview: a corner resizes it (Shift: freely), an edge stretches one side. Arrow keys nudge it, Delete removes it.");
+                    text: Os.mac ? @tr("Or drag it in the preview: a corner resizes it (Shift: freely), an edge stretches one side. Arrow keys nudge it, ⌫ removes it.") : @tr("Or drag it in the preview: a corner resizes it (Shift: freely), an edge stretches one side. Arrow keys nudge it, Delete removes it.");
                     color: Theme.fg-muted;
                     font-size: Theme.size-sm;
                     wrap: word-wrap;

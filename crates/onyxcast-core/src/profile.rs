@@ -1,7 +1,7 @@
 //! Profiles: where and how to stream and record (`docs/concept.md` §3.4).
 //!
 //! Each profile is `%APPDATA%\Onyxcast\profiles\<name>\profile.toml`. Stream
-//! keys are not in the file: they live in the Windows Credential Manager
+//! keys are not in the file: they live in the system's password store
 //! under `Onyxcast/stream-key/<name>` and never appear in logs.
 
 use std::path::{Path, PathBuf};

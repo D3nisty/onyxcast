@@ -1,11 +1,11 @@
 //! Blending, scaling and deinterlacing, read back from the program's
-//! picture. Needs a Direct3D 11 GPU, so it is ignored by default:
+//! picture. Needs a GPU, so it is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test look -- --ignored
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::time::{Duration, Instant};
 
@@ -202,7 +202,7 @@ fn scales_and_deinterlaces(ctx: &Context) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn sources_are_drawn_as_chosen() {
     let runtime = RuntimePaths::dev();
     let ctx = Context::startup(StartupOptions::new(runtime.clone())).unwrap();

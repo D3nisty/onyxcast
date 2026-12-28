@@ -129,6 +129,9 @@ impl Context {
             sys::obs_data_array_release(sources);
             sys::obs_data_release(data);
         }
+        for item in loaded.iter().flat_map(Source::scene_items) {
+            item.hold_mirrored();
+        }
         Ok(loaded)
     }
 

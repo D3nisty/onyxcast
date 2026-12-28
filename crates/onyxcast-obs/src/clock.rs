@@ -1,19 +1,27 @@
 //! Local wall-clock time, for timestamps the user reads (chat, activity,
 //! file names).
 //!
-//! The standard library has no time zones; Windows converts with the
+//! The standard library has no time zones; the system converts with the
 //! user's current zone and daylight saving rules. OS plumbing kept here so
 //! that `unsafe` code stays in the engine crates (`docs/concept.md` §8.3).
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+#[cfg(windows)]
+use std::time::{Duration, UNIX_EPOCH};
 
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+#[cfg(windows)]
 use windows_sys::Win32::System::Time::{
     FileTimeToSystemTime, GetTimeZoneInformation, SystemTimeToTzSpecificLocalTime,
     TIME_ZONE_ID_INVALID, TIME_ZONE_INFORMATION,
 };
 
+#[cfg(target_os = "macos")]
+pub use crate::mac::clock::{local_time, utc_offset_minutes};
+
 /// 100 ns intervals between 1601-01-01 (the FILETIME epoch) and 1970-01-01.
+#[cfg(windows)]
 const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
 
 /// The clock libobs stamps sound and pictures with (ns).
@@ -36,6 +44,7 @@ pub struct LocalTime {
 }
 
 /// The local date and time of `time`; `None` if Windows cannot convert it.
+#[cfg(windows)]
 pub fn local_time(time: SystemTime) -> Option<LocalTime> {
     let since_unix = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
     let ticks = u64::try_from(since_unix.as_nanos() / 100).ok()? + UNIX_EPOCH_AS_FILETIME;
@@ -72,6 +81,7 @@ pub fn local_clock(time: SystemTime) -> Option<(u8, u8)> {
 /// The user's time zone as minutes ahead of UTC, without daylight saving
 /// (e.g. 60 for Central Europe, -300 for US Eastern); `None` if Windows
 /// cannot tell. A rough hint of where the user is, with no network.
+#[cfg(windows)]
 pub fn utc_offset_minutes() -> Option<i32> {
     let mut zone = TIME_ZONE_INFORMATION::default();
     // SAFETY: the pointer is to a valid, initialised struct on the stack.

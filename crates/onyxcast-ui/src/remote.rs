@@ -180,7 +180,7 @@ fn problem(err: &StartError, port: u16) -> String {
             port
         ),
         StartError::NoAccess => tr!(
-            "Remote control is not running: Windows doesn't allow port {0}. Choose another one.",
+            "Remote control is not running: the system doesn't allow port {0}. Choose another one.",
             port
         ),
         StartError::Io(err) => tr!("Remote control could not start: {0}", err),
@@ -204,7 +204,7 @@ pub(crate) fn stop(shell: &Shell) {
 fn password() -> Result<Option<String>, String> {
     onyxcast_core::load_secret(PASSWORD).map_err(|err| {
         tr!(
-            "The password could not be read from the Windows Credential Manager: {0}",
+            "The password could not be read from the system's password store: {0}",
             err
         )
     })
@@ -218,7 +218,7 @@ fn new_password() -> Result<String, String> {
     match onyxcast_core::store_secret(PASSWORD, &password) {
         Ok(()) => Ok(password),
         Err(err) => Err(tr!(
-            "The password could not be saved in the Windows Credential Manager: {0}",
+            "The password could not be saved in the system's password store: {0}",
             err
         )),
     }

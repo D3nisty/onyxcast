@@ -300,6 +300,7 @@ pub(crate) fn source_type(score: Arc<Score>) -> FrameSourceType {
         settings,
         hides: Some(|s, name| hides(layout(&s.string("layout")), s.bool("draws"), name)),
         gpu: false,
+        linear: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let shared = Shared::new(State::default());
             score.add(&shared);

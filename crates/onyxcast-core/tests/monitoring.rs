@@ -7,7 +7,7 @@
 //! Nothing is heard: the media source has no file, desktop audio is held
 //! off by its echo, and the mic stays muted.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -78,7 +78,7 @@ fn saved(path: &Path, is: impl Fn(&serde_json::Value) -> bool) {
 }
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn monitoring_is_chosen_saved_and_held_off() {
     let dir = std::env::temp_dir().join(format!("onyxcast-monitoring-{}", std::process::id()));
     let scenes_dir = dir.join("scenes");

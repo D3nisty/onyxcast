@@ -43,3 +43,29 @@ jobs:
       # gigabytes each, and together the runner's memory could run out.
       - name: Test
         run: cargo test --workspace -j 1
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache pinned libobs
+        uses: actions/cache@v6
+        with:
+          path: third_party/obs
+          key: libobs-macos-${{ hashFiles('crates/onyxcast-obs-sys/obs-pin.toml') }}
+
+      - name: Fetch libobs
+        run: cargo xtask fetch-obs
+
+      - name: Clippy
+        run: cargo clippy --workspace --exclude onyxcast-ui-base --exclude onyxcast-ui-live --exclude onyxcast-ui-settings --exclude onyxcast-ui-slint --exclude onyxcast-ui-sources --all-targets -- -D warnings
+
+      # One crate at a time, as on Windows: the runner has only 7 GB.
+      - name: Test
+        run: cargo test --workspace -j 1

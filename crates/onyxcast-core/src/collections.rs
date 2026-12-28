@@ -16,6 +16,7 @@ use crate::item_hotkeys::SavedItemHotkeys;
 use crate::mixer::{
     Push, PushKey, PushMode, balance_within, multiplier_to_fader, sync_offset_within,
 };
+use crate::platform;
 use crate::profile::is_plain_name;
 use crate::vertical::SavedLayouts;
 use crate::{AUDIO_DEFAULT, AudioChannel, AudioState, Tracks};
@@ -148,12 +149,7 @@ pub struct ObsCollection {
 /// The scene collections of OBS Studio for this user
 /// (`%APPDATA%\obs-studio\basic\scenes\*.json`), sorted by name.
 pub fn obs_collections() -> Vec<ObsCollection> {
-    let Some(dir) = std::env::var_os("APPDATA").map(|d| {
-        PathBuf::from(d)
-            .join("obs-studio")
-            .join("basic")
-            .join("scenes")
-    }) else {
+    let Some(dir) = platform::obs_dir().map(|d| d.join("basic").join("scenes")) else {
         return Vec::new();
     };
     obs_collections_in(&dir)
@@ -221,9 +217,9 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
         .filter_map(|channel| {
             let source = root.get(obs_audio_key(channel))?.as_object()?;
             let wanted = if channel.is_desktop() {
-                "wasapi_output_capture"
+                platform::OBS_DESKTOP_AUDIO
             } else {
-                "wasapi_input_capture"
+                platform::AUDIO_INPUT
             };
             if source.get("id").and_then(Value::as_str) != Some(wanted) {
                 return None;
@@ -232,6 +228,8 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
                 .and_then(|s| s.get("device_id"))
                 .and_then(Value::as_str)
                 .filter(|d| !d.is_empty())
+                // Another type than ours has other devices.
+                .filter(|_| !channel.is_desktop() || wanted == platform::AUDIO_OUTPUT)
                 .unwrap_or(AUDIO_DEFAULT)
                 .to_owned();
             let defaults = AudioState::default();
@@ -492,7 +490,10 @@ impl CollectionFile {
             .filter(|s| s.is_array())
             .ok_or(tr!("no sources list"))?
             .clone();
-        prefer_wgc(&mut sources);
+        // A Mac has a type of the same name, which knows no methods.
+        if cfg!(windows) {
+            prefer_wgc(&mut sources);
+        }
         let mut groups = object
             .get("groups")
             .filter(|g| g.is_array())
@@ -636,10 +637,7 @@ impl std::fmt::Debug for ObsBrowserDock {
 /// copied that file to `user.ini`, so both are read, `user.ini` first, and
 /// each dock is listed once.
 pub fn obs_browser_docks() -> Vec<ObsBrowserDock> {
-    match std::env::var_os("APPDATA") {
-        Some(dir) => obs_browser_docks_in(&PathBuf::from(dir).join("obs-studio")),
-        None => Vec::new(),
-    }
+    platform::obs_dir().map_or_else(Vec::new, |dir| obs_browser_docks_in(&dir))
 }
 
 pub(crate) fn obs_browser_docks_in(dir: &Path) -> Vec<ObsBrowserDock> {
@@ -717,13 +715,11 @@ pub struct ExportReport {
 /// it has. Each dock's `uuid` should be our id for it. Refuses while OBS
 /// runs, as OBS writes its config files again when it quits.
 pub fn export_obs_browser_docks(docks: &[ObsBrowserDock]) -> Result<ExportReport, String> {
-    if crate::is_process_running("obs64.exe") {
+    if crate::is_process_running(platform::OBS_PROGRAM) {
         return Err(tr!("Close OBS Studio first.").into());
     }
-    let Some(appdata) = std::env::var_os("APPDATA") else {
-        return Err(obs_missing());
-    };
-    export_obs_browser_docks_in(&PathBuf::from(appdata).join("obs-studio"), docks)
+    let dir = platform::obs_dir().ok_or_else(obs_missing)?;
+    export_obs_browser_docks_in(&dir, docks)
 }
 
 fn obs_missing() -> String {
@@ -1255,6 +1251,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn window_captures_default_to_wgc() {
         let file = CollectionFile::parse(
             r#"{"sources": [
@@ -1580,7 +1577,10 @@ mod tests {
                 "hotkeys": {"libobs.push-to-talk": [{"control": true, "key": "OBS_KEY_MOUSE4"}]}},
               "AuxAudioDevice3": {"id": "wasapi_input_capture", "name": "Mic/Aux 3",
                 "settings": {}}
-            }"#,
+            }"#
+                .replace("wasapi_output_capture", platform::OBS_DESKTOP_AUDIO)
+                .replace("wasapi_input_capture", platform::AUDIO_INPUT)
+                .as_str(),
         )
         .unwrap();
         let devices = obs_audio_devices(&file);

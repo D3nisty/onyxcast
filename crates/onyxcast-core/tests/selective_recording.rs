@@ -9,7 +9,11 @@
 //!
 //! libobs allows one core per process, so everything runs in one test.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
+
+mod helpers;
+#[path = "../../onyxcast-obs/tests/main_thread/mod.rs"]
+mod main_thread;
 
 mod rtmp;
 
@@ -19,11 +23,11 @@ use std::time::{Duration, Instant};
 
 use onyxcast_core::{
     AUDIO_DISABLED, AlertLook, AlertView, Arrange, AudioChannel, AudioSettings, Command, Core,
-    CoreConfig, Event, GoalView, ItemId, ItemTurn, MouseAction, OverlayPosition, Profile,
-    ProjectorWindow, RecordingState, ReplayState, SceneId, ShownIn, SourceInfo, SourceKind,
-    StreamState, TransformChange, VideoEncoder, store_stream_key,
+    CoreConfig, Event, GoalView, ItemId, ItemTurn, MouseAction, NativeWindow, OverlayPosition,
+    Profile, ProjectorWindow, RecordingState, ReplayState, SceneId, ShownIn, SourceInfo,
+    SourceKind, StreamState, TransformChange, VideoEncoder, store_stream_key,
 };
-use onyxcast_obs::{RuntimePaths, outstanding_allocations};
+use onyxcast_obs::outstanding_allocations;
 use rtmp::RtmpServer;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -291,21 +295,17 @@ fn mixed(pixel: [u8; 3]) -> bool {
     pixel[0] > 200 && (70..190).contains(&pixel[1])
 }
 
-/// libobs starts its muxer and looks for NVENC with programs in the
-/// running one's folder.
-fn copy_helpers() {
-    for helper in ["obs-ffmpeg-mux.exe", "obs-nvenc-test.exe"] {
-        let target = std::env::current_exe().unwrap().with_file_name(helper);
-        if !target.is_file() {
-            std::fs::copy(RuntimePaths::dev().bin_dir.join(helper), &target).unwrap();
-        }
-    }
+fn main() {
+    main_thread::run(
+        "selective_recording",
+        || ProjectorWindow::new("Selective test", |_| {}).unwrap(),
+        |window| (window.view(), window.view_size()),
+        selective_recording,
+    );
 }
 
-#[test]
-#[ignore = "needs a Direct3D 11 GPU"]
-fn selective_recording() {
-    copy_helpers();
+fn selective_recording((window, (width, height)): (NativeWindow, (u32, u32))) {
+    helpers::stage();
     let folder = std::env::temp_dir().join(format!("onyxcast-selective-{}", std::process::id()));
     let scenes_dir = folder.join("scenes");
     std::fs::create_dir_all(&folder).unwrap();
@@ -644,10 +644,8 @@ fn selective_recording() {
     // --- The preview's other picture -----------------------------------------------------------
     app.show_scene("First");
     app.until("First", |a| a.mark("Alerts") == Some(ShownIn::Stream));
-    let window = ProjectorWindow::new("Selective test", |_| {}).unwrap();
-    let (width, height) = window.view_size();
     app.core.send(Command::AttachPreview {
-        window: window.view(),
+        window,
         width,
         height,
     });
@@ -729,7 +727,6 @@ fn selective_recording() {
     app.until("on", |a| a.view == Some((true, true)));
 
     app.core.shutdown();
-    drop(window);
     let leaked = outstanding_allocations();
     store_stream_key(PROFILE, "").unwrap();
     let _ = std::fs::remove_dir_all(&folder);

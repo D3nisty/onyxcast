@@ -284,23 +284,24 @@ fn entry_row(entry: &str, files: bool) -> EntryRow {
     if entry.contains("://") {
         return whole("address");
     }
-    let path = Path::new(entry.trim_end_matches(['/', '\\']));
-    let kind = if path.extension().is_some() {
-        "file"
-    } else {
-        "folder"
-    };
-    match path.file_name() {
-        Some(name) => EntryRow {
-            name: name.to_string_lossy().as_ref().into(),
-            place: (path.parent().and_then(Path::file_name))
-                .map_or_else(SharedString::default, |p| {
-                    p.to_string_lossy().as_ref().into()
-                }),
-            kind: kind.into(),
-        },
+    // Scenes from Windows have these also on a Mac.
+    let path = entry.replace('\\', "/");
+    let mut parts = (path.trim_end_matches('/').rsplit('/')).filter(|part| !part.is_empty());
+    match parts.next() {
         // A whole drive.
         None => whole("folder"),
+        Some(drive) if drive.ends_with(':') => whole("folder"),
+        Some(name) => EntryRow {
+            name: name.into(),
+            place: (parts.next().filter(|folder| !folder.ends_with(':')))
+                .unwrap_or_default()
+                .into(),
+            kind: if Path::new(name).extension().is_some() {
+                "file".into()
+            } else {
+                "folder".into()
+            },
+        },
     }
 }
 

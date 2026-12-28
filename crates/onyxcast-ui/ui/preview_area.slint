@@ -3,6 +3,8 @@
 // selected, moved and resized. The Preview and the Vertical preview panel
 // share it. What is put into it shows only while the native window is away.
 
+import { Os } from "widgets.slint";
+
 export component PreviewArea inherits Rectangle {
     in property <bool> enabled;
     // What dragging a handle does: crop instead of resize. Alt does the
@@ -95,7 +97,8 @@ export component PreviewArea inherits Rectangle {
     keys := FocusScope {
         focus-on-click: false;
         key-pressed(event) => {
-            if event.text == Key.Delete {
+            // A Mac's keyboard has only ⌫ where others have both.
+            if event.text == Key.Delete || (Os.mac && event.text == Key.Backspace) {
                 return root.key("delete", false) ? accept : reject;
             }
             if event.text == Key.LeftArrow {

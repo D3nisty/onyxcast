@@ -1,17 +1,17 @@
 //! A screenshot of the program: a colour source on the canvas comes back as
-//! a PNG of the canvas size in that colour. Needs a Direct3D 11 GPU, so it
+//! a PNG of the canvas size in that colour. Needs a GPU, so it
 //! is ignored by default:
 //!
 //!     cargo test -p onyxcast-obs --test screenshot -- --ignored
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::time::{Duration, Instant};
 
 use onyxcast_obs::{AudioSettings, Context, Data, RuntimePaths, StartupOptions, VideoSettings};
 
 #[test]
-#[ignore = "needs a Direct3D 11 GPU"]
+#[ignore = "needs a GPU"]
 fn screenshot_of_a_colour_source() {
     let runtime = RuntimePaths::dev();
     let ctx = Context::startup(StartupOptions::new(runtime.clone())).unwrap();

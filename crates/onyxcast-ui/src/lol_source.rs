@@ -100,6 +100,7 @@ pub(crate) fn source_type(history: Arc<LolHistory>) -> FrameSourceType {
         settings,
         hides: Some(|s, name| name == "count" && !s.bool("watch")),
         gpu: false,
+        linear: false,
         create: Arc::new(move |sink| -> Box<dyn FrameSource> {
             let shared = Shared::new(State::default());
             history.add(&shared);

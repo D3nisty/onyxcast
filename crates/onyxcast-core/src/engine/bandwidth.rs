@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use onyxcast_i18n::tr;
 use onyxcast_obs::UploadTest;
 
-use super::{Engine, NVENC, STOP_TIMEOUT, stop_reason};
+use super::{Engine, STOP_TIMEOUT, stop_reason};
 use crate::bandwidth::{BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestState as State};
-use crate::{Event, PcInfo, profile};
+use crate::{Event, PcInfo, platform, profile};
 
 /// How long a server may take to answer before the next one is tried.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
@@ -216,9 +216,8 @@ impl Engine<'_> {
         let encoders = self.ctx.encoder_types();
         // Not the ones that run on the processor.
         let hardware = |codec: &str| {
-            (encoders.iter()).any(|id| {
-                id.contains(codec) && ["nvenc", "amf", "qsv"].iter().any(|h| id.contains(h))
-            })
+            (encoders.iter())
+                .any(|id| id.contains(codec) && platform::HARDWARE.iter().any(|h| id.contains(h)))
         };
         let monitor = onyxcast_obs::monitors().into_iter().next().map(|m| {
             let (left, top, right, bottom) = m.rect;
@@ -237,7 +236,7 @@ impl Engine<'_> {
         graphics.retain(|name| seen.insert(name.clone()));
         PcInfo {
             graphics,
-            nvenc: self.nvenc && encoders.iter().any(|id| id == NVENC),
+            nvenc: self.nvenc && encoders.iter().any(|id| id == platform::H264),
             hevc: hardware("hevc") || hardware("h265"),
             av1: hardware("av1"),
             cpu: onyxcast_obs::cpu_name(),

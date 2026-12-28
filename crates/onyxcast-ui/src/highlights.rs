@@ -293,9 +293,13 @@ pub(crate) fn open_folder(shell: &Shell) {
     let folder = folder(shell);
     // Explorer opens Documents for a folder that isn't there.
     let opened = std::fs::create_dir_all(&folder).and_then(|()| {
-        std::process::Command::new("explorer.exe")
-            .arg(&folder)
-            .spawn()
+        std::process::Command::new(if cfg!(windows) {
+            "explorer.exe"
+        } else {
+            "/usr/bin/open"
+        })
+        .arg(&folder)
+        .spawn()
     });
     if let Err(err) = opened {
         shell.notice(&tr!("Could not open {0}: {1}", folder.display(), err));
@@ -775,10 +779,8 @@ mod tests {
     #[test]
     fn names_are_dates_and_times() {
         let shown = |name: &str| shown_name(Path::new(name));
-        assert_eq!(
-            shown("D:\\v\\Replay 2026-12-25 14-03-22.mkv"),
-            "2026-12-25 14:03:22"
-        );
+        let folder = Path::new("v").join("Replay 2026-12-25 14-03-22.mkv");
+        assert_eq!(shown_name(&folder), "2026-12-25 14:03:22");
         assert_eq!(
             shown("Replay 2026-12-25 14-03-22 (0m12s-0m20s).mkv"),
             "2026-12-25 14:03:22 (0m12s-0m20s)"

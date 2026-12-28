@@ -4,7 +4,7 @@
 
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Chip, GateRow, Icons, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, Chip, GateRow, Icons, Os, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
 import { PreviewArea } from "preview_area.slint";
 import { HistoryButton } from "undo.slint";
@@ -177,7 +177,7 @@ export component PreviewPanel inherits Rectangle {
                 icon: Icons.zoom;
                 text: @tr("{} %", root.zoom);
                 show-text: true;
-                accessible-description: @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, Ctrl + wheel zooms");
+                accessible-description: Os.mac ? @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, ⌘ + wheel zooms") : @tr("Zoomed: click to see the whole canvas again. The wheel or the middle button moves it, Ctrl + wheel zooms");
                 clicked => {
                     root.fit();
                 }
@@ -1251,8 +1251,9 @@ export component ControlsPanel inherits Panel {
                 }
             }
             // The program as a webcam for other apps. Installing it once needs
-            // administrator rights, which Windows asks for.
-            Button {
+            // administrator rights, which Windows asks for. OBS' camera for a
+            // Mac only works with OBS itself.
+            if !Os.mac: Button {
                 icon: Icons.camera;
                 show-text: true;
                 text: App.vcam-installing ? @tr("Installing virtual camera…") : !App.vcam-installed ? @tr("Install virtual camera") : App.vcam-restart-needed ? @tr("Restart to use the virtual camera") : App.vcam-active ? @tr("Stop virtual camera") : @tr("Start virtual camera");

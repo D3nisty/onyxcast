@@ -712,7 +712,7 @@ fn open_float(shell: &Shell, floating: &crate::dock::Floating) -> Option<FloatEn
     });
     // A saved position on a monitor that is gone would hide the window.
     if is_on_a_monitor(floating.x + 40, floating.y + 20) {
-        (window.window()).set_position(PhysicalPosition::new(floating.x, floating.y));
+        crate::window_places::put(window.window(), (floating.x, floating.y), true);
     }
     (window.window()).set_size(LogicalSize::new(floating.width, floating.height));
     window.window().on_close_requested(move || {
@@ -1424,7 +1424,7 @@ pub(crate) fn place_near_main(
         });
     let (x, y) = at(rect, main.scale_factor());
     if is_on_a_monitor(x, y) {
-        window.set_position(PhysicalPosition::new(x, y));
+        crate::window_places::put(window, (x, y), true);
     }
 }
 
