@@ -5,7 +5,7 @@
 //! and how to make an instance. Each instance gets a [`FrameSink`] to hand
 //! finished frames to, from any thread; the graphics thread uploads the
 //! newest one to a texture and draws it. A type with `gpu` hands over what
-//! a shader paints instead ([`FrameSink::paint`]).
+//! a shader paints instead ([`FrameSink::paint`], [`FrameSink::visualize`]).
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -15,6 +15,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use onyxcast_obs_sys as sys;
 
 use crate::scenery::{self, Scenery};
+use crate::visualizer::{self, Visualizer};
 
 /// A straight-alpha RGBA picture, rows top to bottom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,9 +34,17 @@ pub struct FrameSink(Arc<SinkInner>);
 struct SinkInner {
     next: Mutex<Option<Frame>>,
     /// Of a type with `gpu`: what it shows.
-    painted: Mutex<Option<Scenery>>,
+    painted: Mutex<Option<Painted>>,
     /// The size of the newest frame, width in the high half.
     size: AtomicU64,
+}
+
+/// What a shader paints.
+#[derive(Clone)]
+enum Painted {
+    Scenery(Scenery),
+    /// Shared: it is looked up for every frame.
+    Visualizer(Arc<Visualizer>),
 }
 
 impl FrameSink {
@@ -56,15 +65,27 @@ impl FrameSink {
     /// Has the graphics card paint `scenery` from the next video frame on.
     /// Only for types with `gpu`; the others show nothing of it.
     pub fn paint(&self, scenery: Scenery) {
-        let size = (u64::from(scenery.width) << 32) | u64::from(scenery.height);
+        let size = (scenery.width, scenery.height);
+        self.set_painted(size, Painted::Scenery(scenery));
+    }
+
+    /// Has the graphics card paint what is heard from the next video frame
+    /// on. Only for types with `gpu`, as [`FrameSink::paint`].
+    pub fn visualize(&self, look: Visualizer) {
+        let size = (look.width, look.height);
+        self.set_painted(size, Painted::Visualizer(Arc::new(look)));
+    }
+
+    fn set_painted(&self, (width, height): (u32, u32), what: Painted) {
+        let size = (u64::from(width) << 32) | u64::from(height);
         self.0.size.store(size, Ordering::Relaxed);
         if let Ok(mut painted) = self.0.painted.lock() {
-            *painted = Some(scenery);
+            *painted = Some(what);
         }
     }
 
-    fn painted(&self) -> Option<Scenery> {
-        *self.0.painted.lock().ok()?
+    fn painted(&self) -> Option<Painted> {
+        self.0.painted.lock().ok()?.clone()
     }
 
     fn size(&self) -> (u32, u32) {
@@ -304,7 +325,8 @@ pub struct FrameSourceType {
     /// Whether the setting of this name has no effect with these settings,
     /// so Properties leaves it out. `None`: all are always shown.
     pub hides: Option<fn(&SettingsView<'_>, &str) -> bool>,
-    /// Its instances use [`FrameSink::paint`], not [`FrameSink::show`].
+    /// Its instances use [`FrameSink::paint`] or [`FrameSink::visualize`],
+    /// not [`FrameSink::show`].
     pub gpu: bool,
     /// Half see-through edges are mixed by light, as OBS' own Text source
     /// has it, rather than by the numbers of the colours.
@@ -364,6 +386,8 @@ struct Instance {
     source: Mutex<Box<dyn FrameSource>>,
     sink: FrameSink,
     gpu: bool,
+    /// Of a visualizer: what it hears while it is seen.
+    stage: visualizer::Stage,
     texture: Mutex<Texture>,
 }
 
@@ -716,13 +740,15 @@ unsafe extern "C" fn create(
     let kind = unsafe { &*sys::obs_source_get_type_data(source).cast::<TypeData>() };
     let sink = FrameSink::default();
     if kind.gpu {
-        scenery::join();
+        scenery::EFFECT.join();
+        visualizer::EFFECT.join();
     }
     let instance = Box::new(Instance {
         raw: source,
         source: Mutex::new((kind.create)(sink.clone())),
         sink,
         gpu: kind.gpu,
+        stage: visualizer::Stage::default(),
         texture: Mutex::new(Texture {
             raw: std::ptr::null_mut(),
             size: (0, 0),
@@ -743,7 +769,9 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
     // after its last render.
     let instance = unsafe { Box::from_raw(data.cast::<Instance>()) };
     if instance.gpu {
-        scenery::leave();
+        instance.stage.clear();
+        scenery::EFFECT.leave();
+        visualizer::EFFECT.leave();
     }
     let raw = instance
         .texture
@@ -802,6 +830,8 @@ unsafe extern "C" fn show(data: *mut c_void) {
 unsafe extern "C" fn hide(data: *mut c_void) {
     // SAFETY: data is our Instance.
     unsafe { tell(data, |source| source.seen(false)) };
+    // SAFETY: as above.
+    unsafe { &*data.cast::<Instance>() }.stage.clear();
 }
 
 unsafe extern "C" fn get_width(data: *mut c_void) -> u32 {
@@ -818,10 +848,14 @@ unsafe extern "C" fn video_render(data: *mut c_void, _effect: *mut sys::gs_effec
     // SAFETY: data is our Instance, used shared.
     let instance = unsafe { &*data.cast::<Instance>() };
     if instance.gpu {
-        if let Some(scenery) = instance.sink.painted() {
-            // SAFETY: video_render runs on the graphics thread inside the
-            // graphics context.
-            unsafe { scenery::draw(&scenery) };
+        // SAFETY: video_render runs on the graphics thread inside the
+        // graphics context.
+        unsafe {
+            match instance.sink.painted() {
+                Some(Painted::Scenery(scenery)) => scenery::draw(&scenery),
+                Some(Painted::Visualizer(look)) => instance.stage.draw(&look),
+                None => {}
+            }
         }
         return;
     }

@@ -8,9 +8,10 @@ As of 2026-12-29, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each
 - **Soundboard** (`51974ef`, §5.54): a panel with a button for each sound, own volume, repeating, global hotkeys and "Stop all".
 - **Ducking** (`3e4e154`, §5.55): music and game sound get quieter while the streamer speaks, for each mixer channel.
 - **Giveaway** (`2f7995a`, §5.56): viewers write a keyword in the chat, a panel draws the winner, an alert shows them.
-- **Loudness** (§5.57): a line in the mixer shows how loud the stream is in LUFS and says whether to turn the sound up or down.
+- **Loudness** (`1d1a3fd`, §5.57): a line in the mixer shows how loud the stream is in LUFS and says whether to turn the sound up or down.
+- **Audio visualizer** (§5.58): a source with bars, blocks, mountains, a sound wave or a ring that move with the sound.
 
-Checked on the Mac: the unit tests (1206 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The app was used by hand in the background.
+Checked on the Mac: the unit tests (1219 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The app was used by hand in the background.
 
 ## Open: to try by hand
 
@@ -22,12 +23,14 @@ Checked on the Mac: the unit tests (1206 passed), Clippy, and Clippy for the Win
 - [ ] Ducking: speak while music plays
 - [ ] Giveaway: start one, draw a winner
 - [ ] Loudness: play music, compare with another LUFS meter
+- [ ] Audio visualizer: every shape once, as Direct3D has not painted it yet
 
 **On the Mac.** These need the app in front, a device or somebody's OK:
 
 - [ ] Soundboard: add files with the plus sign, set a hotkey and press it, hear a sound yourself
 - [ ] Ducking with a real voice: so far files stood in for the mic. Is 12 dB right, does it come back at the right pace, do key presses leave it alone?
 - [ ] Loudness: choose another target from the list
+- [ ] Audio visualizer: choose shape and sound from the lists, try it with real music
 - [ ] Right-click menus, the ⌘ shortcuts, mini mode
 - [ ] The finished package: open the `.dmg`, allow the first start, macOS' questions for camera, microphone and screen
 - [ ] Projectors, floating panels, window capture, a camera
@@ -58,6 +61,5 @@ Checked on the Mac: the unit tests (1206 passed), Clippy, and Clippy for the Win
 
 Not decided, in the order suggested:
 
-1. **Audio visualizer** as a source
-2. **Stream report** after the stream: viewers, chat, dropped frames, loudness
-3. **Drawing** on the stream's picture
+1. **Stream report** after the stream: viewers, chat, dropped frames, loudness
+2. **Drawing** on the stream's picture

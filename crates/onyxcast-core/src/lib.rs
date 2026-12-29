@@ -149,6 +149,7 @@ pub use onyxcast_obs::{Design, Scenery};
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use onyxcast_obs::{MediaState, PLAYLIST_SOURCE};
+pub use onyxcast_obs::{Shape, Sound, Visualizer, sounds};
 #[cfg(target_os = "macos")]
 pub use onyxcast_obs::{TextAlign, TextLook, draw_text, main_thread_serves, title_bar_height};
 use onyxcast_remote::{Action, Failure, Reply, Sink, status};
@@ -177,7 +178,7 @@ pub use soundboard::{BoardSound, SoundboardSettings};
 pub use sources::{
     CAPTIONS_SOURCE, CHAT_SOURCE, COUNTER_SOURCE, CREDITS_SOURCE, JAR_SOURCE, LABEL_SOURCE,
     LOL_SOURCE, NOW_PLAYING_SOURCE, PNGTUBER_SOURCE, SCENERY_SOURCE, SourceKind, TIMER_SOURCE,
-    TRAIN_SOURCE, WHEEL_SOURCE,
+    TRAIN_SOURCE, VISUALIZER_SOURCE, WHEEL_SOURCE,
 };
 pub use speech::{SpeechSettings, SpeechText};
 pub use stream_services::{

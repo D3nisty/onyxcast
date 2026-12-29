@@ -48,6 +48,7 @@ mod gif_length;
 #[cfg_attr(target_os = "macos", path = "mac/global_hotkeys.rs")]
 mod global_hotkeys;
 mod groups;
+mod hearing;
 mod hotkeys;
 mod image_plan;
 mod image_transition;
@@ -92,7 +93,9 @@ mod safe_areas;
 mod scenery;
 mod screenshot;
 mod selective;
+mod shared_effect;
 mod source_recording;
+mod spectrum;
 mod speech;
 #[cfg_attr(target_os = "macos", path = "mac/spout.rs")]
 mod spout;
@@ -103,6 +106,7 @@ mod transitions;
 mod upload_test;
 mod view;
 mod virtualcam;
+mod visualizer;
 mod voice_gate;
 #[cfg_attr(target_os = "macos", path = "mac/window.rs")]
 mod window;
@@ -133,6 +137,7 @@ pub use front::{AppWindow, FrontWatch, open_windows};
 pub use geometry::{ItemBox, Turn, lies_on_its_side, nearest_quarter};
 pub use global_hotkeys::GlobalHotkeys;
 pub use groups::{HeldSize, Matrix, Place};
+pub use hearing::{Sound, set_stream_track, sounds};
 pub use hotkeys::Accelerator;
 pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
@@ -189,6 +194,7 @@ pub use transitions::TransitionType;
 pub use upload_test::{TEST_FLAG, UploadTest, is_test_key};
 pub use view::{Placed, PreviewView};
 pub use virtualcam::{install_virtual_camera, is_virtual_camera_installed};
+pub use visualizer::{Shape, Visualizer};
 pub use voice_gate::{
     AUTO_MARGIN_DB, GATE_MAX_DB, GATE_MIN_DB, GateLevels, GateMode, VOICE_GATE_FILTER, VoiceGate,
 };

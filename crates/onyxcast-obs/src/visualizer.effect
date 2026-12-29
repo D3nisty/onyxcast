@@ -1,0 +1,256 @@
+// The audio visualizer (visualizer.rs beside this file). Colours are as
+// stored (sRGB) and the result has straight alpha.
+
+uniform float4x4 ViewProj;
+// The size of the picture in pixels.
+uniform float2 size;
+// One height after another, from 0 to 1 (a wave: from -1 to 1), and how many.
+uniform texture2d heights;
+uniform float count;
+// The bottom (a ring: the inside, a wave: the left) and the top.
+uniform float4 first;
+uniform float4 second;
+// How much of its place a bar leaves free, 0 to 1.
+uniform float gap;
+// The bars' ends are round.
+uniform float rounded;
+// The width of the line in pixels.
+uniform float line_width;
+// How far the light around it all reaches, in pixels.
+uniform float glow;
+// The size of a ring's hole, 0 to 1.
+uniform float hole;
+
+#define TAU 6.28318531
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv = v_in.uv;
+	return v_out;
+}
+
+float height_at(float i)
+{
+	return heights.Load(int3(int(clamp(i, 0.0, count - 1.0) + 0.5), 0, 0)).r;
+}
+
+// How far `p` is from a box around 0, in pixels; inside it is negative.
+float box(float2 p, float2 half_size, float radius)
+{
+	float r = min(radius, min(half_size.x, half_size.y));
+	float2 q = abs(p) - half_size + float2(r, r);
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// What is `away` pixels from it, with the light around it.
+float4 shine(float4 colour, float away)
+{
+	float solid = saturate(0.5 - away);
+	float light = 0.0;
+	if (glow > 0.0) {
+		float d = max(away, 0.0) / glow;
+		light = 0.55 * exp(-d * d * 4.0) * saturate((1.0 - d) * 4.0);
+	}
+	return float4(colour.rgb, colour.a * max(solid, light));
+}
+
+// The room for the bars: the light needs some around them.
+float2 room()
+{
+	return size - 2.0 * float2(glow, glow);
+}
+
+// Bars on a ground, or with `middle` up and down from a middle line.
+float4 bars(float2 uv, bool middle)
+{
+	float2 area = room();
+	float2 p = uv * size - float2(glow, glow);
+	float slot = area.x / count;
+	float2 half_size = float2(slot * (1.0 - gap) * 0.5, 0.0);
+	// A silent bar is a dot.
+	float least = max(half_size.x, 1.0);
+	float here = floor(p.x / slot);
+	float away = 100000.0;
+	for (int n = -1; n <= 1; n++) {
+		float i = here + float(n);
+		if (i >= 0.0 && i < count) {
+			half_size.y = max(height_at(i) * area.y * 0.5, least);
+			float y = middle ? area.y * 0.5 : area.y - half_size.y;
+			float2 d = p - float2((i + 0.5) * slot, y);
+			away = min(away, box(d, half_size, rounded * half_size.x));
+		}
+	}
+	float up = middle ? abs(p.y / area.y - 0.5) * 2.0 : 1.0 - p.y / area.y;
+	return shine(lerp(first, second, saturate(up)), away);
+}
+
+float4 PSBars(VertData v_in) : TARGET
+{
+	return bars(v_in.uv, false);
+}
+
+float4 PSMiddle(VertData v_in) : TARGET
+{
+	return bars(v_in.uv, true);
+}
+
+// Bars of blocks, as on an old stereo: the dark ones show faintly.
+float4 PSBlocks(VertData v_in) : TARGET
+{
+	float2 area = room();
+	float2 p = v_in.uv * size - float2(glow, glow);
+	float slot = area.x / count;
+	float half_width = slot * (1.0 - gap) * 0.5;
+	float rows = max(floor(area.y / max(slot * 0.5, 4.0)), 1.0);
+	float step_y = area.y / rows;
+	float2 half_size = float2(half_width, step_y * (1.0 - min(gap, 0.6)) * 0.5);
+	float i = clamp(floor(p.x / slot), 0.0, count - 1.0);
+	float row = clamp(floor((area.y - p.y) / step_y), 0.0, rows - 1.0);
+	float2 d = p - float2((i + 0.5) * slot, area.y - (row + 0.5) * step_y);
+	float away = box(d, half_size, rounded * half_size.y);
+	float4 colour = lerp(first, second, row / max(rows - 1.0, 1.0));
+	bool on = height_at(i) * rows > row + 0.5;
+	float4 result = shine(colour, away);
+	if (!on)
+		result.a = colour.a * saturate(0.5 - away) * 0.14;
+	return result;
+}
+
+// A soft curve through the heights at `x`, in heights.
+float curve(float x)
+{
+	float i = floor(x);
+	float f = x - i;
+	float a = height_at(i - 1.0);
+	float b = height_at(i);
+	float c = height_at(i + 1.0);
+	float d = height_at(i + 2.0);
+	float k1 = (c - a) * 0.5;
+	float k3 = 3.0 * (b - c) + k1 + (d - b) * 0.5;
+	float k2 = c - b - k1 - k3;
+	return b + f * (k1 + f * (k2 + f * k3));
+}
+
+// Where a height is in the picture: from the ground up, or for a `wave`
+// around the middle.
+float2 place(float x, float h, float2 area, bool wave)
+{
+	float down = wave ? 0.5 - clamp(h, -1.0, 1.0) * 0.5 : 1.0 - saturate(h);
+	return float2(x, line_width * 0.5 + down * (area.y - line_width));
+}
+
+// The place on the line above or below `x`.
+float2 on_line(float x, float2 area, bool wave)
+{
+	x = clamp(x, 0.0, area.x);
+	return place(x, curve(x * (count - 1.0) / area.x), area, wave);
+}
+
+// The place of one of the heights.
+float2 corner(float i, float2 area, bool wave)
+{
+	i = clamp(i, 0.0, count - 1.0);
+	return place(i * area.x / (count - 1.0), height_at(i), area, wave);
+}
+
+float to_piece(float2 p, float2 a, float2 b)
+{
+	float2 along = b - a;
+	float part = saturate(dot(p - a, along) / max(dot(along, along), 0.0001));
+	return length(p - a - along * part);
+}
+
+// How far `p` is from the line. Where it is steep the nearest place is
+// beside `p`, not above it, so this goes along the pieces around.
+float to_line(float2 p, float2 area, bool wave)
+{
+	float edge = line_width * 0.5;
+	float reach = edge + 1.0;
+	float away = 100000.0;
+	float2 before = on_line(p.x - reach, area, wave);
+	for (int n = 1; n <= 6; n++) {
+		float2 next = on_line(p.x + (float(n) / 3.0 - 1.0) * reach, area, wave);
+		away = min(away, to_piece(p, before, next));
+		before = next;
+	}
+	if (glow > 0.0) {
+		// The light reaches further, but shows no detail: straight from
+		// height to height. Always the same ones, or it would be streaky.
+		float each = max(ceil((reach + glow) * (count - 1.0) / area.x / 8.0), 1.0);
+		float here = floor(p.x * (count - 1.0) / area.x / each);
+		float light = 100000.0;
+		before = corner((here - 8.0) * each, area, wave);
+		for (int k = -7; k <= 9; k++) {
+			float2 next = corner((here + float(k)) * each, area, wave);
+			light = min(light, to_piece(p, before, next));
+			before = next;
+		}
+		// Only the line itself is from above, and only its light from here.
+		away = away < edge + 0.5 ? away : max(light, edge + 0.5);
+	}
+	return away - edge;
+}
+
+// A mountain: a line, and below it colour that fades.
+float4 PSCurve(VertData v_in) : TARGET
+{
+	float2 area = room();
+	float2 p = v_in.uv * size - float2(glow, glow);
+	float y = on_line(p.x, area, false).y;
+	float4 colour = lerp(first, second, saturate(1.0 - p.y / area.y));
+	float4 result = shine(colour, to_line(p, area, false));
+	bool below = p.y > y && p.y < area.y && p.x > 0.0 && p.x < area.x;
+	if (below)
+		result.a = max(result.a, colour.a * 0.55 * saturate(1.0 - (p.y - y) / area.y));
+	return result;
+}
+
+// The wave itself, as on an oscilloscope.
+float4 PSWave(VertData v_in) : TARGET
+{
+	float2 area = room();
+	float2 p = v_in.uv * size - float2(glow, glow);
+	return shine(lerp(first, second, saturate(p.x / area.x)), to_line(p, area, true));
+}
+
+// Bars around a hole.
+float4 PSRing(VertData v_in) : TARGET
+{
+	float2 p = (v_in.uv - 0.5) * size;
+	float outer = min(size.x, size.y) * 0.5 - glow;
+	float inner = outer * hole;
+	float slot = TAU / count;
+	// From the top round to the top again.
+	float turn = atan2(p.x, -p.y);
+	if (turn < 0.0)
+		turn += TAU;
+	float here = floor(turn / slot);
+	float half_width = max(inner * slot * (1.0 - gap) * 0.5, 0.5);
+	float away = 100000.0;
+	for (int n = -1; n <= 1; n++) {
+		float i = here + float(n);
+		float angle = (i + 0.5) * slot;
+		float2 out_from = float2(sin(angle), -cos(angle));
+		float2 d = float2(dot(p, float2(-out_from.y, out_from.x)), dot(p, out_from));
+		float wrapped = i < 0.0 ? i + count : (i >= count ? i - count : i);
+		float half_high = max(height_at(wrapped) * (outer - inner) * 0.5, half_width);
+		d.y -= inner + half_high;
+		away = min(away, box(d, float2(half_width, half_high), rounded * half_width));
+	}
+	float up = (length(p) - inner) / max(outer - inner, 1.0);
+	return shine(lerp(first, second, saturate(up)), away);
+}
+
+technique Bars   { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSBars(v_in); } }
+technique Middle { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSMiddle(v_in); } }
+technique Blocks { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSBlocks(v_in); } }
+technique Curve  { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSCurve(v_in); } }
+technique Wave   { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSWave(v_in); } }
+technique Ring   { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSRing(v_in); } }

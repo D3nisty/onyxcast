@@ -1129,6 +1129,19 @@ component Showcase inherits Rectangle {
         }
     }
 
+    if root.kind == "visualizer": Rectangle {
+        // Bars that move, each at its own pace.
+        for i in 16: Rectangle {
+            property <float> high: 0.12 + 0.33 * abs(sin(root.t * 360deg * (1 + mod(i * 5, 4)) + i * 47deg)) + 0.3 * abs(sin(root.t * 720deg + i * 23deg)) * (1 - i / 22);
+            x: root.w * (0.1 + i * 0.05);
+            y: root.h * 0.85 - self.height;
+            width: root.w * 0.032;
+            height: root.h * self.high;
+            border-radius: self.width / 2;
+            background: @linear-gradient(0deg, #7C5CFF 0%, #FF4D9A 100%);
+        }
+    }
+
     if root.kind == "jar": Rectangle {
         // One after another falls in.
         property <length> tall: root.h * 0.62;

@@ -1145,6 +1145,18 @@ Whether the stream is loud enough. The meters show each channel's level, but two
 
 **Testing:** the unit tests play the test signals of EBU Tech 3341 (average, pauses, true peak); `onyxcast-obs/tests/loudness.rs` measures libobs' mix.
 
+### 5.58 Audio visualizer
+
+A source that moves with the sound: for music breaks, the starting scene, or around a logo or the camera. Everything it shows is painted by the graphics card (`onyxcast-obs/src/visualizer.rs`, `visualizer.effect`); the UI only turns the settings into it (`src/visualizer_source.rs`).
+
+- **Shapes:** bars, bars from the middle, blocks as on an old stereo, mountains, the sound wave, and a ring whose hole leaves room for a logo. Two colours, the number of bars and the gap between them, the width of the line, round ends, bass in the middle, and light around it all. Only the settings that do something for the chosen shape are shown.
+- **What it moves with:** everything viewers hear (the track the profile streams), or one source, such as the music alone. A muted source doesn't move it. One that ended, or that was removed, leaves the dots or the flat line of silence; once it is back, it is heard again.
+- **From sound to heights** (`spectrum.rs`): the latest 4096 samples go through a Fourier transform once per video frame, and each bar stands for the same step in pitch, from 40 Hz to 16 kHz. The scale follows how loud the sound has been lately, so quiet music fills the picture too; "How strongly it moves" and "How slowly it comes down" are the streamer's.
+- **Listening** (`hearing.rs`): a callback on libobs' mix or on the source, which keeps the sound in a ring. It never holds on to the source, and libobs gets a number instead of a pointer, so a late call finds nobody instead of freed memory. It is not one of the handles that check whether libobs still runs: the source it belongs to is taken down while the end of the app holds the lock for that, and waiting for it hung the app.
+- **Cost:** nothing while no scene shows it: it stops listening too. However many windows show it, the heights are worked out once a frame.
+
+**Testing:** `onyxcast-core/tests/visualizer.rs` (needs a GPU) plays a tone to every shape, mutes it, moves it to another track, removes it and undoes that; with `ONYXCAST_DESIGN_SHOTS=<folder>` it keeps the pictures. The unit tests check that a tone lifts the right bar.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1389,3 +1401,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-29 | **Ducking** (§5.55) with a filter of our own instead of OBS' compressor with a side chain: one switch instead of four numbers, it hears a voice instead of any noise, and it follows whichever mic is spoken into. |
 | 2026-12-29 | **Giveaway** (§5.56): the winner is one more kind of alert instead of a source of its own, so look, sound and reading aloud are there already. The panel shows what the winner writes instead of a clock that decides for the streamer. |
 | 2026-12-29 | **Loudness** (§5.57) as one line in the Mixer instead of a panel of its own: it is there where the faders are. It says in words what to do, but turns nothing itself: a stream that gets louder by itself in a quiet moment is worse than one that is a little too quiet. |
+| 2026-12-29 | **Audio visualizer** (§5.58) as a source of our own instead of a plugin: painted by the graphics card like the animated backgrounds, in one collection for Windows and macOS. It scales itself to the sound, as a visualizer that hardly moves with quiet music is the usual complaint. |
