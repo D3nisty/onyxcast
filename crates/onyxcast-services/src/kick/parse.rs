@@ -112,7 +112,7 @@ pub(super) fn event(kind: &str, e: &Value, me: u64) -> Option<ServiceEvent> {
                 service: Service::Kick,
                 id: text(&e["message_id"]),
                 user: text(&sender["username"]),
-                user_id: String::new(),
+                user_id: (sender["user_id"].as_u64()).map_or_else(String::new, |id| id.to_string()),
                 color: Some(text(&identity["username_color"])).filter(|c| !c.is_empty()),
                 badges: (identity["badges"].as_array().into_iter().flatten())
                     .map(|b| Badge {
@@ -240,7 +240,7 @@ mod tests {
     fn chat_messages() {
         let mut e = json!({
             "message_id": "c1", "broadcaster": { "user_id": 7 },
-            "sender": { "username": "Bo", "identity": {
+            "sender": { "user_id": 5, "username": "Bo", "identity": {
                 "username_color": "#FF5733",
                 "badges": [{ "text": "Moderator", "type": "moderator" }],
             }},
@@ -251,6 +251,7 @@ mod tests {
             panic!()
         };
         assert_eq!((chat.user.as_str(), chat.id.as_str()), ("Bo", "c1"));
+        assert_eq!(chat.user_id, "5");
         assert_eq!(chat.text, "Hello HYPERCLAP KEKW!");
         assert_eq!(chat.color.as_deref(), Some("#FF5733"));
         assert_eq!(chat.badges[0].name, "moderator");

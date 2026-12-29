@@ -51,7 +51,7 @@ impl AlertEvent {
     /// The placeholders a text for this event can have, without braces.
     pub fn placeholders(self) -> &'static [&'static str] {
         match self {
-            Self::Follow => &["name"],
+            Self::Follow | Self::Giveaway => &["name"],
             Self::Sub => &["name", "message"],
             Self::Resub => &["name", "months", "message"],
             Self::Gift => &["name", "amount"],
@@ -92,6 +92,7 @@ impl AlertEvent {
             ),
             Self::Tip => tr!("{0} tipped {1}!", who, "{amount}"),
             Self::Redemption => tr!("{0} redeemed “{1}”!", who, "{reward}"),
+            Self::Giveaway => tr!("{0} wins the giveaway!", who),
         }
     }
 
@@ -325,6 +326,7 @@ mod tests {
         );
         assert_eq!(title(AlertEvent::Tip, 0), "Ada tipped €2.50!");
         assert_eq!(title(AlertEvent::Redemption, 5), "Ada redeemed “Hydrate”!");
+        assert_eq!(title(AlertEvent::Giveaway, 0), "Ada wins the giveaway!");
         let runs = AlertEvent::Follow.title(None, &words());
         assert_eq!((runs.len(), runs[0].is_name), (2, true));
         assert_eq!(runs[1], " followed!".into());

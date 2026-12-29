@@ -6,9 +6,10 @@ As of 2026-12-29, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each
 
 - **macOS** (`0e75b90`, §8.6): Onyxcast builds, runs and is packaged on a Mac.
 - **Soundboard** (`51974ef`, §5.54): a panel with a button for each sound, own volume, repeating, global hotkeys and "Stop all".
-- **Ducking** (§5.55): music and game sound get quieter while the streamer speaks, for each mixer channel.
+- **Ducking** (`3e4e154`, §5.55): music and game sound get quieter while the streamer speaks, for each mixer channel.
+- **Giveaway** (§5.56): viewers write a keyword in the chat, a panel draws the winner, an alert shows them.
 
-Checked on the Mac: the unit tests (1191 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The app was used by hand in the background.
+Checked on the Mac: the unit tests (1199 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The app was used by hand in the background.
 
 ## Open: to try by hand
 
@@ -18,6 +19,7 @@ Checked on the Mac: the unit tests (1191 passed), Clippy, and Clippy for the Win
 - [ ] Start the app, stream or record for a moment, browser source, quit
 - [ ] Soundboard: add files, play, hotkeys
 - [ ] Ducking: speak while music plays
+- [ ] Giveaway: start one, draw a winner
 
 **On the Mac.** These need the app in front, a device or somebody's OK:
 
@@ -32,6 +34,7 @@ Checked on the Mac: the unit tests (1191 passed), Clippy, and Clippy for the Win
 
 - [ ] A stream to a real platform, first to Twitch
 - [ ] Twitch: channel points, sub train, chat bot, watching other channels
+- [ ] A giveaway with real viewers, also on YouTube and Kick
 - [ ] Twitch Enhanced Broadcasting: Twitch may refuse a client it doesn't know (§5.31)
 - [ ] League of Legends: match history and automation (§5.40, §5.41)
 - [ ] A real SRT and WHIP server, and a delayed stream (§5.5)
@@ -52,8 +55,7 @@ Checked on the Mac: the unit tests (1191 passed), Clippy, and Clippy for the Win
 
 Not decided, in the order suggested:
 
-1. **Giveaway:** draw a winner from the chat
-2. **Loudness meter** (LUFS) for the stream
-3. **Audio visualizer** as a source
-4. **Stream report** after the stream: viewers, chat, dropped frames
-5. **Drawing** on the stream's picture
+1. **Loudness meter** (LUFS) for the stream
+2. **Audio visualizer** as a source
+3. **Stream report** after the stream: viewers, chat, dropped frames
+4. **Drawing** on the stream's picture

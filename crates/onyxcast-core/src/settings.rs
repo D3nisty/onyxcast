@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    ClipLook, GuestSettings, MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings,
-    VideoRequestSettings, alert_look,
+    ClipLook, GiveawaySettings, GuestSettings, MultiviewSettings, ShownIn, SoundboardSettings,
+    SpeechSettings, VideoRequestSettings, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -116,6 +116,9 @@ pub struct Settings {
     /// Sounds at the press of a button (`docs/concept.md` §5.54).
     #[serde(skip_serializing_if = "SoundboardSettings::is_default")]
     pub soundboard: SoundboardSettings,
+    /// A draw among those who write in the chat (`docs/concept.md` §5.56).
+    #[serde(skip_serializing_if = "GiveawaySettings::is_default")]
+    pub giveaway: GiveawaySettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -589,6 +592,8 @@ pub struct AlertSettings {
     pub raids: bool,
     pub tips: bool,
     pub redemptions: bool,
+    /// Who won a giveaway (`docs/concept.md` §5.56).
+    pub giveaways: bool,
     /// What is special about each event's alerts.
     #[serde(skip_serializing_if = "alert_look::is_default")]
     pub events: AlertEvents,
@@ -610,6 +615,7 @@ impl Default for AlertSettings {
             raids: true,
             tips: true,
             redemptions: false,
+            giveaways: true,
             events: AlertEvents::default(),
         }
     }
@@ -1200,6 +1206,7 @@ impl Default for Settings {
             highlights: ClipLook::default(),
             video_requests: VideoRequestSettings::default(),
             soundboard: SoundboardSettings::default(),
+            giveaway: GiveawaySettings::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

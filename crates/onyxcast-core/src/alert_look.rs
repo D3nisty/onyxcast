@@ -165,11 +165,13 @@ pub enum AlertEvent {
     Raid,
     Tip,
     Redemption,
+    /// Somebody won a giveaway (`docs/concept.md` §5.56).
+    Giveaway,
 }
 
 impl AlertEvent {
     /// In the order the settings list them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Follow,
         Self::Sub,
         Self::Resub,
@@ -178,11 +180,15 @@ impl AlertEvent {
         Self::Raid,
         Self::Tip,
         Self::Redemption,
+        Self::Giveaway,
     ];
 
     /// Whether steps and a minimum make sense for it.
     pub fn has_amount(self) -> bool {
-        !matches!(self, Self::Follow | Self::Sub | Self::Redemption)
+        !matches!(
+            self,
+            Self::Follow | Self::Sub | Self::Redemption | Self::Giveaway
+        )
     }
 }
 
@@ -249,6 +255,8 @@ pub struct AlertEvents {
     pub tip: EventAlert,
     #[serde(skip_serializing_if = "is_default")]
     pub redemption: EventAlert,
+    #[serde(skip_serializing_if = "is_default")]
+    pub giveaway: EventAlert,
 }
 
 pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -266,6 +274,7 @@ impl AlertEvents {
             AlertEvent::Raid => &self.raid,
             AlertEvent::Tip => &self.tip,
             AlertEvent::Redemption => &self.redemption,
+            AlertEvent::Giveaway => &self.giveaway,
         }
     }
 
@@ -279,6 +288,7 @@ impl AlertEvents {
             AlertEvent::Raid => &mut self.raid,
             AlertEvent::Tip => &mut self.tip,
             AlertEvent::Redemption => &mut self.redemption,
+            AlertEvent::Giveaway => &mut self.giveaway,
         }
     }
 }
@@ -305,6 +315,7 @@ impl AlertSettings {
             AlertEvent::Raid => self.raids,
             AlertEvent::Tip => self.tips,
             AlertEvent::Redemption => self.redemptions,
+            AlertEvent::Giveaway => self.giveaways,
         }
     }
 
@@ -324,6 +335,7 @@ impl AlertSettings {
             AlertEvent::Raid => self.raids = on,
             AlertEvent::Tip => self.tips = on,
             AlertEvent::Redemption => self.redemptions = on,
+            AlertEvent::Giveaway => self.giveaways = on,
         }
     }
 

@@ -32,7 +32,7 @@ pub(super) fn events(item: &Value) -> Vec<ServiceEvent> {
             service: Service::YouTube,
             id: text(&item["id"]),
             user: user.clone(),
-            user_id: String::new(),
+            user_id: text(&author["channelId"]),
             color: None,
             badges: badges.into_iter().flatten().collect(),
             parts: vec![ChatPart::Text(words.clone())],
@@ -183,7 +183,7 @@ mod tests {
             "id": "m1",
             "snippet": { "type": kind, "publishedAt": "2026-12-22T10:11:12.5Z" },
             "authorDetails": {
-                "displayName": "Ada", "isChatOwner": false,
+                "channelId": "UC1", "displayName": "Ada", "isChatOwner": false,
                 "isChatModerator": true, "isChatSponsor": true,
             },
         });
@@ -212,6 +212,7 @@ mod tests {
         };
         assert_eq!((chat.service, chat.id.as_str()), (Service::YouTube, "m1"));
         assert_eq!(chat.text, "hi :wave:");
+        assert_eq!(chat.user_id, "UC1");
         let badges: Vec<&str> = chat.badges.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(badges, ["moderator", "member"]);
         assert_eq!(

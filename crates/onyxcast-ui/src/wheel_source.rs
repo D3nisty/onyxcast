@@ -407,11 +407,15 @@ impl Drop for WheelSource {
 
 // --- Turning -----------------------------------------------------------------------
 
-/// A number from 0 to under 1 nobody can foretell: the system's own random
-/// keys are in every [`RandomState`].
+/// A number nobody can foretell: the system's own random keys are in every
+/// [`RandomState`].
+pub(crate) fn random() -> u64 {
+    RandomState::new().hash_one(Instant::now())
+}
+
+/// The same from 0 to under 1.
 pub(crate) fn chance() -> f32 {
-    let bits = RandomState::new().hash_one(Instant::now());
-    (bits >> 40) as f32 / (1u64 << 24) as f32
+    (random() >> 40) as f32 / (1u64 << 24) as f32
 }
 
 /// A wheel on its way to where it stops.

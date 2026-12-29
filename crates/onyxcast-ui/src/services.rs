@@ -536,6 +536,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             if message.service == Service::Twitch {
                 crate::chat_bot::heard(shell, &message);
             }
+            crate::giveaway::heard(shell, &message);
         }
         ServiceEvent::Activity(activity) => {
             crate::plugins::event(
@@ -697,7 +698,12 @@ fn fill_channel(app: &App, state: &State) {
 pub(crate) fn overlay_message(images: &ImageStore, message: &ChatMessage) -> OverlayMessage {
     OverlayMessage {
         id: message.id.clone(),
-        user_id: message.user_id.clone(),
+        // The ids are Twitch's here: they say whose messages it removes.
+        user_id: if message.service == Service::Twitch {
+            message.user_id.clone()
+        } else {
+            String::new()
+        },
         user: message.user.clone(),
         color: message.color.as_deref().and_then(parse_rgb),
         badges: (message.badges.iter())

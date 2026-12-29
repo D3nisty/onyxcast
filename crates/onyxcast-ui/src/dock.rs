@@ -212,6 +212,8 @@ pub enum PanelId {
     VideoRequests,
     /// Sounds at the press of a button (`crate::soundboard`).
     Soundboard,
+    /// A draw among those who write in the chat (`crate::giveaway`).
+    Giveaway,
     /// Other people's channels (`crate::watch`): the list, the player and
     /// their chats.
     WatchChannels,
@@ -297,7 +299,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -317,12 +319,13 @@ impl PanelId {
         Self::Highlights,
         Self::VideoRequests,
         Self::Soundboard,
+        Self::Giveaway,
         Self::WatchChannels,
         Self::WatchPlayer,
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 22] = [
+    const NAMES: [&'static str; 23] = [
         "preview",
         "scenes",
         "sources",
@@ -342,6 +345,7 @@ impl PanelId {
         "highlights",
         "video-requests",
         "soundboard",
+        "giveaway",
         "watch-channels",
         "watch-player",
         "watch-chat",
@@ -448,6 +452,7 @@ impl PanelId {
             Self::Highlights => tr!("Highlights").into(),
             Self::VideoRequests => tr!("Video Requests").into(),
             Self::Soundboard => tr!("Soundboard").into(),
+            Self::Giveaway => tr!("Giveaway").into(),
             Self::WatchChannels => tr!("Channels").into(),
             Self::WatchPlayer => tr!("Player").into(),
             Self::WatchChat => tr!("Channel Chat").into(),
@@ -502,6 +507,7 @@ impl PanelId {
             | Self::StreamInfo
             | Self::TwitchActions
             | Self::VideoRequests
+            | Self::Giveaway
             | Self::WatchChannels
             | Self::WatchPlayer
             | Self::WatchChat => "Community",

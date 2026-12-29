@@ -266,6 +266,7 @@ pub(crate) fn refresh(shell: &Shell) {
         })
         .collect();
     put(&state(shell).rows, rows);
+    crate::giveaway::connection_changed(shell);
     shell.each_app(|app| fill(shell, app, &set_up, target));
 }
 
@@ -480,6 +481,29 @@ pub(crate) fn send(shell: &Shell, service: Service, text: &str) {
         Service::Kick => with_kick(shell, |k| k.send_chat(text)),
         Service::Streamlabs | Service::StreamElements => {}
     }
+}
+
+/// The chats a message can go to now.
+pub(crate) fn open_chats(shell: &Shell) -> Vec<Service> {
+    (set_up(shell).iter())
+        .filter(|(service, connection, link)| can_send(*service, connection, link))
+        .map(|(service, ..)| *service)
+        .collect()
+}
+
+/// Whether what viewers write arrives from any platform, now or soon.
+pub(crate) fn hears(shell: &Shell) -> bool {
+    set_up(shell).iter().any(|(service, connection, link)| {
+        matches!(connection, Connection::Connected { .. })
+            && (*service == Service::Twitch
+                || matches!(
+                    link,
+                    ChatLink::Searching
+                        | ChatLink::Reading
+                        | ChatLink::Interrupted { .. }
+                        | ChatLink::WaitingForEvents
+                ))
+    })
 }
 
 /// The platform a plugin names.
