@@ -62,6 +62,7 @@ mod lol_history;
 mod lol_moments;
 mod lol_source;
 mod look;
+mod loudness;
 mod media;
 mod missing;
 mod moderation;
@@ -234,6 +235,7 @@ pub(crate) struct Shell {
     video_requests: video_requests::State,
     soundboard: soundboard::State,
     giveaway: giveaway::State,
+    loudness: loudness::State,
     captions: captions::Captions,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
@@ -484,6 +486,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         video_requests: video_requests::State::default(),
         soundboard: soundboard::State::default(),
         giveaway: giveaway::State::default(),
+        loudness: loudness::State::default(),
         captions,
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
@@ -524,6 +527,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     highlights::start(&shell);
     video_requests::start(&shell);
     soundboard::start(&shell);
+    loudness::start(&shell);
     watch::start(&shell);
     services::start(&shell);
     remote::update(&shell);
@@ -598,6 +602,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         projectors::drop_windows(shell);
         shell.recording_timer.stop();
         shell.live.stop();
+        shell.loudness.stop();
         shell.services.stop();
         drop(shell.hotkeys.borrow_mut().take());
         if let Some(window) = shell.settings_window.borrow_mut().take() {
@@ -839,6 +844,7 @@ impl Shell {
         video_requests::refresh_texts(self);
         soundboard::refresh_texts(self);
         giveaway::refresh_texts(self);
+        loudness::refresh_texts(self);
         captions::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
@@ -1006,6 +1012,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     video_requests::bind_app(shell, app);
     soundboard::bind_app(shell, app);
     giveaway::bind_app(shell, app);
+    loudness::bind_app(shell, app);
     captions::bind_app(app);
     undo::bind_app(shell, app);
     properties::bind_app(shell, app);
@@ -1415,6 +1422,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::Destinations(list) => destinations::changed(shell, list),
         Event::Qualities(list) => enhanced::changed(shell, list),
+        Event::Loudness(meter) => loudness::changed(shell, meter),
         Event::Mixer(entries) => {
             // Remember mute and faders for the next start.
             let changed = {

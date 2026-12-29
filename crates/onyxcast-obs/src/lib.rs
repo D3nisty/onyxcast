@@ -59,6 +59,7 @@ mod item_transitions;
 mod locale;
 mod logging;
 mod look;
+mod loudness;
 #[cfg(target_os = "macos")]
 mod mac;
 mod meter;
@@ -145,6 +146,7 @@ pub use item_transitions::ItemTurn;
 pub use locale::user_ui_language;
 pub use logging::keep_out_of_logs;
 pub use look::{Blending, Deinterlacing, Interlacing, ItemLook, Scaling};
+pub use loudness::{Loudness, LoudnessLevels, LoudnessMeter};
 #[cfg(target_os = "macos")]
 pub use mac::text::{TextAlign, TextBox, TextLook, draw_text};
 #[cfg(target_os = "macos")]

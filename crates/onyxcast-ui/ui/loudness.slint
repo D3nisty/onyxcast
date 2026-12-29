@@ -1,0 +1,158 @@
+// How loud the stream is to an ear (docs/concept.md §5.57): a line under the
+// mixer's channels, and what it says in detail. Rust (src/loudness.rs) has
+// the numbers.
+
+import { Theme } from "theme.slint";
+import { Button, Icons } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Hint, Label, Problem } from "acts.slint";
+import { App } from "app.slint";
+
+// The loudness of the last seconds, and the range it should be in. All are
+// positions, 0 to 1.
+component Scale inherits Rectangle {
+    in property <float> level;
+    in property <float> from;
+    in property <float> to;
+
+    height: 9px;
+    accessible-role: none;
+    Rectangle {
+        height: 5px;
+        border-radius: 1px;
+        background: Theme.meter-trough;
+    }
+    Rectangle {
+        x: 0;
+        height: 5px;
+        border-radius: 1px;
+        width: parent.width * clamp(root.level, 0, 1);
+        background: root.level > root.to ? Theme.meter-yellow : Theme.meter-green;
+    }
+    // A bracket around the range: it stays visible with the bar in it.
+    Rectangle {
+        x: parent.width * root.from;
+        width: parent.width * (root.to - root.from);
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: Theme.fg-muted;
+    }
+}
+
+export component LoudnessLine inherits HorizontalLayout {
+    in-out property <bool> open;
+
+    // In line with the channels above.
+    padding-left: Theme.space-xs;
+    spacing: Theme.space-xs;
+    Label {
+        text: @tr("Loudness");
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Scale {
+            min-width: 30px;
+            level: App.loud-level;
+            from: App.loud-from;
+            to: App.loud-to;
+        }
+    }
+    // As wide as its longest value, so the bar's end stays where it is.
+    Text {
+        min-width: Theme.size-sm * 5.6;
+        horizontal-alignment: right;
+        text: App.loud-now;
+        color: Theme.fg-primary;
+        font-family: Theme.family-mono;
+        font-size: Theme.size-sm;
+        vertical-alignment: center;
+        accessible-label: @tr("Loudness of the last 3 seconds: {}", App.loud-now);
+    }
+    Button {
+        flat: true;
+        toggle: true;
+        checked: root.open;
+        icon: Icons.info;
+        text: @tr("Is the stream loud enough?");
+        tooltip: self.text;
+        clicked => {
+            root.open = !root.open;
+        }
+    }
+}
+
+component Value inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+
+    spacing: Theme.space-sm;
+    Label {
+        horizontal-stretch: 1;
+        text: root.name;
+    }
+    Text {
+        text: root.value;
+        color: Theme.fg-primary;
+        font-family: Theme.family-mono;
+        font-size: Theme.size-sm;
+    }
+}
+
+export component LoudnessDetails inherits VerticalLayout {
+    // Beside the scroll bar.
+    padding-right: Theme.space-sm;
+    spacing: Theme.space-xs;
+    accessible-role: groupbox;
+    accessible-label: @tr("Loudness of the stream");
+
+    // What to do, first.
+    if App.loud-good || App.loud-waits: Text {
+        text: App.loud-verdict;
+        color: App.loud-good ? Theme.fg-primary : Theme.fg-muted;
+        font-size: Theme.size-md;
+        wrap: word-wrap;
+    }
+    if !App.loud-good && !App.loud-waits: Problem {
+        text: App.loud-verdict;
+    }
+    if App.loud-peak-problem != "": Problem {
+        text: App.loud-peak-problem;
+    }
+    Value {
+        name: @tr("Average");
+        value: App.loud-average;
+    }
+    Value {
+        name: @tr("Highest peak");
+        value: App.loud-peak;
+    }
+    Label {
+        text: @tr("Should be about");
+    }
+    Choice {
+        label: @tr("Should be about");
+        options: App.loud-targets;
+        current: App.loud-target;
+        chosen(i) => {
+            App.set-loud-target(i);
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            flat: true;
+            icon: Icons.reset;
+            show-text: true;
+            text: @tr("Measure again");
+            tooltip: @tr("Forgets the average and the highest peak");
+            clicked => {
+                App.restart-loud();
+            }
+        }
+    }
+    Hint {
+        text: @tr("Measured on the stream's audio track, with everything viewers hear. The average leaves out silence and starts anew with every stream.");
+    }
+}

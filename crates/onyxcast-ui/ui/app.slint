@@ -1069,6 +1069,27 @@ export global App {
     callback set-video-place(int);
     // true: the slider was let go.
     callback set-video-volume(float, bool);
+    // How loud the stream is (src/loudness.rs), in the mixer.
+    in property <bool> loud-shown;
+    // Positions on its scale, 0 to 1: the last 3 seconds, and the range
+    // the target allows.
+    in property <float> loud-level;
+    in property <float> loud-from;
+    in property <float> loud-to;
+    // "−14.2 LUFS"
+    in property <string> loud-now;
+    in property <string> loud-average;
+    in property <string> loud-peak;
+    // What to do, in words; `waits`: there wasn't enough sound yet.
+    in property <string> loud-verdict;
+    in property <bool> loud-waits;
+    in property <bool> loud-good;
+    in property <string> loud-peak-problem;
+    in property <[string]> loud-targets;
+    in property <int> loud-target;
+    callback set-loud-shown(bool);
+    callback set-loud-target(int);
+    callback restart-loud();
     // The Giveaway panel (src/giveaway.rs).
     // There is one: viewers can take part, or could until now.
     in property <bool> give-runs;
