@@ -214,6 +214,8 @@ pub enum PanelId {
     Soundboard,
     /// A draw among those who write in the chat (`crate::giveaway`).
     Giveaway,
+    /// What the latest streams were like (`crate::report_panel`).
+    Report,
     /// Other people's channels (`crate::watch`): the list, the player and
     /// their chats.
     WatchChannels,
@@ -299,7 +301,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -320,12 +322,13 @@ impl PanelId {
         Self::VideoRequests,
         Self::Soundboard,
         Self::Giveaway,
+        Self::Report,
         Self::WatchChannels,
         Self::WatchPlayer,
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 23] = [
+    const NAMES: [&'static str; 24] = [
         "preview",
         "scenes",
         "sources",
@@ -346,6 +349,7 @@ impl PanelId {
         "video-requests",
         "soundboard",
         "giveaway",
+        "stream-report",
         "watch-channels",
         "watch-player",
         "watch-chat",
@@ -453,6 +457,7 @@ impl PanelId {
             Self::VideoRequests => tr!("Video Requests").into(),
             Self::Soundboard => tr!("Soundboard").into(),
             Self::Giveaway => tr!("Giveaway").into(),
+            Self::Report => tr!("Stream Report").into(),
             Self::WatchChannels => tr!("Channels").into(),
             Self::WatchPlayer => tr!("Player").into(),
             Self::WatchChat => tr!("Channel Chat").into(),
@@ -501,7 +506,9 @@ impl PanelId {
             | Self::Multiview
             | Self::Guests => "Production",
             Self::Mixer | Self::Soundboard => "Audio",
-            Self::Controls | Self::Stats | Self::Captions | Self::Highlights => "Live",
+            Self::Controls | Self::Stats | Self::Captions | Self::Highlights | Self::Report => {
+                "Live"
+            }
             Self::Chat
             | Self::Activity
             | Self::StreamInfo

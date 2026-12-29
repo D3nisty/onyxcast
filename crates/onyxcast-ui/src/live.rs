@@ -162,6 +162,7 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
         _ => {}
     }
     crate::loudness::stream_changed(shell, &state);
+    crate::report_panel::stream_changed(shell, &state);
     *live.stream.borrow_mut() = state;
     crate::platforms::stream_changed(shell);
     crate::viewers::update(shell);
@@ -464,6 +465,7 @@ fn update_gate(live: &Live, i: usize, gate: &onyxcast_core::GateLevels, mode: Ga
 // --- Stats ------------------------------------------------------------------------
 
 pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
+    crate::report_panel::tick(shell, stats);
     let live = &shell.live;
     let now = Instant::now();
     let stream_kbps = stats

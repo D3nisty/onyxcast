@@ -192,7 +192,26 @@ export struct GiveawayRow {
     won: bool,
 }
 
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, watch-channels, watch-player, watch-chat, plugin, browser }
+// A stream's report (docs/concept.md §5.59): a number, a remark ("good",
+// "bad" or "info"), and a moment of the charts.
+export struct ReportFigure {
+    name: string,
+    value: string,
+    note: string,
+}
+
+export struct ReportLine {
+    kind: string,
+    text: string,
+}
+
+export struct ReportPoint {
+    // The bar's height, 0 to 1.
+    chat: float,
+    text: string,
+}
+
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, report, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -1122,6 +1141,34 @@ export global App {
     callback set-give-keyword(string);
     callback set-give-flag(string, bool);
     callback set-give-luck(int);
+
+    // The Stream Report panel (src/report_panel.rs).
+    in property <[string]> report-streams;
+    in property <int> report-stream: -1;
+    // The shown one is still running.
+    in property <bool> report-runs;
+    // A stream has just ended.
+    in property <bool> report-fresh;
+    in property <bool> report-on;
+    in property <string> report-title;
+    in property <[ReportFigure]> report-figures;
+    in property <[ReportLine]> report-lines;
+    in property <[ReportPoint]> report-points;
+    in property <bool> report-has-viewers;
+    in property <string> report-viewers-top;
+    in property <string> report-chat-top;
+    in property <string> report-chat-name;
+    in property <string> report-middle;
+    in property <string> report-end;
+    // Goes on with every change, so the line is drawn anew.
+    in property <int> report-version;
+    // Its width and height, whether the area below it, and the version.
+    pure callback report-line(float, float, bool, int) -> string;
+    callback report-text() -> string;
+    callback open-report();
+    callback choose-report(int);
+    callback set-report-on(bool);
+    callback delete-report();
 
     // The Soundboard panel (src/soundboard.rs), by SoundRow.id.
     in property <[SoundRow]> sounds;

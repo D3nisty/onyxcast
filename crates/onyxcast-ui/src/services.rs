@@ -184,6 +184,11 @@ struct State {
 }
 
 impl Services {
+    /// The stream's title on Twitch; empty while it isn't known.
+    pub(crate) fn title(&self) -> String {
+        self.state.borrow().title.clone()
+    }
+
     /// What the chat source shows.
     pub(crate) fn feed(&self) -> Arc<ChatFeed> {
         self.feed.clone()
@@ -537,6 +542,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 crate::chat_bot::heard(shell, &message);
             }
             crate::giveaway::heard(shell, &message);
+            crate::report_panel::heard(shell, &message);
         }
         ServiceEvent::Activity(activity) => {
             crate::plugins::event(
@@ -552,6 +558,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             crate::alerts::activity(shell, &activity);
             shell.widgets.names.activity(&activity, now());
             shell.widgets.wheels.activity(&activity);
+            crate::report_panel::activity(shell, &activity);
             services.activity.insert(0, activity_line(&activity));
             while services.activity.row_count() > MAX_ACTIVITY {
                 services.activity.remove(MAX_ACTIVITY);
