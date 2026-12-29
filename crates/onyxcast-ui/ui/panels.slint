@@ -21,6 +21,7 @@ import { HighlightsPanel } from "highlights.slint";
 import { VideoRequestsPanel } from "videos.slint";
 import { SoundboardPanel } from "sounds.slint";
 import { GiveawayPanel } from "giveaway.slint";
+import { ReportPanel } from "report.slint";
 import { MediaBar } from "media.slint";
 import { CaptionsPanel } from "captions.slint";
 import { ViewerCount } from "viewers.slint";
@@ -1291,6 +1292,16 @@ export component ControlsPanel inherits Panel {
                     overflow: elide;
                 }
             }
+            // How the stream went that has just ended.
+            if App.report-fresh && !root.streaming: Button {
+                icon: Icons.stats;
+                show-text: true;
+                text: @tr("How was the stream?");
+                tooltip: @tr("Opens its report: viewers, chat, lost frames and loudness");
+                clicked => {
+                    App.open-report();
+                }
+            }
             if root.streaming && root.stream-health != "": Text {
                 text: root.stream-health;
                 color: Theme.fg-muted;
@@ -2522,6 +2533,11 @@ export component PanelContent inherits Rectangle {
         chrome: false;
     }
     if root.panel.kind == PanelKind.giveaway: GiveawayPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+    }
+    if root.panel.kind == PanelKind.report: ReportPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;

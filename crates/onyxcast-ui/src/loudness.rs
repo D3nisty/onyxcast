@@ -43,7 +43,7 @@ impl State {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Verdict {
+pub(crate) enum Verdict {
     /// There wasn't enough sound yet.
     Waits,
     Good,
@@ -52,7 +52,7 @@ enum Verdict {
     TooLoud(i32),
 }
 
-fn verdict(average: Option<f32>, target: i32) -> Verdict {
+pub(crate) fn verdict(average: Option<f32>, target: i32) -> Verdict {
     let Some(average) = average else {
         return Verdict::Waits;
     };
@@ -77,7 +77,7 @@ fn number(value: f32) -> String {
     decimal(value.into(), 1).replacen('-', "−", 1)
 }
 
-fn lufs(value: Option<f32>) -> String {
+pub(crate) fn lufs(value: Option<f32>) -> String {
     match value.filter(|&v| v >= SILENT) {
         Some(value) => format!("{} LUFS", number(value)),
         None => "–".into(),
@@ -176,6 +176,11 @@ pub(crate) fn panels_changed(shell: &Shell) {
             }
         });
     }
+}
+
+/// The average since the stream began.
+pub(crate) fn average(shell: &Shell) -> Option<f32> {
+    shell.loudness.meter.borrow().as_ref()?.get().average
 }
 
 /// A new stream has an average of its own. Losing the connection for a

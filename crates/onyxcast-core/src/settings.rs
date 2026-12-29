@@ -122,6 +122,8 @@ pub struct Settings {
     /// How loud the stream is (`docs/concept.md` §5.57).
     #[serde(skip_serializing_if = "LoudnessSettings::is_default")]
     pub loudness: LoudnessSettings,
+    /// Every stream gets a report (`docs/concept.md` §5.59).
+    pub stream_reports: bool,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -1211,6 +1213,7 @@ impl Default for Settings {
             soundboard: SoundboardSettings::default(),
             giveaway: GiveawaySettings::default(),
             loudness: LoudnessSettings::default(),
+            stream_reports: true,
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

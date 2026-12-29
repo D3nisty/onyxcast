@@ -81,6 +81,8 @@ mod projectors;
 mod properties;
 mod raid_history;
 mod remote;
+mod report;
+mod report_panel;
 mod saved;
 mod scene_switch;
 mod scenery_source;
@@ -236,6 +238,7 @@ pub(crate) struct Shell {
     video_requests: video_requests::State,
     soundboard: soundboard::State,
     giveaway: giveaway::State,
+    report: report_panel::State,
     loudness: loudness::State,
     captions: captions::Captions,
     /// The right-click menu and the Rename dialog.
@@ -487,6 +490,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         video_requests: video_requests::State::default(),
         soundboard: soundboard::State::default(),
         giveaway: giveaway::State::default(),
+        report: report_panel::State::load(),
         loudness: loudness::State::default(),
         captions,
         menus: context_menu::Menus::default(),
@@ -649,6 +653,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         }
         twitch_actions::stop(shell);
         viewers::stop(shell);
+        report_panel::stop(shell);
         channel_points::stop(shell);
         chat_bot::stop(shell);
         tray::stop(shell);
@@ -845,6 +850,7 @@ impl Shell {
         video_requests::refresh_texts(self);
         soundboard::refresh_texts(self);
         giveaway::refresh_texts(self);
+        report_panel::refresh_texts(self);
         loudness::refresh_texts(self);
         captions::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
@@ -1014,6 +1020,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     video_requests::bind_app(shell, app);
     soundboard::bind_app(shell, app);
     giveaway::bind_app(shell, app);
+    report_panel::bind_app(shell, app);
     loudness::bind_app(shell, app);
     captions::bind_app(app);
     undo::bind_app(shell, app);

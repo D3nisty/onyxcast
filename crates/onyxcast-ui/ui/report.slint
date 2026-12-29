@@ -1,0 +1,346 @@
+// The Stream Report panel (docs/concept.md §5.59): what a stream was like.
+// Rust (src/report_panel.rs) has the numbers and the words.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Hint, Label } from "acts.slint";
+import { App } from "app.slint";
+
+component Tile inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <string> note;
+    background: Theme.bg-raised;
+    border-radius: Theme.radius-sm;
+    accessible-role: text;
+    accessible-label: root.name + ": " + root.value + (root.note != "" ? ", " + root.note : "");
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: 2px;
+        alignment: start;
+        Label {
+            text: root.name;
+            accessible-role: none;
+        }
+        Text {
+            text: root.value;
+            color: Theme.fg-primary;
+            font-size: Theme.size-lg;
+            font-weight: 600;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.note != "": Label {
+            text: root.note;
+            accessible-role: none;
+        }
+    }
+}
+
+// The same in a narrow panel: one line, so that the charts aren't far below.
+component FigureRow inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <string> note;
+    accessible-role: text;
+    accessible-label: root.name + ": " + root.value + (root.note != "" ? ", " + root.note : "");
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        Label {
+            horizontal-stretch: 1;
+            text: root.name;
+            accessible-role: none;
+        }
+        Text {
+            text: root.value;
+            color: Theme.fg-primary;
+            font-size: Theme.size-sm;
+            font-weight: 600;
+            accessible-role: none;
+        }
+    }
+    if root.note != "": Label {
+        text: root.note;
+        accessible-role: none;
+    }
+}
+
+// One chart: its scale at the left, and which point the mouse is at.
+component Chart inherits VerticalLayout {
+    in property <string> name;
+    in property <string> top;
+    in property <int> marked: -1;
+    out property <int> pointed: touch.has-hover && App.report-points.length > 0 ? clamp(floor(touch.mouse-x / touch.width * App.report-points.length), 0, App.report-points.length - 1) : -1;
+    out property <length> plot-x: plot.x;
+    in property <length> scale-width;
+
+    spacing: 2px;
+    Label {
+        text: root.name;
+    }
+    HorizontalLayout {
+        height: 72px;
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            width: root.scale-width;
+            alignment: space-between;
+            Label {
+                text: root.top;
+                horizontal-alignment: right;
+                accessible-role: none;
+            }
+            Label {
+                text: "0";
+                horizontal-alignment: right;
+                accessible-role: none;
+            }
+        }
+        plot := Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.border;
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+            if root.marked >= 0: Rectangle {
+                x: (root.marked + 0.5) * parent.width / App.report-points.length - 0.5px;
+                width: 1px;
+                background: Theme.fg-muted;
+            }
+            @children
+            touch := TouchArea { }
+        }
+    }
+}
+
+export component ReportPanel inherits Panel {
+    title: @tr("STREAM REPORT");
+
+    // Too narrow for two tiles side by side.
+    property <bool> narrow: self.width < 330px;
+    property <int> marked: viewers.pointed >= 0 ? viewers.pointed : chat.pointed;
+    property <length> scale-width: max(viewers-top.preferred-width, chat-top.preferred-width);
+
+    // How wide the scales' numbers are.
+    viewers-top := Label {
+        visible: false;
+        height: 0px;
+        text: App.report-has-viewers ? App.report-viewers-top : "";
+        accessible-role: none;
+    }
+    chat-top := Label {
+        visible: false;
+        height: 0px;
+        text: App.report-chat-top;
+        accessible-role: none;
+    }
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        // An open list is brought into view.
+        function reveal(top: length, height: length) {
+            self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+        }
+
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-sm;
+            alignment: start;
+
+            if App.report-streams.length == 0: Hint {
+                text: App.report-on ? @tr("After your next stream you see here how it went: viewers, chat, lost frames and loudness.") : @tr("Turn this on to see after a stream how it went: viewers, chat, lost frames and loudness.");
+            }
+            if App.report-streams.length > 0: VerticalLayout {
+                spacing: Theme.space-xs;
+                Choice {
+                    label: @tr("Stream");
+                    options: App.report-streams;
+                    current: App.report-stream;
+                    opened(top, height) => {
+                        scroll.reveal(top, height);
+                    }
+                    chosen(place) => {
+                        App.choose-report(place);
+                    }
+                }
+                if App.report-title != "": Hint {
+                    text: App.report-title;
+                }
+            }
+            if App.report-streams.length > 0 && root.narrow: VerticalLayout {
+                spacing: 2px;
+                for figure in App.report-figures: FigureRow {
+                    name: figure.name;
+                    value: figure.value;
+                    note: figure.note;
+                }
+            }
+            if App.report-streams.length > 0 && !root.narrow: tiles := Rectangle {
+                property <int> columns: max(2, floor((self.width + Theme.space-xs) / 150px));
+                property <length> each: (self.width + Theme.space-xs) / self.columns;
+                property <length> tall: Theme.size-sm * 2.8 + Theme.size-lg * 1.4 + 2 * Theme.space-sm + 4px;
+                height: ceil(App.report-figures.length / self.columns) * (self.tall + Theme.space-xs) - Theme.space-xs;
+                for figure[i] in App.report-figures: Tile {
+                    x: mod(i, tiles.columns) * tiles.each;
+                    y: floor(i / tiles.columns) * (tiles.tall + Theme.space-xs);
+                    width: tiles.each - Theme.space-xs;
+                    height: tiles.tall;
+                    name: figure.name;
+                    value: figure.value;
+                    note: figure.note;
+                }
+            }
+            for remark in App.report-streams.length > 0 ? App.report-lines : []: HorizontalLayout {
+                spacing: Theme.space-xs;
+                accessible-role: list-item;
+                accessible-label: remark.text;
+                Text {
+                    text: remark.kind == "good" ? Icons.check : remark.kind == "bad" ? Icons.warning : Icons.info;
+                    font-family: Theme.family-icon;
+                    font-size: Theme.size-sm;
+                    color: remark.kind == "good" ? Theme.meter-green : remark.kind == "bad" ? Theme.live : Theme.fg-muted;
+                    accessible-role: none;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: remark.text;
+                    font-size: Theme.size-sm;
+                    color: Theme.fg-primary;
+                    wrap: word-wrap;
+                    accessible-role: none;
+                }
+            }
+
+            viewers := Chart {
+                visible: App.report-has-viewers && App.report-streams.length > 0;
+                height: self.visible ? self.preferred-height : 0px;
+                name: @tr("Viewers");
+                top: App.report-viewers-top;
+                scale-width: root.scale-width;
+                marked: root.marked;
+                Rectangle {
+                    Path {
+                        width: parent.width;
+                        height: parent.height;
+                        viewbox-width: self.width / 1px;
+                        viewbox-height: self.height / 1px;
+                        fill: Theme.accent.with-alpha(0.1);
+                        commands: App.report-line(self.width / 1px, self.height / 1px, true, App.report-version);
+                    }
+                    // Slint shrinks the drawing by the stroke's width; made
+                    // larger by just that, the line lies on the area's edge.
+                    Path {
+                        x: -1px;
+                        y: -1px;
+                        width: parent.width + 2px;
+                        height: parent.height + 2px;
+                        viewbox-width: parent.width / 1px;
+                        viewbox-height: parent.height / 1px;
+                        stroke: Theme.accent;
+                        stroke-width: 2px;
+                        commands: App.report-line(parent.width / 1px, parent.height / 1px, false, App.report-version);
+                    }
+                }
+            }
+            chat := Chart {
+                visible: App.report-streams.length > 0;
+                height: self.visible ? self.preferred-height : 0px;
+                name: App.report-chat-name;
+                top: App.report-chat-top;
+                scale-width: root.scale-width;
+                marked: root.marked;
+                bars := Rectangle {
+                    property <length> each: self.width / max(1, App.report-points.length);
+                    for point[i] in App.report-points: Rectangle {
+                        width: clamp(bars.each - 2px, 1px, 24px);
+                        x: (i + 0.5) * bars.each - self.width / 2;
+                        height: point.chat * bars.height;
+                        y: bars.height - self.height;
+                        background: Theme.accent;
+                        border-top-left-radius: min(3px, self.width / 3);
+                        border-top-right-radius: min(3px, self.width / 3);
+                    }
+                }
+            }
+            if App.report-streams.length > 0: VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    padding-left: root.scale-width + Theme.space-xs;
+                    Label {
+                        horizontal-stretch: 1;
+                        text: "0:00";
+                    }
+                    Label {
+                        horizontal-stretch: 1;
+                        text: App.report-middle;
+                        horizontal-alignment: center;
+                    }
+                    Label {
+                        horizontal-stretch: 1;
+                        text: App.report-end;
+                        horizontal-alignment: right;
+                    }
+                }
+                Hint {
+                    text: root.marked >= 0 && root.marked < App.report-points.length ? App.report-points[root.marked].text : @tr("Point at a chart to see its numbers.");
+                }
+            }
+            if App.report-streams.length > 0: HorizontalLayout {
+                alignment: start;
+                spacing: Theme.space-xs;
+                Button {
+                    icon: Icons.copy;
+                    text: @tr("Copy as text");
+                    tooltip: @tr("Copies the numbers, for a note or a message");
+                    show-text: true;
+                    clicked => {
+                        clipboard.text = App.report-text();
+                        clipboard.select-all();
+                        clipboard.copy();
+                        clipboard.text = "";
+                    }
+                    clipboard := TextInput {
+                        visible: false;
+                        width: 0px;
+                        height: 0px;
+                        single-line: false;
+                        accessible-role: none;
+                    }
+                }
+                Button {
+                    icon: Icons.remove;
+                    text: @tr("Delete this report");
+                    tooltip: self.text;
+                    enabled: !App.report-runs;
+                    clicked => {
+                        App.delete-report();
+                    }
+                }
+            }
+            Toggle {
+                text: @tr("Write a report of every stream");
+                checked: App.report-on;
+                controlled: true;
+                toggled => {
+                    App.set-report-on(!App.report-on);
+                }
+            }
+            Hint {
+                text: @tr("No names are kept, and all of it stays on this PC. Viewers are Twitch's; the latest 50 streams are kept.");
+            }
+        }
+    }
+}

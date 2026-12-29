@@ -75,6 +75,7 @@ pub(crate) fn counted(shell: &Shell, viewers: Option<u32>) {
     // One may still come in after the stream's end.
     if shell.services.viewers.timer.running() {
         show(shell, viewers);
+        crate::report_panel::counted(shell, viewers);
     }
 }
 

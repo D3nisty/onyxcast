@@ -1157,6 +1157,18 @@ A source that moves with the sound: for music breaks, the starting scene, or aro
 
 **Testing:** `onyxcast-core/tests/visualizer.rs` (needs a GPU) plays a tone to every shape, mutes it, moves it to another track, removes it and undoes that; with `ONYXCAST_DESIGN_SHOTS=<folder>` it keeps the pictures. The unit tests check that a tone lifts the right bar.
 
+### 5.59 Stream report
+
+What a stream was like, in a panel of its own: after the end, "How was the stream?" in Controls opens it, and while a stream runs it shows the numbers so far. The counting is in `src/report.rs`, what the panel shows in `src/report_panel.rs`.
+
+- **Numbers:** how long it was, viewers on average (compared with the stream before) and at most, chat messages and how many people wrote them, and of follows, subs, gifted subs, members, bits, Kicks, raids and tips only those that happened. The streamer's own messages don't count. Tips stay apart by currency.
+- **Remarks in words:** whether the internet kept up (dropped frames, lost connections), whether the PC did (skipped frames), whether the stream was loud enough for the target of §5.57, and the busiest minute of the chat, as a moment for a clip. What went wrong comes with what helps.
+- **Two charts below each other,** viewers and chat, on the same time axis but each with its own scale: two scales in one chart suggest a connection that isn't there. Long streams put several minutes into one point. Where Twitch didn't say how many watch, the line has a gap instead of a zero. Pointing at one chart marks the same time in both and says the numbers below; "Copy as text" gives the numbers and remarks as text.
+- **Kept** in `stream_reports.toml` in the app's folder, on this PC only: the latest 50 streams, without anybody's name. Streams under a minute were a test and aren't kept. One that goes on within 15 minutes, as after a crash, stays a single report, which is also why it is saved every five minutes while live. "Write a report of every stream" switches it off.
+- **Viewers are Twitch's;** YouTube's and Kick's aren't counted. Whoever hides the number of viewers while live (§5.36) doesn't see it here either until the stream is over.
+
+**Testing:** the unit tests count made-up streams (also one that goes on after a break, and one too short to keep), save and read them, and check scales, lines, gaps and remarks. By hand: `tools/twitch-mock.mjs` for viewers and events, `tools/ingest-mock.mjs` as the server.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1402,3 +1414,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-29 | **Giveaway** (§5.56): the winner is one more kind of alert instead of a source of its own, so look, sound and reading aloud are there already. The panel shows what the winner writes instead of a clock that decides for the streamer. |
 | 2026-12-29 | **Loudness** (§5.57) as one line in the Mixer instead of a panel of its own: it is there where the faders are. It says in words what to do, but turns nothing itself: a stream that gets louder by itself in a quiet moment is worse than one that is a little too quiet. |
 | 2026-12-29 | **Audio visualizer** (§5.58) as a source of our own instead of a plugin: painted by the graphics card like the animated backgrounds, in one collection for Windows and macOS. It scales itself to the sound, as a visualizer that hardly moves with quiet music is the usual complaint. |
+| 2026-12-29 | **Stream report** (§5.59) as a panel instead of a window that pops up at the end: after a stream nobody wants to click something away, so Controls only offers it. Numbers without names, on this PC only: enough to compare streams, and nothing that would have to be protected. |
