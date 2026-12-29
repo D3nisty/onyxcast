@@ -389,6 +389,43 @@ impl Source {
         }
     }
 
+    /// A number in the private settings (see [`Self::private_flag`]); 0
+    /// when unset.
+    pub fn private_number(&self, key: &str) -> f64 {
+        let ckey = crate::data::cstring(key);
+        // SAFETY: as in private_flag.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        NonNull::new(raw).map_or(0.0, |raw| {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call.
+            unsafe { sys::obs_data_get_double(data.as_ptr(), ckey.as_ptr()) }
+        })
+    }
+
+    /// Sets a number in the private settings.
+    pub fn set_private_number(&self, key: &str, number: f64) {
+        let ckey = crate::data::cstring(key);
+        // SAFETY: as in set_private_flag.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        if let Some(raw) = NonNull::new(raw) {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call.
+            unsafe { sys::obs_data_set_double(data.as_ptr(), ckey.as_ptr(), number) };
+        }
+    }
+
+    /// Takes a private setting back out, as if it had never been set.
+    pub fn forget_private(&self, key: &str) {
+        let ckey = crate::data::cstring(key);
+        // SAFETY: as in set_private_flag.
+        let raw = unsafe { sys::obs_source_get_private_settings(self.as_ptr()) };
+        if let Some(raw) = NonNull::new(raw) {
+            let data = Data::from_owned(raw);
+            // SAFETY: data is live and the key valid for the call.
+            unsafe { sys::obs_data_erase(data.as_ptr(), ckey.as_ptr()) };
+        }
+    }
+
     /// A text in the private settings (see [`Self::private_flag`]); empty
     /// when unset.
     pub fn private_string(&self, key: &str) -> String {

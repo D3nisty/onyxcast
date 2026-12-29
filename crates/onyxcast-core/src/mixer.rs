@@ -343,6 +343,75 @@ impl Push {
     }
 }
 
+/// By how many dB a channel can get quieter while the streamer speaks.
+pub const DUCKING_MIN_DB: f32 = 3.0;
+pub const DUCKING_MAX_DB: f32 = 30.0;
+
+/// Whether a channel makes room by itself while the streamer speaks into a
+/// mic (`docs/concept.md` §5.55). Has no effect on a mic.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ducking {
+    pub on: bool,
+    /// By how many dB it gets quieter; kept while it is off.
+    pub by_db: f32,
+}
+
+impl Default for Ducking {
+    fn default() -> Self {
+        Self {
+            on: false,
+            by_db: 12.0,
+        }
+    }
+}
+
+impl Ducking {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// With an amount within its range, in whole dB.
+    pub(crate) fn valid(self) -> Self {
+        let by_db = if self.by_db.is_finite() {
+            (self.by_db.round()).clamp(DUCKING_MIN_DB, DUCKING_MAX_DB)
+        } else {
+            Self::default().by_db
+        };
+        Self { by_db, ..self }
+    }
+
+    /// What the collection has for a scene's source.
+    pub(crate) fn of(source: &onyxcast_obs::Source) -> Self {
+        let by_db = source.private_number(DUCKING_DB) as f32;
+        Self {
+            on: source.private_flag(DUCKING),
+            by_db: if by_db == 0.0 {
+                Self::default().by_db
+            } else {
+                by_db
+            },
+        }
+        .valid()
+    }
+
+    /// Has the collection keep it with a scene's source.
+    pub(crate) fn keep(self, source: &onyxcast_obs::Source) {
+        // As one that was never set, see `of`.
+        if self.is_default() {
+            source.forget_private(DUCKING);
+            source.forget_private(DUCKING_DB);
+            return;
+        }
+        source.set_private_flag(DUCKING, self.on);
+        source.set_private_number(DUCKING_DB, self.by_db.into());
+    }
+}
+
+/// The private settings that keep a scene source's [`Ducking`].
+const DUCKING: &str = "onyxcast_ducking";
+const DUCKING_DB: &str = "onyxcast_ducking_db";
+
 /// The key as text; one that can't be read is none.
 mod push_key {
     use serde::{Deserialize, Deserializer, Serializer};
@@ -390,6 +459,9 @@ pub struct AudioState {
     /// Push-to-talk or push-to-mute.
     #[serde(skip_serializing_if = "Push::is_default")]
     pub push: Push,
+    /// Quieter while the streamer speaks.
+    #[serde(skip_serializing_if = "Ducking::is_default")]
+    pub ducking: Ducking,
 }
 
 impl Default for AudioState {
@@ -404,6 +476,7 @@ impl Default for AudioState {
             balance: BALANCE_MIDDLE,
             gate: Gate::default(),
             push: Push::default(),
+            ducking: Ducking::default(),
         }
     }
 }
@@ -489,6 +562,9 @@ pub struct AudioInfo {
     pub meter: Option<Meter>,
     /// The voice activation of a mic channel.
     pub gate: Option<GateMeter>,
+    /// It records a microphone, as a channel or as a scene's source: the
+    /// others get quieter for it, and it never does ([`Ducking`]).
+    pub is_mic: bool,
     /// "Hear yourself": the mic plays on the monitoring device while its
     /// input sensitivity is set. Never saved.
     pub listening: bool,
@@ -758,6 +834,42 @@ mod tests {
         let old: AudioState = toml::from_str("muted = true\nfader = 0.5").unwrap();
         assert_eq!(old.gate, Gate::default());
         assert_eq!(old.gate.mode, GateMode::Off);
+    }
+
+    #[test]
+    fn ducking_is_saved_with_the_channel() {
+        let ducking = Ducking {
+            on: true,
+            by_db: 18.0,
+        };
+        let state = AudioState {
+            ducking,
+            ..AudioState::default()
+        };
+        let text = toml::to_string(&state).unwrap();
+        assert!(text.contains("by_db = 18.0"), "{text}");
+        assert_eq!(toml::from_str::<AudioState>(&text).unwrap(), state);
+        // Nothing is written for a channel nobody touched, and settings
+        // from before have none.
+        let text = toml::to_string(&AudioState::default()).unwrap();
+        assert!(!text.contains("ducking"), "{text}");
+        let old: AudioState = toml::from_str("muted = true").unwrap();
+        assert_eq!(old.ducking, Ducking::default());
+        assert!(!old.ducking.on);
+        // A settings file may say anything.
+        for (written, valid) in [
+            (0.0, 3.0),
+            (-12.0, 3.0),
+            (12.4, 12.0),
+            (99.0, 30.0),
+            (f32::NAN, 12.0),
+        ] {
+            let ducking = Ducking {
+                on: true,
+                by_db: written,
+            };
+            assert_eq!(ducking.valid().by_db, valid);
+        }
     }
 
     #[test]

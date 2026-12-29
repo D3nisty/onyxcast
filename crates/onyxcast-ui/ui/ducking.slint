@@ -1,0 +1,121 @@
+// A mixer channel that gets quieter while the streamer speaks (ducking):
+// the row that sets it, and the sign in the channel's header while it is on.
+
+import { Theme } from "theme.slint";
+import { Icons, Slider, Toggle } from "widgets.slint";
+
+// Shown while a channel makes room for the voice: a speech bubble, and by
+// how much beside it where there is `room`.
+export component DuckingSign inherits Rectangle {
+    in property <int> by-db;
+    in property <bool> room;
+
+    property <string> tip: @tr("Gets {} dB quieter while you speak", root.by-db);
+    accessible-role: image;
+    accessible-label: root.tip;
+    HorizontalLayout {
+        spacing: 3px;
+        Text {
+            text: Icons.chat;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md;
+            color: Theme.accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if root.room: Text {
+            text: @tr("{} dB", "−" + root.by-db);
+            font-family: Theme.family-mono;
+            font-size: Theme.size-sm;
+            color: Theme.fg-muted;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    Tooltip {
+        Rectangle {
+            background: Theme.bg-raised;
+            border-radius: Theme.radius-sm;
+            border-width: Theme.hairline;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.space-xs + 2px;
+                Text {
+                    text: root.tip;
+                    color: Theme.fg-primary;
+                    font-family: Theme.family-ui;
+                    font-size: Theme.size-sm;
+                    max-width: 280px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// Sets it: on or off, and by how much.
+export component DuckingRow inherits VerticalLayout {
+    in property <string> channel-name;
+    in property <bool> on;
+    in property <int> by-db;
+    callback changed(/* on */ bool, /* by how many dB */ int);
+
+    // The range (onyxcast_core::DUCKING_MIN_DB and _MAX_DB).
+    property <int> least: 3;
+    property <int> most: 30;
+    // Where the slider stands for the amount in use.
+    property <float> place: (root.by-db - root.least) / (root.most - root.least);
+
+    spacing: Theme.space-xs;
+    accessible-role: groupbox;
+    accessible-label: @tr("Ducking of {}", root.channel-name);
+
+    Toggle {
+        horizontal-stretch: 1;
+        text: @tr("Quieter while I speak");
+        controlled: true;
+        checked: root.on;
+        toggled => {
+            root.changed(!root.on, root.by-db);
+        }
+    }
+    if root.on: HorizontalLayout {
+        // The slider's own value comes loose when it is moved by hand.
+        property <float> place: root.place;
+        changed place => {
+            slider.value = root.place;
+        }
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            alignment: center;
+            slider := Slider {
+                min-width: 40px;
+                label: @tr("How much quieter {} gets", root.channel-name);
+                value: root.place;
+                value-text: @tr("{} dB", "−" + root.by-db);
+                changed(v) => {
+                    root.changed(true, round(root.least + v * (root.most - root.least)));
+                }
+                // Onto the whole dB it stopped at.
+                released => {
+                    self.value = root.place;
+                }
+            }
+        }
+        // As wide as its longest words, so the slider stays where it is.
+        Text {
+            min-width: Theme.size-sm * 3.6;
+            horizontal-alignment: right;
+            text: @tr("{} dB", "−" + root.by-db);
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
+        }
+    }
+    if root.on: Text {
+        text: @tr("If other noises set it off, turn on the input sensitivity of your mic.");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+}

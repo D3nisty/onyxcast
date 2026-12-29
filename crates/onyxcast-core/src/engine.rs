@@ -19,7 +19,7 @@ use crate::collections::{CollectionFile, Collections, check_collection_name, wit
 use crate::file_codec::{self, FileEncoders};
 use crate::item_hotkeys::{ItemHotkeys, with_item_hotkeys};
 use crate::mixer::{
-    Push, balance_within, fader_to_multiplier, multiplier_to_fader, sync_offset_within,
+    Ducking, Push, balance_within, fader_to_multiplier, multiplier_to_fader, sync_offset_within,
 };
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
 use crate::platform;
@@ -279,6 +279,8 @@ struct AudioEntry {
     /// A mic's voice activation (taken off before the source goes).
     gate: Option<onyxcast_obs::VoiceGate>,
     id: AudioId,
+    /// On a microphone: listens for the voice the others make room for.
+    voice: Option<onyxcast_obs::VoiceWatch>,
     /// `None` for a scene's source, whose state the collection saves.
     channel: Option<AudioChannel>,
     name: String,
@@ -483,6 +485,7 @@ impl<'a> Engine<'a> {
         ctx.register_image_transition(&file_transitions::image_texts());
         ctx.register_playlist(&media::playlist_texts());
         ctx.register_voice_gate(tr!("Voice activation"));
+        ctx.register_ducking(tr!("Quieter while I speak"));
         ctx.register_withheld();
         ctx.register_background_filter(&background_texts());
         let [name, sender, automatic] = spout_texts();
@@ -963,6 +966,7 @@ impl<'a> Engine<'a> {
             C::SetAudioSyncOffset(id, ms) => self.set_audio(id, |s| s.sync_offset = ms),
             C::SetAudioBalance(id, balance) => self.set_audio(id, |s| s.balance = balance),
             C::SetAudioPush(id, push) => self.set_audio(id, |s| s.push = push),
+            C::SetAudioDucking(id, ducking) => self.set_audio(id, |s| s.ducking = ducking),
             C::SetAudioGate(id, gate) => self.set_audio(id, |s| {
                 s.gate = Gate {
                     threshold: gate.threshold.clamp(GATE_MIN_DB, GATE_MAX_DB),
@@ -2334,6 +2338,7 @@ impl<'a> Engine<'a> {
         state.sync_offset = sync_offset_within(state.sync_offset.into());
         state.balance = balance_within(state.balance);
         state.push = state.push.valid();
+        state.ducking = state.ducking.valid();
         let (kind, obs_channel) = audio_devices::source_type(channel);
         let source = match self.ctx.create_source(
             kind,
@@ -2373,19 +2378,19 @@ impl<'a> Engine<'a> {
         let at = (self.audio.iter())
             .take_while(|a| a.channel.is_some_and(|c| c < channel))
             .count();
-        self.audio.insert(
-            at,
-            AudioEntry {
-                meter,
-                gate,
-                id,
-                channel: Some(channel),
-                name: channel.label().into(),
-                state,
-                echo: false,
-                source,
-            },
-        );
+        let entry = AudioEntry {
+            meter,
+            gate,
+            id,
+            voice: ducking::listen(&source),
+            channel: Some(channel),
+            name: channel.label().into(),
+            state,
+            echo: false,
+            source,
+        };
+        entry.duck();
+        self.audio.insert(at, entry);
         self.sync_monitoring(false);
     }
 
@@ -2398,6 +2403,7 @@ impl<'a> Engine<'a> {
         entry.state.sync_offset = sync_offset_within(entry.state.sync_offset.into());
         entry.state.balance = balance_within(entry.state.balance);
         entry.state.push = entry.state.push.valid();
+        entry.state.ducking = entry.state.ducking.valid();
         if entry.state == before {
             return;
         }
@@ -2435,9 +2441,16 @@ impl<'a> Engine<'a> {
             log::info!("{}: {:?}", entry.name, entry.state.push);
         }
         // The collection keeps a scene source's tracks (`mixers`), sync
-        // offset (`sync`), push key and Hide (a private setting, as in OBS); the UI
-        // saves a global channel's in the settings.
+        // offset (`sync`), push key, Hide (a private setting, as in OBS) and
+        // ducking (another); the UI saves a global channel's in the settings.
         let scene_source = entry.channel.is_none();
+        let ducking_changed = entry.state.ducking != before.ducking;
+        if ducking_changed {
+            entry.duck();
+            if scene_source {
+                entry.state.ducking.keep(&entry.source);
+            }
+        }
         let hidden_changed = entry.state.hidden != before.hidden;
         if hidden_changed && scene_source {
             (entry.source).set_private_flag(crate::mixer::MIXER_HIDDEN, entry.state.hidden);
@@ -2453,8 +2466,12 @@ impl<'a> Engine<'a> {
         }
         self.sync_monitoring(monitor_changed);
         self.publish_mixer();
-        let saved_now =
-            tracks_changed || sync_changed || push_changed || hidden_changed || monitor_changed;
+        let saved_now = tracks_changed
+            || sync_changed
+            || push_changed
+            || hidden_changed
+            || ducking_changed
+            || monitor_changed;
         if saved_now && scene_source {
             self.save_collection();
         }
@@ -2491,16 +2508,19 @@ impl<'a> Engine<'a> {
                 continue;
             }
             let state = audio_state_of(&source);
-            kept.push(AudioEntry {
+            let entry = AudioEntry {
                 meter: VolMeter::new(&source),
                 gate: None,
                 id: self.next_id(),
+                voice: ducking::listen(&source),
                 channel: None,
                 name,
                 state,
                 echo: false,
                 source,
-            });
+            };
+            entry.duck();
+            kept.push(entry);
         }
         self.audio = kept;
         self.sync_monitoring(false);
@@ -2520,6 +2540,7 @@ impl<'a> Engine<'a> {
                     state: a.state,
                     meter: a.meter.as_ref().map(|m| Meter(m.levels())),
                     gate: a.gate.as_ref().map(|g| GateMeter(g.levels())),
+                    is_mic: a.voice.is_some(),
                     listening: self.listening.id() == Some(a.id),
                     echo: a.echo,
                 })
@@ -2922,6 +2943,7 @@ fn audio_state_of(source: &Source) -> AudioState {
         sync_offset: sync_offset_within(source.sync_offset_ms()),
         balance: balance_within(source.balance()),
         push: Push::of(source),
+        ducking: Ducking::of(source),
         gate: Gate::default(),
     }
 }
@@ -2933,6 +2955,7 @@ mod cameras;
 mod captions;
 mod designs;
 mod dragging;
+mod ducking;
 mod editing;
 mod enhanced;
 mod file_transitions;

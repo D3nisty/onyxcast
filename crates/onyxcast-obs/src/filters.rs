@@ -12,6 +12,14 @@ use crate::Context;
 use crate::data::cstring;
 use crate::objects::{Order, Source, owned_str};
 
+/// The filters the app puts on sources itself. They aren't the user's: no
+/// list shows them, and nothing saves them.
+pub const OWN_FILTERS: [&str; 3] = [
+    crate::VOICE_GATE_FILTER,
+    crate::WITHHELD_FILTER,
+    crate::DUCKING_FILTER,
+];
+
 /// A filter type a loaded plugin provides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilterType {
@@ -107,8 +115,7 @@ impl Context {
 
 impl Source {
     /// The source's filters, in the order they run; without the app's own,
-    /// which the user doesn't manage: the voice activation
-    /// ([`crate::VoiceGate`]) and [`crate::WITHHELD_FILTER`].
+    /// which the user doesn't manage ([`OWN_FILTERS`]).
     pub fn filters(&self) -> Vec<Source> {
         unsafe extern "C" fn collect(
             _: *mut sys::obs_source_t,
@@ -119,9 +126,8 @@ impl Source {
             // is a live filter lent for the callback.
             unsafe {
                 let list = &mut *param.cast::<Vec<Source>>();
-                let own = [crate::VOICE_GATE_FILTER, crate::WITHHELD_FILTER];
                 if let Some(filter) = Source::from_borrowed(child)
-                    && !own.contains(&filter.full_type_id().as_str())
+                    && !OWN_FILTERS.contains(&filter.full_type_id().as_str())
                 {
                     list.push(filter);
                 }
@@ -196,7 +202,7 @@ impl Source {
             let all = sys::obs_source_backup_filters(self.as_ptr());
             let data = crate::Data::new();
             if !all.is_null() {
-                // Without the voice activation: the app adds it itself.
+                // Without the app's own: it adds them itself.
                 let array = sys::obs_data_array_create();
                 let id_key = cstring("id");
                 for i in 0..sys::obs_data_array_count(all) {
@@ -205,7 +211,7 @@ impl Source {
                         continue;
                     }
                     let id = owned_str(sys::obs_data_get_string(item, id_key.as_ptr()));
-                    if id != crate::VOICE_GATE_FILTER {
+                    if !OWN_FILTERS.contains(&id.as_str()) {
                         sys::obs_data_array_push_back(array, item);
                     }
                     sys::obs_data_release(item);

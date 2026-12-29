@@ -525,6 +525,11 @@ fn adding_and_removing(engine: &mut Engine) {
         delay_ms: 300,
     };
     run(engine, Command::SetAudioPush(sound, push));
+    let ducking = crate::Ducking {
+        on: true,
+        by_db: 20.0,
+    };
+    run(engine, Command::SetAudioDucking(sound, ducking));
     assert_eq!(engine.history.steps.count(true), steps);
     step(engine, "Remove “Clip”", |e| {
         run(e, Command::RemoveSource(clip))
@@ -547,6 +552,7 @@ fn adding_and_removing(engine: &mut Engine) {
     let sound = engine.audio.iter().find(|a| a.name == "Clip").unwrap();
     assert_eq!(sound.state.sync_offset, 250);
     assert_eq!((sound.state.balance, sound.state.push), (0.25, push));
+    assert_eq!(sound.state.ducking, ducking);
     // They aren't undone, so they go by hand.
     let (clip, sound) = (id(engine, "Clip"), sound.id);
     run(
@@ -559,6 +565,10 @@ fn adding_and_removing(engine: &mut Engine) {
         Command::SetAudioBalance(sound, crate::BALANCE_MIDDLE),
     );
     run(engine, Command::SetAudioPush(sound, crate::Push::default()));
+    run(
+        engine,
+        Command::SetAudioDucking(sound, crate::Ducking::default()),
+    );
     let state = settled(engine);
     let clip = (state.sources().values()).find(|s| saved_name(s) == "Clip");
     let clip = clip.unwrap();

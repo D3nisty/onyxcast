@@ -1,25 +1,28 @@
 # Where Onyxcast stands
 
-As of 2026-12-28, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
+As of 2026-12-29, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
 
 ## Done last
 
-- **macOS** (`ffce9fd`, §8.6): Onyxcast builds, runs and is packaged on a Mac.
-- **Soundboard** (`c00dbdf`, §5.54): a panel with a button for each sound, own volume, repeating, global hotkeys and "Stop all".
+- **macOS** (`0e75b90`, §8.6): Onyxcast builds, runs and is packaged on a Mac.
+- **Soundboard** (`51974ef`, §5.54): a panel with a button for each sound, own volume, repeating, global hotkeys and "Stop all".
+- **Ducking** (§5.55): music and game sound get quieter while the streamer speaks, for each mixer channel.
 
-Checked on the Mac: the unit tests (1185 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. The app was used by hand in the background.
+Checked on the Mac: the unit tests (1191 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The app was used by hand in the background.
 
 ## Open: to try by hand
 
-**On Windows.** Neither of the two was started there by hand; from the Mac their code was only checked.
+**On Windows.** None of these was started there by hand; from the Mac their code was only checked.
 
 - [ ] The libobs tests (`-- --ignored`); CI runs only the others
 - [ ] Start the app, stream or record for a moment, browser source, quit
 - [ ] Soundboard: add files, play, hotkeys
+- [ ] Ducking: speak while music plays
 
 **On the Mac.** These need the app in front, a device or somebody's OK:
 
 - [ ] Soundboard: add files with the plus sign, set a hotkey and press it, hear a sound yourself
+- [ ] Ducking with a real voice: so far files stood in for the mic. Is 12 dB right, does it come back at the right pace, do key presses leave it alone?
 - [ ] Right-click menus, the ⌘ shortcuts, mini mode
 - [ ] The finished package: open the `.dmg`, allow the first start, macOS' questions for camera, microphone and screen
 - [ ] Projectors, floating panels, window capture, a camera
@@ -49,9 +52,8 @@ Checked on the Mac: the unit tests (1185 passed), Clippy, and Clippy for the Win
 
 Not decided, in the order suggested:
 
-1. **Ducking:** music and game sound get quieter while the streamer speaks
-2. **Giveaway:** draw a winner from the chat
-3. **Loudness meter** (LUFS) for the stream
-4. **Audio visualizer** as a source
-5. **Stream report** after the stream: viewers, chat, dropped frames
-6. **Drawing** on the stream's picture
+1. **Giveaway:** draw a winner from the chat
+2. **Loudness meter** (LUFS) for the stream
+3. **Audio visualizer** as a source
+4. **Stream report** after the stream: viewers, chat, dropped frames
+5. **Drawing** on the stream's picture
