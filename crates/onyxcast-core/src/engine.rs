@@ -382,6 +382,9 @@ struct Engine<'a> {
     /// See [`Engine::publish_item_hotkeys`].
     sent_item_hotkeys: RefCell<Vec<SceneItemHotkeys>>,
     last_stats: Option<Instant>,
+    /// See [`Engine::sync_loudness`].
+    loudness: Option<onyxcast_obs::LoudnessMeter>,
+    loudness_wanted: bool,
     /// What the UI knows of the selected source's playing.
     media: Option<crate::MediaView>,
     /// Games already reported as out of Game Capture's reach.
@@ -575,6 +578,8 @@ impl<'a> Engine<'a> {
             sent_vertical_selection: None,
             sent_item_hotkeys: RefCell::default(),
             last_stats: None,
+            loudness: None,
+            loudness_wanted: false,
             media: None,
             unreachable_games: std::collections::HashSet::new(),
             last_game_check: None,
@@ -975,6 +980,7 @@ impl<'a> Engine<'a> {
             }),
             C::SetAudioMonitor(id, on) => self.set_audio(id, |s| s.monitor = on),
             C::SetMonitoringDevice(device) => self.set_monitoring_device(&device),
+            C::MeasureLoudness(on) => self.measure_loudness(on),
             C::SetAudioListen(id, on) => self.set_audio_listen(id, on),
             C::SetAudioChannelState(channel, state) => self.set_channel_state(channel, state),
             C::ListAudioDevices => self.list_audio_devices(),
@@ -1283,6 +1289,7 @@ impl<'a> Engine<'a> {
         self.profile_name = name;
         self.profile = profile;
         self.sync_stream_profile();
+        self.sync_loudness();
         self.emit(Event::Encoder(
             encoder_label(self.video_encoder_id()).into(),
         ));
@@ -2808,6 +2815,7 @@ impl<'a> Engine<'a> {
         self.preview = None;
         self.scenes.clear();
         self.audio.clear();
+        self.loudness = None;
         self.cpu = None;
         drop(self);
         log::info!(
@@ -2967,6 +2975,7 @@ mod interact;
 mod isolated;
 mod item_hotkeys;
 mod item_transitions;
+mod loudness;
 mod media;
 mod missing;
 mod monitoring;

@@ -38,6 +38,7 @@ mod guests;
 mod item_hotkeys;
 pub use engine::{Handle, handle_at};
 mod highlights;
+mod loudness;
 mod missing;
 mod mixer;
 mod multiview;
@@ -110,6 +111,7 @@ pub use guests::{
 };
 pub use highlights::{Clip, ClipLook, ClipPart, ClipPlace, ClipTime, SavedReplay, saved_replays};
 pub use item_hotkeys::ItemHotkeys;
+pub use loudness::{LoudnessMeter, LoudnessSettings};
 pub use missing::{UsedFile, find_moved};
 pub use mixer::{
     AudioChannel, AudioId, AudioInfo, AudioState, BALANCE_MIDDLE, DUCKING_MAX_DB, DUCKING_MIN_DB,
@@ -121,6 +123,7 @@ pub use mixer::{
 pub use multiview::{BigPictures, MULTIVIEW_COUNTS, MultiviewColors, MultiviewSettings};
 pub use onyxcast_i18n::{Language, LanguageSetting};
 pub use onyxcast_obs::ChildGuard;
+pub use onyxcast_obs::Loudness;
 pub use onyxcast_obs::PreviewView;
 pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
@@ -634,6 +637,9 @@ pub enum Command {
     /// once: [`AUDIO_DEFAULT`] or an output device's id. While that device
     /// is gone the default one is used, with a notice.
     SetMonitoringDevice(String),
+    /// Measures how loud the stream's audio track is, or stops that. The
+    /// numbers come with [`Event::Loudness`]. Off at the start.
+    MeasureLoudness(bool),
     /// "Hear yourself" while setting a mic's input sensitivity: plays the
     /// mic, after its filters, on the monitoring device too (the stream
     /// and recording are unchanged). One mic at a time; never saved. It
@@ -1479,6 +1485,9 @@ pub enum Event {
     Qualities(Vec<StreamQuality>),
     /// The mixer's sources changed (added, muted, fader moved).
     Mixer(Vec<AudioInfo>),
+    /// How loud the stream is, as it is measured from now on; `None` while
+    /// it isn't ([`Command::MeasureLoudness`]).
+    Loudness(Option<LoudnessMeter>),
     /// The devices desktop audio channels and the mic/aux channels can
     /// use, without "Default".
     AudioDevices {

@@ -15,6 +15,7 @@ import { MultiviewPanel } from "multiview.slint";
 import { SyncRow, SyncSign } from "sync_offset.slint";
 import { BalanceRow, PushRow, PushSign } from "audio_push.slint";
 import { DuckingRow, DuckingSign } from "ducking.slint";
+import { LoudnessDetails, LoudnessLine } from "loudness.slint";
 import { GuestsPanel } from "guests.slint";
 import { HighlightsPanel } from "highlights.slint";
 import { VideoRequestsPanel } from "videos.slint";
@@ -1360,10 +1361,18 @@ export component MixerPanel inherits Panel {
     in property <int> hidden-count;
     callback unhide-all();
 
+    // The loudness in detail: below the channels, or in their place in a
+    // low panel, which has no room for both.
+    property <bool> loud-open;
+    property <bool> loud-alone: root.loud-open && App.loud-shown && root.height < 420px;
+
     title: @tr("MIXER");
 
     channels := ListFrame {
         vertical-stretch: 1;
+        visible: !root.loud-alone;
+        min-height: root.loud-alone ? 0px : 50px;
+        max-height: root.loud-alone ? 0px : 100000px;
         for channel[row] in root.audio: VerticalLayout {
             if !channel.hidden: channel-box := Rectangle {
                 // A row (sensitivity, tracks) was just opened: once it is
@@ -1637,6 +1646,17 @@ export component MixerPanel inherits Panel {
                 root.unhide-all();
             }
         }
+    }
+    if root.loud-open && App.loud-shown: ListFrame {
+        vertical-stretch: root.loud-alone ? 1 : 0;
+        // As tall as what it says, while the channels keep the larger part.
+        preferred-height: details.preferred-height + 2 * Theme.space-xs;
+        max-height: root.loud-alone ? 100000px : min(root.height * 0.45, self.preferred-height);
+        min-height: root.loud-alone ? 0px : self.max-height;
+        details := LoudnessDetails { }
+    }
+    if App.loud-shown: LoudnessLine {
+        open <=> root.loud-open;
     }
 }
 

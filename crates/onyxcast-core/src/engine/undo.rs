@@ -438,6 +438,7 @@ impl Engine<'_> {
             | C::StartDestination(_)
             | C::StopDestination(_)
             | C::SetMonitoringDevice(_)
+            | C::MeasureLoudness(_)
             | C::SetAudioListen(..)
             | C::SetOverlayShownIn { .. }
             | C::ShowAlert(_)

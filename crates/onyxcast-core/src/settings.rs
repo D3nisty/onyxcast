@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    ClipLook, GiveawaySettings, GuestSettings, MultiviewSettings, ShownIn, SoundboardSettings,
-    SpeechSettings, VideoRequestSettings, alert_look,
+    ClipLook, GiveawaySettings, GuestSettings, LoudnessSettings, MultiviewSettings, ShownIn,
+    SoundboardSettings, SpeechSettings, VideoRequestSettings, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -119,6 +119,9 @@ pub struct Settings {
     /// A draw among those who write in the chat (`docs/concept.md` §5.56).
     #[serde(skip_serializing_if = "GiveawaySettings::is_default")]
     pub giveaway: GiveawaySettings,
+    /// How loud the stream is (`docs/concept.md` §5.57).
+    #[serde(skip_serializing_if = "LoudnessSettings::is_default")]
+    pub loudness: LoudnessSettings,
     #[serde(skip_serializing_if = "CameraSettings::is_default")]
     pub camera: CameraSettings,
     /// Live captions (`docs/concept.md` §5.33).
@@ -1207,6 +1210,7 @@ impl Default for Settings {
             video_requests: VideoRequestSettings::default(),
             soundboard: SoundboardSettings::default(),
             giveaway: GiveawaySettings::default(),
+            loudness: LoudnessSettings::default(),
             camera: CameraSettings::default(),
             captions: CaptionSettings::default(),
             settings_window: SettingsWindowSettings::default(),

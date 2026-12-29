@@ -838,6 +838,9 @@ export component SettingsWindow inherits Window {
         if anchor == "meters" {
             return { top: meters-heading.y, height: meters-choice.y + meters-choice.height - meters-heading.y };
         }
+        if anchor == "loudness" {
+            return { top: loudness-toggle.y, height: loudness-hint.y + loudness-hint.height - loudness-toggle.y };
+        }
         // Accounts & Alerts
         if anchor == "twitch" {
             return { top: client-id-row.y, height: twitch-row.y + twitch-row.height - client-id-row.y };
@@ -2261,6 +2264,17 @@ export component SettingsWindow inherits Window {
                         options: ["0", "10", "20", "30"];
                         labels: [@tr("Off"), "10", "20", "30"];
                         value <=> root.meter-rate;
+                    }
+                    loudness-toggle := Toggle {
+                        text: @tr("Show how loud the stream is");
+                        controlled: true;
+                        checked: App.loud-shown;
+                        toggled => {
+                            App.set-loud-shown(!App.loud-shown);
+                        }
+                    }
+                    loudness-hint := Hint {
+                        text: @tr("A line at the bottom of the mixer: the loudness viewers hear, and whether to turn the sound up or down.");
                     }
                 }
 

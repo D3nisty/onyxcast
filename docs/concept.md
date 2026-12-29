@@ -1131,6 +1131,20 @@ A draw among the viewers: the panel **Giveaway** (`ui/giveaway.slint`, `src/give
 
 **Testing:** `/mock/chat` of `tools/twitch-mock.mjs` and `tools/chat-mock.mjs`.
 
+### 5.57 Loudness
+
+Whether the stream is loud enough. The meters show each channel's level, but two sounds of the same level can be far apart to an ear, so a line at the bottom of the Mixer shows the loudness of the whole stream in LUFS (`ui/loudness.slint`, `src/loudness.rs`), on a scale with the range it should be in. The button beside it opens the rest.
+
+- **What is measured:** the audio track the profile streams, after every fader and filter, with alerts, sounds and everything else viewers hear. Another track in the settings is measured from then on, anew.
+- **The numbers:** the last 3 seconds; the average since the start, which is the one to go by; the highest peak, also between the samples (true peak). As ITU-R BS.1770-4 and EBU R 128 say, silence below −70 LUFS and pauses 10 LU below the rest don't count towards the average.
+- **In words:** too quiet or too loud, and by how many dB to turn everything up or down; right within 2 LU of the target. Before 10 seconds of sound it says nothing. Peaks above −1 dB get a warning of their own, as they can distort once the platform encodes the sound again.
+- **The target** is −14 LUFS unless changed; −16, −18 and −23 are the others. Nothing is turned up or down by itself.
+- **A new average** starts with every stream (not after a lost connection) and with "Measure again".
+- **Cost:** it is measured all the time, also with the mixer closed, so a stream's average is whole. The loudness is kept in bins of 0.1 LU, so a long stream takes no more memory than a short one. The panel reads the numbers four times a second, and only while the mixer can be seen. **Settings → Audio → Show how loud the stream is** turns all of it off.
+- In the engine it is a raw audio callback on libobs' mix (`onyxcast-obs/src/loudness.rs`), no plugin. Saved in `settings.toml` under `[loudness]`.
+
+**Testing:** the unit tests play the test signals of EBU Tech 3341 (average, pauses, true peak); `onyxcast-obs/tests/loudness.rs` measures libobs' mix.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1374,3 +1388,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-28 | **Soundboard** (§5.54): the sounds are the app's, not a collection's, and play outside every scene, as viewers' sounds do. No extra mixer channel for them: the board has its own volume. |
 | 2026-12-29 | **Ducking** (§5.55) with a filter of our own instead of OBS' compressor with a side chain: one switch instead of four numbers, it hears a voice instead of any noise, and it follows whichever mic is spoken into. |
 | 2026-12-29 | **Giveaway** (§5.56): the winner is one more kind of alert instead of a source of its own, so look, sound and reading aloud are there already. The panel shows what the winner writes instead of a clock that decides for the streamer. |
+| 2026-12-29 | **Loudness** (§5.57) as one line in the Mixer instead of a panel of its own: it is there where the faders are. It says in words what to do, but turns nothing itself: a stream that gets louder by itself in a quiet moment is worse than one that is a little too quiet. |

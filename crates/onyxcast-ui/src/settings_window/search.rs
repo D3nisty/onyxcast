@@ -204,6 +204,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Audio, AUDIO, tr_noop!("Audio devices"), "audio-devices", &["desktop audio", "mic", "microphone", "aux", "input", "output", "speakers", "headset", "device", "sound"]),
     entry(Tab::Audio, MONITORING, tr_noop!("Monitoring device"), "monitoring", &["audio monitoring", "monitor", "hear", "Hear yourself", "listen", "headphones", "headset", "speakers", "output", "echo"]),
     entry(Tab::Audio, METERS, tr_noop!("Mixer meters"), "meters", &["meter", "vu", "levels", "update rate", "cpu"]),
+    entry(Tab::Audio, METERS, tr_noop!("Show how loud the stream is"), "loudness", &["loudness", "lufs", "lautheit", "volume", "too quiet", "too loud", "peak", "ebu r128"]),
     // Accounts & Alerts
     entry(Tab::Accounts, ACCOUNTS, "Twitch", "twitch", &["login", "log in", "connect", "client id", "chat", "account", "title"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Twitch Client ID"), "twitch", &["client id", "dev.twitch.tv", "app"]),
