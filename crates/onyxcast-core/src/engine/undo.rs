@@ -18,9 +18,7 @@
 use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
-use onyxcast_obs::{
-    AsSource, ItemsChange, Source, Turn, VOICE_GATE_FILTER, WITHHELD_FILTER, source_uuid,
-};
+use onyxcast_obs::{AsSource, ItemsChange, OWN_FILTERS, Source, Turn, source_uuid};
 use serde_json::{Map, Value, json};
 
 use super::dragging::Handle;
@@ -36,9 +34,6 @@ use crate::{Command, Event, FilterOwner, ItemId, MouseAction, SceneId, ShownIn};
 const JOIN: Duration = Duration::from_secs(1);
 /// How long a new source waits for the Add Source dialog to show it.
 const DIALOG: Duration = Duration::from_secs(10);
-
-/// Filters the app puts on sources itself.
-const OWN_FILTERS: [&str; 2] = [WITHHELD_FILTER, VOICE_GATE_FILTER];
 
 #[derive(Default)]
 pub(super) struct History {
@@ -320,6 +315,7 @@ impl Engine<'_> {
             | C::SetAudioSyncOffset(..)
             | C::SetAudioBalance(..)
             | C::SetAudioPush(..)
+            | C::SetAudioDucking(..)
             | C::SetAudioHidden(..)
             | C::SetAudioChannelState(..)
             // A hotkey is a setting, and a new link replaces a secret.
@@ -1125,6 +1121,7 @@ impl Engine<'_> {
             .retain(|a| a.channel.is_some() || wanted.source(&source_uuid(&a.source)).is_some());
         for entry in self.audio.iter_mut().filter(|a| a.channel.is_none()) {
             entry.state = audio_state_of(&entry.source);
+            entry.duck();
         }
     }
 }

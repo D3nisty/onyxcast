@@ -194,7 +194,7 @@ impl Context {
                 types.push(unsafe { owned_str(id) });
             }
         }
-        types.retain(|t| t != crate::VOICE_GATE_FILTER);
+        types.retain(|t| !crate::OWN_FILTERS.contains(&t.as_str()));
         types
     }
 

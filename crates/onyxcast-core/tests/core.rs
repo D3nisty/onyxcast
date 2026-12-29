@@ -698,6 +698,7 @@ fn audio_devices(core: &Core, rx: &mpsc::Receiver<Event>, mic: u64) {
             key: "F24".parse().ok(),
             delay_ms: 300,
         },
+        ducking: onyxcast_core::Ducking::default(),
     };
     core.send(Command::SetAudioChannelState(AudioChannel::Mic2, state));
     core.send(Command::SetAudioDevice(

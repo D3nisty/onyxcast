@@ -1105,6 +1105,19 @@ Sounds at the press of a button: the panel **Soundboard** (`ui/sounds.slint`, `s
 
 **Testing:** `cargo test -p onyxcast-core --test soundboard -- --ignored` plays, stops and records sounds with libobs, without a sound on the PC.
 
+### 5.55 Ducking
+
+Music and game sound get quieter by themselves while the streamer speaks: "Quieter while I speak" below a mixer channel's tracks (`ui/ducking.slint`), with how much (3 to 30 dB, 12 unless changed). It is off at first, for every channel except microphones. The channel's header shows it while it is on, and its meter shows the quieter sound.
+
+- **Who makes room** (`onyxcast-obs/src/ducking.rs`): an audio filter of our own on the source, the last one when it comes. It is on its way down for 150 ms and back up for 800. It isn't in the Filters window and is never saved (`OWN_FILTERS`, as the voice activation).
+- **Who speaks:** every microphone is listened to, a channel or an Audio Input Capture of the current scene, the way the mix gets it. So filters and the input sensitivity count, and a mic that is muted, whose push-to-talk key is up, that is turned down or in no track doesn't. A voice is what is well above the room's noise (the automatic threshold of §5.20) for 50 ms: a key press is shorter. It holds for about 0.75 s, over the pauses between words.
+- **Nothing stays quiet:** the two parts only share the moment a voice was last heard. When a mic is unplugged or disabled that moment passes, and the sound comes back.
+- **The streamer hears it too** where a channel is monitored, but not what the PC itself plays: Desktop Audio is recorded from there, and only the recorded sound gets quieter.
+- **With loudspeakers** the mic hears the music and may take it for a voice. The row says what helps: the mic's input sensitivity.
+- **Saved** with a global channel in `settings.toml` (`[audio.desktop.ducking]`: `on`, `by_db`), with a scene's source in the collection (private settings, which OBS passes over). Undo doesn't cover it, as the rest of the mixer. Sounds of alerts, viewers and the soundboard aren't in the mixer and stay as loud as they are.
+
+**Testing:** `cargo test -p onyxcast-obs --test ducking -- --ignored` measures the music in libobs' mix while a file stands in for the mic.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1346,3 +1359,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-28 | On a Mac the default microphone is the built-in one, whatever macOS says (§8.6). |
 | 2026-12-28 | Browser sources on a Mac get one page after the other (§8.6), after random crashes in the core test: a page replaced while it was being made was never closed. |
 | 2026-12-28 | **Soundboard** (§5.54): the sounds are the app's, not a collection's, and play outside every scene, as viewers' sounds do. No extra mixer channel for them: the board has its own volume. |
+| 2026-12-29 | **Ducking** (§5.55) with a filter of our own instead of OBS' compressor with a side chain: one switch instead of four numbers, it hears a voice instead of any noise, and it follows whichever mic is spoken into. |

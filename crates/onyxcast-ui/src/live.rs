@@ -201,6 +201,12 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
             push_mode: crate::audio_push::mode_index(a.state.push.mode),
             push_key: (a.state.push.key).map_or_else(Default::default, |k| k.label().into()),
             push_delay: a.state.push.delay_ms as i32,
+            ducking: if a.is_mic {
+                -1
+            } else {
+                a.state.ducking.on.into()
+            },
+            ducking_db: a.state.ducking.by_db as i32,
         })
         .collect();
     // Keep meter state for entries that stay.
@@ -664,6 +670,7 @@ mod tests {
             state: Default::default(),
             meter: None,
             gate: None,
+            is_mic: false,
             listening: false,
             echo: false,
         }

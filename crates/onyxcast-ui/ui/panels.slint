@@ -14,6 +14,7 @@ import { CameraPanel } from "camera.slint";
 import { MultiviewPanel } from "multiview.slint";
 import { SyncRow, SyncSign } from "sync_offset.slint";
 import { BalanceRow, PushRow, PushSign } from "audio_push.slint";
+import { DuckingRow, DuckingSign } from "ducking.slint";
 import { GuestsPanel } from "guests.slint";
 import { HighlightsPanel } from "highlights.slint";
 import { VideoRequestsPanel } from "videos.slint";
@@ -1346,6 +1347,7 @@ export component MixerPanel inherits Panel {
     callback set-push-key(int, int, string, bool, bool, bool, bool);
     callback clear-push-key(int);
     callback set-push-delay(int, string);
+    callback set-ducking(int, bool, int);
     // The sync offset asked for elsewhere (the context menu): the channel's
     // row opens when the count changes.
     in property <int> sync-request-id: -1;
@@ -1447,6 +1449,10 @@ export component MixerPanel inherits Panel {
                             key: channel.push-key;
                             room: root.width >= 280px;
                         }
+                        if channel.ducking == 1: DuckingSign {
+                            by-db: channel.ducking-db;
+                            room: root.width >= 280px;
+                        }
                         if channel.sync != 0: SyncSign {
                             offset: channel.sync;
                             // Not at the cost of the channel's name.
@@ -1499,8 +1505,8 @@ export component MixerPanel inherits Panel {
                             }
                         }
                         Button {
-                            text: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset of {}", channel.name) : @tr("Tracks, balance, sync offset and push-to-talk of {}", channel.name);
-                            tooltip: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset") : @tr("Tracks, balance, sync offset and push-to-talk");
+                            text: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset of {}", channel.name) : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking of {}", channel.name) : @tr("Tracks, balance, sync offset and push-to-talk of {}", channel.name);
+                            tooltip: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset") : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking") : @tr("Tracks, balance, sync offset and push-to-talk");
                             icon: Icons.tracks;
                             toggle: true;
                             checked: show-tracks;
@@ -1595,6 +1601,14 @@ export component MixerPanel inherits Panel {
                         balance: channel.balance;
                         changed(balance) => {
                             root.set-balance(channel.id, balance);
+                        }
+                    }
+                    if show-tracks && channel.ducking >= 0: DuckingRow {
+                        channel-name: channel.name;
+                        on: channel.ducking == 1;
+                        by-db: channel.ducking-db;
+                        changed(on, by-db) => {
+                            root.set-ducking(channel.id, on, by-db);
                         }
                     }
                     if show-tracks: SyncRow {
@@ -2377,6 +2391,9 @@ export component PanelContent inherits Rectangle {
         }
         set-push-delay(id, text) => {
             App.set-audio-push-delay(id, text);
+        }
+        set-ducking(id, on, by-db) => {
+            App.set-audio-ducking(id, on, by-db);
         }
         sync-request-id: App.sync-request-id;
         sync-request-count: App.sync-request-count;

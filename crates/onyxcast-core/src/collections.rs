@@ -250,6 +250,7 @@ pub(crate) fn parse_obs_audio_devices(root: &Value) -> Vec<ObsAudioDevice> {
                     .map_or(defaults.balance, |b| balance_within(b as f32)),
                 gate: defaults.gate,
                 push: obs_push(source),
+                ducking: defaults.ducking,
             };
             Some(ObsAudioDevice {
                 channel,

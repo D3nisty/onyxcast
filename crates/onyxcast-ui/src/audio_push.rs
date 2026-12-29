@@ -1,8 +1,10 @@
 //! A mixer channel's push-to-talk, push-to-mute and balance
-//! (`docs/concept.md` §5.45), set in its row in the mixer; the core applies
-//! and saves them.
+//! (`docs/concept.md` §5.45) and its ducking (§5.55), set in its row in the
+//! mixer; the core applies and saves them.
 
-use onyxcast_core::{AudioId, Command, PUSH_DELAY_MAX, PUSH_DELAY_MIN, Push, PushKey, PushMode};
+use onyxcast_core::{
+    AudioId, Command, Ducking, PUSH_DELAY_MAX, PUSH_DELAY_MIN, Push, PushKey, PushMode,
+};
 use onyxcast_i18n::tr;
 
 use crate::settings_window::special_key;
@@ -103,6 +105,12 @@ pub(crate) fn bind(app: &App) {
     app.on_set_audio_balance(|id, balance| {
         if let (Some(shell), Ok(id)) = (current_shell(), AudioId::try_from(id)) {
             shell.commands.send(Command::SetAudioBalance(id, balance));
+        }
+    });
+    app.on_set_audio_ducking(|id, on, by_db| {
+        if let (Some(shell), Ok(id)) = (current_shell(), AudioId::try_from(id)) {
+            let by_db = by_db as f32;
+            (shell.commands).send(Command::SetAudioDucking(id, Ducking { on, by_db }));
         }
     });
     app.on_set_audio_push(|id, mode| change(id, |_, push| push.mode = mode_at(mode)));

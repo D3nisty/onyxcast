@@ -127,41 +127,45 @@ impl GateLevels {
     }
 }
 
-/// The gate's state on the audio thread.
-#[derive(Debug)]
-pub(crate) struct Dsp {
-    gain: f32,
+/// Tells a voice from the room, packet by packet; also for
+/// [`crate::VoiceWatch`].
+#[derive(Debug, Default)]
+pub(crate) struct Detector {
     /// Samples left to stay open.
     hold: u32,
     /// Recent packet levels, for the noise floor.
     recent: VecDeque<f32>,
-    level_db: f32,
 }
 
-impl Default for Dsp {
-    fn default() -> Self {
-        Self {
-            gain: 1.0,
-            hold: 0,
-            recent: VecDeque::new(),
-            level_db: GATE_MIN_DB,
-        }
-    }
+/// What a [`Detector`] made of one packet.
+pub(crate) struct Heard {
+    /// How long it is.
+    pub seconds: f32,
+    /// Its level.
+    pub db: f32,
+    pub threshold_db: f32,
+    /// Whether it belongs to a voice, or came just after one.
+    pub open: bool,
 }
 
-impl Dsp {
-    /// Gates one packet of planar float audio in place and updates `shared`.
-    pub(crate) fn process(&mut self, planes: &mut [&mut [f32]], rate: u32, shared: &GateLevels) {
-        let frames = planes.first().map_or(0, |p| p.len());
+impl Detector {
+    /// Listens to a packet of planar float audio, against the threshold
+    /// `by_hand` or the automatic one. `None` for an empty packet.
+    pub(crate) fn hear<P: AsRef<[f32]>>(
+        &mut self,
+        planes: &[P],
+        rate: u32,
+        by_hand: Option<f32>,
+    ) -> Option<Heard> {
+        let frames = planes.first().map_or(0, |p| p.as_ref().len());
         if frames == 0 || rate == 0 {
-            return;
+            return None;
         }
-        let dt = frames as f32 / rate as f32;
+        let seconds = frames as f32 / rate as f32;
         // RMS over all channels: steadier than the peak, closer to loudness.
         let mut sum = 0.0f64;
-        for plane in planes.iter() {
-            sum += plane
-                .iter()
+        for plane in planes {
+            sum += (plane.as_ref().iter())
                 .map(|&s| f64::from(s) * f64::from(s))
                 .sum::<f64>();
         }
@@ -172,38 +176,70 @@ impl Dsp {
             -100.0
         };
 
-        let window = ((FLOOR_WINDOW_S / dt) as usize).max(1);
+        let window = ((FLOOR_WINDOW_S / seconds) as usize).max(1);
         self.recent.push_back(db);
         while self.recent.len() > window {
             self.recent.pop_front();
         }
-        let floor_db = self.recent.iter().copied().fold(f32::INFINITY, f32::min);
-        self.level_db = db.max(self.level_db - LEVEL_FALL * dt).max(GATE_MIN_DB);
-        store(&shared.input_db, self.level_db);
-
-        let mode = shared.mode();
-        let threshold = match mode {
-            GateMode::Manual => load(&shared.manual_db),
-            GateMode::Auto | GateMode::Off => {
-                (floor_db + AUTO_MARGIN_DB).clamp(AUTO_RANGE.0, AUTO_RANGE.1)
-            }
-        };
-        if mode == GateMode::Auto {
-            store(&shared.threshold_db, threshold);
-        }
-        let threshold = if mode == GateMode::Off {
-            shared.threshold_db()
-        } else {
-            threshold
-        };
+        let threshold_db = by_hand.unwrap_or_else(|| {
+            let floor_db = self.recent.iter().copied().fold(f32::INFINITY, f32::min);
+            (floor_db + AUTO_MARGIN_DB).clamp(AUTO_RANGE.0, AUTO_RANGE.1)
+        });
 
         let was_open = self.hold > 0;
-        if db >= threshold || (was_open && db >= threshold - HYSTERESIS_DB) {
+        if db >= threshold_db || (was_open && db >= threshold_db - HYSTERESIS_DB) {
             self.hold = (HOLD_S * rate as f32) as u32;
         } else {
             self.hold = self.hold.saturating_sub(frames as u32);
         }
-        let open = self.hold > 0;
+        Some(Heard {
+            seconds,
+            db,
+            threshold_db,
+            open: self.hold > 0,
+        })
+    }
+}
+
+/// The gate's state on the audio thread.
+#[derive(Debug)]
+pub(crate) struct Dsp {
+    gain: f32,
+    detector: Detector,
+    level_db: f32,
+}
+
+impl Default for Dsp {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            detector: Detector::default(),
+            level_db: GATE_MIN_DB,
+        }
+    }
+}
+
+impl Dsp {
+    /// Gates one packet of planar float audio in place and updates `shared`.
+    pub(crate) fn process(&mut self, planes: &mut [&mut [f32]], rate: u32, shared: &GateLevels) {
+        let frames = planes.first().map_or(0, |p| p.len());
+        let mode = shared.mode();
+        let by_hand = match mode {
+            GateMode::Manual => Some(load(&shared.manual_db)),
+            GateMode::Auto => None,
+            GateMode::Off => Some(shared.threshold_db()),
+        };
+        let Some(heard) = self.detector.hear(planes, rate, by_hand) else {
+            return;
+        };
+        self.level_db = (heard.db)
+            .max(self.level_db - LEVEL_FALL * heard.seconds)
+            .max(GATE_MIN_DB);
+        store(&shared.input_db, self.level_db);
+        if mode == GateMode::Auto {
+            store(&shared.threshold_db, heard.threshold_db);
+        }
+        let open = heard.open;
         shared.open.store(open, Ordering::Relaxed);
 
         if mode == GateMode::Off {
@@ -287,12 +323,12 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
     drop(unsafe { Box::from_raw(data.cast::<Instance>()) });
 }
 
-unsafe extern "C" fn filter_audio(
-    data: *mut c_void,
-    audio: *mut sys::obs_audio_data,
-) -> *mut sys::obs_audio_data {
-    // SAFETY: data is our Instance, used shared; audio is live for the call.
-    let (instance, packet) = unsafe { (&*data.cast::<Instance>(), &mut *audio) };
+/// The channels of the packet an audio filter was given, and the sample
+/// rate.
+///
+/// # Safety
+/// libobs handed `packet` to a filter's `filter_audio`, which still runs.
+pub(crate) unsafe fn planes_mut(packet: &mut sys::obs_audio_data) -> (Vec<&mut [f32]>, u32) {
     // SAFETY: libobs' audio output exists while filters run.
     let (channels, rate) = unsafe {
         let output = sys::obs_get_audio();
@@ -301,16 +337,28 @@ unsafe extern "C" fn filter_audio(
             sys::audio_output_get_sample_rate(output),
         )
     };
-    let frames = packet.frames as usize;
     let mut planes: Vec<&mut [f32]> = Vec::with_capacity(channels);
-    for &plane in packet.data.iter().take(channels.min(packet.data.len())) {
+    for &plane in packet.data.iter().take(channels) {
         if plane.is_null() {
             break;
         }
         // SAFETY: libobs' audio is planar float; each plane of the packet
         // holds `frames` samples and is only ours during the call.
-        planes.push(unsafe { std::slice::from_raw_parts_mut(plane.cast::<f32>(), frames) });
+        planes.push(unsafe {
+            std::slice::from_raw_parts_mut(plane.cast::<f32>(), packet.frames as usize)
+        });
     }
+    (planes, rate)
+}
+
+unsafe extern "C" fn filter_audio(
+    data: *mut c_void,
+    audio: *mut sys::obs_audio_data,
+) -> *mut sys::obs_audio_data {
+    // SAFETY: data is our Instance, used shared; audio is live and only
+    // ours for the call.
+    let (instance, (mut planes, rate)) =
+        unsafe { (&*data.cast::<Instance>(), planes_mut(&mut *audio)) };
     if let Ok(mut dsp) = instance.dsp.lock() {
         dsp.process(&mut planes, rate, &instance.shared);
     }
