@@ -102,6 +102,7 @@ mod updates;
 mod vertical_preview;
 mod video_requests;
 mod viewers;
+mod visualizer_source;
 mod watch;
 mod wheel_source;
 mod widgets;
@@ -886,6 +887,7 @@ pub(crate) fn frame_sources(
         wheel_source::source_type(widgets.wheels.clone()),
         jar_source::source_type(widgets.names.clone()),
         scenery_source::source_type(),
+        visualizer_source::source_type(),
     ]
 }
 

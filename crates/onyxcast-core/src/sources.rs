@@ -33,6 +33,8 @@ pub const WHEEL_SOURCE: &str = "onyxcast_wheel";
 pub const JAR_SOURCE: &str = "onyxcast_jar";
 /// The libobs type id of the backgrounds and frames (registered by the UI).
 pub const SCENERY_SOURCE: &str = "onyxcast_scenery";
+/// The libobs type id of the audio visualizer (registered by the UI).
+pub const VISUALIZER_SOURCE: &str = "onyxcast_visualizer";
 
 /// A kind of source the user can add. Each one starts with sensible
 /// settings, which the user then changes in the Properties panel.
@@ -96,11 +98,13 @@ pub enum SourceKind {
     Jar,
     /// A moving background, or a frame around a camera or a game.
     Scenery,
+    /// Bars or waves that move with the sound.
+    Visualizer,
 }
 
 impl SourceKind {
     /// Every kind, in the order the UI offers them.
-    pub const ALL: [SourceKind; 28] = [
+    pub const ALL: [SourceKind; 29] = [
         SourceKind::Display,
         SourceKind::Window,
         SourceKind::Game,
@@ -129,6 +133,7 @@ impl SourceKind {
         SourceKind::Wheel,
         SourceKind::Jar,
         SourceKind::Scenery,
+        SourceKind::Visualizer,
     ];
 
     /// The name shown to the user and used for new sources.
@@ -162,6 +167,7 @@ impl SourceKind {
             SourceKind::Wheel => tr!("Spin Wheel"),
             SourceKind::Jar => tr!("The Jar"),
             SourceKind::Scenery => tr!("Background & Frame"),
+            SourceKind::Visualizer => tr!("Audio Visualizer"),
         }
     }
 
@@ -196,6 +202,7 @@ impl SourceKind {
             SourceKind::Wheel => "wheel",
             SourceKind::Jar => "jar",
             SourceKind::Scenery => "scenery",
+            SourceKind::Visualizer => "visualizer",
         }
     }
 
@@ -241,6 +248,7 @@ impl SourceKind {
             SourceKind::Wheel => tr!("chance decides what you do next"),
             SourceKind::Jar => tr!("fills up with every follower, sub and tip"),
             SourceKind::Scenery => tr!("moving backgrounds, frames for your camera"),
+            SourceKind::Visualizer => tr!("bars that move with your music"),
         }
     }
 
@@ -271,6 +279,7 @@ impl SourceKind {
                 | SourceKind::Wheel
                 | SourceKind::Jar
                 | SourceKind::Scenery
+                | SourceKind::Visualizer
         )
     }
 
@@ -278,8 +287,10 @@ impl SourceKind {
     /// bounding box would hide: the item's box gives way to a plain scale
     /// first (a colour fitted to the canvas by an older version, say).
     pub(crate) fn is_size_property(self, name: &str) -> bool {
-        matches!(self, SourceKind::Color | SourceKind::Scenery)
-            && matches!(name, "width" | "height")
+        matches!(
+            self,
+            SourceKind::Color | SourceKind::Scenery | SourceKind::Visualizer
+        ) && matches!(name, "width" | "height")
     }
 
     /// The kind `source` is of, if any. Kinds that share a libobs type, as
@@ -339,6 +350,7 @@ impl SourceKind {
             SourceKind::Wheel => WHEEL_SOURCE,
             SourceKind::Jar => JAR_SOURCE,
             SourceKind::Scenery => SCENERY_SOURCE,
+            SourceKind::Visualizer => VISUALIZER_SOURCE,
         }
     }
 
@@ -380,6 +392,10 @@ impl SourceKind {
             SourceKind::Scenery => Data::new()
                 .set_int("width", i64::from(width))
                 .set_int("height", i64::from(height)),
+            // A band over half of the canvas.
+            SourceKind::Visualizer => Data::new()
+                .set_int("width", i64::from(width / 2))
+                .set_int("height", i64::from(height / 5)),
             // A column as high as the canvas for the names to roll through.
             SourceKind::Credits => Data::new()
                 .set_int("width", i64::from(width / 2))

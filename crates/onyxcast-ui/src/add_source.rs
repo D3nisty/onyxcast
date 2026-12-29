@@ -456,6 +456,18 @@ fn guide(kind: SourceKind) -> Guide {
                 "Whole scenes in one look: the palette below the scene list opens the overlay designs."
             ),
         ),
+        K::Visualizer => (
+            C::Audio,
+            tr!(
+                "Bars, waves or a ring that move with the sound: for music breaks, the start, or around your logo. Painted by the graphics card."
+            ),
+            [
+                tr!("Add it and choose what it shows, with colours of your own."),
+                tr!("Choose what it moves with: everything viewers hear, or only your music."),
+                tr!("Drag it into place in the preview."),
+            ],
+            tr!("It follows how loud the sound is, so quiet music fills it too."),
+        ),
         K::VTubeStudio => (
             C::Camera,
             if MAC {

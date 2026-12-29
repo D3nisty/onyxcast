@@ -8,7 +8,7 @@ use rhai::{Dynamic, FLOAT, INT, Map};
 use serde_json::Value;
 
 /// The source kinds `add_source` takes (`onyxcast_core::SourceKind::id`).
-pub const SOURCE_KINDS: [&str; 28] = [
+pub const SOURCE_KINDS: [&str; 29] = [
     "display",
     "window",
     "game",
@@ -37,6 +37,7 @@ pub const SOURCE_KINDS: [&str; 28] = [
     "wheel",
     "jar",
     "scenery",
+    "visualizer",
 ];
 
 /// How a source fills its bounding box (`onyxcast_core::BoundsKind::name`).

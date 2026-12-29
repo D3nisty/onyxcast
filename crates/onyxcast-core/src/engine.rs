@@ -629,6 +629,7 @@ impl<'a> Engine<'a> {
                 engine.add_audio(channel, state, device);
             }
         }
+        onyxcast_obs::set_stream_track(engine.profile.stream.mixer());
         engine.open_collection(config.collection.clone());
         engine.publish_vertical();
         engine.apply_vertical();
@@ -1289,6 +1290,7 @@ impl<'a> Engine<'a> {
         self.profile_name = name;
         self.profile = profile;
         self.sync_stream_profile();
+        onyxcast_obs::set_stream_track(self.profile.stream.mixer());
         self.sync_loudness();
         self.emit(Event::Encoder(
             encoder_label(self.video_encoder_id()).into(),
@@ -1696,8 +1698,10 @@ impl<'a> Engine<'a> {
         // Held at a point of their own: these sources get their size only
         // with their first picture, and some change it.
         let place = match kind {
-            // Where subtitles belong.
-            SourceKind::Captions => Some((0.95, onyxcast_obs::align::BOTTOM)),
+            // Where subtitles belong, and bars stand.
+            SourceKind::Captions | SourceKind::Visualizer => {
+                Some((0.95, onyxcast_obs::align::BOTTOM))
+            }
             SourceKind::Timer
             | SourceKind::Credits
             | SourceKind::Counter

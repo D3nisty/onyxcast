@@ -56,7 +56,8 @@ fn role(kind: Option<SourceKind>) -> Role {
             | K::LolHistory
             | K::Train
             | K::Wheel
-            | K::Jar,
+            | K::Jar
+            | K::Visualizer,
         ) => Role::Decoration,
         _ => Role::Content,
     }
