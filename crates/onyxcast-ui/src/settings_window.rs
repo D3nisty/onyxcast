@@ -1585,6 +1585,7 @@ fn save(shell: &Shell) {
     crate::alerts::update_goal(shell);
     crate::camera::hotkeys_changed(shell);
     crate::soundboard::show(shell);
+    crate::giveaway::show(shell);
     crate::remote::set_port(shell, port);
     crate::captions::set_hidden(shell, &w.get_captions_hidden());
     let streaming = *shell.live.stream.borrow() != StreamState::Idle;

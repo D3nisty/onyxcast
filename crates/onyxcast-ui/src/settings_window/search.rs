@@ -215,7 +215,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("Streamlabs token"), "streamlabs", &["tips", "donations", "socket api", "token"]),
     entry(Tab::Accounts, ACCOUNTS, tr_noop!("StreamElements JWT"), "streamelements", &["tips", "donations", "jwt", "token"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts"), "alerts", &["notifications", "test alert", "on stream", "popup"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Alerts for each event"), "alert-events", &["show for", "follows", "subs", "resubs", "gifted subs", "cheers", "bits", "raids", "tips", "Channel points", "redemptions", "events", "steps", "text", "own look"]),
+    entry(Tab::Accounts, ALERTS, tr_noop!("Alerts for each event"), "alert-events", &["show for", "follows", "subs", "resubs", "gifted subs", "cheers", "bits", "raids", "tips", "Channel points", "redemptions", "Giveaway winners", "giveaway", "raffle", "gewinnspiel", "events", "steps", "text", "own look"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Default look and sound"), "alert-events", &["alert duration", "seconds", "how long", "alert position", "Position", "top", "centre", "center", "bottom", "font", "Text size", "Text colour", "color", "animation", "fade", "slide", "pop"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts shown in"), "alert-shown-in", &["alerts only in the stream", "only in the recording", "selective recording", "clean recording", "saubere aufnahme"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alert picture or video"), "alert-events", &["alert image", "Picture or video", "gif", "png", "webm", "picture", "animation"]),

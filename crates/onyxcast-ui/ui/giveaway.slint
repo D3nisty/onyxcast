@@ -1,0 +1,236 @@
+// The Giveaway panel (docs/concept.md §5.56): what viewers write to take
+// part, who does, and who wins. Rust (src/giveaway.rs) has the list; the
+// settings are saved as they are changed.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, TextField, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Heading, Hint, Label, Problem } from "acts.slint";
+import { App, GiveawayRow } from "app.slint";
+
+component EntryLine inherits HorizontalLayout {
+    in property <GiveawayRow> item;
+    spacing: Theme.space-xs;
+    accessible-role: list-item;
+    accessible-label: root.item.name + ", " + root.item.platform + (root.item.won ? ", " + @tr("was drawn") : "");
+    Text {
+        min-width: 0px;
+        text: root.item.name;
+        color: root.item.won ? Theme.fg-muted : Theme.fg-primary;
+        font-size: Theme.size-md;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.item.is-sub: Text {
+        text: Icons.star;
+        font-family: Theme.family-icon;
+        color: Theme.accent;
+        font-size: Theme.size-sm;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.item.won: Text {
+        text: Icons.gift;
+        font-family: Theme.family-icon;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Label {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        text: root.item.platform;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+component WinnerCard inherits Rectangle {
+    background: Theme.accent.with-alpha(0.22);
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.accent;
+    accessible-role: groupbox;
+    accessible-label: @tr("Winner: {}", App.give-winner);
+    VerticalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-xs;
+        Label {
+            text: @tr("Winner");
+        }
+        Text {
+            min-width: 0px;
+            text: App.give-winner;
+            color: Theme.fg-primary;
+            font-size: Theme.size-lg;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        if App.give-winner-note != "": Hint {
+            text: App.give-winner-note;
+        }
+        if App.give-said.length == 0: Hint {
+            text: @tr("Has written nothing since. What they write in the chat shows here.");
+        }
+        for line in App.give-said: Text {
+            min-width: 0px;
+            text: line;
+            color: Theme.fg-primary;
+            font-size: Theme.size-sm;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component GiveawayPanel inherits Panel {
+    title: @tr("GIVEAWAY");
+
+    if App.give-problem != "": Problem {
+        text: App.give-problem;
+    }
+
+    // Always in the same place, however long the list is.
+    if App.give-runs: HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            horizontal-stretch: 1;
+            icon: Icons.gift;
+            text: App.give-winner == "" ? @tr("Draw a winner") : @tr("Draw another");
+            tooltip: App.give-winner == "" ? @tr("Ends the entries and draws one of them") : @tr("Draws somebody else; nobody wins twice");
+            show-text: true;
+            primary: App.give-winner == "";
+            enabled: App.give-can-draw;
+            clicked => {
+                App.give-draw();
+            }
+        }
+        Button {
+            icon: App.give-open ? Icons.lock : Icons.unlock;
+            text: App.give-open ? @tr("Take no more entries") : @tr("Take entries again");
+            tooltip: self.text;
+            clicked => {
+                App.give-set-open(!App.give-open);
+            }
+        }
+        Button {
+            icon: Icons.close;
+            text: @tr("End the giveaway");
+            tooltip: self.text;
+            clicked => {
+                App.give-end();
+            }
+        }
+    }
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        // An open list is brought into view.
+        function reveal(top: length, height: length) {
+            self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+        }
+
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            if !App.give-runs: VerticalLayout {
+                spacing: Theme.space-xs;
+                Label {
+                    text: @tr("What viewers write to take part");
+                }
+                TextField {
+                    label: @tr("What viewers write to take part");
+                    text <=> App.give-keyword;
+                    edited(text) => {
+                        App.set-give-keyword(text);
+                    }
+                }
+                Toggle {
+                    text: @tr("Only subscribers take part");
+                    checked: App.give-subs-only;
+                    controlled: true;
+                    toggled => {
+                        App.set-give-flag("subs-only", !App.give-subs-only);
+                    }
+                }
+                if !App.give-subs-only: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("A subscriber's chances");
+                    }
+                    Choice {
+                        label: @tr("A subscriber's chances");
+                        options: App.give-lucks;
+                        current: App.give-luck;
+                        opened(top, height) => {
+                            scroll.reveal(top, height);
+                        }
+                        chosen(place) => {
+                            App.set-give-luck(place);
+                        }
+                    }
+                }
+                if App.give-subs-only || App.give-luck != 0: Hint {
+                    text: @tr("Where paying viewers have an advantage, some countries count it as gambling.");
+                }
+                Toggle {
+                    text: @tr("Say it in the chat");
+                    checked: App.give-announce;
+                    controlled: true;
+                    toggled => {
+                        App.set-give-flag("announce", !App.give-announce);
+                    }
+                }
+                Hint {
+                    text: App.give-announce ? @tr("When it starts and who won is written in the chat, with your name.") : @tr("Nothing is written in the chat. Tell your viewers what to write.");
+                }
+                Hint {
+                    text: App.give-stream;
+                }
+                Button {
+                    icon: Icons.play;
+                    text: @tr("Start the giveaway");
+                    show-text: true;
+                    primary: true;
+                    enabled: App.give-can-start;
+                    clicked => {
+                        App.give-start();
+                    }
+                }
+            }
+
+            if App.give-runs && App.give-winner != "": WinnerCard { }
+            if App.give-runs: VerticalLayout {
+                padding-top: Theme.space-xs;
+                spacing: 2px;
+                Heading {
+                    text: App.give-count;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: self.text;
+                }
+                Hint {
+                    text: App.give-open ? @tr("Viewers write {} in the chat.", App.give-keyword) : @tr("Nobody can enter any more.");
+                }
+            }
+            if App.give-runs: VerticalLayout {
+                spacing: 2px;
+                for entry in App.give-entries: EntryLine {
+                    item: entry;
+                }
+                if App.give-more != "": Label {
+                    text: App.give-more;
+                }
+            }
+        }
+    }
+}

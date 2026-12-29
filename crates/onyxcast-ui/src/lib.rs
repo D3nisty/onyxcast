@@ -42,6 +42,7 @@ mod emotes;
 mod enhanced;
 mod filters;
 mod fonts;
+mod giveaway;
 mod groups;
 mod guests;
 mod highlights;
@@ -232,6 +233,7 @@ pub(crate) struct Shell {
     /// Videos viewers ask for.
     video_requests: video_requests::State,
     soundboard: soundboard::State,
+    giveaway: giveaway::State,
     captions: captions::Captions,
     /// The right-click menu and the Rename dialog.
     menus: context_menu::Menus,
@@ -481,6 +483,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         highlights: highlights::State::default(),
         video_requests: video_requests::State::default(),
         soundboard: soundboard::State::default(),
+        giveaway: giveaway::State::default(),
         captions,
         menus: context_menu::Menus::default(),
         notices: notices::Notices::default(),
@@ -835,6 +838,7 @@ impl Shell {
         highlights::refresh_texts(self);
         video_requests::refresh_texts(self);
         soundboard::refresh_texts(self);
+        giveaway::refresh_texts(self);
         captions::refresh_texts(self);
         // The mixer's levels: a decimal comma in German.
         live::refresh_texts(self);
@@ -1001,6 +1005,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     highlights::bind_app(shell, app);
     video_requests::bind_app(shell, app);
     soundboard::bind_app(shell, app);
+    giveaway::bind_app(shell, app);
     captions::bind_app(app);
     undo::bind_app(shell, app);
     properties::bind_app(shell, app);

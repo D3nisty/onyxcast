@@ -78,6 +78,7 @@ pub(crate) fn event_name(event: AlertEvent) -> &'static str {
         AlertEvent::Raid => tr!("Raids"),
         AlertEvent::Tip => tr!("Tips"),
         AlertEvent::Redemption => tr!("Channel points"),
+        AlertEvent::Giveaway => tr!("Giveaway winners"),
     }
 }
 
@@ -234,7 +235,7 @@ fn unit(event: AlertEvent) -> &'static str {
         AlertEvent::Cheer => tr!("bits"),
         AlertEvent::Raid => tr!("viewers"),
         AlertEvent::Tip => tr!("amount"),
-        AlertEvent::Follow | AlertEvent::Sub | AlertEvent::Redemption => "",
+        AlertEvent::Follow | AlertEvent::Sub | AlertEvent::Redemption | AlertEvent::Giveaway => "",
     }
 }
 

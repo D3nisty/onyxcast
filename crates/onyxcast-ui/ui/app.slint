@@ -183,7 +183,16 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, watch-channels, watch-player, watch-chat, plugin, browser }
+// Somebody who takes part in a giveaway (docs/concept.md §5.56).
+export struct GiveawayRow {
+    name: string,
+    // "Twitch", if there are several chats.
+    platform: string,
+    is-sub: bool,
+    won: bool,
+}
+
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -1060,6 +1069,39 @@ export global App {
     callback set-video-place(int);
     // true: the slider was let go.
     callback set-video-volume(float, bool);
+    // The Giveaway panel (src/giveaway.rs).
+    // There is one: viewers can take part, or could until now.
+    in property <bool> give-runs;
+    in property <bool> give-open;
+    in-out property <string> give-keyword;
+    // There is something to write.
+    in property <bool> give-can-start;
+    in property <bool> give-subs-only;
+    in property <[string]> give-lucks;
+    in property <int> give-luck;
+    in property <bool> give-announce;
+    // Whether the stream shows the winner, in words.
+    in property <string> give-stream;
+    // No chat to read; empty: there is one.
+    in property <string> give-problem;
+    // "12 take part", the latest of them, and "and 40 more".
+    in property <string> give-count;
+    in property <[GiveawayRow]> give-entries;
+    in property <string> give-more;
+    in property <bool> give-can-draw;
+    // Empty: nobody was drawn yet.
+    in property <string> give-winner;
+    in property <string> give-winner-note;
+    // What the winner wrote since, "I'm here!", and after how long.
+    in property <[string]> give-said;
+    callback give-start();
+    callback give-set-open(bool);
+    callback give-draw();
+    callback give-end();
+    callback set-give-keyword(string);
+    callback set-give-flag(string, bool);
+    callback set-give-luck(int);
+
     // The Soundboard panel (src/soundboard.rs), by SoundRow.id.
     in property <[SoundRow]> sounds;
     // Any of them.

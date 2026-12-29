@@ -92,6 +92,27 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
     }
 }
 
+/// Shows who won a giveaway, if the user wants alerts for that.
+pub(crate) fn won(shell: &Shell, name: &str) {
+    let event = AlertEvent::Giveaway;
+    let words = AlertWords {
+        name: name.to_owned(),
+        ..AlertWords::default()
+    };
+    let alert = {
+        let settings = shell.settings.borrow();
+        let alerts = &settings.alerts;
+        alerts.wants(event, 0.0).then(|| {
+            let view = view(shell, alerts, Some(event), None, &words);
+            let say = say(alerts, Some(event), 0.0, &view, &words);
+            Next { view, say }
+        })
+    };
+    if let Some(alert) = alert {
+        enqueue(shell, alert);
+    }
+}
+
 /// Shows a sample alert with these settings: the default look (`None`), or
 /// an event's, at one of its steps.
 pub(crate) fn test(

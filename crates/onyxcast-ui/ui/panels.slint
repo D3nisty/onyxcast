@@ -19,6 +19,7 @@ import { GuestsPanel } from "guests.slint";
 import { HighlightsPanel } from "highlights.slint";
 import { VideoRequestsPanel } from "videos.slint";
 import { SoundboardPanel } from "sounds.slint";
+import { GiveawayPanel } from "giveaway.slint";
 import { MediaBar } from "media.slint";
 import { CaptionsPanel } from "captions.slint";
 import { ViewerCount } from "viewers.slint";
@@ -2496,6 +2497,11 @@ export component PanelContent inherits Rectangle {
         chrome: false;
     }
     if root.panel.kind == PanelKind.video-requests: VideoRequestsPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+    }
+    if root.panel.kind == PanelKind.giveaway: GiveawayPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;

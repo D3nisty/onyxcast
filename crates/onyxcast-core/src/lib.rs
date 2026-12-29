@@ -33,6 +33,7 @@ mod destinations;
 mod engine;
 mod enhanced;
 mod file_codec;
+mod giveaway;
 mod guests;
 mod item_hotkeys;
 pub use engine::{Handle, handle_at};
@@ -102,6 +103,7 @@ pub use enhanced::{
     EnhancedService, EnhancedSettings, MAX_ENHANCED_KBPS, MAX_QUALITIES, MIN_ENHANCED_KBPS,
     StreamQuality,
 };
+pub use giveaway::GiveawaySettings;
 pub use guests::{
     GuestInfo, GuestLink, GuestOptions, GuestQuality, GuestSettings, GuestSound, MAX_NEW_GUESTS,
     clean_guest_name,
