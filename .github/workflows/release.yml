@@ -1,27 +1,58 @@
 # Test and beta versions for testers (docs/concept.md §8.4).
 #
 # Pushing a tag `v<version>` (the workspace version in Cargo.toml, e.g.
-# v0.2.0-beta.1) builds the tester zip and the installer with
-# `cargo xtask package` and publishes them as a GitHub release. A version with a suffix (`-beta.1`,
+# v0.2.0-beta.1) builds the packages with `cargo xtask package`, for Windows
+# the zip and the installer, for each kind of Mac a disk image, and
+# publishes them as one GitHub release. A version with a suffix (`-beta.1`,
 # `-rc.1`) becomes a pre-release.
+#
+# Started by hand (Actions, Release, Run workflow) it only builds them: they
+# are kept with the run for a few days, and nothing is published.
 
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   package:
-    runs-on: windows-latest
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            runner: windows-latest
+            files: |
+              target/dist/Onyxcast-*-setup.exe
+              target/dist/Onyxcast-*-win64.zip
+          - name: macos-arm64
+            runner: macos-latest
+            files: target/dist/Onyxcast-*-macos-arm64.dmg
+          - name: macos-x64
+            runner: macos-15-intel
+            files: target/dist/Onyxcast-*-macos-x64.dmg
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Check the tag against the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match the version $version in Cargo.toml"
+            exit 1
+          fi
 
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
@@ -32,20 +63,10 @@ jobs:
         uses: actions/cache@v6
         with:
           path: third_party/obs
-          key: libobs-${{ hashFiles('crates/onyxcast-obs-sys/obs-pin.toml') }}
+          key: libobs-${{ matrix.name }}-${{ hashFiles('crates/onyxcast-obs-sys/obs-pin.toml') }}
 
       - name: Fetch libobs
         run: cargo xtask fetch-obs
-
-      - name: Check the tag against the version
-        shell: bash
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME does not match the version $version in Cargo.toml"
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       # One crate at a time: the windows' generated code and the interface take
       # gigabytes each, and together the runner's memory could run out.
@@ -53,10 +74,35 @@ jobs:
         run: cargo test --workspace -j 1
 
       - name: Package
+        env:
+          CARGO_BUILD_JOBS: 1
         run: cargo xtask package
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          # They are packed already.
+          compression-level: 0
+          retention-days: 5
+
+  # Only once every package is there: a release is never half.
+  publish:
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+
       - name: Publish
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -65,10 +111,10 @@ jobs:
             echo "$GITHUB_REF_NAME is published already"
             exit 0
           fi
+          version="${GITHUB_REF_NAME#v}"
           flags=""
-          case "$VERSION" in *-*) flags="--prerelease" ;; esac
-          notes="docs/releases/$VERSION.md"
+          case "$version" in *-*) flags="--prerelease" ;; esac
+          notes="docs/releases/$version.md"
           if [ -f "$notes" ]; then flags="$flags --notes-file $notes"; else flags="$flags --generate-notes"; fi
-          gh release create "$GITHUB_REF_NAME" "target/dist/Onyxcast-$VERSION-setup.exe" \
-            "target/dist/Onyxcast-$VERSION-win64.zip" \
-            --title "Onyxcast $VERSION" $flags
+          ls -l packages
+          gh release create "$GITHUB_REF_NAME" packages/* --title "Onyxcast $version" $flags
