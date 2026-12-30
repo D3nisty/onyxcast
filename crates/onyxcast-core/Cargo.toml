@@ -8,6 +8,8 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Says how zip packs: in Rust (miniz), no C library.
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 log = "0.4.35"
 onyxcast-i18n.workspace = true
 onyxcast-obs.workspace = true
@@ -15,6 +17,8 @@ onyxcast-remote.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1.2.3"
+# The backup file (src/backup). 6 is the newest that brings nothing else.
+zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }

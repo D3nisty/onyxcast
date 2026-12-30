@@ -115,6 +115,14 @@ pub(crate) fn stop(shell: &Shell) {
     shell.tray.quit.borrow_mut().take();
 }
 
+/// Ends the app as closing the main window does.
+pub(crate) fn quit(shell: &Shell) {
+    let quit = shell.tray.quit.borrow().clone();
+    if let Some(quit) = quit {
+        quit();
+    }
+}
+
 /// Makes the icon or takes it away, as the settings say.
 fn apply(shell: &Shell) {
     let state = &shell.tray;
@@ -139,14 +147,7 @@ fn apply(shell: &Shell) {
         icon.on_record(|| defer(record));
         icon.on_replay(|| defer(|shell| app(shell).invoke_toggle_replay()));
         icon.on_save_replay(|| defer(|shell| app(shell).invoke_save_replay()));
-        icon.on_quit(|| {
-            defer(|shell| {
-                let quit = shell.tray.quit.borrow().clone();
-                if let Some(quit) = quit {
-                    quit();
-                }
-            });
-        });
+        icon.on_quit(|| defer(quit));
         *state.icon.borrow_mut() = Some(icon);
     }
     update(shell);

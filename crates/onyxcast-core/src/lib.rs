@@ -21,6 +21,7 @@
 mod alert_card;
 mod alert_look;
 mod alert_text;
+mod backup;
 mod bandwidth;
 mod bot;
 mod camera_settings;
@@ -75,6 +76,11 @@ pub use alert_look::{
 };
 pub use alert_text::{
     AlertRun, AlertWords, MAX_ALERT_TEXT, MAX_VALUE, clean as clean_alert_text, fill_placeholders,
+};
+pub use backup::{
+    BackupContents, BackupError, LeftOut, LeftOutWhy, Restored, SavedBackup, Survey,
+    cancel_restore, finish_restore, pending_restore, read_backup, save_backup, stage_backup,
+    survey_backup, zip_file,
 };
 pub use bandwidth::{
     BANDWIDTH_TEST_KBPS, BandwidthTest, BandwidthTestError, BandwidthTestState, TWITCH,

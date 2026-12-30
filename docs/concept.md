@@ -1217,6 +1217,20 @@ Circle something or point an arrow at it while the viewers watch, as sports comm
 - The strokes are only in memory, and so is the mode. Tool, colour, thickness and time are saved in `settings.toml` under `[drawing]`.
 - **Testing:** `cargo test -p onyxcast-obs --test drawing -- --ignored` reads lines back from the program's picture.
 
+### 5.63 Backup
+
+Everything the user set up goes into one file and comes back from it, also on another PC. Settings → General → Backup; one window for both (`ui/backup.slint`, `src/backup.rs`), the work is in `onyxcast-core/src/backup.rs`.
+
+- **In the file** (a zip): settings, profiles, scene collections, layouts, own themes with their fonts, plugins and what they saved, mixer filters, the added sounds, the widgets' numbers and names, raids, stream reports and League matches. It is a list, so anything new in the app's folder stays out until somebody adds it there.
+- **Not in it:** passwords, stream keys and logins, which are in the system's password store; browser data with its cookies, logs, downloads, the speech recognition; the addresses of the browser docks, which often are a login of their own. The addresses of browser sources, guests and stream servers do stay in the scenes and profiles, and some work like a password, so the window says to keep the file to oneself.
+- **The scenes' files:** pictures, videos, sounds and texts go along unless switched off. Folders, files of more than 2 GB and other kinds of files (such as VST plugins, which are programs) stay out and are named. When restoring, a file that is still at its old path with the same size is used there; the others go to `media/<date and time>` in the app's folder, and the scenes point to them. What is gone shows up in the Missing files window (§5.48).
+- **Saving** runs on a thread, into a file with another name that gets the right one only at the end.
+- **Restoring** reads the file, says what is in it and asks. Then it unpacks beside the files in use and checks everything; the exchange is at the next start, before anything is loaded, because the running app would write its own state over it. "Restart now" does that at once, "Later" leaves it, "Don't restore" forgets it. Not while a stream, a recording, the replay buffer or the virtual camera runs.
+- **Nothing is deleted:** the files from before move to `before-restore-<date>` in the app's folder. A list of the moves is written first (`restore/swap.json`), so an exchange that fails or is cut off is turned back, if need be at the next start.
+- **The file isn't trusted:** only names from the list, no paths that lead out, no links, no reserved names, limits for the number and size of files, counted while unpacking. A newer format is refused, an older app version is fine.
+- **Between Windows and macOS** it works too; captures and devices have to be added anew (§8.6).
+- **Testing:** in debug builds `ONYXCAST_PICK_FILE` stands in for both file dialogs. The app that takes over after "Restart now" has `ONYXCAST_RESTARTED` set and waits up to 10 seconds until the old one has ended.
+
 ### 5.64 Checklist before going live
 
 "Go Live" first looks for the mistakes streamers make most often, and asks in a small dialog only if it finds one or the user has points of their own; otherwise the stream starts at once. What counts as a mistake is decided in `onyxcast-core/src/checklist.rs`, a function from what is known to a list of points; `src/checklist.rs` collects what is known and shows the dialog (`ui/checklist.slint`).
@@ -1482,3 +1496,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-30 | **In-game overlay** (§5.61): a window of our own above borderless games instead of drawing inside the game, which is what cheats do and gets accounts banned. Not kept out of recordings for the same reason. |
 | 2026-12-30 | **Drawing** (§5.62) on an output channel above everything, painted from points by the graphics card, instead of a source in a scene with a picture that is uploaded: it stays when the scene changes, never changes a collection, and costs nothing while nothing is drawn. In studio mode one draws on the live side, because the viewers see it at once. |
 | 2026-12-30 | **Checklist before going live** (§5.64): on at first, but silent unless it finds something, and unknown counts as fine: a dialog that is often wrong is clicked away unread. Only for clicks in the app; a hotkey or a Stream Deck must work without anybody looking at a window. |
+| 2026-12-30 | **Backup** (§5.63) as a list of what goes in instead of the whole folder: cookies, logins and logs can't slip into a file that people send around. Restored at the next start instead of at once, as the running app has the files open; the files from before are kept, not deleted. |

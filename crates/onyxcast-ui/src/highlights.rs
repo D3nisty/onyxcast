@@ -290,15 +290,19 @@ fn change_look(shell: &Shell, done: bool, change: impl FnOnce(&mut ClipLook)) {
 }
 
 pub(crate) fn open_folder(shell: &Shell) {
-    let folder = folder(shell);
+    show_folder(shell, &folder(shell));
+}
+
+/// Shows a folder in Explorer or the Finder.
+pub(crate) fn show_folder(shell: &Shell, folder: &Path) {
     // Explorer opens Documents for a folder that isn't there.
-    let opened = std::fs::create_dir_all(&folder).and_then(|()| {
+    let opened = std::fs::create_dir_all(folder).and_then(|()| {
         std::process::Command::new(if cfg!(windows) {
             "explorer.exe"
         } else {
             "/usr/bin/open"
         })
-        .arg(&folder)
+        .arg(folder)
         .spawn()
     });
     if let Err(err) = opened {

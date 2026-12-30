@@ -1,0 +1,279 @@
+// The window for saving a backup of everything and reading one in again
+// (docs/concept.md §5.63), opened from Settings → General. Rust
+// (src/backup.rs) does the work.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Os, Toggle } from "widgets.slint";
+import { Heading, Hint, Problem } from "acts.slint";
+
+export struct BackupLine {
+    name: string,
+    detail: string,
+}
+
+component Line inherits VerticalLayout {
+    in property <BackupLine> line;
+    spacing: 1px;
+    Text {
+        min-width: 0px;
+        text: root.line.name;
+        color: Theme.fg-primary;
+        font-size: Theme.size-md;
+        overflow: elide;
+    }
+    Text {
+        min-width: 0px;
+        text: root.line.detail;
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        wrap: word-wrap;
+    }
+}
+
+export component BackupWindow inherits Window {
+    // "save", "restore" (what a file has in it), "waiting" (for the next
+    // start) or "restored".
+    in property <string> page;
+    // Saving: the scenes' files too, and how many and how big these are.
+    in property <bool> media: true;
+    in property <string> media-text;
+    // What stays out, and why.
+    in property <[BackupLine]> left-out;
+    // Restoring: what is in the file.
+    in property <[BackupLine]> facts;
+    // From a PC with the other system.
+    in property <bool> other-system;
+    // The file can be read in.
+    in property <bool> usable;
+    // When the backup was made that waits or was restored.
+    in property <string> made;
+    // The folder with the files from before; empty if there were none.
+    in property <string> before;
+    // Work goes on, so much of it is done (0 to 1).
+    in property <bool> busy;
+    in property <float> part;
+    // What came of it, and whether it went wrong.
+    in property <string> result;
+    in property <bool> failed;
+    callback choose-media(bool);
+    callback save();
+    callback stop();
+    callback choose-file();
+    callback restore();
+    callback restart();
+    callback cancel-restore();
+    callback open-folder();
+    callback close-window();
+
+    title: root.page == "save" ? @tr("Save a backup") : @tr("Restore a backup");
+    preferred-width: 520px;
+    preferred-height: 480px;
+    min-width: 340px;
+    min-height: 280px;
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-sm;
+
+            scroll := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, content.preferred-height);
+                content := VerticalLayout {
+                    width: scroll.visible-width;
+                    padding-right: 12px;
+                    spacing: Theme.space-sm;
+                    alignment: start;
+
+                    // Saving ----------------------------------------------------------
+                    if root.page == "save": Hint {
+                        text: @tr("Everything you set up in Onyxcast, in one file: settings, profiles, scene collections, layouts, themes, plugins, what the widgets count, your raids and stream reports. For another PC, or in case something breaks.");
+                    }
+                    if root.page == "save": Problem {
+                        text: @tr("Keep the file to yourself. Passwords, stream keys and logins are not in it. But the addresses of browser sources, guests and stream servers are, and some of them work like a password.");
+                    }
+                    if root.page == "save": Toggle {
+                        text: @tr("Also the pictures, videos and sounds my scenes use");
+                        controlled: true;
+                        checked: root.media;
+                        enabled: !root.busy;
+                        toggled => {
+                            root.choose-media(!root.media);
+                        }
+                    }
+                    if root.page == "save" && root.media: Hint {
+                        text: root.media-text;
+                    }
+                    if root.page == "save" && root.left-out.length > 0: Heading {
+                        text: @tr("Not in the backup");
+                    }
+                    if root.page == "save": VerticalLayout {
+                        spacing: Theme.space-xs;
+                        for entry in root.left-out: Line {
+                            line: entry;
+                        }
+                    }
+
+                    // What is in the file ---------------------------------------------
+                    if root.page == "restore": VerticalLayout {
+                        spacing: Theme.space-xs;
+                        for entry in root.facts: Line {
+                            line: entry;
+                        }
+                    }
+                    if root.page == "restore" && root.usable && root.other-system: Problem {
+                        text: Os.mac ? @tr("This backup was made on Windows. Screen, window and game captures, cameras and audio devices have to be added anew.") : @tr("This backup was made on a Mac. Screen, window and game captures, cameras and audio devices have to be added anew.");
+                    }
+                    if root.page == "restore" && root.usable: Problem {
+                        text: @tr("The backup replaces everything you have set up here. Nothing is deleted: what is there now moves to a folder “before-restore” with the date, in Onyxcast's folder.");
+                    }
+                    if root.page == "restore" && root.usable: Hint {
+                        text: @tr("Only use a backup of your own: its scenes can open web pages.");
+                    }
+
+                    // Waiting for the next start --------------------------------------
+                    if root.page == "waiting": Heading {
+                        text: @tr("The backup is ready");
+                    }
+                    if root.page == "waiting": Text {
+                        text: @tr("The backup from {} is checked and unpacked. It takes effect when Onyxcast starts the next time. Until then everything stays as it is.", root.made);
+                        color: Theme.fg-primary;
+                        font-size: Theme.size-md;
+                        wrap: word-wrap;
+                    }
+
+                    // After it --------------------------------------------------------
+                    if root.page == "restored": Heading {
+                        text: @tr("Your backup is restored");
+                    }
+                    if root.page == "restored": Text {
+                        text: @tr("Everything is as it was on {}. If this is another PC, set these up again, as they are never in a backup:", root.made);
+                        color: Theme.fg-primary;
+                        font-size: Theme.size-md;
+                        wrap: word-wrap;
+                    }
+                    if root.page == "restored": VerticalLayout {
+                        spacing: Theme.space-xs;
+                        for entry in root.facts: Line {
+                            line: entry;
+                        }
+                    }
+                    if root.page == "restored" && root.before != "": Hint {
+                        text: @tr("What was here before is in the folder “{}”. If all is well, you can delete it.", root.before);
+                    }
+                }
+            }
+
+            if root.busy: Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.bg-raised;
+                accessible-role: progress-indicator;
+                accessible-label: root.title;
+                accessible-value-minimum: 0;
+                accessible-value-maximum: 100;
+                accessible-value: round(root.part * 100);
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * clamp(root.part, 0, 1);
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+            }
+            if root.result != "": Text {
+                text: root.result;
+                color: root.failed ? Theme.live : Theme.fg-primary;
+                font-size: Theme.size-md;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                if root.page == "restore": Button {
+                    icon: Icons.folder;
+                    text: @tr("Choose another file…");
+                    tooltip: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.choose-file();
+                    }
+                }
+                if root.page == "restored": Button {
+                    icon: Icons.folder;
+                    text: @tr("Open Onyxcast's folder");
+                    tooltip: self.text;
+                    clicked => {
+                        root.open-folder();
+                    }
+                }
+                if root.page == "waiting": Button {
+                    text: @tr("Don't restore");
+                    tooltip: @tr("Forgets the backup again; the file stays");
+                    clicked => {
+                        root.cancel-restore();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if root.busy: Button {
+                    text: @tr("Cancel");
+                    clicked => {
+                        root.stop();
+                    }
+                }
+                if !root.busy && root.page == "waiting": Button {
+                    text: @tr("Later");
+                    clicked => {
+                        root.close-window();
+                    }
+                }
+                if !root.busy && root.page != "waiting": Button {
+                    text: @tr("Close");
+                    clicked => {
+                        root.close-window();
+                    }
+                }
+                if !root.busy && root.page == "save": Button {
+                    text: @tr("Save…");
+                    primary: true;
+                    clicked => {
+                        root.save();
+                    }
+                }
+                if !root.busy && root.page == "restore": Button {
+                    text: @tr("Restore");
+                    primary: true;
+                    enabled: root.usable;
+                    clicked => {
+                        root.restore();
+                    }
+                }
+                if root.page == "waiting": Button {
+                    text: @tr("Restart now");
+                    primary: true;
+                    clicked => {
+                        root.restart();
+                    }
+                }
+            }
+        }
+    }
+}

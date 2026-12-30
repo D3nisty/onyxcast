@@ -70,6 +70,40 @@ fn stamp() -> String {
     }
 }
 
+/// Set for the copy that takes over from one that restarts (a restored
+/// backup, docs/concept.md §5.63).
+#[cfg(any(windows, target_os = "macos"))]
+const RESTARTED: &str = "ONYXCAST_RESTARTED";
+
+/// The lock that makes this the only copy; `None` if another one runs. One
+/// that restarts holds it until it has ended, and its files with it.
+#[cfg(any(windows, target_os = "macos"))]
+fn claim(name: &str) -> std::io::Result<Option<onyxcast_obs::InstanceLock>> {
+    let mut tries = if std::env::var_os(RESTARTED).is_some() {
+        100
+    } else {
+        0
+    };
+    loop {
+        match onyxcast_obs::claim_instance(name) {
+            Ok(None) if tries > 0 => tries -= 1,
+            claimed => return claimed,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Starts the next copy, which waits until this one has ended.
+#[cfg(any(windows, target_os = "macos"))]
+fn start_again() {
+    let started = std::env::current_exe()
+        .and_then(|exe| std::process::Command::new(exe).env(RESTARTED, "1").spawn());
+    match started {
+        Ok(_) => log::info!("starting again"),
+        Err(err) => log::error!("cannot start again: {err}"),
+    }
+}
+
 /// Opens the window, once per settings folder: a second start brings the
 /// running one forward and ends (docs/concept.md §3).
 #[cfg(any(windows, target_os = "macos"))]
@@ -79,7 +113,7 @@ fn run_window() -> ExitCode {
         .as_ref()
         .map_or_else(String::new, |d| d.display().to_string());
     let name = onyxcast_obs::instance_name(&key);
-    let lock = match onyxcast_obs::claim_instance(&name) {
+    let lock = match claim(&name) {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
             // Restoring it is the user's own action: they started us.
@@ -122,7 +156,12 @@ fn run_window() -> ExitCode {
         log::warn!("a second start will not bring this one forward: {err}");
     }
     match onyxcast_ui::run(onyxcast_core::CoreConfig::default()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            if onyxcast_ui::wants_restart() {
+                start_again();
+            }
+            ExitCode::SUCCESS
+        }
         Err(err) => {
             log::error!("{err}");
             ExitCode::FAILURE

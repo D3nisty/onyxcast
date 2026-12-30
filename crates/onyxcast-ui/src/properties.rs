@@ -758,6 +758,8 @@ pub(crate) enum Picks {
     Files,
     /// A file to save to.
     NewFile,
+    /// The same with a name to start from.
+    NamedFile(String),
     Folder,
 }
 
@@ -810,6 +812,7 @@ pub(crate) fn pick_some(picker: Picker, done: impl FnOnce(&Shell, Vec<PathBuf>) 
             let chosen = match picker.what {
                 Picks::Folder => dialog.pick_folder().map(|p| vec![p]),
                 Picks::NewFile => dialog.save_file().map(|p| vec![p]),
+                Picks::NamedFile(name) => dialog.set_file_name(name).save_file().map(|p| vec![p]),
                 Picks::File => dialog.pick_file().map(|p| vec![p]),
                 Picks::Files => dialog.pick_files(),
             };

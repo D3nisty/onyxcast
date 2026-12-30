@@ -128,6 +128,11 @@ thread_local! {
     static DELETING_COLLECTION: Cell<Option<String>> = const { Cell::new(None) };
 }
 
+/// Whether a backup waits for the next start.
+pub(crate) fn fill_backup(shell: &Shell) {
+    with_window(shell, |w| w.set_backup_waits(crate::backup::waits().into()));
+}
+
 fn fill_collections(shell: &Shell, w: &SettingsWindow) {
     let current = shell.collection.borrow().clone();
     let mut names = shell.collections.list();
@@ -760,6 +765,8 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     window.on_open_lol_auto(|| defer(crate::lol_auto::open));
     window.on_open_convert(|| defer(crate::convert::open));
     window.on_open_missing(|| defer(crate::missing::open));
+    window.on_save_backup(|| defer(crate::backup::open_save));
+    window.on_restore_backup(|| defer(crate::backup::open_restore));
     window.on_twitch_connect(|| defer(services::twitch_connect));
     window.on_twitch_disconnect(|| defer(services::twitch_disconnect));
     window.on_open_activation(|| defer(services::open_activation_page));
@@ -1212,6 +1219,7 @@ pub(crate) fn reload(shell: &Shell) {
 /// Fills the form from the active profile and settings.
 fn fill(shell: &Shell, w: &SettingsWindow) {
     fill_collections(shell, w);
+    w.set_backup_waits(crate::backup::waits().into());
     fill_accounts(shell, w);
     fill_overlay(shell, w);
     fill_audio(shell, w);

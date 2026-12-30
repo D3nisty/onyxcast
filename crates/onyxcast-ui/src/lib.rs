@@ -20,6 +20,7 @@ mod add_source;
 mod alert_window;
 mod alerts;
 mod audio_push;
+mod backup;
 mod browser_docks;
 mod camera;
 mod camera_texts;
@@ -115,6 +116,8 @@ mod widgets;
 mod window_places;
 mod wizard;
 mod zoom;
+
+pub use backup::wants_restart;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -213,6 +216,7 @@ pub(crate) struct Shell {
     chat_bot: chat_bot::State,
     /// What a League of Legends game sets off (`docs/concept.md` §5.41).
     convert: convert::State,
+    backup: backup::State,
     missing: missing::State,
     /// The overlay designs (`docs/concept.md` §5.53).
     overlays: overlay_window::State,
@@ -364,6 +368,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         onyxcast_core::main_thread_serves();
     }
 
+    // A backup takes the place of the files before anything reads them.
+    let restored = backup::at_start();
     let settings_path = Settings::default_path();
     let mut settings = settings_path
         .as_deref()
@@ -482,6 +488,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         channel_points: channel_points::State::default(),
         chat_bot: chat_bot::State::default(),
         convert: convert::State::default(),
+        backup: backup::State::default(),
         missing: missing::State::default(),
         overlays: overlay_window::State::default(),
         lol_auto: lol_auto::State::default(),
@@ -589,6 +596,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     ingests::refresh_soon(&shell);
     updates::start(&shell);
     wizard::start(&shell, background);
+    backup::started(&shell, restored, background);
     drop(shell);
     slint::run_event_loop()?;
 
@@ -675,6 +683,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         chat_bot::stop(shell);
         tray::stop(shell);
         convert::stop(shell);
+        backup::stop(shell);
         missing::stop(shell);
         lol_auto::stop(shell);
         moderation::stop(shell);
@@ -738,6 +747,7 @@ app_window!(
     MissingWindow,
     OverlayWindow,
     ConvertWindow,
+    BackupWindow,
     AlertWindow,
     WizardWindow,
     InteractWindow,
@@ -777,6 +787,9 @@ impl Shell {
             f(window);
         }
         if let Some(window) = &*self.convert.window.borrow() {
+            f(window);
+        }
+        if let Some(window) = &*self.backup.window.borrow() {
             f(window);
         }
         if let Some(window) = &*self.overlays.window.borrow() {
@@ -888,6 +901,7 @@ impl Shell {
         settings_window::refresh_texts(self);
         alert_window::refresh_texts(self);
         convert::refresh_texts(self);
+        backup::refresh_texts(self);
         missing::refresh_texts(self);
         overlay_window::refresh_texts(self);
         lol_auto::refresh_texts(self);

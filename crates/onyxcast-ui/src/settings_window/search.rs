@@ -129,6 +129,7 @@ const fn entry(
 const SETUP: &str = tr_noop!("Setup");
 const PROFILE: &str = tr_noop!("Profile");
 const COLLECTION: &str = tr_noop!("Scene collection");
+const BACKUP: &str = tr_noop!("Backup");
 const LANGUAGE: &str = tr_noop!("Language");
 const TRAY: &str = tr_noop!("Notification area");
 const GAMES: &str = tr_noop!("Games");
@@ -161,6 +162,7 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::General, COLLECTION, tr_noop!("Scene collection"), "collection", &["scenes", "sources", "collections", "new collection", "delete collection"]),
     entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
     entry(Tab::General, COLLECTION, tr_noop!("Missing files"), "missing-files", &["missing", "moved files", "lost", "relink", "relocate", "broken", "path", "folder", "verschoben", "verloren", "fehlende", "pfad", "ordner"]),
+    entry(Tab::General, BACKUP, tr_noop!("Save or restore a backup"), "backup", &["backup", "export", "import", "zip", "new pc", "another pc", "move", "transfer", "sicherung", "sichern", "wiederherstellen", "umzug", "umziehen", "exportieren", "importieren"]),
     // The languages by their own names too, so either finds the row.
     entry(Tab::General, LANGUAGE, tr_noop!("Language"), "language", &["sprache", "english", "englisch", "deutsch", "german", "translation", "locale", "system language"]),
     entry(Tab::General, TRAY, tr_noop!("Icon beside the clock"), "tray", &["tray", "system tray", "systray", "notification area", "taskbar", "minimise", "minimize", "hide", "background", "infobereich", "taskleiste", "minimieren", "verstecken", "symbol", "hintergrund"]),

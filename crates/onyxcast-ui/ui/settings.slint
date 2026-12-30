@@ -609,6 +609,10 @@ export component SettingsWindow inherits Window {
     callback delete-collection();
     callback import-obs(int);
     callback open-missing();
+    // When the backup was made that waits for the next start; or empty.
+    in property <string> backup-waits;
+    callback save-backup();
+    callback restore-backup();
     callback open-wizard();
     callback measure-servers();
     callback clear-key();
@@ -720,6 +724,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "import-obs" {
             return { top: obs-import.y, height: obs-import.height };
+        }
+        if anchor == "backup" {
+            return { top: backup-heading.y, height: backup-rows.y + backup-rows.height - backup-heading.y };
         }
         if anchor == "theme" {
             return { top: theme-heading.y, height: theme-row.y + theme-row.height - theme-heading.y };
@@ -1215,6 +1222,37 @@ export component SettingsWindow inherits Window {
                                     root.import-obs(i);
                                 }
                             }
+                        }
+                    }
+
+                    // Everything into one file and back (src/backup.rs).
+                    Gap { }
+                    backup-heading := Section {
+                        text: @tr("BACKUP");
+                    }
+                    Hint {
+                        text: @tr("All you set up in Onyxcast in one file, for another PC or in case something breaks.");
+                    }
+                    backup-rows := VerticalLayout {
+                        spacing: Theme.space-sm;
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            alignment: start;
+                            Button {
+                                text: @tr("Save a backup…");
+                                clicked => {
+                                    root.save-backup();
+                                }
+                            }
+                            Button {
+                                text: @tr("Restore a backup…");
+                                clicked => {
+                                    root.restore-backup();
+                                }
+                            }
+                        }
+                        if root.backup-waits != "": Hint {
+                            text: @tr("The backup from {} takes effect at the next start.", root.backup-waits);
                         }
                     }
 
