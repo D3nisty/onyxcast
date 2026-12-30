@@ -1211,10 +1211,12 @@ pub(crate) fn style_window(window: &dyn AppWindow, tokens: &Tokens) {
     theming::fill(&window.theme(), tokens);
     window.theme().set_family_icon(icon_font().into());
     window.sync_color_scheme();
-    // Before a window is shown there is no native window yet; the dock
-    // sets the title bar once there is one.
+    // Before a window is shown there is no native window yet; it is
+    // created with the right title bar.
+    let dark = tokens.scheme == Scheme::Dark;
+    window_places::create_with_title_bar(dark);
     if let Some(handle) = native_handle(window.slint_window()) {
-        onyxcast_core::set_dark_title_bar(handle, tokens.scheme == Scheme::Dark);
+        onyxcast_core::set_dark_title_bar(handle, dark);
     }
 }
 

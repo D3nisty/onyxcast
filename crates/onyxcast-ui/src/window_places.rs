@@ -29,7 +29,7 @@ use slint::PhysicalPosition;
 use slint::winit_030::WinitWindowAccessor;
 #[cfg(windows)]
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
-use slint::winit_030::winit::window::WindowAttributes;
+use slint::winit_030::winit::window::{Theme, WindowAttributes};
 use slint::{ComponentHandle, LogicalSize, Timer, TimerMode};
 
 use crate::{Shell, native_handle};
@@ -51,6 +51,15 @@ thread_local! {
     static CREATE_NEXT_INACTIVE: Cell<bool> = const { Cell::new(false) };
     /// The next window Slint creates is owned by this window (a dialog).
     static CREATE_OWNED_BY: Cell<Option<NativeWindow>> = const { Cell::new(None) };
+    /// The title bar every new window is created with.
+    static TITLE_BAR: Cell<Option<Theme>> = const { Cell::new(None) };
+}
+
+/// Creates native windows from now on with a dark or light title bar. Set
+/// only once the window is shown, it would flash in Windows' own colour
+/// first (white above a dark dialog).
+pub(crate) fn create_with_title_bar(dark: bool) {
+    TITLE_BAR.set(Some(if dark { Theme::Dark } else { Theme::Light }));
 }
 
 /// Creates the next native window (Slint creates it a moment after its
@@ -103,7 +112,8 @@ pub(crate) fn select_backend(background: bool) {
     let selector = selector.with_winit_event_loop_builder(event_loop(background));
     let selected = selector
         .with_winit_window_attributes_hook(|attributes| {
-            let attributes = own_attributes(attributes, CREATE_OWNED_BY.take());
+            let attributes =
+                own_attributes(attributes, CREATE_OWNED_BY.take()).with_theme(TITLE_BAR.get());
             if CREATE_INACTIVE.replace(false) {
                 MAIN_INACTIVE.set(true);
                 attributes.with_active(false)

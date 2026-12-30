@@ -15,7 +15,7 @@ As of 2026-12-30, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each
 - **In-game overlay** (§5.61, Windows only): chat, events and viewers in a window above a borderless game, which mouse clicks pass through. Off at first.
 - **Theme fonts** (§4.2): a theme can bring its own font files in its folder `fonts`; the theme editor offers them, and a copy of the theme gets them too.
 - **Drawing on the stream's picture** (§5.62): with the mouse or a pen in the preview, above every scene: pen, line, arrow, rectangle, ellipse and an eraser. Strokes can disappear by themselves.
-- **Checklist before going live** (§5.64): "Go Live" asks first if the microphone is muted, the title is missing or the same as last time, the live scene is empty and the like, and shows the user's own points. Not yet built and tried in the app.
+- **Checklist before going live** (§5.64): "Go Live" asks first if the microphone is muted, the title is missing or the same as last time, the live scene is empty and the like, and shows the user's own points.
 - **Backup** (§5.63): everything set up in Onyxcast in one file, with the scenes' pictures, videos and sounds, and back from it, also on another PC.
 
 Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The stream report counted a two-minute stream to the local stand-ins right; its long charts were tried with made-up streams. The app was used by hand in the background.
@@ -70,6 +70,6 @@ Everything on the list is done; what comes next is up to the owner.
 
 Small things known:
 
-- [ ] A white strip flashes in dialogs and floating windows at times
+- [ ] Showing an empty scene flashes what was last painted under the preview (its "Starting libobs…") for one frame; white if the app was started in a light theme
 - [ ] Whether the setup assistant opens by itself on a fresh install was never tried
 - [ ] The windows of the installer were never looked at, only the silent way was tried
