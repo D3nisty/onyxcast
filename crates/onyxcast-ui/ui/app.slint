@@ -228,7 +228,7 @@ export struct ReportPoint {
     text: string,
 }
 
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, report, vtube, game-overlay, watch-channels, watch-player, watch-chat, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, report, vtube, game-overlay, drawing, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -1160,6 +1160,31 @@ export global App {
     callback set-overlay-slider(int, float, bool);
     callback set-overlay-hide(int);
     callback preview-overlay();
+    // Drawing on the stream's picture (src/drawing.rs): whether the mouse
+    // draws, and how many strokes there are.
+    in property <bool> drawing-on;
+    in property <int> strokes;
+    // "pen", "line", "arrow", "rectangle", "ellipse" or "eraser".
+    in property <string> drawing-tool;
+    // "#RRGGBB".
+    in property <string> drawing-color;
+    // On its slider, and in words.
+    in-out property <float> drawing-thickness;
+    in property <string> drawing-thickness-text;
+    // After how long strokes go, and the chosen one.
+    in property <[string]> drawing-hides;
+    in property <int> drawing-hide;
+    callback toggle-drawing();
+    callback set-drawing-tool(string);
+    callback set-drawing-color(string);
+    // The slider's value, and whether that's the last.
+    callback set-drawing-thickness(float, bool);
+    callback set-drawing-hide(int);
+    callback undo-stroke();
+    callback clear-drawing();
+    // The mouse on the live picture of studio mode while one draws: as
+    // preview-mouse.
+    callback program-mouse(string, int, int, int, int);
     // The Giveaway panel (src/giveaway.rs).
     // There is one: viewers can take part, or could until now.
     in property <bool> give-runs;

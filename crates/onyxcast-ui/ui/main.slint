@@ -514,7 +514,18 @@ component DockKeys inherits FocusScope {
         }
         return false;
     }
+    // Esc puts the pen away, when nothing nearer had a use for it.
+    public function drawing-key(event: KeyEvent) -> bool {
+        if App.drawing-on && event.text == Key.Escape {
+            App.toggle-drawing();
+            return true;
+        }
+        return false;
+    }
     key-pressed(event) => {
+        if root.drawing-key(event) {
+            return accept;
+        }
         root.undo-key(event) ? accept : reject
     }
 }
@@ -648,6 +659,9 @@ export component MainWindow inherits Window {
             }
             if App.editing && event.text == Key.Escape {
                 root.set-editing(false);
+                return accept;
+            }
+            if keys.drawing-key(event) {
                 return accept;
             }
             // Edit mode: Ctrl+Tab picks a group, arrows move it. On a Mac

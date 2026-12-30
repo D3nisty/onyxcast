@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    ClipLook, GiveawaySettings, GuestSettings, LoudnessSettings, MultiviewSettings, ShownIn,
-    SoundboardSettings, SpeechSettings, VideoRequestSettings, alert_look,
+    ClipLook, DrawingSettings, GiveawaySettings, GuestSettings, LoudnessSettings,
+    MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings, VideoRequestSettings,
+    alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -125,6 +126,9 @@ pub struct Settings {
     /// Chat and events above the game (`docs/concept.md` §5.61).
     #[serde(skip_serializing_if = "GameOverlaySettings::is_default")]
     pub game_overlay: GameOverlaySettings,
+    /// Drawing on the stream's picture (`docs/concept.md` §5.62).
+    #[serde(skip_serializing_if = "DrawingSettings::is_default")]
+    pub drawing: DrawingSettings,
     /// How loud the stream is (`docs/concept.md` §5.57).
     #[serde(skip_serializing_if = "LoudnessSettings::is_default")]
     pub loudness: LoudnessSettings,
@@ -916,6 +920,8 @@ pub struct HotkeySettings {
     pub skip_video: Option<String>,
     pub stop_sounds: Option<String>,
     pub game_overlay: Option<String>,
+    pub drawing: Option<String>,
+    pub clear_drawing: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -980,6 +986,10 @@ pub enum HotkeyAction {
     StopSounds,
     /// Shows or hides the in-game overlay.
     GameOverlay,
+    /// The mouse draws on the stream's picture, or stops.
+    Drawing,
+    /// Takes everything drawn away.
+    ClearDrawing,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -1014,7 +1024,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -1053,6 +1063,8 @@ impl HotkeyAction {
         Self::SkipVideo,
         Self::StopSounds,
         Self::GameOverlay,
+        Self::Drawing,
+        Self::ClearDrawing,
     ];
 
     pub fn label(self) -> &'static str {
@@ -1097,6 +1109,8 @@ impl HotkeyAction {
             Self::SkipVideo => tr!("End the video viewers asked for"),
             Self::StopSounds => tr!("Stop all sounds of the soundboard"),
             Self::GameOverlay => tr!("Turn the in-game overlay on/off"),
+            Self::Drawing => tr!("Drawing on the stream's picture on/off"),
+            Self::ClearDrawing => tr!("Clear the drawing"),
         }
     }
 
@@ -1144,6 +1158,8 @@ impl HotkeyAction {
             Self::SkipVideo => "skip_video",
             Self::StopSounds => "stop_sounds",
             Self::GameOverlay => "game_overlay",
+            Self::Drawing => "drawing",
+            Self::ClearDrawing => "clear_drawing",
         }
     }
 
@@ -1201,6 +1217,8 @@ impl HotkeySettings {
             HotkeyAction::SkipVideo => &self.skip_video,
             HotkeyAction::StopSounds => &self.stop_sounds,
             HotkeyAction::GameOverlay => &self.game_overlay,
+            HotkeyAction::Drawing => &self.drawing,
+            HotkeyAction::ClearDrawing => &self.clear_drawing,
         }
     }
 
@@ -1239,6 +1257,8 @@ impl HotkeySettings {
             HotkeyAction::SkipVideo => &mut self.skip_video,
             HotkeyAction::StopSounds => &mut self.stop_sounds,
             HotkeyAction::GameOverlay => &mut self.game_overlay,
+            HotkeyAction::Drawing => &mut self.drawing,
+            HotkeyAction::ClearDrawing => &mut self.clear_drawing,
         }
     }
 
@@ -1301,6 +1321,7 @@ impl Default for Settings {
             giveaway: GiveawaySettings::default(),
             vtube_studio: VTubeStudioSettings::default(),
             game_overlay: GameOverlaySettings::default(),
+            drawing: DrawingSettings::default(),
             loudness: LoudnessSettings::default(),
             stream_reports: true,
             camera: CameraSettings::default(),

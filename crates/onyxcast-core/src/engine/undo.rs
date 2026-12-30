@@ -446,6 +446,9 @@ impl Engine<'_> {
             | C::ShowAlert(_)
             | C::SpeakAlert(..)
             | C::SetGoal(_)
+            | C::Draw { .. }
+            | C::UndoStroke
+            | C::ClearDrawing
             | C::SetCaptions(_)
             | C::StartBandwidthTest(_)
             | C::CancelBandwidthTest => Plan::Ignored,

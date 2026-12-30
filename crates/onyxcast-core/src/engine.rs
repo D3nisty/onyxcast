@@ -434,6 +434,7 @@ struct Engine<'a> {
     highlights: highlights::Highlights,
     video_request: video::Video,
     soundboard: soundboard::Soundboard,
+    drawn: drawing::Drawn,
     history: undo::History,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -502,6 +503,7 @@ impl<'a> Engine<'a> {
         ctx.register_voice_gate(tr!("Voice activation"));
         ctx.register_ducking(tr!("Quieter while I speak"));
         ctx.register_withheld();
+        ctx.register_drawing();
         ctx.register_background_filter(&background_texts());
         let [name, sender, automatic] = spout_texts();
         ctx.register_spout_source(name, sender, automatic);
@@ -614,6 +616,7 @@ impl<'a> Engine<'a> {
             highlights: Default::default(),
             video_request: Default::default(),
             soundboard: Default::default(),
+            drawn: Default::default(),
             history: Default::default(),
             overlay,
             alerts_leave: false,
@@ -1011,6 +1014,9 @@ impl<'a> Engine<'a> {
             C::ShowAlert(alert) => self.show_alert(alert),
             C::SpeakAlert(file, volume) => self.speak_alert(&file, volume),
             C::SetGoal(goal) => self.set_goal(goal),
+            C::Draw { action, x, y, with } => self.draw(action, (x, y), with),
+            C::UndoStroke => self.undo_stroke(),
+            C::ClearDrawing => self.clear_drawing(),
             C::SelectSource(id) => self.select(id),
             C::ShowFilters(owner) => self.show_filters(owner),
             C::AddFilter(id) => self.add_filter(&id),
@@ -1142,6 +1148,7 @@ impl<'a> Engine<'a> {
             .chain(self.history_look_in())
             .chain(self.groups_wait())
             .chain(self.alerts_wait())
+            .chain(self.drawn.look_in())
             .min()
     }
 
@@ -1178,6 +1185,7 @@ impl<'a> Engine<'a> {
         self.poll_vertical();
         self.poll_selective();
         self.poll_alerts();
+        self.poll_drawing();
         self.send_stats();
         self.send_selection();
         if self
@@ -1356,6 +1364,7 @@ impl<'a> Engine<'a> {
                     if let Some(overlay) = &mut self.overlay {
                         overlay.set_canvas(&self.ctx, (wanted.base_width, wanted.base_height));
                     }
+                    self.resize_drawing();
                     self.place_clip();
                     self.place_video();
                     self.resize_transitions();
@@ -2843,6 +2852,7 @@ impl<'a> Engine<'a> {
         self.drop_selective();
         self.ctx.set_output_source(OVERLAY_CHANNEL, None);
         self.overlay = None;
+        self.clear_drawing();
         self.shut_down_rewards();
         self.shut_down_highlights();
         self.stop_sounds();
@@ -3001,6 +3011,7 @@ mod cameras;
 mod captions;
 mod designs;
 mod dragging;
+mod drawing;
 mod ducking;
 mod editing;
 mod enhanced;

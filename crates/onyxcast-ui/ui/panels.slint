@@ -23,6 +23,7 @@ import { SoundboardPanel } from "sounds.slint";
 import { GiveawayPanel } from "giveaway.slint";
 import { VTubePanel } from "vtube.slint";
 import { GameOverlayPanel } from "game_overlay.slint";
+import { DrawingPanel, DrawingTools } from "drawing.slint";
 import { ReportPanel } from "report.slint";
 import { MediaBar } from "media.slint";
 import { CaptionsPanel } from "captions.slint";
@@ -73,6 +74,20 @@ export component PreviewPanel inherits Rectangle {
     // Lock Preview: sources can be selected but not moved or resized.
     in property <bool> lock-preview;
     callback set-lock-preview(bool);
+    // The mouse draws on the stream's picture (docs/concept.md §5.62): here,
+    // or in studio mode on the live one, reported by `draw` like `mouse`.
+    in property <bool> drawing;
+    callback toggle-drawing();
+    callback draw(string, int, int);
+    property <string> drawing-tip;
+    // What undo and redo would do, while the mouse is on them.
+    property <string> undo-hint;
+    property <string> redo-hint;
+    changed drawing => {
+        root.drawing-tip = "";
+        root.undo-hint = "";
+        root.redo-hint = "";
+    }
     // How large the canvas is shown, in percent; 0 while all of it is.
     in property <int> zoom;
     callback fit();
@@ -100,7 +115,7 @@ export component PreviewPanel inherits Rectangle {
 
     min-height: 120px;
     border-width: Theme.hairline;
-    border-color: Theme.preview-frame;
+    border-color: root.drawing ? Theme.accent : Theme.preview-frame;
     border-radius: 0px;
     background: Theme.preview-background;
 
@@ -178,6 +193,25 @@ export component PreviewPanel inherits Rectangle {
                     root.set-lock-preview(!root.lock-preview);
                 }
             }
+            // A mode too: the mouse draws until clicked again, or Esc.
+            Button {
+                flat: !root.drawing;
+                primary: root.drawing;
+                toggle: true;
+                checked: root.drawing;
+                icon: Icons.edit;
+                text: @tr("Draw");
+                show-text: root.drawing && root.width > 760px;
+                accessible-description: @tr("Draw on the stream's picture with the mouse, above every scene");
+                clicked => {
+                    root.toggle-drawing();
+                }
+            }
+            if root.drawing: DrawingTools {
+                tools: root.width > 560px;
+                colors: root.width > 860px;
+                tip <=> root.drawing-tip;
+            }
             // Only while zoomed: the size, and back to the whole canvas.
             if root.zoom > 0: Button {
                 checked: true;
@@ -189,26 +223,33 @@ export component PreviewPanel inherits Rectangle {
                     root.fit();
                 }
             }
-            undo := HistoryButton {
+            // The drawing has its own.
+            if !root.drawing: HistoryButton {
                 icon: Icons.undo;
                 action: @tr("Undo");
                 named: @tr("Undo: {}", root.undo-what);
                 what: root.undo-what;
+                changed hint => {
+                    root.undo-hint = self.hint;
+                }
                 done => {
                     root.undo();
                 }
             }
-            redo := HistoryButton {
+            if !root.drawing: HistoryButton {
                 icon: Icons.redo;
                 action: @tr("Redo");
                 named: @tr("Redo: {}", root.redo-what);
                 what: root.redo-what;
+                changed hint => {
+                    root.redo-hint = self.hint;
+                }
                 done => {
                     root.redo();
                 }
             }
             // What dragging a handle does, as one switch.
-            Rectangle {
+            if !root.drawing: Rectangle {
                 background: Theme.bg-app;
                 border-radius: Theme.radius-md;
                 width: modes.preferred-width;
@@ -237,13 +278,13 @@ export component PreviewPanel inherits Rectangle {
                     }
                 }
             }
-            Toggle {
+            if !root.drawing: Toggle {
                 text: @tr("Keep aspect ratio");
                 checked <=> root.keep-aspect;
             }
             Text {
                 horizontal-stretch: 1;
-                text: undo.hint != "" ? undo.hint : redo.hint != "" ? redo.hint : root.recording-view ? @tr("This is the recording's picture, not the stream's") : root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
+                text: root.drawing && root.drawing-tip != "" ? root.drawing-tip : root.drawing ? (root.studio ? @tr("Draw on the live side, your viewers see it · Esc: stop") : @tr("Draw with the mouse, your viewers see it · Esc: stop")) : root.undo-hint != "" ? root.undo-hint : root.redo-hint != "" ? root.redo-hint : root.recording-view ? @tr("This is the recording's picture, not the stream's") : root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
                 vertical-alignment: center;
@@ -310,6 +351,22 @@ export component PreviewPanel inherits Rectangle {
         y: root.view-y;
         width: root.studio ? root.view-width : 0px;
         height: root.studio ? root.view-height : 0px;
+        // The native window lets the mouse through to here.
+        if root.drawing && root.studio: TouchArea {
+            mouse-cursor: crosshair;
+            pointer-event(event) => {
+                if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                    root.draw("press", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
+                } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                    root.draw("release", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.draw("move", round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
+                }
+            }
+        }
     }
 
     area := PreviewArea {
@@ -321,6 +378,7 @@ export component PreviewPanel inherits Rectangle {
         crop-mode: root.crop-mode;
         keep-aspect: root.keep-aspect;
         cursor: root.cursor;
+        drawing: root.drawing && !root.studio;
         // An empty scene (outside studio mode): the app hides the native view, and this asks
         // for the first source instead of showing an empty canvas.
         if root.engine-ready && App.scene-empty && !App.studio-mode: VerticalLayout {
@@ -2231,6 +2289,13 @@ export component PanelContent inherits Rectangle {
         set-lock-preview(on) => {
             App.set-lock-preview(on);
         }
+        drawing: App.drawing-on;
+        toggle-drawing => {
+            App.toggle-drawing();
+        }
+        draw(action, x, y) => {
+            App.program-mouse(action, x, y, self.program-px-width, self.program-px-height);
+        }
         undo-what: App.undo-what;
         redo-what: App.redo-what;
         undo => {
@@ -2273,7 +2338,8 @@ export component PanelContent inherits Rectangle {
             App.preview-menu(x, y, self.px-width, self.px-height, wx, wy);
         }
         key(name, shift) => {
-            if App.selected-source < 0 {
+            // Nor is a source removed by a slip while one draws.
+            if App.selected-source < 0 || App.drawing-on {
                 return false;
             }
             App.preview-key(name, shift);
@@ -2545,6 +2611,11 @@ export component PanelContent inherits Rectangle {
         chrome: false;
     }
     if root.panel.kind == PanelKind.game-overlay: GameOverlayPanel {
+        width: parent.width;
+        height: parent.height;
+        chrome: false;
+    }
+    if root.panel.kind == PanelKind.drawing: DrawingPanel {
         width: parent.width;
         height: parent.height;
         chrome: false;

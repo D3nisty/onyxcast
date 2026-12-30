@@ -38,6 +38,7 @@ mod destinations;
 mod dock;
 mod docking;
 mod draw;
+mod drawing;
 mod emotes;
 mod enhanced;
 mod filters;
@@ -242,6 +243,7 @@ pub(crate) struct Shell {
     giveaway: giveaway::State,
     vtube: vtube::State,
     game_overlay: game_overlay::State,
+    drawing: drawing::State,
     report: report_panel::State,
     loudness: loudness::State,
     captions: captions::Captions,
@@ -496,6 +498,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         giveaway: giveaway::State::default(),
         vtube: vtube::State::default(),
         game_overlay: game_overlay::State::default(),
+        drawing: drawing::State::default(),
         report: report_panel::State::load(),
         loudness: loudness::State::default(),
         captions,
@@ -862,6 +865,7 @@ impl Shell {
         giveaway::refresh_texts(self);
         vtube::refresh_texts(self);
         game_overlay::refresh_texts(self);
+        drawing::refresh_texts(self);
         report_panel::refresh_texts(self);
         loudness::refresh_texts(self);
         captions::refresh_texts(self);
@@ -1034,10 +1038,11 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     giveaway::bind_app(shell, app);
     vtube::bind_app(shell, app);
     game_overlay::bind_app(shell, app);
+    drawing::bind_app(shell, app);
     report_panel::bind_app(shell, app);
     loudness::bind_app(shell, app);
     captions::bind_app(app);
-    undo::bind_app(shell, app);
+    undo::bind_app(app);
     properties::bind_app(shell, app);
     media::bind_app(shell, app);
     context_menu::bind_app(app, host);
@@ -1469,6 +1474,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::Destinations(list) => destinations::changed(shell, list),
         Event::Qualities(list) => enhanced::changed(shell, list),
         Event::Loudness(meter) => loudness::changed(shell, meter),
+        Event::Strokes(count) => drawing::strokes_changed(shell, count),
         Event::Mixer(entries) => {
             // Remember mute and faders for the next start.
             let changed = {

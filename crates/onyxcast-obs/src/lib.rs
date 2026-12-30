@@ -37,6 +37,7 @@ mod custom;
 mod cut;
 mod data;
 mod display;
+mod drawing;
 mod ducking;
 mod filters;
 #[cfg_attr(target_os = "macos", path = "mac/fonts.rs")]
@@ -132,6 +133,7 @@ pub use custom::{
 pub use cut::{CutError, cut_video};
 pub use data::Data;
 pub use display::{Display, NativeWindow};
+pub use drawing::{DRAWING_FADE_NS, Drawing, DrawnLine};
 pub use ducking::{DUCKING_FILTER, VoiceWatch};
 pub use filters::{FilterType, OWN_FILTERS};
 pub use fonts::{drawable_font_families, font_families};

@@ -655,7 +655,10 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
 
     app.on_preview_mouse(|action, x, y, width, height, free, crop| {
         if let Some(shell) = current_shell() {
-            preview_mouse(&shell, &action, (x, y), (width, height), (free, crop));
+            let (point, area) = ((x, y), (width, height));
+            if !crate::drawing::preview_mouse(&shell, &action, point, area) {
+                preview_mouse(&shell, &action, point, area, (free, crop));
+            }
         }
     });
     app.on_preview_hover(|x, y, width, height| {

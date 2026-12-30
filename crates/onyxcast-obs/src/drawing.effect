@@ -1,0 +1,44 @@
+// What is drawn on the stream's picture (drawing.rs beside this file).
+// Colours are as stored (sRGB).
+
+uniform float4x4 ViewProj;
+// The line's colour, with straight alpha.
+uniform float4 colour;
+// Half as thick as the line, in pixels.
+uniform float radius;
+// A line that goes, drawn on its own before, and how much of it is left.
+uniform texture2d image;
+uniform float left;
+
+sampler_state plain {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv = v_in.uv;
+	return v_out;
+}
+
+// `uv` is how far the pixel is from the middle of the line.
+float4 PSLine(VertData v_in) : TARGET
+{
+	return float4(colour.rgb, colour.a * saturate(radius + 0.5 - length(v_in.uv)));
+}
+
+float4 PSFade(VertData v_in) : TARGET
+{
+	return image.Sample(plain, v_in.uv) * left;
+}
+
+technique Line { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSLine(v_in); } }
+technique Fade { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSFade(v_in); } }

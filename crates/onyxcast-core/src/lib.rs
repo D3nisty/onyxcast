@@ -30,6 +30,7 @@ mod collections;
 mod convert;
 mod designs;
 mod destinations;
+mod drawing;
 mod engine;
 mod enhanced;
 mod file_codec;
@@ -100,6 +101,7 @@ pub use destinations::{
     MAX_DESTINATIONS, clean_destination_name, delete_other_destination_keys, load_destination_key,
     main_destination_name, store_destination_key, unsuitable, upload_warning,
 };
+pub use drawing::{DrawTool, DrawingSettings};
 pub use enhanced::{
     EnhancedService, EnhancedSettings, MAX_ENHANCED_KBPS, MAX_QUALITIES, MIN_ENHANCED_KBPS,
     StreamQuality,
@@ -687,6 +689,18 @@ pub enum Command {
     SpeakAlert(PathBuf, f32),
     /// Shows or updates the goal bar; `None` hides it.
     SetGoal(Option<GoalView>),
+    /// The mouse or a pen while drawing on the stream's picture, in canvas
+    /// pixels (`docs/concept.md` §5.62). A press begins a stroke with these
+    /// tools, or the eraser.
+    Draw {
+        action: MouseAction,
+        x: f32,
+        y: f32,
+        with: DrawingSettings,
+    },
+    /// Takes the newest stroke away.
+    UndoStroke,
+    ClearDrawing,
     /// Selects a source of the current scene, or none: it is outlined in
     /// the preview and its properties are sent ([`Event::Properties`]).
     SelectSource(Option<ItemId>),
@@ -1511,6 +1525,8 @@ pub enum Event {
     /// How loud the stream is, as it is measured from now on; `None` while
     /// it isn't ([`Command::MeasureLoudness`]).
     Loudness(Option<LoudnessMeter>),
+    /// So many strokes are drawn on the stream's picture now.
+    Strokes(usize),
     /// The devices desktop audio channels and the mic/aux channels can
     /// use, without "Default".
     AudioDevices {

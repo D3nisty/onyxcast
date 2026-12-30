@@ -230,6 +230,7 @@ impl Engine<'_> {
             overlay.join_alert(&self.ctx, seen.recorded_alert());
             overlay.set_goal(seen.recorded_goal());
         }
+        self.drawn.join(picture.canvas());
         Ok(picture)
     }
 

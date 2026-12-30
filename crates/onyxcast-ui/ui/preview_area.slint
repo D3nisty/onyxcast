@@ -14,6 +14,8 @@ export component PreviewArea inherits Rectangle {
     in property <bool> keep-aspect: true;
     // The mouse cursor: "move", "nwse", "nesw", "ew", "ns", "rotate" or "".
     in property <string> cursor;
+    // The mouse draws: it is a pen, and no source is under it.
+    in property <bool> drawing;
 
     // In physical pixels, relative to the window's client area. Being
     // physical, they also change when only the scale factor changes.
@@ -55,7 +57,7 @@ export component PreviewArea inherits Rectangle {
     // The native preview window lets the mouse through to here.
     touch := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: root.panning ? MouseCursor.grabbing : root.cursor == "move" ? MouseCursor.move : root.cursor == "nwse" ? MouseCursor.nwse-resize : root.cursor == "nesw" ? MouseCursor.nesw-resize : root.cursor == "ew" ? MouseCursor.ew-resize : root.cursor == "ns" ? MouseCursor.ns-resize : root.cursor == "rotate" ? MouseCursor.pointer : MouseCursor.default;
+        mouse-cursor: root.panning ? MouseCursor.grabbing : root.drawing ? MouseCursor.crosshair : root.cursor == "move" ? MouseCursor.move : root.cursor == "nwse" ? MouseCursor.nwse-resize : root.cursor == "nesw" ? MouseCursor.nesw-resize : root.cursor == "ew" ? MouseCursor.ew-resize : root.cursor == "ns" ? MouseCursor.ns-resize : root.cursor == "rotate" ? MouseCursor.pointer : MouseCursor.default;
         pointer-event(event) => {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 keys.focus();
@@ -77,7 +79,7 @@ export component PreviewArea inherits Rectangle {
                 root.pan(round(self.mouse-x / 1phx) - root.pan-x, round(self.mouse-y / 1phx) - root.pan-y);
                 root.pan-x = round(self.mouse-x / 1phx);
                 root.pan-y = round(self.mouse-y / 1phx);
-            } else if event.kind == PointerEventKind.move && !self.pressed {
+            } else if event.kind == PointerEventKind.move && !self.pressed && !root.drawing {
                 root.hover(round(self.mouse-x / 1phx), round(self.mouse-y / 1phx));
             }
         }
@@ -86,7 +88,9 @@ export component PreviewArea inherits Rectangle {
             accept
         }
         double-clicked => {
-            root.double-clicked();
+            if !root.drawing {
+                root.double-clicked();
+            }
         }
         moved => {
             if self.pressed {

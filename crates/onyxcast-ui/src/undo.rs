@@ -6,7 +6,7 @@ use onyxcast_core::Command;
 use onyxcast_i18n::tr;
 use slint::ComponentHandle;
 
-use crate::{App, Shell};
+use crate::{App, Shell, current_shell, drawing};
 
 /// The core can undo and redo something else now.
 pub(crate) fn changed(shell: &Shell, undo: Option<String>, redo: Option<String>) {
@@ -17,11 +17,25 @@ pub(crate) fn changed(shell: &Shell, undo: Option<String>, redo: Option<String>)
     });
 }
 
-pub(crate) fn bind_app(shell: &Shell, app: &App) {
-    let commands = shell.commands.clone();
-    app.on_undo(move || commands.send(Command::Undo));
-    let commands = shell.commands.clone();
-    app.on_redo(move || commands.send(Command::Redo));
+/// Whoever draws on the picture means the drawing, not the scenes behind
+/// it; it has nothing to redo.
+pub(crate) fn bind_app(app: &App) {
+    app.on_undo(|| {
+        if let Some(shell) = current_shell() {
+            shell.commands.send(if drawing::is_on(&shell) {
+                Command::UndoStroke
+            } else {
+                Command::Undo
+            });
+        }
+    });
+    app.on_redo(|| {
+        if let Some(shell) = current_shell()
+            && !drawing::is_on(&shell)
+        {
+            shell.commands.send(Command::Redo);
+        }
+    });
 }
 
 /// Gives a new window what `main` shows.

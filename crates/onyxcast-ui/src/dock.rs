@@ -220,6 +220,8 @@ pub enum PanelId {
     VTube,
     /// Chat and events above the game (`crate::game_overlay`).
     GameOverlay,
+    /// Drawing on the stream's picture (`crate::drawing`).
+    Drawing,
     /// Other people's channels (`crate::watch`): the list, the player and
     /// their chats.
     WatchChannels,
@@ -305,7 +307,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -329,12 +331,13 @@ impl PanelId {
         Self::Report,
         Self::VTube,
         Self::GameOverlay,
+        Self::Drawing,
         Self::WatchChannels,
         Self::WatchPlayer,
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 26] = [
+    const NAMES: [&'static str; 27] = [
         "preview",
         "scenes",
         "sources",
@@ -358,6 +361,7 @@ impl PanelId {
         "stream-report",
         "vtube-studio",
         "game-overlay",
+        "drawing",
         "watch-channels",
         "watch-player",
         "watch-chat",
@@ -470,6 +474,7 @@ impl PanelId {
             Self::Report => tr!("Stream Report").into(),
             Self::VTube => "VTube Studio".into(),
             Self::GameOverlay => tr!("In-Game Overlay").into(),
+            Self::Drawing => tr!("Drawing").into(),
             Self::WatchChannels => tr!("Channels").into(),
             Self::WatchPlayer => tr!("Player").into(),
             Self::WatchChat => tr!("Channel Chat").into(),
@@ -516,7 +521,8 @@ impl PanelId {
             | Self::VerticalPreview
             | Self::Camera
             | Self::Multiview
-            | Self::Guests => "Production",
+            | Self::Guests
+            | Self::Drawing => "Production",
             Self::Mixer | Self::Soundboard => "Audio",
             Self::Controls | Self::Stats | Self::Captions | Self::Highlights | Self::Report => {
                 "Live"

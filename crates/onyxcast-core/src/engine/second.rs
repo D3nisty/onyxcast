@@ -10,6 +10,7 @@ use onyxcast_obs::{
 };
 
 use super::ItemEntry;
+use super::drawing::DRAWING_CHANNEL;
 use super::highlights::{CLIP_CHANNEL, put_clip};
 use super::video::VIDEO_CHANNEL;
 use crate::overlay::{OVERLAY_CHANNEL, Overlay};
@@ -112,6 +113,7 @@ impl Drop for SecondPicture {
         self.end_clip();
         self.end_video();
         self.canvas.set_channel(OVERLAY_CHANNEL, None);
+        self.canvas.set_channel(DRAWING_CHANNEL, None);
     }
 }
 

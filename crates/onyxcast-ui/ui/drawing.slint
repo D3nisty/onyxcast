@@ -1,0 +1,264 @@
+// Drawing on the stream's picture (docs/concept.md §5.62): the Drawing
+// panel, and the same tools for the preview's bar. Rust (src/drawing.rs)
+// passes on what the mouse does in the preview.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, Slider, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Hint, Label } from "acts.slint";
+import { App } from "app.slint";
+
+component ToolButton inherits Button {
+    in property <string> tool;
+    toggle: true;
+    checked: App.drawing-tool == root.tool;
+    clicked => {
+        App.set-drawing-tool(root.tool);
+    }
+}
+
+// The colours in a row, as high as its place.
+component DrawingColors inherits VerticalLayout {
+    // The name of the one the mouse is on.
+    in-out property <string> hovered;
+    // The free room in the bar is its text's.
+    horizontal-stretch: 0;
+    alignment: center;
+
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        for swatch in [
+            { c: #FF3B4E, hex: "#FF3B4E", name: @tr("Red") },
+            { c: #FFD23F, hex: "#FFD23F", name: @tr("Yellow") },
+            { c: #3DDC84, hex: "#3DDC84", name: @tr("Green") },
+            { c: #3DC8FF, hex: "#3DC8FF", name: @tr("Cyan") },
+            { c: #FFFFFF, hex: "#FFFFFF", name: @tr("White") },
+            { c: #000000, hex: "#000000", name: @tr("Black") },
+        ]: Rectangle {
+            property <bool> chosen: App.drawing-color == swatch.hex;
+            width: 20px;
+            height: 20px;
+            border-radius: self.chosen ? self.width / 2 : 3px;
+            border-width: self.chosen || swatch-touch.has-hover ? 2px : Theme.hairline;
+            border-color: self.chosen || swatch-touch.has-hover ? Theme.focus : Theme.border;
+            background: swatch.c;
+            accessible-role: button;
+            accessible-label: swatch.name;
+            accessible-checkable: true;
+            accessible-checked: self.chosen;
+            accessible-action-default => {
+                App.set-drawing-color(swatch.hex);
+            }
+            swatch-touch := TouchArea {
+                changed has-hover => {
+                    if self.has-hover {
+                        root.hovered = swatch.name;
+                    } else if root.hovered == swatch.name {
+                        root.hovered = "";
+                    }
+                }
+                clicked => {
+                    App.set-drawing-color(swatch.hex);
+                }
+            }
+        }
+    }
+}
+
+// The tools in the preview's bar, while one draws.
+export component DrawingTools inherits HorizontalLayout {
+    // Whether there is room for them; Undo and Clear are always there.
+    in property <bool> tools;
+    in property <bool> colors;
+    // What the mouse is on: a tooltip would open behind the preview.
+    in-out property <string> tip;
+
+    horizontal-stretch: 0;
+    spacing: Theme.space-sm;
+
+    if root.tools: HorizontalLayout {
+        spacing: 2px;
+        for entry in [
+            { key: "pen", icon: Icons.edit, name: @tr("Pen") },
+            { key: "line", icon: Icons.minus, name: @tr("Line") },
+            { key: "arrow", icon: Icons.transition, name: @tr("Arrow") },
+            { key: "rectangle", icon: Icons.stop, name: @tr("Rectangle") },
+            { key: "ellipse", icon: Icons.record, name: @tr("Ellipse") },
+            { key: "eraser", icon: Icons.close, name: @tr("Eraser: takes whole strokes away") },
+        ]: ToolButton {
+            flat: true;
+            tool: entry.key;
+            icon: entry.icon;
+            text: entry.name;
+            changed has-hover => {
+                if self.has-hover {
+                    root.tip = entry.name;
+                } else if root.tip == entry.name {
+                    root.tip = "";
+                }
+            }
+        }
+    }
+    if root.colors: DrawingColors {
+        hovered <=> root.tip;
+    }
+    HorizontalLayout {
+        spacing: 2px;
+        Button {
+            flat: true;
+            enabled: App.strokes > 0;
+            icon: Icons.undo;
+            text: @tr("Undo the last stroke");
+            clicked => {
+                App.undo-stroke();
+            }
+            changed has-hover => {
+                root.tip = self.has-hover ? self.text : root.tip == self.text ? "" : root.tip;
+            }
+        }
+        Button {
+            flat: true;
+            enabled: App.strokes > 0;
+            icon: Icons.remove;
+            text: @tr("Clear the whole drawing");
+            clicked => {
+                App.clear-drawing();
+            }
+            changed has-hover => {
+                root.tip = self.has-hover ? self.text : root.tip == self.text ? "" : root.tip;
+            }
+        }
+    }
+}
+
+export component DrawingPanel inherits Panel {
+    title: @tr("DRAWING");
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        // An open list is brought into view.
+        function reveal(top: length, height: length) {
+            self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+        }
+
+        content := VerticalLayout {
+            // As many tools beside each other as fit.
+            property <length> room: scroll.visible-width - 12px;
+            property <length> gap: Theme.space-xs;
+            property <int> across: max(1, min(6, floor((self.room + self.gap) / (100px + self.gap))));
+            property <length> wide: (self.room + self.gap) / self.across - self.gap;
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            Toggle {
+                text: @tr("Draw on the stream's picture");
+                checked: App.drawing-on;
+                controlled: true;
+                toggled => {
+                    App.toggle-drawing();
+                }
+            }
+            Hint {
+                text: @tr("Draw with the mouse or a pen in the Preview, in studio mode on the live side. Your viewers see it at once, above every scene. Esc stops.");
+            }
+
+            Rectangle {
+                height: ceil(6 / content.across) * (Theme.control-height + content.gap) - content.gap;
+                for entry[i] in [
+                    { key: "pen", icon: Icons.edit, name: @tr("Pen") },
+                    { key: "line", icon: Icons.minus, name: @tr("Line") },
+                    { key: "arrow", icon: Icons.transition, name: @tr("Arrow") },
+                    { key: "rectangle", icon: Icons.stop, name: @tr("Rectangle") },
+                    { key: "ellipse", icon: Icons.record, name: @tr("Ellipse") },
+                    { key: "eraser", icon: Icons.close, name: @tr("Eraser") },
+                ]: ToolButton {
+                    x: mod(i, content.across) * (content.wide + content.gap);
+                    y: floor(i / content.across) * (self.height + content.gap);
+                    width: content.wide;
+                    height: Theme.control-height;
+                    tool: entry.key;
+                    icon: entry.icon;
+                    text: entry.name;
+                    show-text: true;
+                }
+            }
+            if App.drawing-tool == "eraser": Hint {
+                text: @tr("Drag over a stroke to take it away, always the whole one.");
+            }
+
+            Label {
+                text: @tr("Colour");
+            }
+            DrawingColors { }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Label {
+                    horizontal-stretch: 1;
+                    text: @tr("Thickness");
+                }
+                Label {
+                    horizontal-stretch: 0;
+                    text: App.drawing-thickness-text;
+                }
+            }
+            Slider {
+                label: @tr("Thickness");
+                value-text: App.drawing-thickness-text;
+                value <=> App.drawing-thickness;
+                changed(value) => {
+                    App.set-drawing-thickness(value, false);
+                }
+                released => {
+                    App.set-drawing-thickness(App.drawing-thickness, true);
+                }
+            }
+
+            Label {
+                text: @tr("Strokes disappear after");
+            }
+            Choice {
+                label: @tr("Strokes disappear after");
+                options: App.drawing-hides;
+                current: App.drawing-hide;
+                chosen(i) => {
+                    App.set-drawing-hide(i);
+                }
+                opened(top, height) => {
+                    scroll.reveal(top, height);
+                }
+            }
+
+            Button {
+                enabled: App.strokes > 0;
+                icon: Icons.undo;
+                text: @tr("Undo the last stroke");
+                show-text: true;
+                clicked => {
+                    App.undo-stroke();
+                }
+            }
+            Button {
+                enabled: App.strokes > 0;
+                icon: Icons.remove;
+                text: @tr("Clear all");
+                show-text: true;
+                clicked => {
+                    App.clear-drawing();
+                }
+            }
+            Hint {
+                text: @tr("The drawing stays when the scene changes, until you clear it or close Onyxcast. The vertical picture doesn't show it.");
+            }
+        }
+    }
+}
