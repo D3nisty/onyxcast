@@ -4,9 +4,9 @@ A themeable streaming and recording client for Windows and macOS, written in Rus
 
 ## Download
 
-Finished versions for Windows are under [Releases](https://github.com/D3nisty/onyxcast/releases). So far they are test versions (betas).
+Finished versions for Windows and, since beta 3, for the Mac are under [Releases](https://github.com/D3nisty/onyxcast/releases). So far they are test versions (betas).
 
-Either run the installer (`…-setup.exe`): it installs Onyxcast for your account only and needs no administrator. If Windows shows "Windows protected your PC", click **More info** → **Run anyway**; the versions are not signed.
+On Windows, either run the installer (`…-setup.exe`): it installs Onyxcast for your account only and needs no administrator. If Windows shows "Windows protected your PC", click **More info** → **Run anyway**; the versions are not signed.
 
 Or take the ZIP file:
 
@@ -14,7 +14,9 @@ Or take the ZIP file:
 2. Right-click it → **Properties** → tick **Unblock** → **OK**. Otherwise Windows may block the files inside.
 3. Unpack it into a folder of its own and start `Onyxcast.exe`.
 
-**Deutsch:** Fertige Versionen für Windows stehen unter [Releases](https://github.com/D3nisty/onyxcast/releases). Bisher sind es Testversionen (Betas). Am einfachsten ist das Installationsprogramm (`…-setup.exe`): Es installiert nur für dein Konto und braucht keinen Administrator. Zeigt Windows „Der Computer wurde durch Windows geschützt“, klicke auf **Weitere Informationen** → **Trotzdem ausführen**; die Versionen sind nicht signiert. Oder die ZIP-Datei herunterladen, Rechtsklick → **Eigenschaften** → **Zulassen** ankreuzen → **OK**, in einen eigenen Ordner entpacken und `Onyxcast.exe` starten.
+On a Mac (macOS 13 or newer), take `…-macos-arm64.dmg` for an M chip or `…-macos-x64.dmg` for Intel, open it and drag Onyxcast into Applications. Apple hasn't checked these versions, so macOS refuses the first start: open System Settings → **Privacy & Security** and click **Open Anyway**. The Mac version is much less tested.
+
+**Deutsch:** Fertige Versionen für Windows und seit Beta 3 auch für den Mac stehen unter [Releases](https://github.com/D3nisty/onyxcast/releases). Bisher sind es Testversionen (Betas). Unter Windows ist das Installationsprogramm (`…-setup.exe`) am einfachsten: Es installiert nur für dein Konto und braucht keinen Administrator. Zeigt Windows „Der Computer wurde durch Windows geschützt“, klicke auf **Weitere Informationen** → **Trotzdem ausführen**; die Versionen sind nicht signiert. Oder die ZIP-Datei herunterladen, Rechtsklick → **Eigenschaften** → **Zulassen** ankreuzen → **OK**, in einen eigenen Ordner entpacken und `Onyxcast.exe` starten. Auf dem Mac (ab macOS 13) `…-macos-arm64.dmg` für einen M-Chip oder `…-macos-x64.dmg` für Intel öffnen und Onyxcast in „Programme“ ziehen. Den ersten Start verweigert macOS, weil Apple die Version nicht geprüft hat: Systemeinstellungen → **Datenschutz & Sicherheit** → **Dennoch öffnen**. Die Mac-Version ist viel weniger getestet.
 
 ## Status
 
@@ -74,7 +76,7 @@ cargo xtask package     # build a release: target/dist/Onyxcast-<version>-win64.
                         # on a Mac Onyxcast.app and Onyxcast-<version>-macos-<arch>.dmg
 ```
 
-Testers either run the installer (for their own account, no administrator needed) or unpack the zip anywhere and start `Onyxcast.exe`; the README inside explains the rest (in English and German). For a test version, set a version with a suffix in `Cargo.toml` (`version = "0.2.0-beta.1"`), commit, and push the tag `v0.2.0-beta.1`: the Release workflow then publishes both as a GitHub pre-release. `cargo xtask icon` re-renders the icon from `crates/onyxcast/assets/onyxcast.svg`. With `--camera <folder>` the camera helper for Sony cameras goes in too (`helpers/sony-camera/README.md`). See concept §8.4.
+Testers either run the installer (for their own account, no administrator needed) or unpack the zip anywhere and start `Onyxcast.exe`; the README inside explains the rest (in English and German). For a test version, set a version with a suffix in `Cargo.toml` (`version = "0.2.0-beta.1"`), commit, and push the tag `v0.2.0-beta.1`: the Release workflow then publishes the packages for Windows and both kinds of Mac as a GitHub pre-release. `cargo xtask icon` re-renders the icon from `crates/onyxcast/assets/onyxcast.svg`. With `--camera <folder>` the camera helper for Sony cameras goes in too (`helpers/sony-camera/README.md`). See concept §8.4.
 
 ## Updating libobs
 

@@ -1,6 +1,6 @@
 # Where Onyxcast stands
 
-As of 2026-12-30, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
+As of 2026-12-30, version 0.2.0-beta.3. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
 
 ## Done last
 
