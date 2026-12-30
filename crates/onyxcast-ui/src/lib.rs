@@ -1264,6 +1264,8 @@ fn watch_themes(shell: &Shell) {
             let Some(shell) = current_shell() else {
                 return;
             };
+            // Before the themes that name them.
+            let new_fonts = shell.themes.borrow_mut().update_fonts();
             let result = shell.themes.borrow_mut().reload();
             match result {
                 // The theme editor wrote what is already shown.
@@ -1283,7 +1285,26 @@ fn watch_themes(shell: &Shell) {
                     shell.notice(&tr!("Theme not reloaded: {0}", reason));
                 }
             }
+            if new_fonts {
+                refresh_fonts(&shell);
+            }
         });
+    });
+}
+
+/// How long after a change of the themes' fonts the texts look for them
+/// again: Slint remembers the font it found for a name until the next frame.
+const FONT_REFRESH: Duration = Duration::from_millis(50);
+
+/// Draws every text anew after the themes' font files changed.
+fn refresh_fonts(shell: &Shell) {
+    shell.each_window(|w| theming::clear_fonts(&w.theme()));
+    settings_window::theme_fonts_changed(shell);
+    Timer::single_shot(FONT_REFRESH, || {
+        if let Some(shell) = current_shell() {
+            let tokens = shell.theme.borrow().tokens.clone();
+            shell.each_window(|w| theming::fill(&w.theme(), &tokens));
+        }
     });
 }
 

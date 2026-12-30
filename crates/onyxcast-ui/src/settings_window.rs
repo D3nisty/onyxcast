@@ -39,6 +39,7 @@ mod search;
 pub(crate) mod servers;
 mod themes;
 use search::{Hit, Tab};
+pub(crate) use themes::fonts_changed as theme_fonts_changed;
 
 // --- Profiles ---------------------------------------------------------------------
 

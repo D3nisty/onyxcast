@@ -333,7 +333,7 @@ fn error(source: &str, message: impl Into<String>) -> Diagnostic {
     }
 }
 
-fn warning(source: &str, message: impl Into<String>) -> Diagnostic {
+pub(crate) fn warning(source: &str, message: impl Into<String>) -> Diagnostic {
     Diagnostic {
         severity: Severity::Warning,
         source: source.to_owned(),

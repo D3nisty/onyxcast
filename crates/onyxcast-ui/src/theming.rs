@@ -8,10 +8,11 @@ use std::path::PathBuf;
 use onyxcast_i18n::{tr, trn};
 use onyxcast_themes::{
     Color, DEFAULT_THEME, Library, MeterStyle, Origin, Resolved, Scheme, Severity, ThemeInfo,
-    ThemeWatcher, Tokens, theme_file, theme_id,
+    ThemeWatcher, Tokens, copy_fonts, theme_file, theme_id,
 };
 
 use crate::Theme;
+use crate::fonts::ThemeFonts;
 
 /// The theme library and the active theme.
 pub(crate) struct Themes {
@@ -20,23 +21,40 @@ pub(crate) struct Themes {
     library: Library,
     /// The id of the theme currently applied.
     active: String,
+    /// The font files the user's themes bring along.
+    fonts: ThemeFonts,
     watcher: Option<ThemeWatcher>,
 }
 
 impl Themes {
-    /// Loads the library; `active` is the saved choice, if any.
+    /// Loads the library and the themes' fonts; `active` is the saved
+    /// choice, if any. Call once Slint's platform is up.
     pub(crate) fn load(active: Option<&str>) -> Self {
         let dir = onyxcast_core::app_dir().map(|d| d.join("themes"));
         let library = Library::load(dir.as_deref());
         for problem in library.load_errors() {
             log::warn!("theme {problem}");
         }
-        Self {
+        let mut themes = Self {
             dir,
             library,
             active: active.unwrap_or(DEFAULT_THEME).to_owned(),
+            fonts: ThemeFonts::default(),
             watcher: None,
-        }
+        };
+        themes.update_fonts();
+        themes
+    }
+
+    /// Takes over what changed in the themes' font files, and says whether
+    /// anything did. Comes before a theme that names them is applied.
+    pub(crate) fn update_fonts(&mut self) -> bool {
+        (self.dir.as_deref()).is_some_and(|dir| self.fonts.update(dir))
+    }
+
+    /// The font families the user's themes bring along.
+    pub(crate) fn font_families(&self) -> impl Iterator<Item = &str> {
+        self.fonts.families()
     }
 
     pub(crate) fn active(&self) -> &str {
@@ -108,7 +126,10 @@ impl Themes {
         self.file_of(id).is_some()
     }
 
-    /// Makes a user theme called `name` with `tokens` and selects it.
+    /// Makes a user theme called `name` with `tokens` and selects it. It is
+    /// a copy of the active one and gets its font files too, so it doesn't
+    /// need that theme's folder. What couldn't be copied is in the result's
+    /// diagnostics.
     pub(crate) fn create(&mut self, name: &str, tokens: &Tokens) -> Result<Resolved, String> {
         let dir = self
             .dir
@@ -121,8 +142,13 @@ impl Themes {
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         std::fs::write(folder.join("theme.toml"), theme_file(&id, name, tokens))
             .map_err(|e| e.to_string())?;
+        let not_copied = (self.file_of(&self.active))
+            .and_then(|file| file.parent().map(|from| copy_fonts(from, &folder)))
+            .unwrap_or_default();
         self.library = Library::load(Some(&dir));
-        Ok(self.select(&id))
+        let mut resolved = self.select(&id);
+        resolved.diagnostics.extend(not_copied);
+        Ok(resolved)
     }
 
     /// Saves the user's theme `id` as `name` with `tokens`; with
@@ -145,7 +171,7 @@ impl Themes {
     }
 
     /// Deletes the user's theme `id` (its file, and its folder if that is
-    /// then empty) and selects the default theme.
+    /// then empty; its fonts stay) and selects the default theme.
     pub(crate) fn delete(&mut self, id: &str) -> Result<Resolved, String> {
         let path = self
             .file_of(id)
@@ -232,6 +258,14 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_preview_frame(color(t.preview_frame));
     g.set_preview_background(color(t.preview_background));
     g.set_preview_safe_areas(color(t.preview_safe_areas));
+}
+
+/// Empties the font families of one window's `Theme`, so that its texts
+/// look for their fonts again when [`fill`] sets them: for Slint nothing
+/// changes when a font of the same name comes or goes.
+pub(crate) fn clear_fonts(g: &Theme<'_>) {
+    g.set_family_ui("".into());
+    g.set_family_mono("".into());
 }
 
 /// Logs a theme's problems and returns a status line for the worst one.

@@ -11,6 +11,8 @@ publish.workspace = true
 log = "0.4.35"
 notify-debouncer-mini = "0.8.0"
 toml = "1.2.3"
+# Checks the font files themes bring along; onyxcast-ui has it too.
+ttf-parser = "0.25"
 
 [lints]
 workspace = true

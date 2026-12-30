@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use onyxcast_i18n::{tr, tr_noop};
-use onyxcast_themes::{Color, MeterStyle, Resolved, Scheme, Tokens};
+use onyxcast_themes::{Color, MeterStyle, Resolved, Scheme, Tokens, all_families};
 use slint::{Model, ModelRc, VecModel};
 
 use crate::{SettingsWindow, Shell, ThemeColorRow, ThemeNumberRow, defer};
@@ -71,10 +71,33 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-/// The installed font families, read once.
-fn fonts() -> &'static [String] {
-    static FONTS: OnceLock<Vec<String>> = OnceLock::new();
-    FONTS.get_or_init(onyxcast_core::font_families)
+/// The font families to choose from: the installed ones, read once, and
+/// those the user's themes bring along.
+fn fonts(shell: &Shell) -> Vec<String> {
+    static INSTALLED: OnceLock<Vec<String>> = OnceLock::new();
+    let installed = INSTALLED.get_or_init(onyxcast_core::font_families);
+    all_families(installed, shell.themes.borrow().font_families())
+}
+
+/// Shows the font families and the ones in `tokens`.
+fn fill_fonts(shell: &Shell, w: &SettingsWindow, tokens: &Tokens) {
+    let fonts = fonts(shell);
+    let names: Vec<slint::SharedString> = fonts.iter().map(|f| f.as_str().into()).collect();
+    w.set_font_names(ModelRc::from(Rc::new(VecModel::from(names))));
+    let index_of = |family: &str| {
+        (fonts.iter())
+            .position(|f| f.eq_ignore_ascii_case(family))
+            .map_or(-1, |i| i as i32)
+    };
+    w.set_font_ui_index(index_of(&tokens.family_ui));
+    w.set_font_mono_index(index_of(&tokens.family_mono));
+}
+
+/// Lists the font families anew: the themes' files changed.
+pub(crate) fn fonts_changed(shell: &Shell) {
+    super::with_window(shell, |w| {
+        fill_fonts(shell, w, &shell.theme.borrow().tokens);
+    });
 }
 
 fn slint_color(c: Color) -> slint::Color {
@@ -125,16 +148,7 @@ pub(super) fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_theme_colors(ModelRc::from(colors.clone()));
     w.set_theme_numbers(ModelRc::from(numbers.clone()));
     ROWS.with_borrow_mut(|r| *r = Some((colors, numbers)));
-    let fonts = fonts();
-    let names: Vec<slint::SharedString> = fonts.iter().map(|f| f.as_str().into()).collect();
-    w.set_font_names(ModelRc::from(Rc::new(VecModel::from(names))));
-    let index_of = |family: &str| {
-        (fonts.iter())
-            .position(|f| f.eq_ignore_ascii_case(family))
-            .map_or(-1, |i| i as i32)
-    };
-    w.set_font_ui_index(index_of(&tokens.family_ui));
-    w.set_font_mono_index(index_of(&tokens.family_mono));
+    fill_fonts(shell, w, &tokens);
     w.set_theme_light(tokens.scheme == Scheme::Light);
     w.set_meter_smooth(tokens.meter_style == MeterStyle::Smooth);
     w.set_meter_peak_hold(tokens.meter_peak_hold);
@@ -237,14 +251,20 @@ pub(super) fn connect(w: &SettingsWindow) {
     });
     w.on_theme_font_chosen(|mono, index| {
         defer(move |shell| {
-            let Some(family) = usize::try_from(index).ok().and_then(|i| fonts().get(i)) else {
+            // From the list as the window shows it: a theme's fonts may
+            // have come or gone since.
+            let mut family = None;
+            super::with_window(shell, |w| {
+                family = (usize::try_from(index).ok()).and_then(|i| w.get_font_names().row_data(i));
+            });
+            let Some(family) = family else {
                 return;
             };
             edit(shell, |t| {
                 if mono {
-                    t.family_mono = family.clone();
+                    t.family_mono = family.to_string();
                 } else {
-                    t.family_ui = family.clone();
+                    t.family_ui = family.to_string();
                 }
             });
             super::with_window(shell, |w| {

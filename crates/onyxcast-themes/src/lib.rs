@@ -20,13 +20,15 @@
 //! Problems become [`Diagnostic`]s and fall back to the inherited value, so
 //! a broken theme never stops the app. The result is a complete [`Tokens`]
 //! struct that the UI copies into its `Theme` global. [`ThemeWatcher`] makes
-//! hot reload possible.
+//! hot reload possible. [`font_files`] finds the fonts a theme brings along.
 
+mod fonts;
 mod library;
 mod tokens;
 mod watch;
 mod write;
 
+pub use fonts::{FontFile, all_families, check_font, copy_fonts, font_files, read_font};
 pub use library::{
     DEFAULT_THEME, Diagnostic, Library, MAX_DEPTH, Origin, ROOT_THEME, Resolved, SCHEMA_VERSION,
     Severity, ThemeInfo,

@@ -68,6 +68,15 @@ mod tests {
         // The target is 200 ms; allow slack for loaded CI machines.
         assert!(latency < Duration::from_secs(1), "took {latency:?}");
         println!("theme change reported after {latency:?}");
+
+        // A font too, in a folder that wasn't there at the start.
+        while rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
+        let fonts = dir.join("mine").join("fonts");
+        std::fs::create_dir(&fonts).unwrap();
+        while rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
+        std::fs::write(fonts.join("a.ttf"), "x").unwrap();
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("no new font reported");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

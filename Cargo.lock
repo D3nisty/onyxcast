@@ -3753,6 +3753,7 @@ dependencies = [
  "log",
  "notify-debouncer-mini",
  "toml",
+ "ttf-parser",
 ]
 
 [[package]]
