@@ -29,6 +29,7 @@ mod captions;
 mod channel_points;
 mod chat_bot;
 mod chat_overlay;
+mod checklist;
 mod confirm;
 mod context_menu;
 mod convert;
@@ -255,6 +256,8 @@ pub(crate) struct Shell {
     projectors: projectors::Projectors,
     /// The question asked before something is deleted.
     confirm: confirm::Confirm,
+    /// The checklist before going live (`docs/concept.md` §5.64).
+    checklist: checklist::State,
     remote: remote::Remote,
     camera: camera::State,
     updates: updates::State,
@@ -506,6 +509,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         notices: notices::Notices::default(),
         projectors: projectors::Projectors::default(),
         confirm: confirm::Confirm::default(),
+        checklist: checklist::State::default(),
         remote: remote::Remote::default(),
         camera: camera::State::default(),
         updates: updates::State::default(),
@@ -678,6 +682,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         camera::stop(shell);
         context_menu::hide_all(shell);
         confirm::close(shell);
+        checklist::close(shell);
         docking::close_windows(shell);
     }
     let _ = slint::quit_event_loop();
@@ -744,7 +749,8 @@ app_window!(
     CameraWindow,
     ContextMenu,
     RenameWindow,
-    ConfirmWindow
+    ConfirmWindow,
+    ChecklistWindow
 );
 
 impl Shell {
@@ -825,6 +831,9 @@ impl Shell {
         if let Some(window) = &*self.confirm.window.borrow() {
             f(window);
         }
+        if let Some(window) = &*self.checklist.window.borrow() {
+            f(window);
+        }
     }
 
     /// Runs `f` with every window's `App` global.
@@ -885,6 +894,7 @@ impl Shell {
         tray::update(self);
         wizard::refresh_texts(self);
         updates::refresh_texts(self);
+        checklist::refresh_texts(self);
     }
 }
 
@@ -1122,7 +1132,9 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
             }
         });
     });
-    app.on_start_streaming(send0(Command::StartStreaming));
+    // Every button and the tray menu; hotkeys, the remote control and
+    // plugins send the command themselves.
+    app.on_start_streaming(|| defer(checklist::go_live));
     app.on_stop_streaming(|| defer(destinations::end_stream));
     app.on_start_destination({
         let commands = commands.clone();
@@ -1516,6 +1528,7 @@ fn apply(shell: &Shell, event: Event) {
         }
         Event::DesignParts(parts) => overlay_window::listed(shell, parts),
         Event::UsedFiles { files, opened } => missing::used(shell, files, opened),
+        Event::LiveFacts(facts) => checklist::facts(shell, facts),
         Event::Selected(item) => {
             shell.selected.set(item);
             let id = item.map_or(-1, |id| id as i32);

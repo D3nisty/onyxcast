@@ -25,6 +25,7 @@ mod bandwidth;
 mod bot;
 mod camera_settings;
 mod captions;
+mod checklist;
 mod chime;
 mod collections;
 mod convert;
@@ -87,6 +88,10 @@ pub use camera_settings::{CameraPreset, CameraSettings, SavedCamera};
 pub use captions::{
     Caption, CaptionConfig, CaptionFeed, CaptionLanguage, CaptionSettings, CaptionState,
     CaptionWord, SpeechFiles, SpeechFinder, caption_channel,
+};
+pub use checklist::{
+    ChecklistSettings, Finding, LiveFacts, MicFacts, Point, Situation, StreamName, Topic, findings,
+    update as update_checklist,
 };
 pub use chime::default_alert_sound;
 pub use collections::{
@@ -678,6 +683,8 @@ pub enum Command {
     DeleteCollection(String),
     /// Asks for [`Event::UsedFiles`].
     ListUsedFiles,
+    /// Asks for [`Event::LiveFacts`].
+    CheckLiveScene,
     /// Gives every source, filter and transition of the collection the new
     /// paths for old ones (`docs/concept.md` §5.48).
     ExchangeFiles(HashMap<String, String>),
@@ -1551,6 +1558,9 @@ pub enum Event {
         files: Vec<UsedFile>,
         opened: bool,
     },
+    /// What the checklist before going live wants to know
+    /// (`docs/concept.md` §5.64).
+    LiveFacts(LiveFacts),
     /// Something to tell the user: a failure or a finished recording.
     Notice(String),
     /// The selected source changed (by the UI or a click in the preview).

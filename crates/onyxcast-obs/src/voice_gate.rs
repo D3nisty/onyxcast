@@ -13,9 +13,11 @@ use std::collections::VecDeque;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use onyxcast_obs_sys as sys;
 
+use crate::presence::Presence;
 use crate::{Context, Error, Source};
 
 /// The filter's type id.
@@ -65,6 +67,8 @@ pub struct GateLevels {
     /// The level before the gate, falling like a meter.
     input_db: AtomicU32,
     open: AtomicBool,
+    /// Whether the mic gives anything at all.
+    presence: Mutex<Presence>,
 }
 
 impl Default for GateLevels {
@@ -75,6 +79,7 @@ impl Default for GateLevels {
             threshold_db: AtomicU32::new((-40.0f32).to_bits()),
             input_db: AtomicU32::new(GATE_MIN_DB.to_bits()),
             open: AtomicBool::new(false),
+            presence: Mutex::new(Presence::new(Instant::now())),
         }
     }
 }
@@ -110,6 +115,13 @@ impl GateLevels {
     /// gate would do).
     pub fn is_open(&self) -> bool {
         self.open.load(Ordering::Relaxed)
+    }
+
+    /// How long the mic has given nothing at all, not even a room's noise;
+    /// `None` if that can't be told (see [`Presence`]). Its mute button and
+    /// push-to-talk come later and don't count.
+    pub fn nothing_for(&self) -> Option<Duration> {
+        self.presence.lock().ok()?.nothing_for(Instant::now())
     }
 
     fn set(&self, mode: GateMode, manual_db: f32) {
@@ -236,6 +248,9 @@ impl Dsp {
             .max(self.level_db - LEVEL_FALL * heard.seconds)
             .max(GATE_MIN_DB);
         store(&shared.input_db, self.level_db);
+        if let Ok(mut presence) = shared.presence.lock() {
+            presence.hear(heard.db, Instant::now());
+        }
         if mode == GateMode::Auto {
             store(&shared.threshold_db, heard.threshold_db);
         }
@@ -382,6 +397,13 @@ impl VoiceGate {
     /// Sets the mode and the threshold for [`GateMode::Manual`].
     pub fn set(&self, mode: GateMode, manual_db: f32) {
         self.shared.set(mode, manual_db);
+    }
+
+    /// Another microphone records now: what the last one did says nothing.
+    pub fn new_device(&self) {
+        if let Ok(mut presence) = self.shared.presence.lock() {
+            *presence = Presence::new(Instant::now());
+        }
     }
 }
 

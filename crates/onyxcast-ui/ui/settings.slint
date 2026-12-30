@@ -23,6 +23,7 @@ import { ColorPicker } from "color_picker.slint";
 import { DestinationList } from "destinations.slint";
 import { PlatformAccount } from "platforms.slint";
 import { UpdatesSection } from "updates.slint";
+import { ChecklistSection } from "checklist.slint";
 import { AlertList } from "alerts.slint";
 import { AlertEventRow, Destinations } from "shared.slint";
 
@@ -763,6 +764,9 @@ export component SettingsWindow inherits Window {
         }
         if anchor == "destinations" {
             return { top: destinations-heading.y, height: destination-list.y + destination-list.height - destinations-heading.y };
+        }
+        if anchor == "checklist" {
+            return { top: checklist-section.y, height: checklist-section.height };
         }
         // Output
         if anchor == "encoder" {
@@ -1910,6 +1914,9 @@ export component SettingsWindow inherits Window {
                             height: self.preferred-height;
                         }
                     }
+
+                    Gap { }
+                    checklist-section := ChecklistSection { }
                 }
 
                 // Output ----------------------------------------------------------------

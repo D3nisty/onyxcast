@@ -1010,6 +1010,7 @@ impl<'a> Engine<'a> {
             }
             C::DeleteCollection(name) => self.delete_collection(&name),
             C::ListUsedFiles => self.publish_used_files(false),
+            C::CheckLiveScene => self.publish_live_facts(),
             C::ExchangeFiles(moved) => self.exchange_files(&moved),
             C::ShowAlert(alert) => self.show_alert(alert),
             C::SpeakAlert(file, volume) => self.speak_alert(&file, volume),
@@ -3009,6 +3010,7 @@ mod bandwidth;
 mod browser_docks;
 mod cameras;
 mod captions;
+mod checklist;
 mod designs;
 mod dragging;
 mod drawing;

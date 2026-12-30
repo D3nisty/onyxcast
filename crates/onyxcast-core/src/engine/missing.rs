@@ -15,6 +15,19 @@ fn settings(source: &Source) -> Value {
     serde_json::from_str(&source.settings_json()).unwrap_or_default()
 }
 
+/// Adds the files `source` needs to `files`, for what the user calls
+/// `name`; each once.
+pub(super) fn add_files(files: &mut Vec<UsedFile>, name: &str, source: &Source) {
+    for path in paths_in(&settings(source)) {
+        if !files.iter().any(|f| f.path == path) {
+            files.push(UsedFile {
+                path,
+                used_by: vec![name.to_owned()],
+            });
+        }
+    }
+}
+
 impl Engine<'_> {
     /// Calls `f` with everything that has settings, and what the user calls
     /// it; each once.

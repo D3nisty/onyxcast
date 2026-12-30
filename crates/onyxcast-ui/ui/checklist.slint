@@ -1,0 +1,303 @@
+// The checklist before going live (docs/concept.md §5.64): the small modal
+// dialog with what was found, and its section in Settings → Stream. Rust
+// (src/checklist.rs) decides what is in it and keeps it up to date while it
+// is open. Enter goes live, Esc cancels.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Toggle } from "widgets.slint";
+import { MultiLineField } from "properties.slint";
+import { Hint } from "acts.slint";
+import { ChecklistUi } from "shared.slint";
+
+export struct ChecklistRow {
+    text: string,
+    // "problem", "hint" or "done".
+    state: string,
+    // What its button does: "unmute", "microphone", "title", "files", or
+    // nothing.
+    fix: string,
+}
+
+// A point the app found.
+component PointLine inherits HorizontalLayout {
+    in property <ChecklistRow> point;
+    callback fix();
+    property <bool> done: root.point.state == "done";
+    property <bool> problem: root.point.state == "problem";
+
+    spacing: Theme.space-sm;
+    VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.done ? Icons.check : root.problem ? Icons.warning : Icons.info;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-md;
+            color: root.done ? Theme.accent : root.problem ? Theme.live : Theme.fg-muted;
+            accessible-label: root.done ? @tr("Done") : root.problem ? @tr("Problem") : @tr("Hint");
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text {
+            min-width: 0px;
+            text: root.point.text;
+            color: root.done ? Theme.fg-muted : Theme.fg-primary;
+            font-size: Theme.size-md;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        // Keeps the line's height once its button is gone.
+        min-height: Theme.control-height;
+        if !root.done && root.point.fix != "": Button {
+            icon: root.point.fix == "unmute" ? Icons.volume : root.point.fix == "microphone" ? Icons.settings : root.point.fix == "title" ? Icons.edit : Icons.folder;
+            text: root.point.fix == "unmute" ? @tr("Unmute") : root.point.fix == "microphone" ? @tr("Choose the microphone…") : root.point.fix == "title" ? @tr("Change title and category…") : @tr("Show the missing files…");
+            tooltip: self.text;
+            clicked => {
+                root.fix();
+            }
+        }
+    }
+}
+
+export component ChecklistWindow inherits Window {
+    in property <[ChecklistRow]> points;
+    // The user's own ones; their ticks are only in the dialog.
+    in property <[string]> own;
+    // Whether the title and category are known, and what they are.
+    in property <bool> named;
+    in property <string> stream-title;
+    in property <string> stream-category;
+    // No point has the button for them.
+    in property <bool> title-button;
+    // Something found isn't settled yet.
+    in property <bool> unsettled;
+    callback fix(int);
+    callback edit-title();
+    callback open-settings();
+    callback confirmed();
+    callback cancelled();
+
+    property <length> inner-width: 420px - 2 * Theme.space-md;
+
+    title: @tr("Before you go live");
+    // A fixed size, as every dialog of this kind; a long list scrolls.
+    width: 420px;
+    height: max(90px, body.preferred-height);
+    background: Theme.bg-app;
+    default-font-family: Theme.family-ui;
+    default-font-size: Theme.size-md;
+
+    public function sync-color-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Takes the keys; Rust calls it once the window is shown.
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    // The list as it opens: at its top.
+    public function scroll-up() {
+        scroll.content-y = 0px;
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancelled();
+                return accept;
+            }
+            if event.text == Key.Return {
+                // Not the press that opened the dialog, still held.
+                if !event.repeat {
+                    root.confirmed();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        body := VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-md;
+            alignment: start;
+
+            if root.named: Rectangle {
+                background: Theme.bg-panel;
+                border-radius: Theme.radius-md;
+                border-width: Theme.hairline;
+                border-color: Theme.border;
+                HorizontalLayout {
+                    padding: Theme.space-sm;
+                    spacing: Theme.space-sm;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            min-width: 0px;
+                            text: root.stream-title != "" ? root.stream-title : @tr("No title");
+                            color: root.stream-title != "" ? Theme.fg-primary : Theme.fg-muted;
+                            font-size: Theme.size-md;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            min-width: 0px;
+                            text: root.stream-category != "" ? root.stream-category : @tr("No category");
+                            color: Theme.fg-muted;
+                            font-size: Theme.size-sm;
+                            overflow: elide;
+                        }
+                    }
+                    if root.title-button: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            icon: Icons.edit;
+                            text: @tr("Change title and category…");
+                            tooltip: self.text;
+                            flat: true;
+                            clicked => {
+                                root.edit-title();
+                            }
+                        }
+                    }
+                }
+            }
+
+            scroll := ScrollView {
+                height: min(content.preferred-height, 300px);
+                content-width: root.inner-width;
+                content-height: content.preferred-height;
+                content := VerticalLayout {
+                    width: root.inner-width;
+                    // The scroll bar's strip, so it covers no buttons.
+                    padding-right: 12px;
+                    spacing: Theme.space-sm;
+                    alignment: start;
+                    for point[i] in root.points: PointLine {
+                        point: point;
+                        fix => {
+                            root.fix(i);
+                            // Its button may go now, and the keys with it.
+                            keys.focus();
+                        }
+                    }
+                    for line in root.own: Toggle {
+                        text: line;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Button {
+                    icon: Icons.settings;
+                    text: @tr("Choose what is checked…");
+                    tooltip: self.text;
+                    flat: true;
+                    clicked => {
+                        root.open-settings();
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    icon: Icons.stream;
+                    text: root.unsettled ? @tr("Go live anyway") : @tr("Go Live");
+                    show-text: true;
+                    primary: true;
+                    clicked => {
+                        root.confirmed();
+                    }
+                }
+                Button {
+                    text: @tr("Cancel");
+                    show-text: true;
+                    clicked => {
+                        root.cancelled();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Check inherits Toggle {
+    enabled: ChecklistUi.on;
+    toggled => {
+        ChecklistUi.changed();
+    }
+}
+
+export component ChecklistSection inherits VerticalLayout {
+    spacing: Theme.space-sm;
+
+    Text {
+        text: @tr("BEFORE YOU GO LIVE");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        font-weight: 600;
+    }
+    Toggle {
+        text: @tr("Look for mistakes before the stream starts");
+        checked <=> ChecklistUi.on;
+        toggled => {
+            ChecklistUi.changed();
+        }
+    }
+    Hint {
+        text: @tr("“Go Live” then asks first if it finds one of these, and starts at once if not. Hotkeys, the remote control and plugins always start at once.");
+    }
+    Check {
+        text: @tr("No microphone, or it is muted or silent");
+        checked <=> ChecklistUi.microphone;
+    }
+    Check {
+        text: @tr("Desktop audio is muted");
+        checked <=> ChecklistUi.desktop-audio;
+    }
+    Check {
+        text: @tr("No title on Twitch");
+        checked <=> ChecklistUi.no-title;
+    }
+    Check {
+        text: @tr("Same title and category as last time");
+        checked <=> ChecklistUi.same-title;
+    }
+    Check {
+        text: @tr("The live scene is empty");
+        checked <=> ChecklistUi.scene;
+    }
+    Check {
+        text: @tr("Files of the live scene are missing");
+        checked <=> ChecklistUi.files;
+    }
+    Check {
+        text: @tr("Little space left for a running recording");
+        checked <=> ChecklistUi.disk;
+    }
+    Text {
+        text: @tr("Your own points, one per line");
+        color: Theme.fg-muted;
+        font-size: Theme.size-sm;
+        overflow: elide;
+    }
+    MultiLineField {
+        accessible-label: @tr("Your own points, one per line");
+        enabled: ChecklistUi.on;
+        value: ChecklistUi.own;
+        edited(text) => {
+            ChecklistUi.own = text;
+            ChecklistUi.changed();
+        }
+    }
+    Hint {
+        text: @tr("For example “Phone silent” or “Water”. They are shown every time, to tick off.");
+    }
+}

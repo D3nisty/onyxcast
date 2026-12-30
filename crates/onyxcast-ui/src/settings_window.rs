@@ -585,6 +585,8 @@ pub(crate) enum Scroll {
     SoundHotkey(u32),
     /// The General tab's NEW VERSIONS section.
     Updates,
+    /// The Stream tab's BEFORE YOU GO LIVE section.
+    Checklist,
 }
 
 /// The row of `channel`'s device picker in the AUDIO section.
@@ -606,6 +608,7 @@ fn scroll(window: &SettingsWindow, to: Scroll) {
             window.invoke_show_option(Tab::Hotkeys.index(), "hotkey".into());
         }
         Scroll::Updates => window.invoke_show_option(Tab::General.index(), "updates".into()),
+        Scroll::Checklist => window.invoke_show_option(Tab::Stream.index(), "checklist".into()),
     }
 }
 
@@ -637,6 +640,7 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
         crate::i18n::init_picker(window, true);
         fill(shell, window);
         crate::updates::opened(shell, window);
+        crate::checklist::opened(shell, window);
         window.set_message("".into());
         // A fresh start: no search, every page at its top, the last tab.
         window.set_search("".into());
@@ -684,6 +688,7 @@ fn create(shell: &Shell) -> Option<SettingsWindow> {
     crate::remote::connect(&window);
     crate::captions::connect(&window);
     crate::updates::connect(&window);
+    crate::checklist::connect(&window);
     window.on_choose_profile(|name| defer(move |shell| choose_profile(shell, &name)));
     window.on_choose_collection(|name| {
         defer(move |shell| {

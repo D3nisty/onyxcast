@@ -181,14 +181,11 @@ struct State {
     title: String,
     category: String,
     category_id: String,
+    /// Twitch has told them; an empty title is one then.
+    channel_known: bool,
 }
 
 impl Services {
-    /// The stream's title on Twitch; empty while it isn't known.
-    pub(crate) fn title(&self) -> String {
-        self.state.borrow().title.clone()
-    }
-
     /// What the chat source shows.
     pub(crate) fn feed(&self) -> Arc<ChatFeed> {
         self.feed.clone()
@@ -233,6 +230,7 @@ impl Services {
                 title: String::new(),
                 category: String::new(),
                 category_id: String::new(),
+                channel_known: false,
             }),
             last_plugin_chat: Cell::new(None),
         }
@@ -257,6 +255,12 @@ impl Services {
     pub(crate) fn channel(&self) -> (String, String) {
         let state = self.state.borrow();
         (state.title.clone(), state.category.clone())
+    }
+
+    /// The same, or `None` while not known.
+    pub(crate) fn known_channel(&self) -> Option<(String, String)> {
+        let known = self.state.borrow().channel_known;
+        known.then(|| self.channel())
     }
 
     pub(crate) fn with_twitch(&self, f: impl FnOnce(&Twitch)) {
@@ -494,6 +498,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                         state.title.clear();
                         state.category.clear();
                         state.category_id.clear();
+                        state.channel_known = false;
                         services.categories.set_vec(Vec::new());
                     }
                     state.twitch = connection;
@@ -575,6 +580,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             state.title = title;
             state.category = category.name;
             state.category_id = category.id;
+            state.channel_known = true;
             shell.each_app(|app| fill_channel(app, &state));
         }
         ServiceEvent::Categories(list) => services.categories.set_vec(

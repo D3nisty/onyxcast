@@ -64,7 +64,7 @@ component CropField inherits VerticalLayout {
 }
 
 // Several lines of text (e.g. a text source's text).
-component MultiLineField inherits Rectangle {
+export component MultiLineField inherits Rectangle {
     in property <string> value;
     in property <bool> enabled: true;
     callback edited(string);

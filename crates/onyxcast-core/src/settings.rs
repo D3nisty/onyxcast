@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
-    ClipLook, DrawingSettings, GiveawaySettings, GuestSettings, LoudnessSettings,
-    MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings, VideoRequestSettings,
-    alert_look,
+    ChecklistSettings, ClipLook, DrawingSettings, GiveawaySettings, GuestSettings,
+    LoudnessSettings, MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings,
+    VideoRequestSettings, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -100,6 +100,9 @@ pub struct Settings {
     /// The notice about a new version (`docs/concept.md` §8.5).
     #[serde(skip_serializing_if = "UpdateSettings::is_default")]
     pub updates: UpdateSettings,
+    /// The checklist before going live (`docs/concept.md` §5.64).
+    #[serde(skip_serializing_if = "ChecklistSettings::is_default")]
+    pub checklist: ChecklistSettings,
     /// The chat bot (`docs/concept.md` §5.38).
     #[serde(skip_serializing_if = "BotSettings::is_default")]
     pub bot: BotSettings,
@@ -1312,6 +1315,7 @@ impl Default for Settings {
             goal: GoalSettings::default(),
             remote: RemoteSettings::default(),
             updates: UpdateSettings::default(),
+            checklist: ChecklistSettings::default(),
             bot: BotSettings::default(),
             games: GameSettings::default(),
             tray: TraySettings::default(),

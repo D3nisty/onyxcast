@@ -35,9 +35,11 @@ pub(crate) struct Report {
     pub ended: i64,
     /// How long it was live, in seconds.
     pub seconds: u64,
-    /// The title on Twitch.
+    /// The title and category on Twitch.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub category: String,
 
     /// For each minute; empty where Twitch didn't say.
     #[serde(with = "row")]
@@ -364,12 +366,14 @@ impl Reports {
         }
     }
 
-    pub(crate) fn titled(&mut self, title: &str) {
-        if let Some((report, _)) = self.now()
-            && !title.is_empty()
-            && report.title != title
-        {
+    /// What the stream is called now; empty while that isn't known.
+    pub(crate) fn titled(&mut self, title: &str, category: &str) {
+        let Some((report, _)) = self.now() else {
+            return;
+        };
+        if !title.is_empty() && (report.title != title || report.category != category) {
             title.clone_into(&mut report.title);
+            category.clone_into(&mut report.category);
         }
     }
 
@@ -500,8 +504,8 @@ mod tests {
         for _ in 0..3 {
             reports.heard(&message("Bo", None));
         }
-        reports.titled("Chess");
-        reports.titled("");
+        reports.titled("Chess", "Chess960");
+        reports.titled("", "");
         for kind in [
             ActivityKind::Follow,
             ActivityKind::GiftSubs { tier: 1, count: 5 },
@@ -530,7 +534,7 @@ mod tests {
         assert_eq!(report.busiest(), Some((2, 3)));
         assert_eq!((report.follows, report.gifted, report.bits), (1, 5, 100));
         assert_eq!((report.raids, report.raiders), (1, 12));
-        assert_eq!(report.title, "Chess");
+        assert_eq!((&*report.title, &*report.category), ("Chess", "Chess960"));
     }
 
     #[test]

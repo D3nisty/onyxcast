@@ -1217,6 +1217,21 @@ Circle something or point an arrow at it while the viewers watch, as sports comm
 - The strokes are only in memory, and so is the mode. Tool, colour, thickness and time are saved in `settings.toml` under `[drawing]`.
 - **Testing:** `cargo test -p onyxcast-obs --test drawing -- --ignored` reads lines back from the program's picture.
 
+### 5.64 Checklist before going live
+
+"Go Live" first looks for the mistakes streamers make most often, and asks in a small dialog only if it finds one or the user has points of their own; otherwise the stream starts at once. What counts as a mistake is decided in `onyxcast-core/src/checklist.rs`, a function from what is known to a list of points; `src/checklist.rs` collects what is known and shows the dialog (`ui/checklist.slint`).
+
+- **Which starts ask:** every button in the app's windows (Controls, bottom bar, mini mode) and the tray menu, which all call `App.start-streaming`. Hotkeys, the remote control and plugins send `Command::StartStreaming` themselves and start at once: nobody may be looking at a window then.
+- **It never keeps a stream from starting:** whatever isn't known counts as fine. If the core and the disk haven't answered within half a second, or the dialog can't be opened, the stream starts.
+- **Microphone:** none is set up, or all of them are muted; one that is on is enough. "Nothing comes from it" is a question, and only asked if it is certain: a real microphone always gives some noise, so only digital silence for 10 seconds counts, measured in the voice activation's filter, before mute, push-to-talk and the gate (`onyxcast-obs/src/presence.rs`). Never asked with push-to-talk or push-to-mute, with filters of the user on the microphone, for one that is a scene's source, or for one that was seen going silent by itself, as noise removal in a driver does.
+- **Title and category**, if Twitch is connected and among the destinations: no title, or both the same as in the last stream. The stream report (§5.59) keeps the category for that too; without reports there is no such hint, nor within 15 minutes after a stream, which then goes on. The dialog always shows both. They are what Twitch said when Onyxcast connected or the Stream Info panel last opened: nothing is asked for the checklist, so a change on Twitch's website isn't seen. Onyxcast doesn't know the titles on YouTube and Kick.
+- **The live scene** (in studio mode the program): nothing in it can be seen in the stream, or files are missing (§5.48) of what is shown in it, also in groups, scenes in it and filters that are on.
+- **Desktop audio** is muted; **disk space:** less than 10 GB where a running recording is saved (a problem below 2 GB).
+- **Not checked:** a missing stream key, since the start's own error names it, and scenes for a break or the end, which Onyxcast doesn't know.
+- **The dialog** is modal like the questions before deleting (§3.3), whose code it shares. Problems come before hints. Looked at again four times a second: a point that is settled gets a tick and keeps its place, new ones come last, so no button moves away under the pointer. Buttons unmute right there; those for the microphone's device, the title, the missing files and the settings close the dialog, since it blocks the window behind it. Enter goes live, Esc cancels. If the stream starts otherwise meanwhile, it closes.
+- **Own points** ("Water") are shown every time with boxes to tick; the ticks aren't saved and nothing depends on them.
+- Settings → Stream → "Before you go live", saved in `settings.toml` under `[checklist]`: a master switch and one for each check, all on at first, and the own points, none at first.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1466,3 +1481,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-30 | **VTube Studio's hotkeys** (§5.60) as a panel, and as an action of channel points and moments in a game, instead of a plugin: the actions could only be extended in the core. Saved by name, so they go on working after a change of model. |
 | 2026-12-30 | **In-game overlay** (§5.61): a window of our own above borderless games instead of drawing inside the game, which is what cheats do and gets accounts banned. Not kept out of recordings for the same reason. |
 | 2026-12-30 | **Drawing** (§5.62) on an output channel above everything, painted from points by the graphics card, instead of a source in a scene with a picture that is uploaded: it stays when the scene changes, never changes a collection, and costs nothing while nothing is drawn. In studio mode one draws on the live side, because the viewers see it at once. |
+| 2026-12-30 | **Checklist before going live** (§5.64): on at first, but silent unless it finds something, and unknown counts as fine: a dialog that is often wrong is clicked away unread. Only for clicks in the app; a hotkey or a Stream Deck must work without anybody looking at a window. |

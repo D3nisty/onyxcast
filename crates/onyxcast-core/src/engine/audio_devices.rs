@@ -44,6 +44,9 @@ impl Engine<'_> {
                 log::info!("{} now uses device {device}", channel.label());
                 let settings = Data::new().set_string("device_id", device);
                 self.audio[i].source.update(&settings);
+                if let Some(gate) = &self.audio[i].gate {
+                    gate.new_device();
+                }
                 // It may record the monitoring device now, or no longer.
                 if self.sync_monitoring(true) {
                     self.publish_mixer();

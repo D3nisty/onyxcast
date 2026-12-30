@@ -214,7 +214,7 @@ fn record(shell: &Shell) {
 // --- The windows ------------------------------------------------------------------
 
 /// Whether the window the user works in can't be seen.
-fn is_away(shell: &Shell) -> bool {
+pub(crate) fn is_away(shell: &Shell) -> bool {
     let (hidden, window) = if docking::mini_active(shell) {
         let hidden = shell.tray.others_hidden.get();
         (hidden, docking::mini_handle(shell))

@@ -79,6 +79,7 @@ mod picture_loads;
 mod pictures;
 mod playlist;
 mod playlist_plan;
+mod presence;
 mod process;
 #[cfg_attr(target_os = "macos", path = "mac/projector.rs")]
 mod projector;

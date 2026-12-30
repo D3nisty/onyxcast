@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use onyxcast_core::{LocalTime, Stats, StreamState, local_time};
+use onyxcast_core::{LocalTime, Stats, StreamName, StreamState, local_time};
 use onyxcast_i18n::{decimal, integer_in, language, tr, trn};
 use onyxcast_services::{Activity, ChatMessage};
 use slint::{ModelRc, SharedString, VecModel};
@@ -442,7 +442,8 @@ pub(crate) fn tick(shell: &Shell, stats: &Stats) {
     let at = Instant::now();
     {
         let mut reports = own.reports.borrow_mut();
-        reports.titled(&shell.services.title());
+        let (title, category) = shell.services.channel();
+        reports.titled(&title, &category);
         reports.tick(now(), at, counters, loudness::average(shell));
     }
     let due = own.shown.get().is_none_or(|t| at - t >= EVERY);
@@ -461,6 +462,18 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
 
 pub(crate) fn counted(shell: &Shell, viewers: Option<u32>) {
     shell.report.reports.borrow_mut().counted(viewers);
+}
+
+/// What the last stream was called, and how long ago it ended.
+pub(crate) fn last_stream(shell: &Shell) -> Option<(StreamName, Duration)> {
+    let reports = shell.report.reports.borrow();
+    let report = reports.list().first()?;
+    let name = StreamName {
+        title: report.title.clone(),
+        category: report.category.clone(),
+    };
+    let ago = u64::try_from(now() - report.ended).unwrap_or(0);
+    Some((name, Duration::from_secs(ago)))
 }
 
 /// Onyxcast closes, maybe in the middle of a stream.

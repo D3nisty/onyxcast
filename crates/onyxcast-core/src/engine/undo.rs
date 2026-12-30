@@ -333,6 +333,7 @@ impl Engine<'_> {
 
             // Views, windows and what is asked for.
             C::ListUsedFiles
+            | C::CheckLiveScene
             | C::ListDesignParts
             | C::AttachPreview { .. }
             | C::ResizePreview { .. }

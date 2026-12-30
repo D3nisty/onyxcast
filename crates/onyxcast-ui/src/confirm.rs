@@ -6,7 +6,8 @@
 //! Modal as OBS's dialogs are (QA N12): owned by the window it was asked
 //! from (the active one of ours, else the main window), centred on it,
 //! of a fixed size without minimise and maximise buttons, and that window
-//! takes no input until the question is answered.
+//! takes no input until the question is answered. [`show_modal`] and
+//! [`hide_modal`] do that for other dialogs too ([`crate::checklist`]).
 
 use std::cell::{Cell, RefCell};
 
@@ -19,6 +20,9 @@ use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecMod
 
 use crate::docking::show;
 use crate::{ConfirmWindow, Shell, defer, native_handle, style_window};
+
+/// The window an open dialog blocks, enabled again when it closes.
+pub(crate) type Blocked = Cell<Option<NativeWindow>>;
 
 /// What runs when the user confirms, or chooses one of the other answers.
 type Action = Box<dyn FnOnce(&Shell, Option<usize>)>;
@@ -34,14 +38,16 @@ pub(crate) enum Kind<'a> {
 pub(crate) struct Confirm {
     pub(crate) window: RefCell<Option<ConfirmWindow>>,
     action: RefCell<Option<Action>>,
-    /// The window the open question blocks, enabled again when it closes.
-    parent: Cell<Option<NativeWindow>>,
+    blocked: Blocked,
+}
+
+fn blocked(shell: &Shell) -> &Blocked {
+    &shell.confirm.blocked
 }
 
 /// The question's size before it is laid out (ui/confirm.slint), for
 /// centring it the first time.
-const WIDTH: f32 = 380.0;
-const HEIGHT: f32 = 130.0;
+const SIZE: (f32, f32) = (380.0, 130.0);
 
 /// Asks `message` in a window titled `heading`; `action` names the button
 /// that runs `then` (Cancel, Esc or closing the window drop it).
@@ -88,13 +94,6 @@ pub(crate) fn ask_which(
         *confirm.window.borrow_mut() = Some(window);
     }
     *confirm.action.borrow_mut() = Some(Box::new(then));
-    let own = (confirm.window.borrow().as_ref()).and_then(|w| native_handle(w.window()));
-    // The window asked from: the active one of ours (not the question
-    // itself, when a question replaces another), else the main window.
-    let parent = own_foreground_window()
-        .filter(|active| Some(*active) != own)
-        .or(confirm.parent.get())
-        .or_else(|| native_handle(shell.main.window()));
     let Some(window) = &*confirm.window.borrow() else {
         return;
     };
@@ -108,7 +107,27 @@ pub(crate) fn ask_which(
     window.set_deletes(deletes);
     let choices: Vec<SharedString> = choices.iter().map(Into::into).collect();
     window.set_choices(ModelRc::new(VecModel::from(choices)));
-    centre_on(shell, window, parent);
+    show_modal(shell, window, SIZE, blocked);
+    window.invoke_focus_keys();
+}
+
+/// Shows `window` as a dialog of the window in use, which it blocks until
+/// [`hide_modal`]. `size`: its size before it is laid out, for centring it
+/// the first time; `blocked`: where the shell keeps the blocked window.
+pub(crate) fn show_modal<T: ComponentHandle + 'static>(
+    shell: &Shell,
+    window: &T,
+    size: (f32, f32),
+    blocked: fn(&Shell) -> &Blocked,
+) {
+    let own = native_handle(window.window());
+    // The window asked from: the active one of ours (not the dialog
+    // itself, when a question replaces another), else the main window.
+    let parent = own_foreground_window()
+        .filter(|active| Some(*active) != own)
+        .or(blocked(shell).get())
+        .or_else(|| native_handle(shell.main.window()));
+    centre_on(shell, window.window(), size, parent);
     // Created owned (by the main window, which lives as long as the app),
     // so winit gives it no taskbar button (QA N15); `make_dialog` then
     // makes it the blocked window's.
@@ -118,15 +137,26 @@ pub(crate) fn ask_which(
         crate::window_places::create_next_owned_by(main);
     }
     show(shell, window);
-    block(shell, parent);
-    make_dialog(window.as_weak(), 0);
-    window.invoke_focus_keys();
+    block(blocked(shell), parent);
+    make_dialog(window.as_weak(), blocked, 0);
 }
 
-/// Blocks `parent`'s input while the question is open; unblocks a window
+/// Hides what [`show_modal`] showed. The blocked window takes input again
+/// first, so Windows gives it the focus back rather than another app's
+/// window.
+pub(crate) fn hide_modal<T: ComponentHandle>(window: Option<&T>, blocked: &Blocked) {
+    if let Some(parent) = blocked.take() {
+        set_window_enabled(parent, true);
+    }
+    if let Some(window) = window {
+        let _ = window.hide();
+    }
+}
+
+/// Blocks `parent`'s input while the dialog is open; unblocks a window
 /// an earlier question blocked.
-fn block(shell: &Shell, parent: Option<NativeWindow>) {
-    let before = shell.confirm.parent.replace(parent);
+fn block(blocked: &Blocked, parent: Option<NativeWindow>) {
+    let before = blocked.replace(parent);
     if before != parent
         && let Some(before) = before
     {
@@ -137,17 +167,21 @@ fn block(shell: &Shell, parent: Option<NativeWindow>) {
     }
 }
 
-/// Makes the shown question a dialog of the blocked window: owned by it,
-/// and with a close button only (the size is fixed in ui/confirm.slint).
+/// Makes the shown window a dialog of the blocked one: owned by it, and
+/// with a close button only (the size is fixed in its .slint file).
 /// winit creates the native window a moment after the first show.
-fn make_dialog(window: slint::Weak<ConfirmWindow>, attempt: u32) {
+fn make_dialog<T: ComponentHandle + 'static>(
+    window: slint::Weak<T>,
+    blocked: fn(&Shell) -> &Blocked,
+    attempt: u32,
+) {
     let (Some(strong), Some(shell)) = (window.upgrade(), crate::current_shell()) else {
         return;
     };
     let Some(own) = native_handle(strong.window()) else {
         if attempt < 50 {
             slint::Timer::single_shot(std::time::Duration::from_millis(20), move || {
-                make_dialog(window, attempt + 1);
+                make_dialog(window, blocked, attempt + 1);
             });
         }
         return;
@@ -156,14 +190,19 @@ fn make_dialog(window: slint::Weak<ConfirmWindow>, attempt: u32) {
     strong
         .window()
         .with_winit_window(|w| w.set_enabled_buttons(WindowButtons::CLOSE));
-    if let Some(parent) = shell.confirm.parent.get() {
+    if let Some(parent) = blocked(&shell).get() {
         set_owner(own, parent);
     }
 }
 
-/// Places the question in the middle of `parent` (the window's current
-/// rect, also when maximised), or of the main window.
-fn centre_on(shell: &Shell, window: &ConfirmWindow, parent: Option<NativeWindow>) {
+/// Places the dialog in the middle of `parent` (the window's current rect,
+/// also when maximised), or of the main window.
+fn centre_on(
+    shell: &Shell,
+    window: &slint::Window,
+    (width, height): (f32, f32),
+    parent: Option<NativeWindow>,
+) {
     let main = shell.main.window();
     let scale = main.scale_factor();
     // The foreground window is the parent unless the main window is.
@@ -179,16 +218,16 @@ fn centre_on(shell: &Shell, window: &ConfirmWindow, parent: Option<NativeWindow>
                 size.height as i32,
             )
         });
-    let size = window.window().size();
+    let size = window.size();
     let (width, height) = if size.width > 0 {
         (size.width as i32, size.height as i32)
     } else {
-        ((WIDTH * scale) as i32, (HEIGHT * scale) as i32)
+        ((width * scale) as i32, (height * scale) as i32)
     };
     let (x, y, w, h) = rect;
     let at = (x + (w - width) / 2, y + (h - height) / 2);
     if is_on_a_monitor(at.0, at.1) {
-        crate::window_places::put(window.window(), at, true);
+        crate::window_places::put(window, at, true);
     }
 }
 
@@ -202,15 +241,9 @@ fn answered(shell: &Shell, choice: Option<usize>) {
     }
 }
 
-/// Closes the question without running it. The blocked window takes input
-/// again first, so Windows gives it the focus back rather than another
-/// app's window.
+/// Closes the question without running it.
 pub(crate) fn close(shell: &Shell) {
     shell.confirm.action.borrow_mut().take();
-    if let Some(parent) = shell.confirm.parent.take() {
-        set_window_enabled(parent, true);
-    }
-    if let Some(window) = &*shell.confirm.window.borrow() {
-        let _ = window.hide();
-    }
+    let confirm = &shell.confirm;
+    hide_modal(confirm.window.borrow().as_ref(), &confirm.blocked);
 }

@@ -230,6 +230,22 @@ export global UpdatesUi {
     callback show();
 }
 
+// The checklist before going live, as the settings have it
+// (src/checklist.rs).
+export global ChecklistUi {
+    in-out property <bool> on: true;
+    in-out property <bool> microphone: true;
+    in-out property <bool> desktop-audio: true;
+    in-out property <bool> no-title: true;
+    in-out property <bool> same-title: true;
+    in-out property <bool> scene: true;
+    in-out property <bool> files: true;
+    in-out property <bool> disk: true;
+    // The user's own points, one per line.
+    in-out property <string> own;
+    callback changed();
+}
+
 // A kind of event in the settings' list.
 export struct AlertEventRow {
     name: string,
