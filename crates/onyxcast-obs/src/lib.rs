@@ -52,6 +52,8 @@ mod hearing;
 mod hotkeys;
 mod image_plan;
 mod image_transition;
+#[cfg_attr(target_os = "macos", path = "mac/ingame.rs")]
+mod ingame;
 #[cfg_attr(target_os = "macos", path = "mac/instance.rs")]
 mod instance;
 mod interact;
@@ -142,6 +144,7 @@ pub use hotkeys::Accelerator;
 pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
 };
+pub use ingame::{GameOverlay, GameScreen, game_in_front, screen_of_window};
 pub use instance::{
     InstanceLock, ask_running_instance, bring_instance_forward, claim_instance, instance_name,
     mark_running, on_second_start,

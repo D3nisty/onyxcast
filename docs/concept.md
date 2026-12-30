@@ -1183,6 +1183,20 @@ Presses the hotkeys of the model that is loaded in VTube Studio, for VTubers: ex
 
 **Testing:** the unit tests talk to a made-up server; `tools/vts-mock.mjs` (`ONYXCAST_VTS_MOCK`, debug builds only) stands in for the program. It hasn't been tried with the real VTube Studio yet.
 
+### 5.61 In-game overlay
+
+The chat, what viewers do and how many watch, above the game, for streamers with one screen. A panel of its own, "In-Game Overlay" (`ui/game_overlay.slint`, `src/game_overlay.rs`), only in the panel library at first; the overlay is off until it is switched on there or with the hotkey `game_overlay`. Windows only so far.
+
+- **The window** (`onyxcast-obs/src/ingame.rs`) is a plain one of Onyxcast's own that Windows lays over the others: always on top, never in front, without the keyboard, not in the taskbar, and clicks go through it. Nothing is loaded into the game, no hook is set and nothing of the game is read.
+- **Only above borderless games:** the window in front must be another program's, have no title bar and fill its screen. A video in fullscreen is that too. A game that has the screen to itself (exclusive fullscreen) is left alone, because a window above it could throw it out of that. Looked at four times a second, only while the overlay is on.
+- **What it shows:** the chat of all connected platforms with badges and emotes, events in a colour of their own, and the viewers on Twitch, unless they are hidden (§5.36). Each can be switched off. Removed messages go here too (§5.34). Messages go after 30 seconds, or as chosen; with nothing to show there is no window.
+- **Place and look:** the place in percent of the screen, width, the most height, text size and how dark the background is. "Show it to me", and every change of a slider, shows it for 8 seconds with made-up messages on the screen of the main window.
+- **Who sees it:** only the streamer with Game or Window Capture. With Display Capture the viewers see it as well, other platforms' chats included, which Twitch doesn't want on its streams. Windows could keep the window out of recordings, but that is what cheats do, so it isn't; the panel says to use Game Capture.
+- **Whether games allow it:** neither Riot nor the makers of EAC and BattlEye say so for windows like this one. The panel says that too.
+- **Cost:** drawn by the processor, at most ten times a second while something moves, otherwise only when something changed.
+- Saved in `settings.toml` under `[game_overlay]`.
+- **Testing:** in debug builds `ONYXCAST_GAME_FILE` names a file with the screen of a made-up game (`x y width height scale`), so nothing has to come to the front.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1430,3 +1444,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-29 | **Audio visualizer** (§5.58) as a source of our own instead of a plugin: painted by the graphics card like the animated backgrounds, in one collection for Windows and macOS. It scales itself to the sound, as a visualizer that hardly moves with quiet music is the usual complaint. |
 | 2026-12-29 | **Stream report** (§5.59) as a panel instead of a window that pops up at the end: after a stream nobody wants to click something away, so Controls only offers it. Numbers without names, on this PC only: enough to compare streams, and nothing that would have to be protected. |
 | 2026-12-30 | **VTube Studio's hotkeys** (§5.60) as a panel, and as an action of channel points and moments in a game, instead of a plugin: the actions could only be extended in the core. Saved by name, so they go on working after a change of model. |
+| 2026-12-30 | **In-game overlay** (§5.61): a window of our own above borderless games instead of drawing inside the game, which is what cheats do and gets accounts banned. Not kept out of recordings for the same reason. |

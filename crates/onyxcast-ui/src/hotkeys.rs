@@ -71,9 +71,10 @@ pub(crate) struct State {
 
 /// The app's actions there are on this system.
 fn actions() -> impl Iterator<Item = HotkeyAction> {
-    HotkeyAction::ALL
-        .into_iter()
-        .filter(|&a| !(crate::MAC && a == HotkeyAction::ToggleVirtualCamera))
+    HotkeyAction::ALL.into_iter().filter(|a| {
+        use HotkeyAction::{GameOverlay, ToggleVirtualCamera};
+        !(crate::MAC && matches!(a, ToggleVirtualCamera | GameOverlay))
+    })
 }
 
 /// Every bound hotkey: the app's actions, then the scenes and the quick

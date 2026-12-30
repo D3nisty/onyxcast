@@ -197,6 +197,7 @@ mod tests {
                     | PanelId::Soundboard
                     | PanelId::Giveaway
                     | PanelId::VTube
+                    | PanelId::GameOverlay
                     | PanelId::Report
                     | PanelId::WatchChannels
                     | PanelId::WatchPlayer

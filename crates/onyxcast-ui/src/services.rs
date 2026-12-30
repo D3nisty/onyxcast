@@ -534,6 +534,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             if !message.service.is_foreign() {
                 services.feed.push(overlay.clone());
             }
+            crate::game_overlay::chat(shell, overlay.clone());
             if message.service == Service::Twitch {
                 crate::moderation::arrived(shell, &Chat::Own, &message);
             }
@@ -557,6 +558,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
             );
             crate::alerts::activity(shell, &activity);
             crate::vtube::activity(shell, &activity);
+            crate::game_overlay::activity(shell, &activity);
             shell.widgets.names.activity(&activity, now());
             shell.widgets.wheels.activity(&activity);
             crate::report_panel::activity(shell, &activity);
@@ -984,6 +986,7 @@ pub(crate) fn remove_messages(shell: &Shell, which: Removal) {
 /// Takes Twitch messages out of the picture only.
 pub(crate) fn take_from_stream(shell: &Shell, which: Removal) {
     shell.services.feed.remove(|m| which.covers(m));
+    crate::game_overlay::remove(shell, |m| which.covers(m));
 }
 
 /// A message that was removed before it came here: it shows as such, and

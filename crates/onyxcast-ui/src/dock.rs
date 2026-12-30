@@ -218,6 +218,8 @@ pub enum PanelId {
     Report,
     /// The hotkeys of a model in VTube Studio (`crate::vtube`).
     VTube,
+    /// Chat and events above the game (`crate::game_overlay`).
+    GameOverlay,
     /// Other people's channels (`crate::watch`): the list, the player and
     /// their chats.
     WatchChannels,
@@ -303,7 +305,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -326,12 +328,13 @@ impl PanelId {
         Self::Giveaway,
         Self::Report,
         Self::VTube,
+        Self::GameOverlay,
         Self::WatchChannels,
         Self::WatchPlayer,
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 25] = [
+    const NAMES: [&'static str; 26] = [
         "preview",
         "scenes",
         "sources",
@@ -354,6 +357,7 @@ impl PanelId {
         "giveaway",
         "stream-report",
         "vtube-studio",
+        "game-overlay",
         "watch-channels",
         "watch-player",
         "watch-chat",
@@ -434,6 +438,8 @@ impl PanelId {
     /// plugins' panels, then the browser docks.
     pub fn all() -> Vec<Self> {
         (Self::ALL.into_iter())
+            // Its window is only made for Windows so far.
+            .filter(|&p| !(crate::MAC && p == Self::GameOverlay))
             .chain(PLUGIN_PANELS.loaded().into_iter().map(Self::Plugin))
             .chain(BROWSER_DOCKS.loaded().into_iter().map(Self::Browser))
             .collect()
@@ -463,6 +469,7 @@ impl PanelId {
             Self::Giveaway => tr!("Giveaway").into(),
             Self::Report => tr!("Stream Report").into(),
             Self::VTube => "VTube Studio".into(),
+            Self::GameOverlay => tr!("In-Game Overlay").into(),
             Self::WatchChannels => tr!("Channels").into(),
             Self::WatchPlayer => tr!("Player").into(),
             Self::WatchChat => tr!("Channel Chat").into(),
@@ -521,6 +528,7 @@ impl PanelId {
             | Self::VideoRequests
             | Self::Giveaway
             | Self::VTube
+            | Self::GameOverlay
             | Self::WatchChannels
             | Self::WatchPlayer
             | Self::WatchChat => "Community",

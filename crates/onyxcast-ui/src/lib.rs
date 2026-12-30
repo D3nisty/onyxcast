@@ -42,6 +42,7 @@ mod emotes;
 mod enhanced;
 mod filters;
 mod fonts;
+mod game_overlay;
 mod giveaway;
 mod groups;
 mod guests;
@@ -240,6 +241,7 @@ pub(crate) struct Shell {
     soundboard: soundboard::State,
     giveaway: giveaway::State,
     vtube: vtube::State,
+    game_overlay: game_overlay::State,
     report: report_panel::State,
     loudness: loudness::State,
     captions: captions::Captions,
@@ -493,6 +495,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         soundboard: soundboard::State::default(),
         giveaway: giveaway::State::default(),
         vtube: vtube::State::default(),
+        game_overlay: game_overlay::State::default(),
         report: report_panel::State::load(),
         loudness: loudness::State::default(),
         captions,
@@ -539,6 +542,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     watch::start(&shell);
     services::start(&shell);
     vtube::start(&shell);
+    game_overlay::refresh_texts(&shell);
+    game_overlay::update(&shell);
     remote::update(&shell);
     camera::update(&shell);
     captions::show(&shell);
@@ -657,6 +662,7 @@ fn shut_down(core: &RefCell<Option<Core>>) {
         }
         twitch_actions::stop(shell);
         viewers::stop(shell);
+        game_overlay::stop(shell);
         report_panel::stop(shell);
         channel_points::stop(shell);
         chat_bot::stop(shell);
@@ -855,6 +861,7 @@ impl Shell {
         soundboard::refresh_texts(self);
         giveaway::refresh_texts(self);
         vtube::refresh_texts(self);
+        game_overlay::refresh_texts(self);
         report_panel::refresh_texts(self);
         loudness::refresh_texts(self);
         captions::refresh_texts(self);
@@ -1026,6 +1033,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     soundboard::bind_app(shell, app);
     giveaway::bind_app(shell, app);
     vtube::bind_app(shell, app);
+    game_overlay::bind_app(shell, app);
     report_panel::bind_app(shell, app);
     loudness::bind_app(shell, app);
     captions::bind_app(app);

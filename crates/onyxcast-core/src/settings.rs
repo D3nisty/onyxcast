@@ -122,6 +122,9 @@ pub struct Settings {
     /// The hotkeys of a model in VTube Studio (`docs/concept.md` §5.60).
     #[serde(skip_serializing_if = "VTubeStudioSettings::is_default")]
     pub vtube_studio: VTubeStudioSettings,
+    /// Chat and events above the game (`docs/concept.md` §5.61).
+    #[serde(skip_serializing_if = "GameOverlaySettings::is_default")]
+    pub game_overlay: GameOverlaySettings,
     /// How loud the stream is (`docs/concept.md` §5.57).
     #[serde(skip_serializing_if = "LoudnessSettings::is_default")]
     pub loudness: LoudnessSettings,
@@ -306,6 +309,51 @@ impl Default for VTubeStudioSettings {
 }
 
 impl VTubeStudioSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The in-game overlay (`[game_overlay]`). Sizes are for a screen at 100 %.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameOverlaySettings {
+    pub on: bool,
+    pub chat: bool,
+    pub events: bool,
+    pub viewers: bool,
+    /// Its place on the screen in percent, from the left and from the top.
+    pub across: u32,
+    pub down: u32,
+    pub width: u32,
+    /// At most; it is only as tall as its messages.
+    pub height: u32,
+    pub text: u32,
+    /// How dark the background is, in percent.
+    pub background: u32,
+    /// Seconds; 0 keeps messages.
+    pub hide_after: u32,
+}
+
+impl Default for GameOverlaySettings {
+    fn default() -> Self {
+        Self {
+            on: false,
+            chat: true,
+            events: true,
+            viewers: true,
+            across: 0,
+            down: 40,
+            width: 360,
+            height: 320,
+            text: 16,
+            background: 60,
+            hide_after: 30,
+        }
+    }
+}
+
+impl GameOverlaySettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -867,6 +915,7 @@ pub struct HotkeySettings {
     pub skip_alert: Option<String>,
     pub skip_video: Option<String>,
     pub stop_sounds: Option<String>,
+    pub game_overlay: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
     /// of only showing it in the preview.
     pub scenes_go_live: bool,
@@ -929,6 +978,8 @@ pub enum HotkeyAction {
     SkipVideo,
     /// Silences the soundboard.
     StopSounds,
+    /// Shows or hides the in-game overlay.
+    GameOverlay,
 }
 
 /// Where an action shows in the settings window's hotkey list.
@@ -963,7 +1014,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 38] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -1001,6 +1052,7 @@ impl HotkeyAction {
         Self::SkipAlert,
         Self::SkipVideo,
         Self::StopSounds,
+        Self::GameOverlay,
     ];
 
     pub fn label(self) -> &'static str {
@@ -1044,6 +1096,7 @@ impl HotkeyAction {
             Self::SkipAlert => tr!("Skip the alert that shows"),
             Self::SkipVideo => tr!("End the video viewers asked for"),
             Self::StopSounds => tr!("Stop all sounds of the soundboard"),
+            Self::GameOverlay => tr!("Turn the in-game overlay on/off"),
         }
     }
 
@@ -1090,6 +1143,7 @@ impl HotkeyAction {
             Self::SkipAlert => "skip_alert",
             Self::SkipVideo => "skip_video",
             Self::StopSounds => "stop_sounds",
+            Self::GameOverlay => "game_overlay",
         }
     }
 
@@ -1146,6 +1200,7 @@ impl HotkeySettings {
             HotkeyAction::SkipAlert => &self.skip_alert,
             HotkeyAction::SkipVideo => &self.skip_video,
             HotkeyAction::StopSounds => &self.stop_sounds,
+            HotkeyAction::GameOverlay => &self.game_overlay,
         }
     }
 
@@ -1183,6 +1238,7 @@ impl HotkeySettings {
             HotkeyAction::SkipAlert => &mut self.skip_alert,
             HotkeyAction::SkipVideo => &mut self.skip_video,
             HotkeyAction::StopSounds => &mut self.stop_sounds,
+            HotkeyAction::GameOverlay => &mut self.game_overlay,
         }
     }
 
@@ -1244,6 +1300,7 @@ impl Default for Settings {
             soundboard: SoundboardSettings::default(),
             giveaway: GiveawaySettings::default(),
             vtube_studio: VTubeStudioSettings::default(),
+            game_overlay: GameOverlaySettings::default(),
             loudness: LoudnessSettings::default(),
             stream_reports: true,
             camera: CameraSettings::default(),

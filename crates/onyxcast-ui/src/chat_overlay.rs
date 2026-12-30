@@ -86,7 +86,7 @@ impl ChatFeed {
         self.changed.notify_all();
     }
 
-    fn snapshot(&self) -> (u64, Vec<Arc<OverlayMessage>>) {
+    pub(crate) fn snapshot(&self) -> (u64, Vec<Arc<OverlayMessage>>) {
         self.state.lock().map_or((0, Vec::new()), |s| {
             (s.version, s.messages.iter().cloned().collect())
         })
@@ -181,17 +181,17 @@ pub(crate) fn source_type(feed: Arc<ChatFeed>) -> FrameSourceType {
 
 /// How a Chat source looks; from its settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Style {
-    width: u32,
-    height: u32,
-    font_px: f32,
+pub(crate) struct Style {
+    pub width: u32,
+    pub height: u32,
+    pub font_px: f32,
     /// Seconds; 0 keeps messages.
-    hide_after: f32,
-    badges: bool,
-    shadow: bool,
+    pub hide_after: f32,
+    pub badges: bool,
+    pub shadow: bool,
     /// 0xAABBGGRR, like OBS.
-    text: u32,
-    background: u32,
+    pub text: u32,
+    pub background: u32,
 }
 
 impl Style {
@@ -258,10 +258,39 @@ fn draw_loop(feed: &ChatFeed, styles: &Receiver<Style>, sink: &FrameSink) {
 
 // --- Layout and drawing ----------------------------------------------------------
 
-/// Something placed on a line: a run of text or a picture.
 /// Laid-out lines: each atom with its x position.
 type Lines = Vec<Vec<(f32, Atom)>>;
 
+/// The messages that fit, from the oldest, and how visible each is.
+type Placed = Vec<(Lines, f32)>;
+
+/// The room around and between the messages.
+#[derive(Clone, Copy)]
+struct Room {
+    pad: f32,
+    line: f32,
+    gap: f32,
+}
+
+impl Room {
+    fn of(style: &Style) -> Self {
+        let px = style.font_px;
+        Self {
+            pad: (px * 0.4).round(),
+            line: (px * 1.5).round(),
+            gap: (px * 0.25).round(),
+        }
+    }
+
+    /// How tall they are together.
+    fn height(self, placed: &Placed) -> f32 {
+        let lines: usize = placed.iter().map(|(lines, _)| lines.len()).sum();
+        let gaps = placed.len().saturating_sub(1);
+        lines as f32 * self.line + gaps as f32 * self.gap
+    }
+}
+
+/// Something placed on a line: a run of text or a picture.
 enum Atom {
     Text {
         text: String,
@@ -285,7 +314,7 @@ impl Atom {
 }
 
 #[derive(Default)]
-struct Painter {
+pub(crate) struct Painter {
     glyphs: Glyphs,
 }
 
@@ -303,19 +332,74 @@ impl Painter {
         now: Instant,
         started: Instant,
     ) -> (Frame, bool) {
-        let (w, h) = (style.width, style.height);
-        let mut canvas = Canvas::new(w, h, rgba(style.background));
-        let px = style.font_px;
-        let pad = (px * 0.4).round();
-        let line_h = (px * 1.5).round();
-        let gap = (px * 0.25).round();
-        let space = self.text_width(" ", false, px).max(px * 0.25);
-        let text_color = rgba(style.text);
-        let mut moving = false;
+        let mut canvas = Canvas::new(style.width, style.height, rgba(style.background));
+        let room = Room::of(style);
+        let bottom = style.height as f32 - room.pad;
+        let (placed, moving) = self.place(style, messages, now, bottom);
+        let top = bottom - room.height(&placed);
+        let animated = self.paint(&mut canvas, style, &placed, top, now, started);
+        (canvas.into_frame(), moving || animated)
+    }
 
-        // Newest at the bottom: lay messages out from the newest up.
-        let mut placed: Vec<(Lines, f32)> = Vec::new();
-        let mut bottom = h as f32 - pad;
+    /// Like [`Self::draw`], but only as tall as the messages (at most
+    /// `style.height`), on a background with round corners and below a
+    /// line that stays. No picture if there is nothing to show.
+    pub(crate) fn draw_fitting(
+        &mut self,
+        style: &Style,
+        heading: Option<&str>,
+        messages: &[Arc<OverlayMessage>],
+        now: Instant,
+        started: Instant,
+    ) -> (Option<Frame>, bool) {
+        let room = Room::of(style);
+        let above = heading.map_or(0.0, |_| room.line);
+        let free = style.height as f32 - 2.0 * room.pad - above;
+        let (placed, moving) = self.place(style, messages, now, free);
+        // The background fades with the last message.
+        let strongest = placed.iter().map(|(_, alpha)| *alpha).fold(0.0, f32::max);
+        let strength = if heading.is_some() { 1.0 } else { strongest };
+        if strength <= 0.0 {
+            return (None, moving);
+        }
+        let tall = 2.0 * room.pad + above + room.height(&placed);
+        let height = (tall as u32).clamp(1, style.height);
+        let mut canvas = Canvas::new(style.width, height, [0; 4]);
+        let [r, g, b, a] = rgba(style.background);
+        let all = (0.0, 0.0, style.width as f32, height as f32);
+        let alpha = f32::from(a) / 255.0 * strength;
+        canvas.rounded(all, style.font_px * 0.5, [r, g, b], alpha);
+        if let Some(heading) = heading {
+            let px = style.font_px;
+            let text = (self.glyphs).fit(heading, true, px, style.width as f32 - 2.0 * room.pad);
+            let [r, g, b, _] = rgba(style.text);
+            let line = (room.pad, room.pad, room.line);
+            let color = [r, g, b];
+            self.draw_text(&mut canvas, &text, true, px, line, color, 1.0, style.shadow);
+        }
+        // From the bottom: of a message that is too tall, the end shows.
+        let top = height as f32 - room.pad - room.height(&placed);
+        let animated = self.paint(&mut canvas, style, &placed, top, now, started);
+        (Some(canvas.into_frame()), moving || animated)
+    }
+
+    /// Lays the newest messages out that fit into `free` pixels, at least
+    /// one. Returns also whether they change by themselves soon.
+    fn place(
+        &mut self,
+        style: &Style,
+        messages: &[Arc<OverlayMessage>],
+        now: Instant,
+        free: f32,
+    ) -> (Placed, bool) {
+        let px = style.font_px;
+        let room = Room::of(style);
+        let space = self.text_width(" ", false, px).max(px * 0.25);
+        let [r, g, b, _] = rgba(style.text);
+        let mut moving = false;
+        let mut placed = Placed::new();
+        // Newest at the bottom: from the newest up.
+        let mut bottom = free;
         for message in messages.iter().rev() {
             let age = now.saturating_duration_since(message.at).as_secs_f32();
             let alpha = if style.hide_after > 0.0 {
@@ -329,43 +413,44 @@ impl Painter {
             if alpha < 1.0 {
                 moving = true;
             }
-            let atoms = self.atoms(
-                style,
-                message,
-                [text_color[0], text_color[1], text_color[2]],
-                line_h,
-                &mut moving,
-            );
-            let lines = wrap(atoms, w as f32 - 2.0 * pad, space);
-            let height = lines.len() as f32 * line_h;
+            let atoms = self.atoms(style, message, [r, g, b], room.line, &mut moving);
+            let lines = wrap(atoms, style.width as f32 - 2.0 * room.pad, space);
+            let height = lines.len() as f32 * room.line;
             if bottom - height < 0.0 && !placed.is_empty() {
                 break;
             }
-            bottom -= height;
+            bottom -= height + room.gap;
             placed.push((lines, alpha));
-            bottom -= gap;
         }
+        placed.reverse();
+        (placed, moving)
+    }
 
+    /// Draws laid-out messages from `top` down. Returns whether a picture
+    /// among them is animated.
+    fn paint(
+        &mut self,
+        canvas: &mut Canvas,
+        style: &Style,
+        placed: &Placed,
+        mut top: f32,
+        now: Instant,
+        started: Instant,
+    ) -> bool {
+        let room = Room::of(style);
         let elapsed = now.saturating_duration_since(started).as_millis() as u64;
-        let mut top = bottom + gap;
-        for (lines, alpha) in placed.into_iter().rev() {
-            for line in &lines {
+        let mut animated = false;
+        for (lines, alpha) in placed {
+            for line in lines {
                 for (x, atom) in line {
-                    let x = pad + x;
+                    let x = room.pad + x;
                     match atom {
                         Atom::Text {
                             text, bold, color, ..
                         } => {
-                            self.draw_text(
-                                &mut canvas,
-                                text,
-                                *bold,
-                                px,
-                                (x, top, line_h),
-                                *color,
-                                alpha,
-                                style.shadow,
-                            );
+                            let line = (x, top, room.line);
+                            let (px, shadow) = (style.font_px, style.shadow);
+                            self.draw_text(canvas, text, *bold, px, line, *color, *alpha, shadow);
                         }
                         Atom::Picture {
                             image,
@@ -373,25 +458,23 @@ impl Painter {
                             height,
                         } => {
                             if let Some(frames) = image.frames() {
-                                if frames.is_animated() {
-                                    moving = true;
-                                }
-                                let y = top + (line_h - height) / 2.0;
+                                animated |= frames.is_animated();
+                                let y = top + (room.line - height) / 2.0;
                                 canvas.picture(
                                     frames.frame_at(elapsed),
                                     (frames.width, frames.height),
                                     (x, y, *width, *height),
-                                    alpha,
+                                    *alpha,
                                 );
                             }
                         }
                     }
                 }
-                top += line_h;
+                top += room.line;
             }
-            top += gap;
+            top += room.gap;
         }
-        (canvas.into_frame(), moving)
+        animated
     }
 
     /// A message as atoms: badges, the name, then words and emotes.
@@ -423,21 +506,27 @@ impl Painter {
                 }
             }
         }
-        let name = format!("{}:", message.user);
-        atoms.push(Atom::Text {
-            width: self.text_width(&name, true, px),
-            text: name,
-            bold: true,
-            color: message.color.unwrap_or(text_color),
-        });
+        // Without a name it is something that happened, not a message.
+        let happened = message.user.is_empty();
+        let own_color = message.color.unwrap_or(text_color);
+        if !happened {
+            let name = format!("{}:", message.user);
+            atoms.push(Atom::Text {
+                width: self.text_width(&name, true, px),
+                text: name,
+                bold: true,
+                color: own_color,
+            });
+        }
+        let text_color = if happened { own_color } else { text_color };
         for piece in &message.pieces {
             match piece {
                 Piece::Text(text) => {
                     for word in text.split_whitespace() {
                         atoms.push(Atom::Text {
-                            width: self.text_width(word, false, px),
+                            width: self.text_width(word, happened, px),
                             text: word.to_owned(),
-                            bold: false,
+                            bold: happened,
                             color: text_color,
                         });
                     }

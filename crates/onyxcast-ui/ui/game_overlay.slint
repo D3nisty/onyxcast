@@ -1,0 +1,134 @@
+// The In-Game Overlay panel (docs/concept.md §5.61): a switch, what the
+// overlay shows and how it looks. Rust (src/game_overlay.rs) draws it.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Panel, Slider, Toggle } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Heading, Hint, Label } from "acts.slint";
+import { App } from "app.slint";
+
+export component GameOverlayPanel inherits Panel {
+    title: @tr("IN-GAME OVERLAY");
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        // An open list is brought into view.
+        function reveal(top: length, height: length) {
+            self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+        }
+
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            Toggle {
+                text: @tr("Show the overlay above my game");
+                checked: App.overlay-on;
+                controlled: true;
+                toggled => {
+                    App.toggle-overlay();
+                }
+            }
+            Hint {
+                text: @tr("Only you see it, and mouse clicks go through it. The game has to run in a borderless window; one in exclusive fullscreen is left alone.");
+            }
+            Button {
+                text: @tr("Show It to Me");
+                tooltip: @tr("Shows the overlay on this screen for a few seconds");
+                show-text: true;
+                clicked => {
+                    App.preview-overlay();
+                }
+            }
+
+            Heading {
+                text: @tr("What it shows");
+            }
+            Toggle {
+                text: @tr("The chat");
+                checked: App.overlay-chat;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("chat", !App.overlay-chat);
+                }
+            }
+            Toggle {
+                text: @tr("Followers, subs, tips and raids");
+                checked: App.overlay-events;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("events", !App.overlay-events);
+                }
+            }
+            Toggle {
+                text: @tr("How many watch on Twitch");
+                checked: App.overlay-viewers;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("viewers", !App.overlay-viewers);
+                }
+            }
+            Label {
+                text: @tr("Messages go after");
+            }
+            Choice {
+                label: @tr("Messages go after");
+                options: App.overlay-hides;
+                current: App.overlay-hide;
+                chosen(i) => {
+                    App.set-overlay-hide(i);
+                }
+                opened(top, height) => {
+                    scroll.reveal(top, height);
+                }
+            }
+
+            Heading {
+                text: @tr("Place and look");
+            }
+            for row[i] in App.overlay-sliders: VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: Theme.space-xs;
+                    Label {
+                        horizontal-stretch: 1;
+                        text: row.name;
+                    }
+                    Label {
+                        horizontal-stretch: 0;
+                        text: row.text;
+                    }
+                }
+                Slider {
+                    label: row.name;
+                    value-text: row.text;
+                    value <=> row.value;
+                    changed(value) => {
+                        App.set-overlay-slider(i, value, false);
+                    }
+                    released => {
+                        App.set-overlay-slider(i, row.value, true);
+                    }
+                }
+            }
+
+            Heading {
+                text: @tr("Good to know");
+            }
+            Hint {
+                text: @tr("Capture the game with Game Capture: with Display Capture your viewers see the overlay too.");
+            }
+            Hint {
+                text: @tr("It is a plain window of Onyxcast; nothing in the game is touched or read. But neither the makers of games nor those of anti-cheat software say that such windows are allowed, so you use it at your own risk.");
+            }
+        }
+    }
+}

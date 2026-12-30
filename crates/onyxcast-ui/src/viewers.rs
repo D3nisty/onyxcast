@@ -31,6 +31,12 @@ fn set_hidden(shell: &Shell, hidden: bool) {
     shell.settings.borrow_mut().twitch.hide_viewers = hidden;
     shell.save_settings();
     shell.each_app(|app| app.set_viewers_hidden(hidden));
+    crate::game_overlay::viewers_changed(shell);
+}
+
+/// How many watch, if that is known.
+pub(crate) fn count(shell: &Shell) -> Option<u32> {
+    shell.services.viewers.viewers.get()
 }
 
 /// The number as the user's language writes it; empty if it isn't known.
@@ -42,6 +48,7 @@ fn show(shell: &Shell, viewers: Option<u32>) {
     if shell.services.viewers.viewers.replace(viewers) != viewers {
         let text = label(viewers);
         shell.each_app(|app| app.set_viewers(text.as_str().into()));
+        crate::game_overlay::viewers_changed(shell);
     }
 }
 

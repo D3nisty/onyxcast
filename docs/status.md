@@ -12,6 +12,7 @@ As of 2026-12-30, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each
 - **Audio visualizer** (`ae9321d`, §5.58): a source with bars, blocks, mountains, a sound wave or a ring that move with the sound.
 - **Stream report** (§5.59): a panel with viewers, chat, dropped frames and loudness of the latest 50 streams, in numbers, words and two charts.
 - **VTube Studio's hotkeys** (§5.60): a panel with the hotkeys of the loaded model; channel points, moments in League of Legends, followers, subs, bits, tips and raids can press them.
+- **In-game overlay** (§5.61, Windows only): chat, events and viewers in a window above a borderless game, which mouse clicks pass through. Off at first.
 
 Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The stream report counted a two-minute stream to the local stand-ins right; its long charts were tried with made-up streams. The app was used by hand in the background.
 
@@ -44,6 +45,7 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 - [ ] The stream report after a real stream: do viewers and chat match what Twitch says?
 - [ ] Twitch Enhanced Broadcasting: Twitch may refuse a client it doesn't know (§5.31)
 - [ ] League of Legends: match history and automation (§5.40, §5.41)
+- [ ] The in-game overlay above a real game: does it show, does it cost frames, does the game keep the mouse?
 - [ ] A real SRT and WHIP server, and a delayed stream (§5.5)
 
 **Elsewhere**
@@ -60,7 +62,6 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 
 ## Next, in this order
 
-- [ ] **In-game overlay:** chat and events in a window above the game that mouse clicks pass through. Only above borderless games, never inside one. Off at first, with a note: neither Riot nor the makers of EAC and BattlEye say that such windows are allowed
 - [ ] **Theme fonts:** a theme can bring its own font files (§4.3)
 - [ ] **VTube Studio's hotkeys at a change of scene,** such as sleeping in the break
 

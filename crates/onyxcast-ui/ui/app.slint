@@ -95,6 +95,14 @@ export struct VtsEvent {
     chosen: int,
 }
 
+// Something about the in-game overlay to slide (docs/concept.md §5.61).
+export struct OverlaySlider {
+    name: string,
+    // 0 to 1.
+    value: float,
+    text: string,
+}
+
 // A button of the soundboard (docs/concept.md §5.54).
 export struct SoundRow {
     id: int,
@@ -219,7 +227,7 @@ export struct ReportPoint {
     text: string,
 }
 
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, report, vtube, watch-channels, watch-player, watch-chat, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, report, vtube, game-overlay, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -1132,6 +1140,22 @@ export global App {
     callback vts-press(string);
     // The places in vts-events and its choices.
     callback set-vts-event(int, int);
+    // The In-Game Overlay panel (src/game_overlay.rs).
+    in property <bool> overlay-on;
+    in property <bool> overlay-chat;
+    in property <bool> overlay-events;
+    in property <bool> overlay-viewers;
+    // After how long messages go, and the chosen one.
+    in property <[string]> overlay-hides;
+    in property <int> overlay-hide;
+    in property <[OverlaySlider]> overlay-sliders;
+    callback toggle-overlay();
+    // "chat", "events" or "viewers".
+    callback set-overlay-flag(string, bool);
+    // The place in overlay-sliders, the value, and whether that's the last.
+    callback set-overlay-slider(int, float, bool);
+    callback set-overlay-hide(int);
+    callback preview-overlay();
     // The Giveaway panel (src/giveaway.rs).
     // There is one: viewers can take part, or could until now.
     in property <bool> give-runs;

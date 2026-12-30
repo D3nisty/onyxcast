@@ -1814,6 +1814,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::SkipAlert => crate::alerts::skip(shell),
         HotkeyAction::SkipVideo => crate::video_requests::skip(shell),
         HotkeyAction::StopSounds => crate::soundboard::stop(shell),
+        HotkeyAction::GameOverlay => crate::game_overlay::toggle(shell),
         HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),
         HotkeyAction::TimerReset => crate::widgets::timers(shell, Timers::reset),
         HotkeyAction::CounterWin => crate::widgets::count(shell, Change::Win),
