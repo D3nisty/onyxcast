@@ -384,10 +384,9 @@ Copyright (C) 2026 D3nisty.
 Onyxcast is free software under the GNU GPL 3.0 or later (LICENSE.txt). It
 contains libobs and plugins from OBS Studio (GPL 2.0 or later; Onyxcast is
 not affiliated with the OBS Project) and Google's MediaPipe Selfie
-Segmentation models (Apache License 2.0, LICENSE-models.txt). Ask whoever gave you this version for
-the source code. / Onyxcast ist freie Software unter der GNU GPL 3.0 oder
-neuer (LICENSE.txt). Den Quellcode gibt es bei dem, der dir diese Version
-gegeben hat.
+Segmentation models (Apache License 2.0, LICENSE-models.txt). / Onyxcast ist
+freie Software unter der GNU GPL 3.0 oder neuer (LICENSE.txt).
+Source code / Quellcode: https://github.com/D3nisty/onyxcast
 {camera_license}"
     )
 }

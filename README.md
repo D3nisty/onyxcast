@@ -4,13 +4,17 @@ A themeable streaming and recording client for Windows and macOS, written in Rus
 
 ## Download
 
-Finished versions for Windows are under [Releases](https://github.com/D3nisty/onyxcast/releases). There is none yet; the first one will be a beta.
+Finished versions for Windows are under [Releases](https://github.com/D3nisty/onyxcast/releases). So far they are test versions (betas).
+
+Either run the installer (`…-setup.exe`): it installs Onyxcast for your account only and needs no administrator. If Windows shows "Windows protected your PC", click **More info** → **Run anyway**; the versions are not signed.
+
+Or take the ZIP file:
 
 1. Download the ZIP file of the newest version.
-2. Right-click it → **Properties** → tick **Unblock** → **OK**. The versions are not signed, so Windows would otherwise warn you.
+2. Right-click it → **Properties** → tick **Unblock** → **OK**. Otherwise Windows may block the files inside.
 3. Unpack it into a folder of its own and start `Onyxcast.exe`.
 
-**Deutsch:** Fertige Versionen für Windows stehen unter [Releases](https://github.com/D3nisty/onyxcast/releases). Noch gibt es keine, die erste wird eine Beta. ZIP-Datei herunterladen, Rechtsklick → **Eigenschaften** → **Zulassen** ankreuzen → **OK**, in einen eigenen Ordner entpacken und `Onyxcast.exe` starten.
+**Deutsch:** Fertige Versionen für Windows stehen unter [Releases](https://github.com/D3nisty/onyxcast/releases). Bisher sind es Testversionen (Betas). Am einfachsten ist das Installationsprogramm (`…-setup.exe`): Es installiert nur für dein Konto und braucht keinen Administrator. Zeigt Windows „Der Computer wurde durch Windows geschützt“, klicke auf **Weitere Informationen** → **Trotzdem ausführen**; die Versionen sind nicht signiert. Oder die ZIP-Datei herunterladen, Rechtsklick → **Eigenschaften** → **Zulassen** ankreuzen → **OK**, in einen eigenen Ordner entpacken und `Onyxcast.exe` starten.
 
 ## Status
 

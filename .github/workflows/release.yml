@@ -60,8 +60,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Published by hand already, as with the camera helper in it.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME is published already"
+            exit 0
+          fi
           flags=""
           case "$VERSION" in *-*) flags="--prerelease" ;; esac
+          notes="docs/releases/$VERSION.md"
+          if [ -f "$notes" ]; then flags="$flags --notes-file $notes"; else flags="$flags --generate-notes"; fi
           gh release create "$GITHUB_REF_NAME" "target/dist/Onyxcast-$VERSION-setup.exe" \
             "target/dist/Onyxcast-$VERSION-win64.zip" \
-            --title "Onyxcast $VERSION" --generate-notes $flags
+            --title "Onyxcast $VERSION" $flags

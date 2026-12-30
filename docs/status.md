@@ -56,7 +56,7 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 
 ## Open: to build or decide
 
-- [ ] Releases: the workflow only makes the Windows version; the Mac's is made by hand with `cargo xtask package`
+- [ ] Releases: the workflow only makes the Windows version, without the Sony camera helper; the Mac's is made by hand with `cargo xtask package`
 - [ ] Signing: Windows warns about the unsigned program; on the Mac it is neither signed with a certificate nor notarized, so macOS refuses the first start and forgets permissions with each new build. Both need paid certificates.
 
 **Missing on the Mac:** the virtual camera (needs Apple's paid signature), the Sony camera helper, `onyxcast record`, and "Now playing" from browsers (macOS doesn't tell). Captures in a scene collection from the other system have to be added anew.
