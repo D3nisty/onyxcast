@@ -163,6 +163,8 @@ pub struct ClipTime {
     pub length: u64,
     pub at: u64,
     pub playing: bool,
+    /// The picture's size in pixels, 0 until there is one.
+    pub size: (u32, u32),
 }
 
 /// What a player says about its file.

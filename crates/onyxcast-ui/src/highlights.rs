@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use onyxcast_core::{
     Clip, ClipLook, ClipPart, ClipPlace, ClipTime, Command, CutError, PreviewWindow, SavedReplay,
-    cut_video, move_to_recycle_bin, recordings_dir, saved_replays,
+    UPRIGHT_ZOOM_MAX, UprightExport, UprightLayout, UprightLook, cut_video, move_to_recycle_bin,
+    recordings_dir, saved_replays,
 };
 use onyxcast_i18n::{decimal, tr};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, VecModel};
@@ -48,6 +49,21 @@ pub(crate) struct State {
     /// Where to jump next, and the timer that does.
     wanted: Cell<Option<u64>>,
     seeks: Timer,
+    /// The Trim window shows clips as upright videos.
+    upright: Cell<bool>,
+    grabbed: Cell<Option<Grabbed>>,
+    /// The clip that becomes an upright video, and how much of it did.
+    exports: RefCell<Option<(PathBuf, f32)>>,
+}
+
+/// Where the picture of an upright video was grabbed.
+#[derive(Clone, Copy)]
+struct Grabbed {
+    /// The look then.
+    look: UprightLook,
+    /// It is the camera, not the game.
+    camera: bool,
+    at: (f32, f32),
 }
 
 /// The clip in the Trim window. Times are in milliseconds.
@@ -78,6 +94,11 @@ impl Part {
             from: at.min(self.to.saturating_sub(SHORTEST)),
             ..self
         }
+    }
+
+    /// For file names.
+    fn name(self) -> String {
+        format!("({}-{})", time_name(self.from), time_name(self.to))
     }
 
     fn finish(self, at: u64, length: u64) -> Self {
@@ -125,17 +146,27 @@ fn shown_name(file: &Path) -> String {
     }
 }
 
+/// A free name for an upright video of a part of `file` (or of all of it),
+/// beside it.
+fn upright_name(file: &Path, part: Option<Part>, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let part = part.map_or(String::new(), |part| format!(" {}", part.name()));
+    free_name(file, &format!("{part} Vertical"), "mp4", taken)
+}
+
 /// A free name for a part of `file`, beside it.
 fn cut_name(file: &Path, part: Part, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     let ending = file.extension().unwrap_or_default().to_string_lossy();
-    let part = format!("({}-{})", time_name(part.from), time_name(part.to));
+    free_name(file, &format!(" {}", part.name()), &ending, taken)
+}
+
+fn free_name(file: &Path, more: &str, ending: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     let named = |number: u32| {
         let number = match number {
             1 => String::new(),
             n => format!(" {n}"),
         };
-        file.with_file_name(format!("{stem} {part}{number}.{ending}"))
+        file.with_file_name(format!("{stem}{more}{number}.{ending}"))
     };
     (1..1000)
         .map(named)
@@ -334,6 +365,10 @@ fn delete(shell: &Shell, file: PathBuf) {
     if trims {
         close(shell);
     }
+    let exports = (state.exports.borrow().as_ref()).is_some_and(|(of, _)| *of == file);
+    if exports {
+        shell.commands.send(Command::CancelUpright);
+    }
     let spawned = std::thread::Builder::new()
         .name("delete clip".into())
         .spawn(move || {
@@ -362,6 +397,12 @@ fn delete(shell: &Shell, file: PathBuf) {
 
 fn open(shell: &Shell, file: &Path) {
     let state = &shell.highlights;
+    // Deleted or moved outside of Onyxcast since the list was read.
+    if matches!(file.try_exists(), Ok(false)) {
+        shell.notice(&tr!("“{0}” is gone", shown_name(file)));
+        look(shell);
+        return;
+    }
     if state.window.borrow().is_none() {
         let window = match TrimWindow::new() {
             Ok(window) => window,
@@ -396,6 +437,8 @@ fn open(shell: &Shell, file: &Path) {
     shell
         .commands
         .send(Command::OpenClip(Some(file.to_owned())));
+    // Upright only once its shape is known.
+    show_upright(shell);
     attach(shell, 0);
 }
 
@@ -486,6 +529,7 @@ fn place(shell: &Shell) {
 /// The core told where the clip in the window is.
 pub(crate) fn time(shell: &Shell, time: ClipTime) {
     let state = &shell.highlights;
+    let shaped;
     let ends = {
         let mut trim = state.trim.borrow_mut();
         let Some(trim) = &mut *trim else {
@@ -493,6 +537,7 @@ pub(crate) fn time(shell: &Shell, time: ClipTime) {
         };
         let before = trim.time;
         trim.time = time;
+        shaped = before.size != time.size;
         if before.length == 0 && time.length > 0 {
             trim.part = Part {
                 from: 0,
@@ -512,6 +557,9 @@ pub(crate) fn time(shell: &Shell, time: ClipTime) {
             plays: false,
             from: None,
         });
+    }
+    if shaped {
+        show_upright(shell);
     }
     show_trim(shell);
 }
@@ -543,6 +591,12 @@ fn show_trim(shell: &Shell) {
     window.set_whole(part.is_whole(length));
     window.set_saving(trim.saving);
     window.set_on_stream(state.plays.borrow().as_ref() == Some(&trim.file));
+    window.set_upright(is_upright(shell, trim));
+    window.set_tall(trim.time.size.0 < trim.time.size.1);
+    let exports = state.exports.borrow();
+    window.set_exporting(exports.is_some());
+    let done = exports.as_ref().map_or(0.0, |(_, done)| *done);
+    window.set_progress(format!("{} %", (done * 100.0).round()).into());
 }
 
 /// Jumps there. While something is dragged, only every now and then: each
@@ -641,6 +695,90 @@ fn bind_window(window: &TrimWindow) {
     window.on_play(|| defer(play));
     window.on_play_stream(|| defer(play_stream));
     window.on_save(|| defer(save));
+    window.on_set_upright(|on| {
+        defer(move |shell| {
+            shell.highlights.upright.set(on);
+            note(shell, "", false);
+            show_upright(shell);
+            show_trim(shell);
+        });
+    });
+    window.on_set_layout(|i| {
+        defer(move |shell| {
+            let layout = match i {
+                1 => UprightLayout::Whole,
+                2 => UprightLayout::Camera,
+                _ => UprightLayout::Cut,
+            };
+            change_upright(shell, true, |look, _| UprightLook { layout, ..look });
+        });
+    });
+    window.on_set_game_zoom(|value| {
+        defer(move |shell| {
+            change_upright(shell, false, |look, video| {
+                look.zoomed(video, false, zoom_of(value))
+            });
+        });
+    });
+    window.on_set_camera_zoom(|value| {
+        defer(move |shell| {
+            change_upright(shell, false, |look, video| {
+                look.zoomed(video, true, zoom_of(value))
+            });
+        });
+    });
+    window.on_set_share(|value| {
+        defer(move |shell| {
+            let (least, most) = UprightLook::SHARES;
+            let share = least + value.clamp(0.0, 1.0) * (most - least);
+            change_upright(shell, false, |look, _| UprightLook { share, ..look });
+        });
+    });
+    window.on_set_corner(|right, bottom| {
+        defer(move |shell| {
+            change_upright(shell, true, |look, _| look.camera_in(right, bottom));
+        });
+    });
+    window.on_grab(|x, y| {
+        defer(move |shell| {
+            let look = shell.settings.borrow().upright;
+            shell.highlights.grabbed.set(Some(Grabbed {
+                look,
+                camera: look.is_camera(y),
+                at: (x, y),
+            }));
+        });
+    });
+    window.on_drag(|x, y| {
+        defer(move |shell| {
+            if let Some(Grabbed { look, camera, at }) = shell.highlights.grabbed.get() {
+                change_upright(shell, false, |_, video| {
+                    look.dragged(video, camera, (x - at.0, y - at.1))
+                });
+            }
+        });
+    });
+    window.on_let_go(|| {
+        defer(|shell| {
+            shell.highlights.grabbed.set(None);
+            shell.save_settings();
+        });
+    });
+    window.on_turn_wheel(|_, y, delta| {
+        defer(move |shell| {
+            change_upright(shell, true, |look, video| {
+                let camera = look.is_camera(y);
+                let zoom = if camera {
+                    look.camera.zoom
+                } else {
+                    look.game.zoom
+                };
+                look.zoomed(video, camera, zoom * 1.1_f32.powf(delta / 60.0))
+            });
+        });
+    });
+    window.on_export(|| defer(export));
+    window.on_cancel_export(|| defer(|shell| shell.commands.send(Command::CancelUpright)));
 }
 
 fn play(shell: &Shell) {
@@ -769,6 +907,123 @@ fn saved(shell: &Shell, file: &Path, to: &Path, result: Result<Duration, CutErro
     look(shell);
 }
 
+// --- Upright videos ------------------------------------------------------------
+
+/// The slider: each step enlarges as much as the last.
+fn zoom_of(value: f32) -> f32 {
+    UPRIGHT_ZOOM_MAX.powf(value.clamp(0.0, 1.0))
+}
+
+fn of_zoom(zoom: f32) -> f32 {
+    zoom.clamp(1.0, UPRIGHT_ZOOM_MAX).ln() / UPRIGHT_ZOOM_MAX.ln()
+}
+
+/// Whether the window shows its clip as an upright video. One that is
+/// upright already stays as it is, as does one that hasn't shown itself yet.
+fn is_upright(shell: &Shell, trim: &Trim) -> bool {
+    shell.highlights.upright.get() && trim.time.size.0 > trim.time.size.1
+}
+
+/// Tells the window and the core how the clip is upright, or that it isn't.
+fn show_upright(shell: &Shell) {
+    let look = shell.settings.borrow().upright;
+    if let Some(window) = &*shell.highlights.window.borrow() {
+        window.set_layout(match look.layout {
+            UprightLayout::Cut => 0,
+            UprightLayout::Whole => 1,
+            UprightLayout::Camera => 2,
+        });
+        let zoom_text = |zoom: f32| format!("{}×", decimal(f64::from(zoom.max(1.0)), 1));
+        let (least, most) = UprightLook::SHARES;
+        window.set_game_zoom(of_zoom(look.game.zoom));
+        window.set_game_zoom_text(zoom_text(look.game.zoom).into());
+        window.set_camera_zoom(of_zoom(look.camera.zoom));
+        window.set_camera_zoom_text(zoom_text(look.camera.zoom).into());
+        window.set_share(((look.share - least) / (most - least)).clamp(0.0, 1.0));
+        window.set_share_text(format!("{} %", (look.share * 100.0).round()).into());
+    }
+    let on = (shell.highlights.trim.borrow().as_ref()).is_some_and(|trim| is_upright(shell, trim));
+    (shell.commands).send(Command::ShowUpright(on.then_some(look)));
+}
+
+/// Changes the look with the clip's size; `done`: it is also saved.
+fn change_upright(
+    shell: &Shell,
+    done: bool,
+    change: impl FnOnce(UprightLook, (u32, u32)) -> UprightLook,
+) {
+    let size = match &*shell.highlights.trim.borrow() {
+        Some(trim) if trim.time.size.0 > 0 => trim.time.size,
+        _ => return,
+    };
+    {
+        let mut settings = shell.settings.borrow_mut();
+        settings.upright = change(settings.upright, size);
+    }
+    show_upright(shell);
+    if done {
+        shell.save_settings();
+    }
+}
+
+fn export(shell: &Shell) {
+    let state = &shell.highlights;
+    let (file, part, whole) = {
+        let trim = state.trim.borrow();
+        let Some(trim) = trim.as_ref().filter(|trim| trim.time.length > 0) else {
+            return;
+        };
+        let whole = trim.part.is_whole(trim.time.length);
+        (trim.file.clone(), trim.part, whole)
+    };
+    if state.exports.borrow().is_some() {
+        return;
+    }
+    note(shell, "", false);
+    let target = upright_name(&file, (!whole).then_some(part), Path::exists);
+    *state.exports.borrow_mut() = Some((file.clone(), 0.0));
+    shell.commands.send(Command::ExportUpright {
+        file,
+        target,
+        from: part.from,
+        to: part.to,
+        look: shell.settings.borrow().upright,
+    });
+    show_trim(shell);
+}
+
+/// The core told how far an upright video is.
+pub(crate) fn exported(shell: &Shell, state: UprightExport) {
+    let exports = &shell.highlights.exports;
+    let file = exports.borrow().as_ref().map(|(file, _)| file.clone());
+    let (text, bad) = match state {
+        UprightExport::Runs(done) => {
+            if let Some((_, was)) = &mut *exports.borrow_mut() {
+                *was = done;
+            }
+            return show_trim(shell);
+        }
+        UprightExport::Saved(to) => {
+            let name = to.file_name().unwrap_or_default().to_string_lossy();
+            (tr!("Saved as “{0}”", name), false)
+        }
+        UprightExport::Failed(why) => (tr!("The upright video could not be saved: {0}", why), true),
+        UprightExport::Cancelled => (tr!("The upright video was not saved.").into(), false),
+    };
+    exports.borrow_mut().take();
+    let still = {
+        let trim = shell.highlights.trim.borrow();
+        file.is_some() && trim.as_ref().map(|trim| &trim.file) == file.as_ref()
+    };
+    if still {
+        note(shell, &text, bad);
+    } else {
+        shell.notice(&text);
+    }
+    show_trim(shell);
+    look(shell);
+}
+
 fn note(shell: &Shell, text: &str, bad: bool) {
     if let Some(window) = &*shell.highlights.window.borrow() {
         window.set_note(text.into());
@@ -820,6 +1075,10 @@ mod tests {
             line("Replay 2026-12-25 14-03-22 (0m12s-0m20s) 2.mkv"),
             "2026-12-25 14:03:22 | 0m12s-0m20s 2 · 2 MB"
         );
+        assert_eq!(
+            line("Replay 2026-12-25 14-03-22 (0m12s-0m20s) Vertical.mp4"),
+            "2026-12-25 14:03:22 | 0m12s-0m20s Vertical · 2 MB"
+        );
     }
 
     #[test]
@@ -855,5 +1114,23 @@ mod tests {
             cut_name(file, part, |name| name == first),
             PathBuf::from("D:\\v\\Replay x (0m12s-0m20s) 2.mkv")
         );
+        assert_eq!(
+            upright_name(file, Some(part), |_| false),
+            PathBuf::from("D:\\v\\Replay x (0m12s-0m20s) Vertical.mp4")
+        );
+        let whole = PathBuf::from("D:\\v\\Replay x Vertical.mp4");
+        assert_eq!(
+            upright_name(file, None, |name| name == whole),
+            PathBuf::from("D:\\v\\Replay x Vertical 2.mp4")
+        );
+    }
+
+    #[test]
+    fn the_zoom_slider_covers_everything() {
+        assert_eq!((zoom_of(0.0), zoom_of(1.0)), (1.0, UPRIGHT_ZOOM_MAX));
+        for zoom in [1.0, 1.7, 3.0, 12.0] {
+            assert!((zoom_of(of_zoom(zoom)) - zoom).abs() < 0.001);
+        }
+        assert_eq!(of_zoom(0.2), 0.0);
     }
 }

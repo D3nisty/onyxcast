@@ -114,6 +114,13 @@ impl Context {
 }
 
 impl Source {
+    /// Puts a filter made with [`Context::create_private_source`] last on
+    /// this source: for the app's own pictures.
+    pub fn put_filter(&self, filter: &Source) {
+        // SAFETY: both sources are live; libobs takes its own reference.
+        unsafe { sys::obs_source_filter_add(self.as_ptr(), filter.as_ptr()) };
+    }
+
     /// The source's filters, in the order they run; without the app's own,
     /// which the user doesn't manage ([`OWN_FILTERS`]).
     pub fn filters(&self) -> Vec<Source> {

@@ -60,6 +60,7 @@ mod switcher;
 #[cfg(target_os = "macos")]
 mod text_source;
 mod undo;
+mod upright;
 mod vertical;
 mod video_requests;
 
@@ -199,6 +200,9 @@ pub use speech::{SpeechSettings, SpeechText};
 pub use stream_services::{
     OwnServer, Recommended, ServiceLimits, ServiceServer, SizeLimit, StreamService,
     load_stream_services, parse_stream_services, services_file, with_builtin_services,
+};
+pub use upright::{
+    Section, UPRIGHT_SIZE, UPRIGHT_ZOOM_MAX, UprightExport, UprightLayout, UprightLook,
 };
 pub use video_requests::VideoRequestSettings;
 
@@ -597,6 +601,20 @@ pub enum Command {
         plays: bool,
         from: Option<u64>,
     },
+    /// Shows the Trim window's clip as the upright video it would become,
+    /// or as it is.
+    ShowUpright(Option<UprightLook>),
+    /// Plays `file` from `from` to `to` (milliseconds) into an upright
+    /// video named `target`, unseen and unheard, while everything else goes
+    /// on. One at a time; [`Event::Upright`] tells how it goes.
+    ExportUpright {
+        file: PathBuf,
+        target: PathBuf,
+        from: u64,
+        to: u64,
+        look: UprightLook,
+    },
+    CancelUpright,
     /// Saves a PNG of the program to the recordings folder
     /// (`Screenshot YYYY-MM-DD hh-mm-ss.png`); a notice names the file.
     Screenshot,
@@ -1518,6 +1536,8 @@ pub enum Event {
     ClipPlays(Option<PathBuf>),
     /// Where the Trim window's clip is.
     ClipTime(ClipTime),
+    /// The upright video that is being written, or how it ended.
+    Upright(UprightExport),
     /// The sounds of the soundboard that play now, by their ids.
     SoundsPlay(Vec<u32>),
     /// An action wants this hotkey of the model in VTube Studio pressed.

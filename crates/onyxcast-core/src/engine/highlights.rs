@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 
 use onyxcast_i18n::tr;
 use onyxcast_obs::{
-    AsSource, Context, Data, Display, MediaCommand, MediaState, NativeWindow, Scene, SceneItem,
-    Source,
+    Context, Data, Display, MediaCommand, MediaState, NativeWindow, Scene, SceneItem, Source,
 };
 
 use super::Engine;
 use super::second::SecondPicture;
+use super::upright::{Export, UprightPicture};
 use crate::highlights::{Showing, Step, Tape, saved_replays};
-use crate::{Clip, ClipLook, ClipPart, ClipTime, Event, profile};
+use crate::{Clip, ClipLook, ClipPart, ClipTime, Event, UprightLook, profile};
 
 /// The output channel clips play on: over the scenes, under the alerts.
 pub(super) const CLIP_CHANNEL: u32 = 9;
@@ -32,8 +32,14 @@ pub(super) struct Highlights {
     /// milliseconds.
     after_save: Option<ClipPart>,
     last: Option<Instant>,
-    trim: Option<Trim>,
-    view: Option<Display>,
+    pub(super) trim: Option<Trim>,
+    pub(super) view: Option<Display>,
+    /// The Trim window's clip as an upright video (`upright`), if it is
+    /// shown as one, and how. The view lets go of it first.
+    pub(super) upright: Option<UprightPicture>,
+    pub(super) look_upright: UprightLook,
+    /// An upright video that is being written.
+    pub(super) export: Option<Export>,
 }
 
 struct Player {
@@ -44,10 +50,10 @@ struct Player {
 
 /// The clip in the Trim window. It is only seen there: nothing brings its
 /// sound into the stream.
-struct Trim {
-    source: Source,
+pub(super) struct Trim {
+    pub(super) source: Source,
     file: PathBuf,
-    sent: ClipTime,
+    pub(super) sent: ClipTime,
     told: Instant,
     /// Shows the picture it jumped to, then stops again.
     peeks: Option<Instant>,
@@ -57,35 +63,33 @@ struct Trim {
 
 impl Trim {
     /// Opens a file that ended again. The command to restart would only do
-    /// so while the source is seen somewhere.
-    fn begin_again(&mut self, ctx: &Context, view: Option<&Display>) {
+    /// so while the source is seen somewhere. Then [`Engine::view_clip`]
+    /// has to show the new one.
+    fn begin_again(&mut self, ctx: &Context) {
         match tape(ctx, "clip to trim", &self.file) {
-            Ok(source) => {
-                if let Some(view) = view {
-                    view.set_source(Some(&source as &dyn AsSource));
-                }
-                self.source = source;
-            }
+            Ok(source) => self.source = source,
             Err(err) => log::warn!("cannot open a clip again: {err}"),
         }
     }
 
-    /// Jumps and plays on from there.
-    fn play_from(&mut self, ms: u64, ctx: &Context, view: Option<&Display>) {
-        if self.source.media_state() == Some(MediaState::Ended) {
-            self.begin_again(ctx, view);
+    /// Jumps and plays on from there. Whether it has a new source.
+    fn play_from(&mut self, ms: u64, ctx: &Context) -> bool {
+        let ended = self.source.media_state() == Some(MediaState::Ended);
+        if ended {
+            self.begin_again(ctx);
             self.jumps = Some(ms);
         } else {
             (self.source).set_media_time(i64::try_from(ms).unwrap_or_default());
             self.source.media_command(MediaCommand::Play);
         }
+        ended
     }
 }
 
 /// Plays a file. Every clip gets a source of its own: libobs changes one
 /// that plays only later, and then no longer sees that it was stopped or is
 /// to play the same file again.
-fn tape(ctx: &Context, name: &str, file: &Path) -> Result<Source, String> {
+pub(super) fn tape(ctx: &Context, name: &str, file: &Path) -> Result<Source, String> {
     // It plays as soon as it has a file, also while nobody sees it: so it
     // can jump to where it begins first.
     let settings = Data::new()
@@ -141,12 +145,18 @@ impl Player {
 }
 
 impl Highlights {
+    /// How the Trim window's clip is shown upright, if it is.
+    pub(super) fn upright_look(&self) -> Option<UprightLook> {
+        self.upright.is_some().then_some(self.look_upright)
+    }
+
     /// How long until something has to be looked at.
     pub(super) fn look_in(&self) -> Option<Duration> {
         let wait = self.last.map_or(LOOK, |last| {
             (last + LOOK).saturating_duration_since(Instant::now())
         });
-        (self.showing.is_some() || self.trim.is_some()).then_some(wait)
+        let busy = self.showing.is_some() || self.trim.is_some() || self.export.is_some();
+        busy.then_some(wait)
     }
 }
 
@@ -264,6 +274,7 @@ impl Engine<'_> {
         }
         self.highlights.last = Some(now);
         self.run_trim(now);
+        self.run_export(now);
         let (Some((showing, _)), Some(player)) =
             (&mut self.highlights.showing, &self.highlights.player)
         else {
@@ -298,13 +309,11 @@ impl Engine<'_> {
         }
         self.highlights.trim = None;
         let Some(file) = file else {
+            self.show_upright(None);
             return;
         };
         match tape(&self.ctx, "clip to trim", file) {
             Ok(source) => {
-                if let Some(view) = &self.highlights.view {
-                    view.set_source(Some(&source as &dyn AsSource));
-                }
                 self.highlights.trim = Some(Trim {
                     source,
                     file: file.to_owned(),
@@ -314,6 +323,7 @@ impl Engine<'_> {
                     peeks: Some(Instant::now()),
                     jumps: None,
                 });
+                self.view_clip();
             }
             Err(err) => {
                 log::warn!("cannot open a clip: {err}");
@@ -327,9 +337,8 @@ impl Engine<'_> {
         match (self.ctx).create_display(window, width, height, self.preview_background) {
             Ok(view) => {
                 view.set_source_own_size(true);
-                let source = self.highlights.trim.as_ref().map(|t| &t.source);
-                view.set_source(source.map(|s| s as &dyn AsSource));
                 self.highlights.view = Some(view);
+                self.view_clip();
             }
             Err(err) => self.notice(tr!("Preview unavailable: {0}", err)),
         }
@@ -351,9 +360,12 @@ impl Engine<'_> {
             return;
         };
         let stands = !trim.sent.playing;
-        trim.play_from(ms, &self.ctx, self.highlights.view.as_ref());
+        let anew = trim.play_from(ms, &self.ctx);
         if stands {
             trim.peeks = Some(Instant::now());
+        }
+        if anew {
+            self.view_clip();
         }
     }
 
@@ -363,14 +375,19 @@ impl Engine<'_> {
             return;
         };
         trim.peeks = None;
+        let mut anew = false;
         if !plays {
             trim.source.media_command(MediaCommand::Pause);
         } else if let Some(from) = from {
-            trim.play_from(from, &self.ctx, self.highlights.view.as_ref());
+            anew = trim.play_from(from, &self.ctx);
         } else if trim.source.media_state() == Some(MediaState::Ended) {
-            trim.begin_again(&self.ctx, self.highlights.view.as_ref());
+            trim.begin_again(&self.ctx);
+            anew = true;
         } else {
             trim.source.media_command(MediaCommand::Play);
+        }
+        if anew {
+            self.view_clip();
         }
     }
 
@@ -410,16 +427,24 @@ impl Engine<'_> {
                 number(at)
             },
             playing: trim.peeks.is_none() && state == Some(MediaState::Playing),
+            // Nor does it know that.
+            size: Some(trim.source.size())
+                .filter(|(width, height)| *width > 0 && *height > 0)
+                .unwrap_or(trim.sent.size),
         };
-        if time != trim.sent && (now - trim.told >= TELL || time.playing != trim.sent.playing) {
+        let resized = time.size != trim.sent.size;
+        let tells = resized || now - trim.told >= TELL || time.playing != trim.sent.playing;
+        if time != trim.sent && tells {
             trim.sent = time;
             trim.told = now;
             self.emit(Event::ClipTime(time));
         }
+        self.settle_upright();
     }
 
     /// Lets go of the players before libobs goes.
     pub(super) fn shut_down_highlights(&mut self) {
+        self.shut_down_upright();
         self.highlights.view = None;
         self.highlights.trim = None;
         self.highlights.showing = None;

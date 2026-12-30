@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
     ChecklistSettings, ClipLook, DrawingSettings, GiveawaySettings, GuestSettings,
-    LoudnessSettings, MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings,
+    LoudnessSettings, MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings, UprightLook,
     VideoRequestSettings, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
@@ -114,6 +114,9 @@ pub struct Settings {
     /// How saved replays play in the stream (`docs/concept.md` §5.42).
     #[serde(skip_serializing_if = "ClipLook::is_default")]
     pub highlights: ClipLook,
+    /// How clips become upright videos.
+    #[serde(skip_serializing_if = "UprightLook::is_default")]
+    pub upright: UprightLook,
     /// Videos viewers ask for (`docs/concept.md` §5.52).
     #[serde(skip_serializing_if = "VideoRequestSettings::is_default")]
     pub video_requests: VideoRequestSettings,
@@ -1320,6 +1323,7 @@ impl Default for Settings {
             games: GameSettings::default(),
             tray: TraySettings::default(),
             highlights: ClipLook::default(),
+            upright: UprightLook::default(),
             video_requests: VideoRequestSettings::default(),
             soundboard: SoundboardSettings::default(),
             giveaway: GiveawaySettings::default(),

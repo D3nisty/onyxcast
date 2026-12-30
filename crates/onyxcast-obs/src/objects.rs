@@ -311,6 +311,14 @@ impl Source {
         unsafe { sys::obs_source_media_restart(self.as_ptr()) };
     }
 
+    /// Shows a video's pictures as soon as they come. libobs otherwise
+    /// waits by their times, which are off after a jump or a pause: the
+    /// picture then comes later than the sound.
+    pub fn show_at_once(&self) {
+        // SAFETY: the source is live.
+        unsafe { sys::obs_source_set_async_unbuffered(self.as_ptr(), true) };
+    }
+
     /// Sets the audio tracks the source is mixed into: bit 0 is track 1,
     /// up to bit 5 for track 6 (OBS's Advanced Audio Properties).
     pub fn set_audio_mixers(&self, mixers: u32) {

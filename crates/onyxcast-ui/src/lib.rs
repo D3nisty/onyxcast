@@ -1486,6 +1486,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::ReplaySaved(_) => highlights::changed(shell),
         Event::ClipPlays(file) => highlights::playing(shell, file),
         Event::ClipTime(time) => highlights::time(shell, time),
+        Event::Upright(state) => highlights::exported(shell, state),
         Event::SoundsPlay(ids) => soundboard::playing(shell, ids),
         Event::PressModelHotkey(hotkey) => vtube::press(shell, &hotkey),
         Event::VirtualCamera(state) => shell.each_app(|app| {

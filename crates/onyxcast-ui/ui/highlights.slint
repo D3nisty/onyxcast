@@ -63,7 +63,7 @@ component ClipLine inherits Rectangle {
             alignment: center;
             Button {
                 icon: Icons.cut;
-                text: @tr("Watch and trim {}…", root.item.name);
+                text: @tr("Watch, trim or make upright {}…", root.item.name);
                 tooltip: self.text;
                 flat: true;
                 enabled: App.engine-ready;
@@ -292,6 +292,61 @@ component TrimBar inherits Rectangle {
     }
 }
 
+// Puts the camera's section into a corner of the clip.
+component CornerButton inherits Button {
+    in property <bool> right;
+    in property <bool> bottom;
+    // The picture below says it.
+    icon: " ";
+    tooltip: self.text;
+    horizontal-stretch: 1;
+    Rectangle {
+        width: 22px;
+        height: 14px;
+        border-width: 1px;
+        border-color: Theme.fg-muted;
+        border-radius: 2px;
+        Rectangle {
+            x: root.right ? parent.width - self.width : 0px;
+            y: root.bottom ? parent.height - self.height : 0px;
+            width: 9px;
+            height: 7px;
+            background: Theme.accent;
+        }
+    }
+}
+
+component Named inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value-text;
+    in-out property <float> value;
+    callback changed(float);
+    callback released();
+    spacing: 2px;
+    HorizontalLayout {
+        Label {
+            horizontal-stretch: 1;
+            text: root.name;
+            accessible-role: none;
+        }
+        Label {
+            text: root.value-text;
+            accessible-role: none;
+        }
+    }
+    Slider {
+        label: root.name;
+        value-text: root.value-text;
+        value <=> root.value;
+        changed(value) => {
+            root.changed(value);
+        }
+        released => {
+            root.released();
+        }
+    }
+}
+
 export component TrimWindow inherits Window {
     in property <string> name;
     // The file is open: its length is known.
@@ -310,6 +365,36 @@ export component TrimWindow inherits Window {
     in property <bool> on-stream;
     in property <string> note;
     in property <bool> note-bad;
+    // The clip as an upright video, and how: 0 a section, 1 the whole clip,
+    // 2 the camera above the game.
+    in property <bool> upright;
+    // It is taller than wide already.
+    in property <bool> tall;
+    in property <int> layout;
+    // The sliders, 0 to 1.
+    in-out property <float> game-zoom;
+    in-out property <float> camera-zoom;
+    in-out property <float> share;
+    in property <string> game-zoom-text;
+    in property <string> camera-zoom-text;
+    in property <string> share-text;
+    // An upright video is being saved, and how much of it is done.
+    in property <bool> exporting;
+    in property <string> progress;
+    callback set-upright(bool);
+    callback set-layout(int);
+    callback set-game-zoom(float);
+    callback set-camera-zoom(float);
+    callback set-share(float);
+    callback set-corner(bool, bool);
+    // The mouse on the upright picture, in parts of it.
+    callback grab(float, float);
+    callback drag(float, float);
+    // Also after a slider: what is set is kept.
+    callback let-go();
+    callback turn-wheel(float, float, float);
+    callback export();
+    callback cancel-export();
     // `area` in physical pixels of the window's client area.
     out property <int> px-x: round(area.absolute-position.x / 1phx);
     out property <int> px-y: round(area.absolute-position.y / 1phx);
@@ -389,17 +474,130 @@ export component TrimWindow inherits Window {
             padding: Theme.space-sm;
             spacing: Theme.space-sm;
 
-            Rectangle {
+            HorizontalLayout {
                 vertical-stretch: 1;
-                background: Theme.preview-background;
-                border-width: Theme.hairline;
-                border-color: Theme.preview-frame;
-                // Nothing may overlap the area: the native view draws on top.
-                area := Rectangle {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
+                spacing: Theme.space-sm;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.preview-background;
+                    border-width: Theme.hairline;
+                    border-color: Theme.preview-frame;
+                    // Nothing may overlap the area: the native view draws on top.
+                    area := Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                    }
+                    // The view lets the mouse through.
+                    if root.upright && root.opened: TouchArea {
+                        // The upright picture in the middle of the area.
+                        property <length> tall: max(1px, min(area.height, area.width * 16 / 9));
+                        property <length> wide: self.tall * 9 / 16;
+                        property <float> at-x: (self.mouse-x - (self.width - self.wide) / 2) / self.wide;
+                        property <float> at-y: (self.mouse-y - (self.height - self.tall) / 2) / self.tall;
+                        mouse-cursor: root.layout == 1 ? MouseCursor.default : self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                        pointer-event(event) => {
+                            if event.button == PointerEventButton.left {
+                                if event.kind == PointerEventKind.down {
+                                    root.grab(self.at-x, self.at-y);
+                                } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                                    root.let-go();
+                                }
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.drag(self.at-x, self.at-y);
+                            }
+                        }
+                        scroll-event(event) => {
+                            root.turn-wheel(self.at-x, self.at-y, event.delta-y / 1px);
+                            accept
+                        }
+                    }
+                }
+
+                if root.upright: options := ScrollView {
+                    width: 196px;
+                    content-width: self.visible-width;
+                    content-height: choices.preferred-height;
+                    choices := VerticalLayout {
+                        width: options.visible-width;
+                        // The scroll bar's strip.
+                        padding-right: 12px;
+                        spacing: Theme.space-xs;
+                        alignment: LayoutAlignment.start;
+                        for choice[i] in [
+                            { icon: Icons.crop, text: @tr("A section") },
+                            { icon: Icons.fit, text: @tr("The whole clip") },
+                            { icon: Icons.camera, text: @tr("Camera on top") },
+                        ]: Button {
+                            icon: choice.icon;
+                            text: choice.text;
+                            show-text: true;
+                            toggle: true;
+                            checked: root.layout == i;
+                            clicked => {
+                                root.set-layout(i);
+                            }
+                        }
+                        if root.layout == 2: Label {
+                            text: @tr("Where the camera is in the clip");
+                        }
+                        if root.layout == 2: HorizontalLayout {
+                            spacing: 2px;
+                            for corner in [
+                                { right: false, bottom: false, text: @tr("Top left") },
+                                { right: true, bottom: false, text: @tr("Top right") },
+                                { right: false, bottom: true, text: @tr("Bottom left") },
+                                { right: true, bottom: true, text: @tr("Bottom right") },
+                            ]: CornerButton {
+                                right: corner.right;
+                                bottom: corner.bottom;
+                                text: corner.text;
+                                clicked => {
+                                    root.set-corner(corner.right, corner.bottom);
+                                }
+                            }
+                        }
+                        if root.layout == 2: Named {
+                            name: @tr("Camera zoom");
+                            value-text: root.camera-zoom-text;
+                            value <=> root.camera-zoom;
+                            changed(value) => {
+                                root.set-camera-zoom(value);
+                            }
+                            released => {
+                                root.let-go();
+                            }
+                        }
+                        if root.layout == 2: Named {
+                            name: @tr("Camera height");
+                            value-text: root.share-text;
+                            value <=> root.share;
+                            changed(value) => {
+                                root.set-share(value);
+                            }
+                            released => {
+                                root.let-go();
+                            }
+                        }
+                        if root.layout != 1: Named {
+                            name: root.layout == 2 ? @tr("Game zoom") : @tr("Zoom");
+                            value-text: root.game-zoom-text;
+                            value <=> root.game-zoom;
+                            changed(value) => {
+                                root.set-game-zoom(value);
+                            }
+                            released => {
+                                root.let-go();
+                            }
+                        }
+                        Hint {
+                            text: root.layout == 1 ? @tr("The clip lies above itself, blurred. 1080×1920, for TikTok, Shorts and Reels.") : @tr("Drag the picture to choose what is seen; the mouse wheel zooms. 1080×1920, for TikTok, Shorts and Reels.");
+                        }
+                    }
                 }
             }
 
@@ -448,6 +646,18 @@ export component TrimWindow inherits Window {
                         root.end-here();
                     }
                 }
+                Button {
+                    icon: Icons.vertical;
+                    text: @tr("Upright");
+                    show-text: true;
+                    toggle: true;
+                    checked: root.upright;
+                    tooltip: root.tall ? @tr("This clip is upright already") : @tr("Make an upright video for TikTok, Shorts or Reels");
+                    enabled: root.opened && !root.tall;
+                    clicked => {
+                        root.set-upright(!root.upright);
+                    }
+                }
                 Text {
                     horizontal-stretch: 1;
                     min-width: 0px;
@@ -462,6 +672,9 @@ export component TrimWindow inherits Window {
 
             Hint {
                 text: @tr("Kept: {}. You only see the clip here; its sound is in the stream and in the file.", root.part);
+            }
+            if root.exporting: Hint {
+                text: @tr("The upright video is being saved: {}. That takes as long as the clip; you can close this window.", root.progress);
             }
             if root.note != "" && root.note-bad: Problem {
                 text: root.note;
@@ -484,7 +697,25 @@ export component TrimWindow inherits Window {
                 Rectangle {
                     horizontal-stretch: 1;
                 }
-                Button {
+                if root.upright && root.exporting: Button {
+                    icon: Icons.stop;
+                    text: @tr("Stop saving");
+                    show-text: true;
+                    clicked => {
+                        root.cancel-export();
+                    }
+                }
+                if root.upright && !root.exporting: Button {
+                    icon: Icons.save;
+                    text: @tr("Save as an upright video");
+                    show-text: true;
+                    primary: true;
+                    enabled: root.opened && !root.saving;
+                    clicked => {
+                        root.export();
+                    }
+                }
+                if !root.upright: Button {
                     icon: Icons.save;
                     text: root.saving ? @tr("Saving…") : @tr("Save as a new clip");
                     show-text: true;

@@ -431,6 +431,9 @@ impl Engine<'_> {
             | C::DetachClipView
             | C::SeekClip(_)
             | C::RunClip { .. }
+            | C::ShowUpright(_)
+            | C::ExportUpright { .. }
+            | C::CancelUpright
             | C::Screenshot
             | C::StartVirtualCamera
             | C::StopVirtualCamera

@@ -973,6 +973,15 @@ impl<'a> Engine<'a> {
             C::DetachClipView => self.detach_clip_view(),
             C::SeekClip(ms) => self.seek_clip(ms),
             C::RunClip { plays, from } => self.run_clip(plays, from),
+            C::ShowUpright(look) => self.show_upright(look),
+            C::ExportUpright {
+                file,
+                target,
+                from,
+                to,
+                look,
+            } => self.export_upright(file, target, (from, to), look),
+            C::CancelUpright => self.cancel_upright(),
             C::StartVirtualCamera => self.start_virtual_camera(),
             C::StopVirtualCamera => self.stop_virtual_camera(),
             C::InstallVirtualCamera => self.install_virtual_camera(),
@@ -1326,9 +1335,9 @@ impl<'a> Engine<'a> {
     /// no output is running (resetting fails while one is).
     fn apply_video(&mut self) {
         let wanted = video_settings(&self.profile.video);
-        // The upload test's picture hangs on the video; once the test is
-        // gone, this runs again.
-        if wanted == self.video || self.bandwidth.is_some() {
+        // The upload test's picture and an upright video that is written
+        // hang on the video; once they are gone, this runs again.
+        if wanted == self.video || self.bandwidth.is_some() || self.exports_upright() {
             return;
         }
         if self.recording.is_some()
@@ -1344,6 +1353,8 @@ impl<'a> Engine<'a> {
         // libobs would give the other canvases back wrong.
         self.drop_vertical();
         self.drop_selective();
+        let upright = self.highlights.upright_look();
+        self.show_upright(None);
         match self.ctx.reset_video(&wanted) {
             Ok(()) => {
                 let old = (self.video.base_width, self.video.base_height);
@@ -1382,6 +1393,7 @@ impl<'a> Engine<'a> {
             }
             Err(err) => self.notice(tr!("Video settings could not be applied: {0}", err)),
         }
+        self.show_upright(upright);
         self.apply_vertical();
     }
 
@@ -3047,6 +3059,7 @@ mod switching;
 mod transitions;
 mod turning;
 mod undo;
+mod upright;
 mod vertical;
 mod video;
 mod virtualcam;
