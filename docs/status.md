@@ -11,7 +11,7 @@ As of 2026-12-30, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each
 - **Loudness** (`1d1a3fd`, §5.57): a line in the mixer shows how loud the stream is in LUFS and says whether to turn the sound up or down.
 - **Audio visualizer** (`ae9321d`, §5.58): a source with bars, blocks, mountains, a sound wave or a ring that move with the sound.
 - **Stream report** (§5.59): a panel with viewers, chat, dropped frames and loudness of the latest 50 streams, in numbers, words and two charts.
-- **VTube Studio's hotkeys** (§5.60): a panel with the hotkeys of the loaded model; channel points, moments in League of Legends, followers, subs, bits, tips and raids can press them.
+- **VTube Studio's hotkeys** (§5.60): a panel with the hotkeys of the loaded model; channel points, moments in League of Legends, followers, subs, bits, tips, raids and scenes that go live can press them.
 - **In-game overlay** (§5.61, Windows only): chat, events and viewers in a window above a borderless game, which mouse clicks pass through. Off at first.
 
 Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The stream report counted a two-minute stream to the local stand-ins right; its long charts were tried with made-up streams. The app was used by hand in the background.
@@ -63,7 +63,6 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 ## Next, in this order
 
 - [ ] **Theme fonts:** a theme can bring its own font files (§4.3)
-- [ ] **VTube Studio's hotkeys at a change of scene,** such as sleeping in the break
 
 Small things known:
 

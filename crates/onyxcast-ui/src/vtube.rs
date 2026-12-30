@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use onyxcast_core::Command;
+use onyxcast_core::{Command, SceneId, SceneInfo};
 use onyxcast_i18n::tr;
 use onyxcast_services::{
     Activity, ActivityKind, VTS_PORT, Vts, VtsModel, VtsNews, VtsSink, VtsState,
@@ -27,6 +27,9 @@ pub(crate) struct State {
     hotkeys: Rc<VecModel<SharedString>>,
     /// `App.vts-events`.
     events: Rc<VecModel<VtsEvent>>,
+    scenes: RefCell<Scenes>,
+    /// `App.vts-scenes`.
+    scene_rows: Rc<VecModel<VtsEvent>>,
 }
 
 /// What presses a hotkey by itself, as it is kept in the settings.
@@ -71,18 +74,27 @@ fn choices(hotkeys: &[String], chosen: &str) -> Vec<String> {
     choices
 }
 
+/// What was picked among [`choices`]; `None`: "Nothing".
+fn picked(hotkeys: &[String], old: &str, place: i32) -> Option<String> {
+    at(&choices(hotkeys, old)[1..], place - 1).map(str::to_owned)
+}
+
+fn row(name: &str, hotkeys: &[String], chosen: &str) -> VtsEvent {
+    let choices = choices(hotkeys, chosen);
+    VtsEvent {
+        name: name.into(),
+        chosen: place(&choices[1..], chosen) + 1,
+        choices: strings(&choices),
+    }
+}
+
 fn show_events(shell: &Shell) {
     let state = &shell.vtube;
     let now = state.now.borrow();
     let settings = shell.settings.borrow();
     let rows = EVENTS.map(|event| {
         let chosen = (settings.vtube_studio.events.get(event)).map_or("", String::as_str);
-        let choices = choices(&now.model.hotkeys, chosen);
-        VtsEvent {
-            name: event_name(event).into(),
-            chosen: place(&choices[1..], chosen) + 1,
-            choices: strings(&choices),
-        }
+        row(event_name(event), &now.model.hotkeys, chosen)
     });
     state.events.set_vec(rows.to_vec());
 }
@@ -96,9 +108,8 @@ fn set_event(shell: &Shell, event: i32, chosen: i32) {
         let mut settings = shell.settings.borrow_mut();
         let events = &mut settings.vtube_studio.events;
         let old = events.get(event).cloned().unwrap_or_default();
-        let choices = choices(&now.model.hotkeys, &old);
-        match at(&choices[1..], chosen - 1) {
-            Some(hotkey) => drop(events.insert(event.to_owned(), hotkey.to_owned())),
+        match picked(&now.model.hotkeys, &old, chosen) {
+            Some(hotkey) => drop(events.insert(event.to_owned(), hotkey)),
             None => drop(events.remove(event)),
         }
     }
@@ -113,19 +124,100 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
         let event = event_of(&activity.kind);
         event.and_then(|event| settings.vtube_studio.events.get(event).cloned())
     };
-    let Some(hotkey) = hotkey else {
+    if let Some(hotkey) = hotkey {
+        press_if_there(shell, &hotkey);
+    }
+}
+
+/// Another model may be loaded, which hasn't got it: no reason to say so
+/// with every follower or change of scene.
+fn press_if_there(shell: &Shell, hotkey: &str) {
+    if shell.vtube.now.borrow().model.has(hotkey) {
+        press(shell, hotkey);
+    }
+}
+
+/// The collection's scenes as last seen, and the one viewers see.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Scenes {
+    list: Vec<SceneHotkey>,
+    live: Option<SceneId>,
+}
+
+/// A scene and the hotkey that goes with it, which the core saves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SceneHotkey {
+    id: SceneId,
+    name: String,
+    hotkey: Option<String>,
+}
+
+impl Scenes {
+    /// The hotkey of the scene that went live since `old`. The one that is
+    /// live as Onyxcast starts or opens a collection didn't.
+    fn went_live(&self, old: &Self) -> Option<&str> {
+        old.live?;
+        if self.live == old.live {
+            return None;
+        }
+        // Ids are never used twice, so another collection has none of them.
+        let known = |scene: &SceneHotkey| old.list.iter().any(|s| s.id == scene.id);
+        if !self.list.iter().any(known) {
+            return None;
+        }
+        let live = self.list.iter().find(|s| Some(s.id) == self.live)?;
+        live.hotkey.as_deref()
+    }
+}
+
+fn show_scenes(shell: &Shell) {
+    let state = &shell.vtube;
+    let now = state.now.borrow();
+    let scenes = state.scenes.borrow();
+    let rows = (scenes.list.iter()).map(|scene| {
+        let chosen = scene.hotkey.as_deref().unwrap_or_default();
+        row(&scene.name, &now.model.hotkeys, chosen)
+    });
+    state.scene_rows.set_vec(rows.collect::<Vec<_>>());
+}
+
+fn set_scene(shell: &Shell, scene: i32, chosen: i32) {
+    let state = &shell.vtube;
+    let scenes = state.scenes.borrow();
+    let Some(scene) = usize::try_from(scene).ok().and_then(|i| scenes.list.get(i)) else {
         return;
     };
-    // Another model may be loaded, which hasn't got it: no reason to say so
-    // with every follower.
-    if shell.vtube.now.borrow().model.has(&hotkey) {
-        press(shell, &hotkey);
+    let old = scene.hotkey.as_deref().unwrap_or_default();
+    let hotkey = picked(&state.now.borrow().model.hotkeys, old, chosen);
+    // It is shown once the core has it.
+    (shell.commands).send(Command::SetSceneModelHotkey(scene.id, hotkey));
+}
+
+/// The core sent the scenes; `live` is the one viewers see.
+pub(crate) fn scenes_changed(shell: &Shell, scenes: &[SceneInfo], live: Option<SceneId>) {
+    let list = scenes.iter().map(|s| SceneHotkey {
+        id: s.id,
+        name: s.name.clone(),
+        hotkey: s.model_hotkey.clone(),
+    });
+    let new = Scenes {
+        list: list.collect(),
+        live,
+    };
+    let old = shell.vtube.scenes.replace(new.clone());
+    // Only then, as an open list would close.
+    if new.list != old.list {
+        show_scenes(shell);
+    }
+    if let Some(hotkey) = new.went_live(&old) {
+        press_if_there(shell, hotkey);
     }
 }
 
 /// Writes the texts again, after the language changed.
 pub(crate) fn refresh_texts(shell: &Shell) {
     show_events(shell);
+    show_scenes(shell);
 }
 
 /// What the panel shows.
@@ -196,6 +288,7 @@ fn set(shell: &Shell, now: Now) {
     if old.model.hotkeys != now.model.hotkeys {
         (state.hotkeys).set_vec(names(&now));
         show_events(shell);
+        show_scenes(shell);
     }
     shell.each_app(|app| fill(app, &now));
 }
@@ -299,11 +392,13 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     let state = &shell.vtube;
     app.set_vts_hotkeys(ModelRc::from(state.hotkeys.clone()));
     app.set_vts_events(ModelRc::from(state.events.clone()));
+    app.set_vts_scenes(ModelRc::from(state.scene_rows.clone()));
     app.set_vts_port(shell.settings.borrow().vtube_studio.port.to_string().into());
     fill(app, &state.now.borrow());
     app.on_vts_connect(|on, port| defer(move |shell| connect(shell, on, &port)));
     app.on_vts_press(|hotkey| defer(move |shell| press(shell, &hotkey)));
     app.on_set_vts_event(|event, chosen| defer(move |shell| set_event(shell, event, chosen)));
+    app.on_set_vts_scene(|scene, chosen| defer(move |shell| set_scene(shell, scene, chosen)));
 }
 
 #[cfg(test)]
@@ -338,9 +433,48 @@ mod tests {
         // Another model's stays, so it isn't lost.
         assert_eq!(choices(&hotkeys, "Blush")[3], "Blush");
         assert_eq!(choices(&[], "").len(), 1);
+        assert_eq!(picked(&hotkeys, "Blush", 0), None);
+        assert_eq!(picked(&hotkeys, "Blush", 1).as_deref(), Some("Wave"));
+        assert_eq!(picked(&hotkeys, "Blush", 3).as_deref(), Some("Blush"));
+        assert_eq!(picked(&hotkeys, "", 3), None);
+        assert_eq!(row("Break", &hotkeys, "Nod").chosen, 2);
+        assert_eq!(row("Break", &hotkeys, "").chosen, 0);
         let raid = ActivityKind::Raid { viewers: 3 };
         assert_eq!(event_of(&raid), Some("raid"));
         let kicks = ActivityKind::Kicks { amount: 5 };
         assert!(event_of(&kicks).is_some_and(|e| EVENTS.contains(&e)));
+    }
+
+    #[test]
+    fn a_scene_that_goes_live_presses_its_hotkey() {
+        let scenes = |list: &[(SceneId, &str)], live| {
+            let list = list.iter().map(|&(id, hotkey)| SceneHotkey {
+                id,
+                name: format!("Scene {id}"),
+                hotkey: (!hotkey.is_empty()).then(|| hotkey.to_owned()),
+            });
+            Scenes {
+                list: list.collect(),
+                live,
+            }
+        };
+        let list = [(1, "Wake"), (2, "Sleep"), (3, "")];
+        let game = scenes(&list, Some(1));
+        let pause = scenes(&list, Some(2));
+        assert_eq!(pause.went_live(&game), Some("Sleep"));
+        assert_eq!(game.went_live(&pause), Some("Wake"));
+        assert_eq!(scenes(&list, Some(3)).went_live(&game), None);
+        // At the start, and when it is only sent again.
+        assert_eq!(game.went_live(&Scenes::default()), None);
+        assert_eq!(pause.went_live(&pause), None);
+        // Chosen for the scene that is live already.
+        assert_eq!(pause.went_live(&scenes(&[(1, ""), (2, "")], Some(2))), None);
+        // The live scene was removed, and the next one shows.
+        assert_eq!(scenes(&list[1..], Some(2)).went_live(&game), Some("Sleep"));
+        // A copy of a scene goes live as it is made.
+        let copied = scenes(&[(1, "Wake"), (4, "Wake")], Some(4));
+        assert_eq!(copied.went_live(&game), Some("Wake"));
+        // Another collection.
+        assert_eq!(scenes(&[(7, "Sleep")], Some(7)).went_live(&game), None);
     }
 }

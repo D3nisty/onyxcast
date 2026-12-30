@@ -87,7 +87,8 @@ export struct VideoRow {
     waits: bool,
 }
 
-// What presses a hotkey in VTube Studio by itself (docs/concept.md §5.60).
+// What presses a hotkey in VTube Studio by itself: an event, or a scene that
+// goes live (docs/concept.md §5.60).
 export struct VtsEvent {
     name: string,
     // "Nothing", then the hotkeys.
@@ -1134,12 +1135,15 @@ export global App {
     in property <string> vts-model;
     in property <[string]> vts-hotkeys;
     in property <[VtsEvent]> vts-events;
+    in property <[VtsEvent]> vts-scenes;
     in-out property <string> vts-port;
     // Connects through the port, or not any more.
     callback vts-connect(bool, string);
     callback vts-press(string);
     // The places in vts-events and its choices.
     callback set-vts-event(int, int);
+    // The same in vts-scenes.
+    callback set-vts-scene(int, int);
     // The In-Game Overlay panel (src/game_overlay.rs).
     in property <bool> overlay-on;
     in property <bool> overlay-chat;

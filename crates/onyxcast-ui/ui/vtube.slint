@@ -138,6 +138,32 @@ export component VTubePanel inherits Panel {
                     text: @tr("For channel points choose it in Twitch Actions, for moments in League of Legends in the source's automation.");
                 }
             }
+
+            if root.connected && App.vts-hotkeys.length > 0: VerticalLayout {
+                padding-top: Theme.space-sm;
+                spacing: 2px;
+                Heading {
+                    text: @tr("When a scene goes live");
+                }
+                for scene[i] in App.vts-scenes: VerticalLayout {
+                    padding-top: Theme.space-xs;
+                    spacing: 2px;
+                    Label {
+                        text: scene.name;
+                    }
+                    Choice {
+                        label: scene.name;
+                        options: scene.choices;
+                        current: scene.chosen;
+                        opened(top, height) => {
+                            scroll.reveal(top, height);
+                        }
+                        chosen(place) => {
+                            App.set-vts-scene(i, place);
+                        }
+                    }
+                }
+            }
         }
     }
 }

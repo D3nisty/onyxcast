@@ -320,6 +320,7 @@ impl Engine<'_> {
             | C::SetAudioChannelState(..)
             // A hotkey is a setting, and a new link replaces a secret.
             | C::SetSceneHotkey(..)
+            | C::SetSceneModelHotkey(..)
             // Nor is a closed row a change to the picture.
             | C::SetGroupCollapsed(..)
             | C::SetItemHotkeys(..)

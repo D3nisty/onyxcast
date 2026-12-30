@@ -41,6 +41,9 @@ const X264: &str = "obs_x264";
 /// the theme's `preview.background`.
 const DEFAULT_PREVIEW_BACKGROUND: [u8; 3] = [0x16, 0x18, 0x1D];
 
+/// The scene's private setting for the model's hotkey that goes with it.
+const MODEL_HOTKEY: &str = "onyxcast_model_hotkey";
+
 /// How often running outputs are checked. The core thread only wakes up on
 /// a timer while streaming, recording or showing stats; otherwise it sleeps
 /// until the next command.
@@ -183,6 +186,15 @@ struct SceneEntry {
     vertical: vertical::Layout,
     /// Whether the multiview shows it.
     multiview: bool,
+}
+
+impl SceneEntry {
+    /// The hotkey of the model in VTube Studio that goes with it. libobs
+    /// keeps it with the scene, so saving and undo take it along.
+    fn model_hotkey(&self) -> Option<String> {
+        let hotkey = self.scene.as_source()?.private_string(MODEL_HOTKEY);
+        (!hotkey.is_empty()).then_some(hotkey)
+    }
 }
 
 struct ItemEntry {
@@ -883,6 +895,7 @@ impl<'a> Engine<'a> {
             C::QuickTransition(id) => self.quick_transition(id),
             C::SetQuickTransitionHotkey(id, hotkey) => self.set_quick_transition_hotkey(id, hotkey),
             C::SetSceneHotkey(id, hotkey) => self.set_scene_hotkey(id, hotkey),
+            C::SetSceneModelHotkey(id, hotkey) => self.set_scene_model_hotkey(id, hotkey),
             C::Screenshot => self.screenshot(),
             C::SetTransitionDuration(ms) => self.set_transition_duration(ms),
             C::SetTransitionProperty { name, value } => self.set_transition_property(&name, &value),
@@ -1580,6 +1593,25 @@ impl<'a> Engine<'a> {
         self.save_collection();
     }
 
+    /// [`Command::SetSceneModelHotkey`].
+    fn set_scene_model_hotkey(&mut self, id: SceneId, hotkey: Option<String>) {
+        let Some(entry) = self.scenes.iter().find(|s| s.id == id) else {
+            return;
+        };
+        let hotkey = hotkey.filter(|h| !h.is_empty());
+        if entry.model_hotkey() == hotkey {
+            return;
+        }
+        if let Some(source) = entry.scene.as_source() {
+            match hotkey {
+                Some(hotkey) => source.set_private_string(MODEL_HOTKEY, &hotkey),
+                None => source.forget_private(MODEL_HOTKEY),
+            }
+        }
+        self.publish_scenes();
+        self.save_collection();
+    }
+
     fn rename_source(&mut self, id: ItemId, name: &str) {
         let Some(old) = (self.scenes.iter().flat_map(|s| &s.items))
             .find(|i| i.id == id)
@@ -1620,6 +1652,7 @@ impl<'a> Engine<'a> {
                     id: s.id,
                     name: s.name.clone(),
                     hotkey: s.hotkey.clone(),
+                    model_hotkey: s.model_hotkey(),
                     multiview: s.multiview,
                     nestable: nestable.contains(&s.id),
                 })
@@ -2240,8 +2273,8 @@ impl<'a> Engine<'a> {
             .and_then(|name| self.scenes.iter().find(|s| s.name == name))
             .unwrap_or(&self.scenes[0])
             .id;
-        self.select_scene(current);
-        // In studio mode the live scene can differ.
+        // In studio mode the live scene can differ. It is shown first, so the
+        // UI isn't told of another one that was live for a moment.
         let program = (file.program_scene)
             .and_then(|name| self.scenes.iter().find(|s| s.name == name))
             .map(|s| s.id);
@@ -2251,8 +2284,8 @@ impl<'a> Engine<'a> {
         {
             self.show_scene(&scene.scene, false);
             self.program = Some(program);
-            self.publish_scenes();
         }
+        self.select_scene(current);
         if !missing.is_empty() {
             missing.sort();
             self.notice(tr!(

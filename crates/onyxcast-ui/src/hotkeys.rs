@@ -691,6 +691,7 @@ mod tests {
             id,
             name: name.into(),
             hotkey: hotkey.map(Into::into),
+            model_hotkey: None,
             multiview: true,
             nestable: false,
         }

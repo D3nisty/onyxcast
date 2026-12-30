@@ -427,6 +427,10 @@ pub enum Command {
     /// Sets or clears a scene's "Switch to scene" hotkey (an accelerator
     /// like `"Ctrl+F1"`). Saved with the collection; the UI registers it.
     SetSceneHotkey(SceneId, Option<String>),
+    /// The hotkey of the model in VTube Studio that goes with a scene
+    /// (`docs/concept.md` §5.60), by its name. Saved with the scene; the UI
+    /// presses it when the scene goes live.
+    SetSceneModelHotkey(SceneId, Option<String>),
     /// Renames the source behind an item, in every scene that shows it.
     RenameSource(ItemId, String),
     /// Adds a new source of this kind on top of the current scene.
@@ -1129,6 +1133,8 @@ pub struct SceneInfo {
     pub name: String,
     /// Its "Switch to scene" hotkey, an accelerator like `"Ctrl+F1"`.
     pub hotkey: Option<String>,
+    /// The hotkey of the model in VTube Studio that goes with it.
+    pub model_hotkey: Option<String>,
     /// Whether the multiview shows it.
     pub multiview: bool,
     /// Whether it can be shown in the current scene: that isn't in it, nor
@@ -1354,6 +1360,10 @@ impl Command {
             Self::SetModelHotkeys(hotkeys) => {
                 let count = hotkeys.as_ref().map(Vec::len);
                 format!("SetModelHotkeys({count:?})")
+            }
+            Self::SetSceneModelHotkey(scene, hotkey) => {
+                let hotkey = hotkey.as_deref().map(Redacted);
+                format!("SetSceneModelHotkey({scene}, {hotkey:?})")
             }
             Self::ExchangeFiles(moved) => format!("ExchangeFiles({} files)", moved.len()),
             other => format!("{other:?}"),

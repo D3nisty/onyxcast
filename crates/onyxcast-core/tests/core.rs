@@ -824,20 +824,24 @@ fn collections(core: &Core, rx: &mpsc::Receiver<Event>, scenes_dir: &std::path::
     // saves it.
     let overlay = listed[1].id;
     core.send(Command::SetSceneHotkey(overlay, Some("Ctrl+F1".into())));
+    // So is the hotkey of a model in VTube Studio.
+    core.send(Command::SetSceneModelHotkey(overlay, Some("Sleep".into())));
     core.send(Command::RenameScene(overlay, "Overlay 3".into()));
     let hotkey = wait_for(rx, |e| match e {
         Event::Scenes { scenes, .. } => scenes
             .into_iter()
             .find(|s| s.name == "Overlay 3")
-            .map(|s| s.hotkey),
+            .map(|s| (s.hotkey, s.model_hotkey)),
         _ => None,
     });
-    assert_eq!(hotkey.as_deref(), Some("Ctrl+F1"));
+    let both = (Some("Ctrl+F1".to_owned()), Some("Sleep".to_owned()));
+    assert_eq!(hotkey, both);
     let saved = saved_with(&scenes_dir.join("Show.json"), "Overlay 3");
     assert!(
         saved.contains("OBSBasic.SelectScene") && saved.contains("OBS_KEY_F1"),
         "{saved}"
     );
+    assert!(saved.contains("onyxcast_model_hotkey"), "{saved}");
 
     core.send(Command::SwitchCollection("Default".into()));
     let (_, scene) = scenes(rx);

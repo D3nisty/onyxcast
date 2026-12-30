@@ -1325,6 +1325,7 @@ fn apply(shell: &Shell, event: Event) {
         } => {
             hotkeys::scenes_changed(shell, &scenes);
             camera::scenes_changed(shell, &scenes, program.or(current));
+            vtube::scenes_changed(shell, &scenes, program.or(current));
             let program = program.map_or(-1, |id| id as i32);
             shell.each_app(|app| app.set_program_scene(program));
             let rows: Vec<SceneRow> = scenes

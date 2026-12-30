@@ -35,6 +35,11 @@ impl Engine<'_> {
         if !multiview && let Some(source) = scene.as_source() {
             source.set_private_flag(super::multiview::FLAG, false);
         }
+        if let Some(hotkey) = self.scenes[index].model_hotkey()
+            && let Some(source) = scene.as_source()
+        {
+            source.set_private_string(super::MODEL_HOTKEY, &hotkey);
+        }
         self.scenes.insert(
             index + 1,
             SceneEntry {
