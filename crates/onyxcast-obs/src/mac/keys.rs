@@ -138,6 +138,10 @@ fn read_layout() -> Option<Layout> {
         fn TISCopyCurrentKeyboardLayoutInputSource() -> *mut c_void;
         fn TISGetInputSourceProperty(source: *mut c_void, key: &CFString) -> *const c_void;
         fn LMGetKbdType() -> u8;
+    }
+    // Carbon brings it along on arm64 only.
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
         #[allow(clippy::too_many_arguments)]
         fn UCKeyTranslate(
             layout: *const u8,

@@ -21,6 +21,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # As `cargo xtask package` has it. Without it, tests on Intel Macs are
+  # linked for a macOS too old for what they use.
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
 
 jobs:
   package:
