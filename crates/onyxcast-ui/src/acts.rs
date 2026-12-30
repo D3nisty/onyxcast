@@ -26,6 +26,8 @@ pub(crate) struct Draft {
     file: PathBuf,
     volume: f32,
     heard: bool,
+    /// Of the model in VTube Studio.
+    hotkey: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,21 +41,24 @@ pub(crate) enum Kind {
     Buffer,
     /// Plays the newest replay in the stream.
     Play,
+    /// Presses a hotkey of the model in VTube Studio.
+    Hotkey,
 }
 
 impl Kind {
     /// What a viewer can set off.
-    pub(crate) const VIEWERS: [Self; 6] = [
+    pub(crate) const VIEWERS: [Self; 7] = [
         Self::Show,
         Self::Toggle,
         Self::Scene,
         Self::Sound,
         Self::Replay,
         Self::Play,
+        Self::Hotkey,
     ];
 
     /// What a moment in a game can.
-    pub(crate) const GAMES: [Self; 7] = [
+    pub(crate) const GAMES: [Self; 8] = [
         Self::Replay,
         Self::Play,
         Self::Show,
@@ -61,6 +66,7 @@ impl Kind {
         Self::Sound,
         Self::Toggle,
         Self::Buffer,
+        Self::Hotkey,
     ];
 
     /// As ui/acts.slint knows it.
@@ -73,6 +79,7 @@ impl Kind {
             Self::Replay => "replay",
             Self::Buffer => "buffer",
             Self::Play => "play",
+            Self::Hotkey => "hotkey",
         }
     }
 
@@ -85,6 +92,7 @@ impl Kind {
             Self::Replay => tr!("Save the replay"),
             Self::Buffer => tr!("Start the replay buffer"),
             Self::Play => tr!("Play the last replay in the stream"),
+            Self::Hotkey => tr!("Press a hotkey of the model in VTube Studio"),
         }
     }
 }
@@ -99,6 +107,7 @@ impl Draft {
             file: PathBuf::new(),
             volume: 0.75,
             heard: true,
+            hotkey: String::new(),
         }
     }
 
@@ -111,6 +120,7 @@ impl Draft {
             RewardAct::SaveReplay => Kind::Replay,
             RewardAct::StartReplay => Kind::Buffer,
             RewardAct::PlayReplay { .. } => Kind::Play,
+            RewardAct::Hotkey { .. } => Kind::Hotkey,
         });
         match act {
             RewardAct::Scene { scene, secs } => {
@@ -140,6 +150,7 @@ impl Draft {
                 draft.heard = *heard;
             }
             RewardAct::PlayReplay { secs } => draft.secs = number(*secs),
+            RewardAct::Hotkey { hotkey } => draft.hotkey.clone_from(hotkey),
             RewardAct::SaveReplay | RewardAct::StartReplay => {}
         }
         draft
@@ -186,13 +197,30 @@ impl Draft {
             Kind::Replay => RewardAct::SaveReplay,
             Kind::Buffer => RewardAct::StartReplay,
             Kind::Play => RewardAct::PlayReplay { secs: secs()? },
+            Kind::Hotkey if self.hotkey.is_empty() => {
+                return Err(tr!("Choose the hotkey of the model."));
+            }
+            Kind::Hotkey => RewardAct::Hotkey {
+                hotkey: self.hotkey.clone(),
+            },
         })
+    }
+
+    /// The hotkeys to choose from: the loaded model's, and the chosen one
+    /// if that is another model's.
+    fn hotkeys(&self, names: &RewardNames) -> Vec<String> {
+        let mut hotkeys = names.hotkeys.clone().unwrap_or_default();
+        if !self.hotkey.is_empty() && !hotkeys.contains(&self.hotkey) {
+            hotkeys.push(self.hotkey.clone());
+        }
+        hotkeys
     }
 
     pub(crate) fn row(&self, names: &RewardNames) -> RewardActRow {
         let scenes: Vec<String> = names.scenes.iter().map(|(name, _)| name.clone()).collect();
         let sources = (names.scenes.iter().find(|(name, _)| *name == self.scene))
             .map_or(&[][..], |(_, sources)| sources);
+        let hotkeys = self.hotkeys(names);
         // One that is only missing is said below the form.
         let problem = (self.act().ok()).and_then(|act| reward_problem(&act, names));
         RewardActRow {
@@ -205,6 +233,8 @@ impl Draft {
             file: file_name(&self.file).into(),
             volume: self.volume,
             heard: self.heard,
+            hotkeys: strings(&hotkeys),
+            hotkey: place(&hotkeys, &self.hotkey),
             problem: problem.map_or_else(String::new, |p| p.text()).into(),
         }
     }
@@ -249,6 +279,7 @@ pub(crate) fn act_text(act: &RewardAct) -> String {
         RewardAct::StartReplay => tr!("start the replay buffer").into(),
         RewardAct::PlayReplay { secs: 0 } => tr!("play the last replay").into(),
         RewardAct::PlayReplay { secs } => tr!("play the last {0} s of the replay", secs),
+        RewardAct::Hotkey { hotkey } => tr!("press “{0}” in VTube Studio", hotkey),
     }
 }
 
@@ -393,6 +424,14 @@ pub(crate) fn bind(ui: &Acts, rows: &std::rc::Rc<VecModel<RewardActRow>>, edits:
     ui.on_set_file(move |index| defer(move |shell| edits.pick_sound(shell, index)));
     ui.on_set_volume(move |index, volume| edits.act(index, move |act, _| act.volume = volume));
     ui.on_set_heard(move |index, heard| edits.act(index, move |act, _| act.heard = heard));
+    ui.on_set_hotkey(move |index, chosen| {
+        edits.act(index, move |act, names| {
+            let hotkeys = act.hotkeys(names);
+            if let Some(hotkey) = at(&hotkeys, chosen) {
+                hotkey.clone_into(&mut act.hotkey);
+            }
+        });
+    });
 }
 
 /// The names of what can be added, in the UI's language.
@@ -418,15 +457,16 @@ pub(crate) fn show(model: &VecModel<RewardActRow>, acts: &[Draft], names: &Rewar
     }
 }
 
-/// Whether two rows show the same; their lists of sources are models, which
+/// Whether two rows show the same; their lists are models, which
 /// only compare by identity.
 fn same(a: &RewardActRow, b: &RewardActRow) -> bool {
-    let sources = a.sources.iter().eq(b.sources.iter());
+    let lists = a.sources.iter().eq(b.sources.iter()) && a.hotkeys.iter().eq(b.hotkeys.iter());
     let b = RewardActRow {
         sources: a.sources.clone(),
+        hotkeys: a.hotkeys.clone(),
         ..b.clone()
     };
-    sources && *a == b
+    lists && *a == b
 }
 
 /// The actions as drafts.
@@ -463,6 +503,9 @@ mod tests {
             RewardAct::StartReplay,
             RewardAct::PlayReplay { secs: 0 },
             RewardAct::PlayReplay { secs: 15 },
+            RewardAct::Hotkey {
+                hotkey: "Wave".into(),
+            },
         ];
         for act in &all {
             assert_eq!(Draft::of(act).act().as_ref(), Ok(act));

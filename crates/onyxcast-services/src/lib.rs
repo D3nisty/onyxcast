@@ -22,6 +22,7 @@ mod tips;
 mod twitch;
 mod updates;
 mod video_page;
+mod vts;
 mod youtube;
 
 use std::sync::Arc;
@@ -66,6 +67,7 @@ pub use updates::{
     NewVersion, is_newer_version, may_look_for_versions, newer_version, release_page,
 };
 pub use video_page::{VideoNews, VideoPage, VideoSink};
+pub use vts::{VTS_PORT, Vts, VtsModel, VtsNews, VtsSink, VtsState};
 pub use youtube::YouTube;
 
 /// Where the secrets live (the Windows Credential Manager in the app).
@@ -85,6 +87,7 @@ pub enum SecretKey {
     YouTubeRefreshToken,
     KickClientSecret,
     KickRefreshToken,
+    VTubeStudioToken,
 }
 
 impl SecretKey {
@@ -98,6 +101,7 @@ impl SecretKey {
             Self::YouTubeRefreshToken => "youtube-refresh-token",
             Self::KickClientSecret => "kick-client-secret",
             Self::KickRefreshToken => "kick-refresh-token",
+            Self::VTubeStudioToken => "vtube-studio-token",
         }
     }
 }

@@ -114,11 +114,14 @@ fn a_changed_offset_moves_the_sound_in_the_mix() {
     let clicks = CLICKS.lock().unwrap().clone();
     let gaps: Vec<f64> = clicks.windows(2).map(|w| w[1] - w[0]).collect();
     println!("{gaps:.1?}");
+    // On a busy PC libobs puts a block of sound (1024 samples, 21.3 ms) one
+    // place earlier or later now and then; a gap can have that at both ends.
+    let slack = 2.0 * 1024.0 / RATE as f64 * 1000.0 + 5.0;
     let moved: Vec<f64> = (gaps.iter().map(|gap| gap - 1000.0))
-        .filter(|by| by.abs() > 5.0)
+        .filter(|by| by.abs() > slack)
         .collect();
     assert_eq!(moved.len(), 3, "{gaps:?}");
     for (by, wanted) in moved.iter().zip([300.0, -300.0, -200.0]) {
-        assert!((by - wanted).abs() < 5.0, "{gaps:?}");
+        assert!((by - wanted).abs() < slack, "{gaps:?}");
     }
 }

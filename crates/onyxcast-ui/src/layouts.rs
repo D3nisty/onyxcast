@@ -196,6 +196,7 @@ mod tests {
                     | PanelId::VideoRequests
                     | PanelId::Soundboard
                     | PanelId::Giveaway
+                    | PanelId::VTube
                     | PanelId::Report
                     | PanelId::WatchChannels
                     | PanelId::WatchPlayer

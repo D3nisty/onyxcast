@@ -1,6 +1,6 @@
 # Where Onyxcast stands
 
-As of 2026-12-29, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
+As of 2026-12-30, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
 
 ## Done last
 
@@ -11,21 +11,17 @@ As of 2026-12-29, version 0.2.0-beta.2. [`concept.md`](concept.md) says how each
 - **Loudness** (`1d1a3fd`, §5.57): a line in the mixer shows how loud the stream is in LUFS and says whether to turn the sound up or down.
 - **Audio visualizer** (`ae9321d`, §5.58): a source with bars, blocks, mountains, a sound wave or a ring that move with the sound.
 - **Stream report** (§5.59): a panel with viewers, chat, dropped frames and loudness of the latest 50 streams, in numbers, words and two charts.
+- **VTube Studio's hotkeys** (§5.60): a panel with the hotkeys of the loaded model; channel points, moments in League of Legends, followers, subs, bits, tips and raids can press them.
 
 Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The stream report counted a two-minute stream to the local stand-ins right; its long charts were tried with made-up streams. The app was used by hand in the background.
 
 ## Open: to try by hand
 
-**On Windows.** None of these was started there by hand; from the Mac their code was only checked.
+**On Windows.** The libobs tests and the app itself ran there on 2026-12-30: a stream to the local stand-in with a browser source and a recording, the soundboard, a giveaway with made-up viewers, the loudness line, every shape of the visualizer (Direct3D paints them right) and the stream report. Still open, as they need somebody's voice, ears or files:
 
-- [ ] The libobs tests (`-- --ignored`); CI runs only the others
-- [ ] Start the app, stream or record for a moment, browser source, quit
-- [ ] Soundboard: add files, play, hotkeys
-- [ ] Ducking: speak while music plays
-- [ ] Giveaway: start one, draw a winner
-- [ ] Loudness: play music, compare with another LUFS meter
-- [ ] Audio visualizer: every shape once, as Direct3D has not painted it yet
-- [ ] Stream report: open it after a stream
+- [ ] Soundboard: add files with the plus sign, press a hotkey, hear a sound yourself
+- [ ] Ducking: speak while music plays (its libobs test passes)
+- [ ] Loudness: compare with another LUFS meter
 
 **On the Mac.** These need the app in front, a device or somebody's OK:
 
@@ -41,6 +37,7 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 
 **With real services and games.** So far there were only stand-ins:
 
+- [ ] VTube Studio: allow the connection, press hotkeys, change the model
 - [ ] A stream to a real platform, first to Twitch
 - [ ] Twitch: channel points, sub train, chat bot, watching other channels
 - [ ] A giveaway with real viewers, also on YouTube and Kick
@@ -61,8 +58,18 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 
 **Missing on the Mac:** the virtual camera (needs Apple's paid signature), the Sony camera helper, `onyxcast record`, and "Now playing" from browsers (macOS doesn't tell). Captures in a scene collection from the other system have to be added anew.
 
-## Ideas for next
+## Next, in this order
+
+- [ ] **In-game overlay:** chat and events in a window above the game that mouse clicks pass through. Only above borderless games, never inside one. Off at first, with a note: neither Riot nor the makers of EAC and BattlEye say that such windows are allowed
+- [ ] **Theme fonts:** a theme can bring its own font files (§4.3)
+- [ ] **VTube Studio's hotkeys at a change of scene,** such as sleeping in the break
+
+Small things known:
+
+- [ ] A white strip flashes in dialogs and floating windows at times
+- [ ] Whether the setup assistant opens by itself on a fresh install was never tried
+- [ ] The windows of the installer were never looked at, only the silent way was tried
 
 Not decided:
 
-1. **Drawing** on the stream's picture
+- [ ] **Drawing** on the stream's picture

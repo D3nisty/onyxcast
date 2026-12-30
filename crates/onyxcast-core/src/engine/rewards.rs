@@ -30,6 +30,8 @@ pub(super) struct Rewarding {
     /// A viewer's scene and the one the streamer chose, also while the
     /// actions are at work.
     visit: Option<(String, String)>,
+    /// The hotkeys of the model in VTube Studio, if it is connected.
+    hotkeys: Option<Vec<String>>,
 }
 
 /// Plays a file on a channel of its own, in no scene of the user's.
@@ -202,6 +204,14 @@ impl Stage for Engine<'_> {
     fn play_replay(&mut self, secs: u32) {
         self.play_last_replay(secs);
     }
+
+    fn hotkeys(&self) -> Option<&[String]> {
+        self.rewarding.hotkeys.as_deref()
+    }
+
+    fn press_hotkey(&mut self, hotkey: &str) {
+        self.emit(Event::PressModelHotkey(hotkey.to_owned()));
+    }
 }
 
 impl Engine<'_> {
@@ -239,6 +249,12 @@ impl Engine<'_> {
     pub(super) fn rewards_stay(&mut self) {
         self.rewarding.rewards.stay();
         self.follow_visit();
+    }
+
+    /// [`crate::Command::SetModelHotkeys`].
+    pub(super) fn set_model_hotkeys(&mut self, hotkeys: Option<Vec<String>>) {
+        self.rewarding.hotkeys = hotkeys;
+        self.rewarding.stale.set(true);
     }
 
     /// [`crate::Command::RewardActions`].
@@ -322,6 +338,7 @@ impl Engine<'_> {
             scenes: (self.scenes.iter())
                 .map(|s| (s.name.clone(), sources(s)))
                 .collect(),
+            hotkeys: self.rewarding.hotkeys.clone(),
         }
     }
 

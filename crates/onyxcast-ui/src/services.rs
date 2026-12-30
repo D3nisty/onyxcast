@@ -556,6 +556,7 @@ fn apply(shell: &Shell, event: ServiceEvent) {
                 },
             );
             crate::alerts::activity(shell, &activity);
+            crate::vtube::activity(shell, &activity);
             shell.widgets.names.activity(&activity, now());
             shell.widgets.wheels.activity(&activity);
             crate::report_panel::activity(shell, &activity);

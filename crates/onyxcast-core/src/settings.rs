@@ -119,6 +119,9 @@ pub struct Settings {
     /// A draw among those who write in the chat (`docs/concept.md` §5.56).
     #[serde(skip_serializing_if = "GiveawaySettings::is_default")]
     pub giveaway: GiveawaySettings,
+    /// The hotkeys of a model in VTube Studio (`docs/concept.md` §5.60).
+    #[serde(skip_serializing_if = "VTubeStudioSettings::is_default")]
+    pub vtube_studio: VTubeStudioSettings,
     /// How loud the stream is (`docs/concept.md` §5.57).
     #[serde(skip_serializing_if = "LoudnessSettings::is_default")]
     pub loudness: LoudnessSettings,
@@ -275,6 +278,34 @@ impl Default for TraySettings {
 }
 
 impl TraySettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The hotkeys of a model in VTube Studio (`[vtube_studio]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VTubeStudioSettings {
+    /// Onyxcast connects to it. Its token is in the Credential Manager.
+    pub on: bool,
+    pub port: u16,
+    /// The hotkey pressed for each kind of event, such as "follow".
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub events: BTreeMap<String, String>,
+}
+
+impl Default for VTubeStudioSettings {
+    fn default() -> Self {
+        Self {
+            on: false,
+            port: 8001,
+            events: BTreeMap::new(),
+        }
+    }
+}
+
+impl VTubeStudioSettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -1212,6 +1243,7 @@ impl Default for Settings {
             video_requests: VideoRequestSettings::default(),
             soundboard: SoundboardSettings::default(),
             giveaway: GiveawaySettings::default(),
+            vtube_studio: VTubeStudioSettings::default(),
             loudness: LoudnessSettings::default(),
             stream_reports: true,
             camera: CameraSettings::default(),

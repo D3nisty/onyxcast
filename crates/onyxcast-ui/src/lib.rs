@@ -105,6 +105,7 @@ mod vertical_preview;
 mod video_requests;
 mod viewers;
 mod visualizer_source;
+mod vtube;
 mod watch;
 mod wheel_source;
 mod widgets;
@@ -238,6 +239,7 @@ pub(crate) struct Shell {
     video_requests: video_requests::State,
     soundboard: soundboard::State,
     giveaway: giveaway::State,
+    vtube: vtube::State,
     report: report_panel::State,
     loudness: loudness::State,
     captions: captions::Captions,
@@ -490,6 +492,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         video_requests: video_requests::State::default(),
         soundboard: soundboard::State::default(),
         giveaway: giveaway::State::default(),
+        vtube: vtube::State::default(),
         report: report_panel::State::load(),
         loudness: loudness::State::default(),
         captions,
@@ -535,6 +538,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     loudness::start(&shell);
     watch::start(&shell);
     services::start(&shell);
+    vtube::start(&shell);
     remote::update(&shell);
     camera::update(&shell);
     captions::show(&shell);
@@ -850,6 +854,7 @@ impl Shell {
         video_requests::refresh_texts(self);
         soundboard::refresh_texts(self);
         giveaway::refresh_texts(self);
+        vtube::refresh_texts(self);
         report_panel::refresh_texts(self);
         loudness::refresh_texts(self);
         captions::refresh_texts(self);
@@ -1020,6 +1025,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     video_requests::bind_app(shell, app);
     soundboard::bind_app(shell, app);
     giveaway::bind_app(shell, app);
+    vtube::bind_app(shell, app);
     report_panel::bind_app(shell, app);
     loudness::bind_app(shell, app);
     captions::bind_app(app);
@@ -1418,6 +1424,7 @@ fn apply(shell: &Shell, event: Event) {
         Event::ClipPlays(file) => highlights::playing(shell, file),
         Event::ClipTime(time) => highlights::time(shell, time),
         Event::SoundsPlay(ids) => soundboard::playing(shell, ids),
+        Event::PressModelHotkey(hotkey) => vtube::press(shell, &hotkey),
         Event::VirtualCamera(state) => shell.each_app(|app| {
             app.set_vcam_installed(state.installed);
             app.set_vcam_installing(state.installing);

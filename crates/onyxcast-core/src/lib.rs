@@ -171,8 +171,8 @@ pub use settings::{
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GameSettings, GoalKind,
     GoalSettings, HotkeyAction, HotkeyGroup, HotkeySettings, LibraryCategory, OverlayPosition,
     ProjectorKind, ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings,
-    TraySettings, TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, WatchSettings,
-    WatchedChannel, WindowSettings, app_dir, default_device,
+    TraySettings, TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, VTubeStudioSettings,
+    WatchSettings, WatchedChannel, WindowSettings, app_dir, default_device,
 };
 pub use soundboard::{BoardSound, SoundboardSettings};
 pub use sources::{
@@ -552,6 +552,10 @@ pub enum Command {
     PressSound(u32),
     /// Stops every sound of the soundboard.
     StopSounds,
+    /// The hotkeys of the model in VTube Studio (`docs/concept.md` §5.60),
+    /// for the actions to press ([`Event::PressModelHotkey`]); `None`: it
+    /// isn't connected.
+    SetModelHotkeys(Option<Vec<String>>),
     /// Opens a file in the Trim window's view, or lets go of it. Told about
     /// with [`Event::ClipTime`].
     OpenClip(Option<PathBuf>),
@@ -1345,6 +1349,10 @@ impl Command {
                 format!("RewardActions(Save({} actions))", actions.acts.len())
             }
             Self::SetSoundboard(board) => format!("SetSoundboard({} sounds)", board.sounds.len()),
+            Self::SetModelHotkeys(hotkeys) => {
+                let count = hotkeys.as_ref().map(Vec::len);
+                format!("SetModelHotkeys({count:?})")
+            }
             Self::ExchangeFiles(moved) => format!("ExchangeFiles({} files)", moved.len()),
             other => format!("{other:?}"),
         }
@@ -1473,6 +1481,8 @@ pub enum Event {
     ClipTime(ClipTime),
     /// The sounds of the soundboard that play now, by their ids.
     SoundsPlay(Vec<u32>),
+    /// An action wants this hotkey of the model in VTube Studio pressed.
+    PressModelHotkey(String),
     VirtualCamera(VirtualCameraState),
     /// The source asked for with [`Command::ShowInteract`]; `None` when it
     /// is gone or none was asked for.

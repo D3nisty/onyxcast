@@ -12,6 +12,8 @@ struct Fake {
     saved: u32,
     replayed: Vec<u32>,
     went: Vec<String>,
+    hotkeys: Option<Vec<String>>,
+    pressed: Vec<String>,
 }
 
 impl Fake {
@@ -26,6 +28,8 @@ impl Fake {
             saved: 0,
             replayed: Vec::new(),
             went: Vec::new(),
+            hotkeys: None,
+            pressed: Vec::new(),
         }
     }
 
@@ -107,6 +111,12 @@ impl Stage for Fake {
     }
     fn play_replay(&mut self, secs: u32) {
         self.replayed.push(secs);
+    }
+    fn hotkeys(&self) -> Option<&[String]> {
+        self.hotkeys.as_deref()
+    }
+    fn press_hotkey(&mut self, hotkey: &str) {
+        self.pressed.push(hotkey.to_owned());
     }
 }
 
@@ -521,6 +531,7 @@ fn saved_and_read_again() {
 fn says_what_is_missing() {
     let names = RewardNames {
         scenes: vec![("A".into(), vec!["Cat".into()]), ("B".into(), Vec::new())],
+        hotkeys: Some(vec!["Wave".into()]),
     };
     assert_eq!(reward_problem(&show("Cat", 5), &names), None);
     assert_eq!(
@@ -535,6 +546,44 @@ fn says_what_is_missing() {
         reward_problem(&scene("", 5), &names),
         Some(RewardRefusal::Unfinished)
     );
+    assert_eq!(reward_problem(&hotkey("wave"), &names), None);
+    assert_eq!(
+        reward_problem(&hotkey(""), &names),
+        Some(RewardRefusal::Unfinished)
+    );
+    assert_eq!(
+        reward_problem(&hotkey("Nod"), &names),
+        Some(RewardRefusal::HotkeyGone("Nod".into()))
+    );
+    assert_eq!(
+        reward_problem(&hotkey("Wave"), &RewardNames::default()),
+        Some(RewardRefusal::NoModel)
+    );
+}
+
+fn hotkey(name: &str) -> RewardAct {
+    RewardAct::Hotkey {
+        hotkey: name.into(),
+    }
+}
+
+/// A hotkey of the model is pressed with the rest, or nothing happens: not
+/// without VTube Studio, nor with a model that hasn't got it.
+#[test]
+fn presses_hotkeys_of_the_model() {
+    let mut test = Test::new(vec![("wave", vec![hotkey("Wave"), show("Cat", 5)])]);
+    let gone = RewardRefusal::HotkeyGone("Wave".into());
+    let models = [
+        (None, Err(RewardRefusal::NoModel)),
+        (Some(vec!["Nod".to_owned()]), Err(gone)),
+        (Some(vec!["Nod".into(), "WAVE".into()]), Ok(())),
+    ];
+    for (hotkeys, wanted) in models {
+        test.stage.hotkeys = hotkeys;
+        assert_eq!(test.redeem("wave"), std::slice::from_ref(&wanted));
+        assert_eq!(test.stage.cat().0, wanted.is_ok());
+    }
+    assert_eq!(test.stage.pressed, ["Wave"]);
 }
 
 #[test]

@@ -420,6 +420,7 @@ impl Engine<'_> {
             | C::ShowVideoPage(_)
             | C::SetVideoLook(_)
             | C::SetSoundboard(_)
+            | C::SetModelHotkeys(_)
             | C::PressSound(_)
             | C::StopSounds
             | C::OpenClip(_)

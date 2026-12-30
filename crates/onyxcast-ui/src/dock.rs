@@ -216,6 +216,8 @@ pub enum PanelId {
     Giveaway,
     /// What the latest streams were like (`crate::report_panel`).
     Report,
+    /// The hotkeys of a model in VTube Studio (`crate::vtube`).
+    VTube,
     /// Other people's channels (`crate::watch`): the list, the player and
     /// their chats.
     WatchChannels,
@@ -301,7 +303,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -323,12 +325,13 @@ impl PanelId {
         Self::Soundboard,
         Self::Giveaway,
         Self::Report,
+        Self::VTube,
         Self::WatchChannels,
         Self::WatchPlayer,
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 24] = [
+    const NAMES: [&'static str; 25] = [
         "preview",
         "scenes",
         "sources",
@@ -350,6 +353,7 @@ impl PanelId {
         "soundboard",
         "giveaway",
         "stream-report",
+        "vtube-studio",
         "watch-channels",
         "watch-player",
         "watch-chat",
@@ -458,6 +462,7 @@ impl PanelId {
             Self::Soundboard => tr!("Soundboard").into(),
             Self::Giveaway => tr!("Giveaway").into(),
             Self::Report => tr!("Stream Report").into(),
+            Self::VTube => "VTube Studio".into(),
             Self::WatchChannels => tr!("Channels").into(),
             Self::WatchPlayer => tr!("Player").into(),
             Self::WatchChat => tr!("Channel Chat").into(),
@@ -515,6 +520,7 @@ impl PanelId {
             | Self::TwitchActions
             | Self::VideoRequests
             | Self::Giveaway
+            | Self::VTube
             | Self::WatchChannels
             | Self::WatchPlayer
             | Self::WatchChat => "Community",

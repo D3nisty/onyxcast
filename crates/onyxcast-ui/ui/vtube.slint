@@ -1,0 +1,143 @@
+// The VTube Studio panel (docs/concept.md §5.60): the connection to the
+// program on this PC, and a button for each hotkey of the loaded model.
+// Rust (src/vtube.rs) has the connection.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel, TextField } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Heading, Hint, Label, Problem } from "acts.slint";
+import { App } from "app.slint";
+
+export component VTubePanel inherits Panel {
+    property <bool> connected: App.vts-state == "connected";
+    title: @tr("VTUBE STUDIO");
+
+    if App.vts-state != "off": HorizontalLayout {
+        spacing: Theme.space-xs;
+        Heading {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: !root.connected ? @tr("Connecting…") : App.vts-model != "" ? App.vts-model : @tr("No model is loaded");
+            vertical-alignment: center;
+            accessible-role: AccessibleRole.text;
+            accessible-label: self.text;
+        }
+        Button {
+            icon: Icons.close;
+            text: @tr("Disconnect");
+            tooltip: self.text;
+            clicked => {
+                App.vts-connect(false, App.vts-port);
+            }
+        }
+    }
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        // An open list is brought into view.
+        function reveal(top: length, height: length) {
+            self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+        }
+
+        content := VerticalLayout {
+            // As many buttons beside each other as fit.
+            property <length> room: scroll.visible-width - 12px;
+            property <length> gap: Theme.space-xs;
+            property <int> across: max(1, floor((self.room + self.gap) / (104px + self.gap)));
+            property <length> wide: (self.room + self.gap) / self.across - self.gap;
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            if App.vts-problem != "": Problem {
+                text: App.vts-problem;
+            }
+
+            if App.vts-state == "off": VerticalLayout {
+                spacing: Theme.space-xs;
+                Hint {
+                    text: @tr("Presses the hotkeys of your model in VTube Studio: with a button here, with channel points, for followers and subs, or by a moment in your game.");
+                }
+                Label {
+                    text: @tr("Port, as in VTube Studio's settings");
+                }
+                TextField {
+                    label: @tr("Port, as in VTube Studio's settings");
+                    text <=> App.vts-port;
+                }
+                Button {
+                    text: @tr("Connect");
+                    show-text: true;
+                    primary: true;
+                    clicked => {
+                        App.vts-connect(true, App.vts-port);
+                    }
+                }
+                Hint {
+                    text: @tr("In VTube Studio, plugins have to be allowed in the settings. It asks you once whether Onyxcast may connect.");
+                }
+            }
+            if App.vts-state == "looking": Hint {
+                text: @tr("VTube Studio wasn't found. Is it running, and are plugins allowed in its settings? Onyxcast keeps looking.");
+            }
+            if App.vts-state == "asking": Hint {
+                text: @tr("VTube Studio asks whether Onyxcast may connect. Allow it there.");
+            }
+
+            if root.connected && App.vts-hotkeys.length > 0: Rectangle {
+                height: ceil(App.vts-hotkeys.length / content.across) * (Theme.control-height + content.gap) - content.gap;
+                for hotkey[i] in App.vts-hotkeys: Button {
+                    x: mod(i, content.across) * (content.wide + content.gap);
+                    y: floor(i / content.across) * (self.height + content.gap);
+                    width: content.wide;
+                    height: Theme.control-height;
+                    text: hotkey;
+                    tooltip: hotkey;
+                    show-text: true;
+                    clicked => {
+                        App.vts-press(hotkey);
+                    }
+                }
+            }
+            if root.connected && App.vts-model != "" && App.vts-hotkeys.length == 0: Hint {
+                text: @tr("This model has no hotkeys with a name. Add some in VTube Studio.");
+            }
+
+            if root.connected && App.vts-hotkeys.length > 0: VerticalLayout {
+                padding-top: Theme.space-sm;
+                spacing: 2px;
+                Heading {
+                    text: @tr("Pressed by itself");
+                }
+                for event[i] in App.vts-events: VerticalLayout {
+                    padding-top: Theme.space-xs;
+                    spacing: 2px;
+                    Label {
+                        text: event.name;
+                    }
+                    Choice {
+                        label: event.name;
+                        options: event.choices;
+                        current: event.chosen;
+                        opened(top, height) => {
+                            scroll.reveal(top, height);
+                        }
+                        chosen(place) => {
+                            App.set-vts-event(i, place);
+                        }
+                    }
+                }
+                Hint {
+                    text: @tr("For channel points choose it in Twitch Actions, for moments in League of Legends in the source's automation.");
+                }
+            }
+        }
+    }
+}

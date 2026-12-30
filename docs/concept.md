@@ -1169,6 +1169,20 @@ What a stream was like, in a panel of its own: after the end, "How was the strea
 
 **Testing:** the unit tests count made-up streams (also one that goes on after a break, and one too short to keep), save and read them, and check scales, lines, gaps and remarks. By hand: `tools/twitch-mock.mjs` for viewers and events, `tools/ingest-mock.mjs` as the server.
 
+### 5.60 VTube Studio's hotkeys
+
+Presses the hotkeys of the model that is loaded in VTube Studio, for VTubers: expressions, animations, things the model wears. A panel of its own, "VTube Studio" (`ui/vtube.slint`, `src/vtube.rs`), which is only in the panel library at first. The picture of the model is a source and has nothing to do with it.
+
+- **The connection** (`onyxcast-services/src/vts.rs`) uses the plugin API the program offers for this, a WebSocket on this PC (port 8001 unless changed there). VTube Studio asks the user once whether Onyxcast may connect; the token it hands out is in the Credential Manager. A refusal, or a permission taken back there, switches the connection off: it is only asked for again when the user clicks Connect. While VTube Studio isn't running, it is looked for every 5 seconds.
+- **Only hotkeys** are read and pressed: nothing about the face, the camera or the model's movements.
+- **In the panel:** the model's name and a button for each hotkey that has a name, read again every 3 seconds, so another model or a new hotkey shows by itself. Two of the same name count as one, as VTube Studio presses the first.
+- **By itself** at a new follower, a sub or membership, gifted ones, bits or Kicks, a tip or Super Chat, and a raid: one hotkey for each, chosen in the panel. If the loaded model hasn't got it, nothing happens.
+- **As an action** of channel points (§5.35) and of moments in a game (§5.41): "Press a hotkey of the model in VTube Studio" (`RewardAct::Hotkey`). Without the connection, or with a model that hasn't got the hotkey, the redemption can't be carried out, and the viewer gets the points back like with a scene that is gone. The core knows the names from `Command::SetModelHotkeys` and asks with `Event::PressModelHotkey`.
+- **By name:** hotkeys are saved by their name instead of VTube Studio's number, so an action goes on working with another model that has a hotkey of that name.
+- Saved in `settings.toml` under `[vtube_studio]`.
+
+**Testing:** the unit tests talk to a made-up server; `tools/vts-mock.mjs` (`ONYXCAST_VTS_MOCK`, debug builds only) stands in for the program. It hasn't been tried with the real VTube Studio yet.
+
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.
 2. **Audio meters** update 20 times a second by default; **Settings → Mixer meters** offers off, 10, 20 or 30. The volmeter callback only saves the latest values; the UI reads them on a timer that runs **only while a meter is visible**.
@@ -1415,3 +1429,4 @@ The rules hold: plugins never get raw libobs pointers, and every call goes throu
 | 2026-12-29 | **Loudness** (§5.57) as one line in the Mixer instead of a panel of its own: it is there where the faders are. It says in words what to do, but turns nothing itself: a stream that gets louder by itself in a quiet moment is worse than one that is a little too quiet. |
 | 2026-12-29 | **Audio visualizer** (§5.58) as a source of our own instead of a plugin: painted by the graphics card like the animated backgrounds, in one collection for Windows and macOS. It scales itself to the sound, as a visualizer that hardly moves with quiet music is the usual complaint. |
 | 2026-12-29 | **Stream report** (§5.59) as a panel instead of a window that pops up at the end: after a stream nobody wants to click something away, so Controls only offers it. Numbers without names, on this PC only: enough to compare streams, and nothing that would have to be protected. |
+| 2026-12-30 | **VTube Studio's hotkeys** (§5.60) as a panel, and as an action of channel points and moments in a game, instead of a plugin: the actions could only be extended in the core. Saved by name, so they go on working after a change of model. |

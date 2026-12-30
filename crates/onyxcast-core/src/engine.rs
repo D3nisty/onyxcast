@@ -944,6 +944,7 @@ impl<'a> Engine<'a> {
             C::ShowVideoPage(page) => self.show_video_page(page.as_deref()),
             C::SetVideoLook(look) => self.set_video_look(look),
             C::SetSoundboard(settings) => self.set_soundboard(settings),
+            C::SetModelHotkeys(hotkeys) => self.set_model_hotkeys(hotkeys),
             C::PressSound(id) => self.press_sound(id),
             C::StopSounds => self.stop_sounds(),
             C::OpenClip(file) => self.open_clip(file.as_deref()),

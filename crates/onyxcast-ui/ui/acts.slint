@@ -187,6 +187,20 @@ export component ActEditor inherits VerticalLayout {
                     Acts.set-heard(i, self.checked);
                 }
             }
+            if act.kind == "hotkey" && act.hotkeys.length > 0: Choice {
+                opened(top, height) => {
+                    root.opened(top, height);
+                }
+                label: @tr("Hotkey of the model");
+                options: act.hotkeys;
+                current: act.hotkey;
+                chosen(place) => {
+                    Acts.set-hotkey(i, place);
+                }
+            }
+            if act.kind == "hotkey" && act.hotkeys.length == 0: Hint {
+                text: @tr("Connect Onyxcast in the VTube Studio panel first. The hotkeys of your model show here then.");
+            }
             if act.kind == "replay": Hint {
                 text: @tr("The replay buffer has to be on.");
             }

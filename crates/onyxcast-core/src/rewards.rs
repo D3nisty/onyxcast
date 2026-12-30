@@ -90,6 +90,11 @@ pub enum RewardAct {
         #[serde(default)]
         secs: u32,
     },
+    /// Presses a hotkey of the model in VTube Studio (§5.60), by its name:
+    /// it works for every model that has one of that name.
+    Hotkey {
+        hotkey: String,
+    },
 }
 
 fn is_game(reward: &str) -> bool {
@@ -119,7 +124,7 @@ impl RewardAct {
                     loud()
                 };
             }
-            Self::Toggle { .. } | Self::SaveReplay | Self::StartReplay => {}
+            Self::Toggle { .. } | Self::SaveReplay | Self::StartReplay | Self::Hotkey { .. } => {}
         }
     }
 }
@@ -245,6 +250,27 @@ impl RewardsConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RewardNames {
     pub scenes: Vec<(String, Vec<String>)>,
+    /// The hotkeys of the model in VTube Studio; `None`: not connected.
+    pub hotkeys: Option<Vec<String>>,
+}
+
+/// VTube Studio has a hotkey of this name; it doesn't mind the case.
+fn has_hotkey(hotkeys: &[String], wanted: &str) -> bool {
+    let wanted = wanted.trim().to_lowercase();
+    hotkeys.iter().any(|h| h.to_lowercase() == wanted)
+}
+
+/// Why this hotkey can't be pressed, if so.
+fn hotkey_problem(hotkey: &str, hotkeys: Option<&[String]>) -> Option<RewardRefusal> {
+    if hotkey.trim().is_empty() {
+        return Some(RewardRefusal::Unfinished);
+    }
+    match hotkeys {
+        None => Some(RewardRefusal::NoModel),
+        Some(hotkeys) => {
+            (!has_hotkey(hotkeys, hotkey)).then(|| RewardRefusal::HotkeyGone(hotkey.to_owned()))
+        }
+    }
 }
 
 /// What the UI shows of the actions ([`crate::Event::Rewards`]).
@@ -273,7 +299,7 @@ pub enum RewardRefusal {
     /// The actions were turned off, or this reward's were taken away, while
     /// it waited. It stays in Twitch's queue for the streamer.
     Off,
-    /// No scene or source was chosen.
+    /// No scene, source or hotkey was chosen.
     Unfinished,
     SceneGone(String),
     SourceGone(String),
@@ -288,6 +314,10 @@ pub enum RewardRefusal {
     ReplayOff,
     /// There is none to play.
     NoReplay,
+    /// VTube Studio isn't connected.
+    NoModel,
+    /// The model has no hotkey of this name.
+    HotkeyGone(String),
     TooMany,
     TooLate,
     /// Somebody chose another scene while it waited for its turn.
@@ -300,7 +330,7 @@ impl RewardRefusal {
     pub fn text(&self) -> String {
         match self {
             Self::Off => tr!("the actions of channel points were turned off").into(),
-            Self::Unfinished => tr!("no scene or source is chosen").into(),
+            Self::Unfinished => tr!("something isn't chosen yet").into(),
             Self::SceneGone(scene) => tr!("the scene “{0}” is gone", scene),
             Self::SourceGone(source) => tr!("the source “{0}” is gone", source),
             Self::NotSeen(source) => tr!("“{0}” is not in the live scene", source),
@@ -309,6 +339,8 @@ impl RewardRefusal {
             Self::NoSound => tr!("the sound can't be played").into(),
             Self::ReplayOff => tr!("the replay buffer is off").into(),
             Self::NoReplay => tr!("no replay is saved yet").into(),
+            Self::NoModel => tr!("VTube Studio isn't connected").into(),
+            Self::HotkeyGone(hotkey) => tr!("the model has no hotkey “{0}”", hotkey),
             Self::TooMany => tr!("too many at once").into(),
             Self::TooLate => tr!("it came too late").into(),
             Self::SceneChanged => tr!("another scene was chosen meanwhile").into(),
@@ -340,6 +372,7 @@ pub fn reward_problem(act: &RewardAct, names: &RewardNames) -> Option<RewardRefu
         RewardAct::Sound { file, .. } => {
             (file.as_os_str().is_empty()).then_some(RewardRefusal::Unfinished)
         }
+        RewardAct::Hotkey { hotkey } => hotkey_problem(hotkey, names.hotkeys.as_deref()),
         RewardAct::SaveReplay | RewardAct::StartReplay | RewardAct::PlayReplay { .. } => None,
     }
 }
@@ -383,6 +416,9 @@ pub(crate) trait Stage {
     /// One is saved, or being saved.
     fn has_replay(&self) -> bool;
     fn play_replay(&mut self, secs: u32);
+    /// The hotkeys of the model in VTube Studio, if it is connected.
+    fn hotkeys(&self) -> Option<&[String]>;
+    fn press_hotkey(&mut self, hotkey: &str);
 }
 
 /// A redemption of a reward.
@@ -737,7 +773,9 @@ impl Rewards {
                     }
                     prop.lent || !prop.shown
                 }
-                RewardAct::Toggle { .. } | RewardAct::Sound { .. } => true,
+                RewardAct::Toggle { .. } | RewardAct::Sound { .. } | RewardAct::Hotkey { .. } => {
+                    true
+                }
                 RewardAct::SaveReplay if !stage.replay_runs() => {
                     return Err(RewardRefusal::ReplayOff);
                 }
@@ -798,6 +836,7 @@ impl Rewards {
                 RewardAct::SaveReplay => stage.save_replay(),
                 RewardAct::StartReplay if !stage.replay_runs() => stage.start_replay(),
                 RewardAct::PlayReplay { secs } => stage.play_replay(*secs),
+                RewardAct::Hotkey { hotkey } => stage.press_hotkey(hotkey),
                 RewardAct::StartReplay | RewardAct::Sound { .. } => {}
             }
         }
@@ -857,6 +896,7 @@ fn missing(act: &RewardAct, stage: &dyn Stage) -> Option<RewardRefusal> {
             let name = file.file_name().unwrap_or(file.as_os_str());
             RewardRefusal::FileGone(name.to_string_lossy().into_owned())
         }),
+        RewardAct::Hotkey { hotkey } => hotkey_problem(hotkey, stage.hotkeys()),
         RewardAct::SaveReplay | RewardAct::StartReplay | RewardAct::PlayReplay { .. } => None,
     }
 }

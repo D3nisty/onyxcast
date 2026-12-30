@@ -170,6 +170,9 @@ export struct RewardActRow {
     file: string,
     volume: float,
     heard: bool,
+    // The hotkeys of the model in VTube Studio, and the place in them or -1.
+    hotkeys: [string],
+    hotkey: int,
     problem: string,
 }
 
@@ -191,6 +194,7 @@ export global Acts {
     callback set-file(int);
     callback set-volume(int, float);
     callback set-heard(int, bool);
+    callback set-hotkey(int, int);
 }
 
 // The Language setting, in the settings and the setup guide (src/i18n.rs).
