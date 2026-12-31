@@ -26,6 +26,10 @@ const BUILT_IN: &[(&str, &str)] = &[
         include_str!("../themes/high-contrast/theme.toml"),
     ),
     ("onyx-dark", include_str!("../themes/onyx-dark/theme.toml")),
+    (
+        "onyx-cards",
+        include_str!("../themes/onyx-cards/theme.toml"),
+    ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -487,6 +491,25 @@ mod tests {
                 "{}: fg.on_accent on accent is {ratio:.2}:1",
                 info.id
             );
+        }
+    }
+
+    #[test]
+    fn name_plates_can_be_read() {
+        let library = Library::built_in();
+        for info in library.themes() {
+            let t = library.resolve(&info.id).tokens;
+            for fill in t.kinds() {
+                // On the plate, and the names of the other tabs beside it.
+                let on = t.text_on(fill).contrast(fill);
+                let beside = fill.contrast(t.bg_panel);
+                assert!(on >= 4.5, "{}: {fill} plate is {on:.2}:1", info.id);
+                assert!(
+                    !t.panel_plates || beside >= 4.5,
+                    "{}: {fill} on bg.panel is {beside:.2}:1",
+                    info.id
+                );
+            }
         }
     }
 

@@ -1,0 +1,54 @@
+# Onyx Cards. Every kind of panel has a colour of its own, as the cards of
+# a trading card game do: its name plate and frame say what it is for.
+# Red is only for being live.
+[theme]
+id      = "onyx-cards"
+name    = "Onyx Cards"
+extends = "base-dark"
+schema  = 1
+
+[color]
+bg.app       = "#0E3438"   # the playmat
+bg.panel     = "#0A272B"
+bg.raised    = "#17464A"
+fg.primary   = "#F3F1E4"
+fg.muted     = "#9FC0BD"
+fg.on_accent = "#0A272B"
+accent       = "#FFC94A"
+live         = "#FF5A54"
+rec          = "#FF9D73"
+border       = "#1F5257"
+
+[color.kind]
+stream    = "#F3F1E4"
+picture   = "#FFC94A"
+sound     = "#6FE0B7"
+community = "#C3B2FF"
+extras    = "#FF9D73"
+watching  = "#8FD0FF"
+
+[panel]
+plates = true
+
+[type]
+family.ui = "Sofia Sans Semi Condensed"   # comes with Onyxcast
+size.sm = 13
+size.md = 15
+size.lg = 19
+
+[radius]
+sm = 6
+md = 9
+lg = 12
+
+[shadow]
+popup = "0 10 24 #03151799"
+
+[meter]
+green  = "#6FE0B7"
+yellow = "#FFC94A"
+red    = "#FF7C74"
+trough = "#1F5257"
+
+[preview]
+background = "#0A272B"

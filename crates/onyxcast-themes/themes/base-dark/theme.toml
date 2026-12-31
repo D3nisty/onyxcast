@@ -19,6 +19,17 @@ rec          = "#F08A3C"       # recording
 border       = "#333338"
 focus        = "{color.accent}"
 
+[color.kind]   # one colour for each kind of panel, shown with panel.plates
+stream    = "{color.accent}"
+picture   = "{color.accent}"
+sound     = "{color.accent}"
+community = "{color.accent}"
+extras    = "{color.accent}"
+watching  = "{color.accent}"
+
+[panel]
+plates = false   # a coloured name plate instead of a line under the tab
+
 [type]
 family.ui   = "Segoe UI"
 family.mono = "Cascadia Mono"

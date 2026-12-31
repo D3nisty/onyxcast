@@ -54,6 +54,18 @@ impl Arrange {
     }
 }
 
+/// What a panel is for. Themes give each kind a colour; the order is that
+/// of `Tokens::kinds`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Stream,
+    Picture,
+    Sound,
+    Community,
+    Extras,
+    Watching,
+}
+
 /// A place on the grid, in cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cells {
@@ -509,6 +521,33 @@ impl PanelId {
         }
         let index = Self::NAMES.iter().position(|&n| n == key)?;
         Some(Self::ALL[index])
+    }
+
+    /// What the panel is for, which gives it its colour.
+    pub fn purpose(self) -> Purpose {
+        match self {
+            Self::Controls | Self::Stats | Self::StreamInfo | Self::Captions | Self::Report => {
+                Purpose::Stream
+            }
+            Self::Preview
+            | Self::Scenes
+            | Self::Sources
+            | Self::Transitions
+            | Self::VerticalPreview
+            | Self::Camera
+            | Self::Multiview
+            | Self::Guests
+            | Self::Drawing
+            | Self::Highlights => Purpose::Picture,
+            Self::Mixer | Self::Soundboard => Purpose::Sound,
+            Self::Chat
+            | Self::Activity
+            | Self::TwitchActions
+            | Self::VideoRequests
+            | Self::Giveaway => Purpose::Community,
+            Self::VTube | Self::GameOverlay | Self::Plugin(_) | Self::Browser(_) => Purpose::Extras,
+            Self::WatchChannels | Self::WatchPlayer | Self::WatchChat => Purpose::Watching,
+        }
     }
 
     /// The panel library's heading for this panel.

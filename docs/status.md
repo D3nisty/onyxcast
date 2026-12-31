@@ -1,6 +1,6 @@
 # Where Onyxcast stands
 
-As of 2026-12-30, version 0.2.0-beta.3. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
+As of 2026-12-31, version 0.2.0-beta.3. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
 
 ## Done last
 
@@ -18,6 +18,7 @@ As of 2026-12-30, version 0.2.0-beta.3. [`concept.md`](concept.md) says how each
 - **Checklist before going live** (§5.64): "Go Live" asks first if the microphone is muted, the title is missing or the same as last time, the live scene is empty and the like, and shows the user's own points.
 - **Backup** (§5.63): everything set up in Onyxcast in one file, with the scenes' pictures, videos and sounds, and back from it, also on another PC.
 - **Upright videos of highlights** (§5.42): the Trim window makes 1080×1920 videos for TikTok, Shorts and Reels: a section of the clip, the whole clip above itself blurred, or the camera on top of the game.
+- **Redesign, step 1 of 4: the look** (§4): the theme Onyx Cards, panels as trading cards with a colour for each purpose. Chosen in Settings → Appearance; not the default yet. The other themes look as before.
 
 Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The stream report counted a two-minute stream to the local stand-ins right; its long charts were tried with made-up streams. The app was used by hand in the background.
 
@@ -68,7 +69,14 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 
 ## Next, in this order
 
-Everything on the list is done; what comes next is up to the owner.
+The redesign (§4), in four steps that are each tried and committed on their own:
+
+- [x] Look: the theme Onyx Cards
+- [ ] Order: a rail with the tasks, a shelf for panels that are not in the layout, one status bar
+- [ ] Scenes as cards with pictures, the inside of the panels, new default layouts
+- [ ] Settings and dialogs; then Onyx Cards becomes the default
+
+After that, what comes next is up to the owner.
 
 Small things known:
 

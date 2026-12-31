@@ -22,6 +22,13 @@ export global Theme {
     in property <color> border: #2A2E37;
     in property <color> focus: #7050F5;
 
+    // The colours of the kinds of panels, as `TabItem.kind` counts them:
+    // stream, picture, sound, community, extras, watching. With `plates`,
+    // panels have a name plate and a frame in them.
+    in property <bool> plates;
+    in property <[color]> kinds: [#7050F5, #7050F5, #7050F5, #7050F5, #7050F5, #7050F5];
+    in property <[color]> on-kinds: [#FFFFFF, #FFFFFF, #FFFFFF, #FFFFFF, #FFFFFF, #FFFFFF];
+
     in property <string> family-ui: "Segoe UI";
     in property <string> family-mono: "Cascadia Mono";
     // Icon glyphs (see Icons in widgets.slint); not part of theme files.

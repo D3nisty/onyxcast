@@ -546,7 +546,7 @@ msgid "“{0}” can't be added here: this scene would show itself"
 msgstr "„{0}“ kann hier nicht hinzugefügt werden: Diese Szene würde sich selbst zeigen"
 
 #: crates/onyxcast-core/src/engine/guests.rs:80
-#: crates/onyxcast-ui/src/dock.rs:468
+#: crates/onyxcast-ui/src/dock.rs:480
 msgid "Guests"
 msgstr "Gäste"
 
@@ -693,7 +693,7 @@ msgstr "Programm"
 
 #: crates/onyxcast-core/src/engine/multiview.rs:153
 #: crates/onyxcast-core/src/settings.rs:429
-#: crates/onyxcast-ui/src/dock.rs:454
+#: crates/onyxcast-ui/src/dock.rs:466
 #: crates/onyxcast-ui/ui/panels.slint:302
 msgid "Preview"
 msgstr "Vorschau"
@@ -1654,7 +1654,7 @@ msgid "Source"
 msgstr "Quelle"
 
 #: crates/onyxcast-core/src/settings.rs:432
-#: crates/onyxcast-ui/src/dock.rs:467
+#: crates/onyxcast-ui/src/dock.rs:479
 #: crates/onyxcast-ui/ui/multiview.slint:30
 #: crates/onyxcast-ui/ui/multiview.slint:54
 msgid "Multiview"
@@ -1667,13 +1667,13 @@ msgid "General"
 msgstr "Allgemein"
 
 #: crates/onyxcast-core/src/settings.rs:1025
-#: crates/onyxcast-ui/src/dock.rs:455
+#: crates/onyxcast-ui/src/dock.rs:467
 #: crates/onyxcast-ui/src/wizard.rs:941
 msgid "Scenes"
 msgstr "Szenen"
 
 #: crates/onyxcast-core/src/settings.rs:1026
-#: crates/onyxcast-ui/src/dock.rs:463
+#: crates/onyxcast-ui/src/dock.rs:475
 msgid "Transitions"
 msgstr "Szenenübergänge"
 
@@ -1908,7 +1908,7 @@ msgstr "Anwendungsaudioaufnahme"
 
 #: crates/onyxcast-core/src/sources.rs:156
 #: crates/onyxcast-ui/src/chat_overlay.rs:109
-#: crates/onyxcast-ui/src/dock.rs:460
+#: crates/onyxcast-ui/src/dock.rs:472
 #: crates/onyxcast-ui/src/overlays.rs:591
 #: crates/onyxcast-ui/ui/browser_dock.slint:61
 msgid "Chat"
@@ -4522,7 +4522,7 @@ msgstr "Browser-Dock löschen"
 #: crates/onyxcast-ui/src/chat_bot.rs:359
 #: crates/onyxcast-ui/src/highlights.rs:353
 #: crates/onyxcast-ui/src/report_panel.rs:603
-#: crates/onyxcast-ui/src/settings_window/themes.rs:421
+#: crates/onyxcast-ui/src/settings_window/themes.rs:427
 #: crates/onyxcast-ui/ui/browser_dock.slint:141
 #: crates/onyxcast-ui/ui/confirm.slint:17
 msgid "Delete"
@@ -5165,7 +5165,7 @@ msgid "Delete preset"
 msgstr "Preset löschen"
 
 #: crates/onyxcast-ui/src/caption_source.rs:28
-#: crates/onyxcast-ui/src/dock.rs:469
+#: crates/onyxcast-ui/src/dock.rs:481
 #: crates/onyxcast-ui/src/settings_window/search.rs:94
 #: crates/onyxcast-ui/ui/settings.slint:301
 msgid "Captions"
@@ -6331,147 +6331,147 @@ msgstr "Wird beendet…"
 msgid "{0} of {1} live"
 msgstr "{0} von {1} live"
 
-#: crates/onyxcast-ui/src/dock.rs:456
+#: crates/onyxcast-ui/src/dock.rs:468
 msgid "Sources"
 msgstr "Quellen"
 
-#: crates/onyxcast-ui/src/dock.rs:457
+#: crates/onyxcast-ui/src/dock.rs:469
 msgid "Controls"
 msgstr "Steuerung"
 
-#: crates/onyxcast-ui/src/dock.rs:458
+#: crates/onyxcast-ui/src/dock.rs:470
 msgid "Mixer"
 msgstr "Audiomixer"
 
-#: crates/onyxcast-ui/src/dock.rs:459
+#: crates/onyxcast-ui/src/dock.rs:471
 msgid "Stats"
 msgstr "Statistiken"
 
-#: crates/onyxcast-ui/src/dock.rs:461
+#: crates/onyxcast-ui/src/dock.rs:473
 msgid "Activity"
 msgstr "Aktivität"
 
-#: crates/onyxcast-ui/src/dock.rs:462
+#: crates/onyxcast-ui/src/dock.rs:474
 msgid "Stream Info"
 msgstr "Stream-Info"
 
-#: crates/onyxcast-ui/src/dock.rs:464
+#: crates/onyxcast-ui/src/dock.rs:476
 msgid "Twitch Actions"
 msgstr "Twitch-Aktionen"
 
-#: crates/onyxcast-ui/src/dock.rs:465
+#: crates/onyxcast-ui/src/dock.rs:477
 msgid "Vertical preview"
 msgstr "Hochformat-Vorschau"
 
-#: crates/onyxcast-ui/src/dock.rs:466
+#: crates/onyxcast-ui/src/dock.rs:478
 #: crates/onyxcast-ui/ui/camera.slint:188
 #: crates/onyxcast-ui/ui/camera.slint:496
 msgid "Camera"
 msgstr "Kamera"
 
-#: crates/onyxcast-ui/src/dock.rs:470
+#: crates/onyxcast-ui/src/dock.rs:482
 msgid "Highlights"
 msgstr "Highlights"
 
-#: crates/onyxcast-ui/src/dock.rs:471
+#: crates/onyxcast-ui/src/dock.rs:483
 msgid "Video Requests"
 msgstr "Videowünsche"
 
-#: crates/onyxcast-ui/src/dock.rs:472
+#: crates/onyxcast-ui/src/dock.rs:484
 msgid "Soundboard"
 msgstr "Soundboard"
 
-#: crates/onyxcast-ui/src/dock.rs:473
+#: crates/onyxcast-ui/src/dock.rs:485
 msgid "Giveaway"
 msgstr "Verlosung"
 
-#: crates/onyxcast-ui/src/dock.rs:474
+#: crates/onyxcast-ui/src/dock.rs:486
 msgid "Stream Report"
 msgstr "Stream-Bericht"
 
-#: crates/onyxcast-ui/src/dock.rs:476
+#: crates/onyxcast-ui/src/dock.rs:488
 msgid "In-Game Overlay"
 msgstr "In-Game-Overlay"
 
-#: crates/onyxcast-ui/src/dock.rs:477
+#: crates/onyxcast-ui/src/dock.rs:489
 msgid "Drawing"
 msgstr "Zeichnen"
 
-#: crates/onyxcast-ui/src/dock.rs:478
+#: crates/onyxcast-ui/src/dock.rs:490
 msgid "Channels"
 msgstr "Kanäle"
 
-#: crates/onyxcast-ui/src/dock.rs:479
+#: crates/onyxcast-ui/src/dock.rs:491
 msgid "Player"
 msgstr "Player"
 
-#: crates/onyxcast-ui/src/dock.rs:480
+#: crates/onyxcast-ui/src/dock.rs:492
 msgid "Channel Chat"
 msgstr "Kanal-Chat"
 
-#: crates/onyxcast-ui/src/dock.rs:2460
+#: crates/onyxcast-ui/src/dock.rs:2499
 msgid "Add as a tab to {0}"
 msgstr "Als Tab zu {0} hinzufügen"
 
-#: crates/onyxcast-ui/src/dock.rs:2462
+#: crates/onyxcast-ui/src/dock.rs:2501
 msgid "Dock left of {0}"
 msgstr "Links von {0} andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2463
+#: crates/onyxcast-ui/src/dock.rs:2502
 msgid "Dock right of {0}"
 msgstr "Rechts von {0} andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2464
+#: crates/onyxcast-ui/src/dock.rs:2503
 msgid "Dock above {0}"
 msgstr "Über {0} andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2465
+#: crates/onyxcast-ui/src/dock.rs:2504
 msgid "Dock below {0}"
 msgstr "Unter {0} andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2468
+#: crates/onyxcast-ui/src/dock.rs:2507
 msgid "Dock here"
 msgstr "Hier andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2469
+#: crates/onyxcast-ui/src/dock.rs:2508
 msgid "Dock along the left edge"
 msgstr "Am linken Rand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2470
+#: crates/onyxcast-ui/src/dock.rs:2509
 msgid "Dock along the right edge"
 msgstr "Am rechten Rand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2471
+#: crates/onyxcast-ui/src/dock.rs:2510
 msgid "Dock along the top edge"
 msgstr "Am oberen Rand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2472
+#: crates/onyxcast-ui/src/dock.rs:2511
 msgid "Dock along the bottom edge"
 msgstr "Am unteren Rand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2475
+#: crates/onyxcast-ui/src/dock.rs:2514
 msgid "Dock along the window's left edge"
 msgstr "Am linken Fensterrand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2476
+#: crates/onyxcast-ui/src/dock.rs:2515
 msgid "Dock along the window's right edge"
 msgstr "Am rechten Fensterrand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2477
+#: crates/onyxcast-ui/src/dock.rs:2516
 msgid "Dock along the window's top edge"
 msgstr "Am oberen Fensterrand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2479
+#: crates/onyxcast-ui/src/dock.rs:2518
 msgid "Dock along the window's bottom edge"
 msgstr "Am unteren Fensterrand andocken"
 
-#: crates/onyxcast-ui/src/dock.rs:2482
+#: crates/onyxcast-ui/src/dock.rs:2521
 #: crates/onyxcast-ui/src/docking.rs:1171
 #: crates/onyxcast-ui/ui/main.slint:1160
 msgid "Open in its own window"
 msgstr "In eigenem Fenster öffnen"
 
-#: crates/onyxcast-ui/src/dock.rs:2483
+#: crates/onyxcast-ui/src/dock.rs:2522
 msgid "Place here"
 msgstr "Hier platzieren"
 
@@ -7030,15 +7030,15 @@ msgstr "Layout-Datei {0} ist ungültig: {1}"
 msgid "Layout “{0}” not found"
 msgstr "Layout „{0}“ nicht gefunden"
 
-#: crates/onyxcast-ui/src/lib.rs:543
+#: crates/onyxcast-ui/src/lib.rs:544
 msgid "Plugins not loaded: {0}"
 msgstr "Plugins nicht geladen: {0}"
 
-#: crates/onyxcast-ui/src/lib.rs:1313
+#: crates/onyxcast-ui/src/lib.rs:1314
 msgid "Theme “{0}” reloaded"
 msgstr "Design „{0}“ neu geladen"
 
-#: crates/onyxcast-ui/src/lib.rs:1318
+#: crates/onyxcast-ui/src/lib.rs:1319
 msgid "Theme not reloaded: {0}"
 msgstr "Design nicht neu geladen: {0}"
 
@@ -8971,79 +8971,103 @@ msgstr "Sicherheitsbereich-Linien"
 msgid "Menu shadow"
 msgstr "Menüschatten"
 
+#: crates/onyxcast-ui/src/settings_window/themes.rs:43
+msgid "Panels: stream"
+msgstr "Panels: Stream"
+
+#: crates/onyxcast-ui/src/settings_window/themes.rs:44
+msgid "Panels: picture"
+msgstr "Panels: Bild"
+
+#: crates/onyxcast-ui/src/settings_window/themes.rs:45
+msgid "Panels: sound"
+msgstr "Panels: Ton"
+
+#: crates/onyxcast-ui/src/settings_window/themes.rs:46
+msgid "Panels: community"
+msgstr "Panels: Community"
+
 #: crates/onyxcast-ui/src/settings_window/themes.rs:47
+msgid "Panels: extras"
+msgstr "Panels: Extras"
+
+#: crates/onyxcast-ui/src/settings_window/themes.rs:48
+msgid "Panels: watching"
+msgstr "Panels: Zuschauen"
+
+#: crates/onyxcast-ui/src/settings_window/themes.rs:53
 msgid "Small text"
 msgstr "Kleiner Text"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:48
+#: crates/onyxcast-ui/src/settings_window/themes.rs:54
 msgid "Normal text"
 msgstr "Normaler Text"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:49
+#: crates/onyxcast-ui/src/settings_window/themes.rs:55
 msgid "Large text"
 msgstr "Großer Text"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:50
+#: crates/onyxcast-ui/src/settings_window/themes.rs:56
 msgid "Spacing: tiny"
 msgstr "Abstand: winzig"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:51
+#: crates/onyxcast-ui/src/settings_window/themes.rs:57
 msgid "Spacing: small"
 msgstr "Abstand: klein"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:52
+#: crates/onyxcast-ui/src/settings_window/themes.rs:58
 msgid "Spacing: medium"
 msgstr "Abstand: mittel"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:53
+#: crates/onyxcast-ui/src/settings_window/themes.rs:59
 msgid "Spacing: large"
 msgstr "Abstand: groß"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:54
+#: crates/onyxcast-ui/src/settings_window/themes.rs:60
 msgid "Corners: small"
 msgstr "Ecken: klein"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:55
+#: crates/onyxcast-ui/src/settings_window/themes.rs:61
 msgid "Corners: medium"
 msgstr "Ecken: mittel"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:56
+#: crates/onyxcast-ui/src/settings_window/themes.rs:62
 msgid "Corners: large"
 msgstr "Ecken: groß"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:58
+#: crates/onyxcast-ui/src/settings_window/themes.rs:64
 msgid "Menu shadow blur"
 msgstr "Unschärfe des Menüschattens"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:177
+#: crates/onyxcast-ui/src/settings_window/themes.rs:183
 msgid "A theme needs a name; the old one stays"
 msgstr "Ein Design braucht einen Namen; der alte bleibt"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:220
+#: crates/onyxcast-ui/src/settings_window/themes.rs:226
 msgid "Not a colour: use #RRGGBB or #RRGGBBAA"
 msgstr "Keine Farbe: #RRGGBB oder #RRGGBBAA verwenden"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:385
+#: crates/onyxcast-ui/src/settings_window/themes.rs:391
 msgid "Theme not saved: {0}"
 msgstr "Design nicht gespeichert: {0}"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:395
+#: crates/onyxcast-ui/src/settings_window/themes.rs:401
 msgid "{0} (copy)"
 msgstr "{0} (Kopie)"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:403
+#: crates/onyxcast-ui/src/settings_window/themes.rs:409
 msgid "Theme not created: {0}"
 msgstr "Design nicht erstellt: {0}"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:419
+#: crates/onyxcast-ui/src/settings_window/themes.rs:425
 msgid "Delete Theme"
 msgstr "Design löschen"
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:420
+#: crates/onyxcast-ui/src/settings_window/themes.rs:426
 msgid "Delete the theme “{0}”? This can't be undone."
 msgstr "Das Design „{0}“ löschen? Das lässt sich nicht rückgängig machen."
 
-#: crates/onyxcast-ui/src/settings_window/themes.rs:433
+#: crates/onyxcast-ui/src/settings_window/themes.rs:439
 msgid "Theme not deleted: {0}"
 msgstr "Design nicht gelöscht: {0}"
 
@@ -9295,19 +9319,19 @@ msgstr "eingebaute Designs lassen sich nicht ändern"
 msgid "built-in themes can't be deleted"
 msgstr "eingebaute Designs lassen sich nicht löschen"
 
-#: crates/onyxcast-ui/src/theming.rs:287
+#: crates/onyxcast-ui/src/theming.rs:292
 msgid "{n} error"
 msgid_plural "{n} errors"
 msgstr[0] "{n} Fehler"
 msgstr[1] "{n} Fehler"
 
-#: crates/onyxcast-ui/src/theming.rs:288
+#: crates/onyxcast-ui/src/theming.rs:293
 msgid "{n} warning"
 msgid_plural "{n} warnings"
 msgstr[0] "{n} Warnung"
 msgstr[1] "{n} Warnungen"
 
-#: crates/onyxcast-ui/src/theming.rs:289
+#: crates/onyxcast-ui/src/theming.rs:294
 msgid "Theme “{0}”: {1}, {2}. {3}"
 msgstr "Design „{0}“: {1}, {2}. {3}"
 
@@ -11548,27 +11572,27 @@ msgstr "{} starten"
 msgid "Start or stop only this destination"
 msgstr "Nur dieses Ziel starten oder beenden"
 
-#: crates/onyxcast-ui/ui/dock.slint:132
+#: crates/onyxcast-ui/ui/dock.slint:156
 msgid "Close {}"
 msgstr "{} schließen"
 
-#: crates/onyxcast-ui/ui/dock.slint:224
+#: crates/onyxcast-ui/ui/dock.slint:256
 msgid "Reload {}"
 msgstr "{} neu laden"
 
-#: crates/onyxcast-ui/ui/dock.slint:236
+#: crates/onyxcast-ui/ui/dock.slint:268
 msgid "Dock this group"
 msgstr "Gruppe andocken"
 
-#: crates/onyxcast-ui/ui/dock.slint:236
+#: crates/onyxcast-ui/ui/dock.slint:268
 msgid "Float this group"
 msgstr "Gruppe als eigenes Fenster"
 
-#: crates/onyxcast-ui/ui/dock.slint:236
+#: crates/onyxcast-ui/ui/dock.slint:268
 msgid "Dock {}"
 msgstr "{} andocken"
 
-#: crates/onyxcast-ui/ui/dock.slint:236
+#: crates/onyxcast-ui/ui/dock.slint:268
 msgid "Float {}"
 msgstr "{} als eigenes Fenster"
 

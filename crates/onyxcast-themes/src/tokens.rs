@@ -349,6 +349,16 @@ tokens! {
     border: Color = "color.border",
     /// Keyboard focus outline.
     focus: Color = "color.focus",
+    /// The colours of the kinds of panels, for `panel.plates`.
+    kind_stream: Color = "color.kind.stream",
+    kind_picture: Color = "color.kind.picture",
+    kind_sound: Color = "color.kind.sound",
+    kind_community: Color = "color.kind.community",
+    kind_extras: Color = "color.kind.extras",
+    kind_watching: Color = "color.kind.watching",
+    /// Panels have a name plate and a frame in the colour of their kind,
+    /// instead of a line under the shown tab.
+    panel_plates: bool = "panel.plates",
     family_ui: String = "type.family.ui",
     family_mono: String = "type.family.mono",
     size_sm: f32 = "type.size.sm",
@@ -375,6 +385,29 @@ tokens! {
     preview_background: Color = "preview.background",
     /// The safe-area guides over the canvas (drawn by libobs).
     preview_safe_areas: Color = "preview.safe_areas",
+}
+
+impl Tokens {
+    /// The colours of the kinds of panels: stream, picture, sound,
+    /// community, extras, watching.
+    pub fn kinds(&self) -> [Color; 6] {
+        [
+            self.kind_stream,
+            self.kind_picture,
+            self.kind_sound,
+            self.kind_community,
+            self.kind_extras,
+            self.kind_watching,
+        ]
+    }
+
+    /// The text colour that reads best on `fill`.
+    pub fn text_on(&self, fill: Color) -> Color {
+        [self.fg_on_accent, self.bg_app, self.fg_primary]
+            .into_iter()
+            .max_by(|a, b| a.contrast(fill).total_cmp(&b.contrast(fill)))
+            .expect("three colours")
+    }
 }
 
 pub(crate) fn kind_of(key: &str) -> Option<Kind> {

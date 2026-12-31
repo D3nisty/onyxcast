@@ -585,6 +585,8 @@ export struct RaidRow {
 export struct TabItem {
     panel: PanelRef,
     title: string,
+    // What the panel is for: its colour in `Theme.kinds`.
+    kind: int,
 }
 
 // A panel in the sidebar's list: whether it is in the layout, and whether

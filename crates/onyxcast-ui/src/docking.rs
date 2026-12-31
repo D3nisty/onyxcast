@@ -1861,6 +1861,7 @@ fn tab_item(panel: PanelId) -> TabItem {
     TabItem {
         panel: panel_kind(panel),
         title: panel.title().into(),
+        kind: panel.purpose() as i32,
     }
 }
 

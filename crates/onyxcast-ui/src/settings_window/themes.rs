@@ -40,6 +40,12 @@ const COLORS: &[(&str, ColorSlot)] = &[
     }),
     (tr_noop!("Safe-area guides"), |t| &mut t.preview_safe_areas),
     (tr_noop!("Menu shadow"), |t| &mut t.shadow_popup.color),
+    (tr_noop!("Panels: stream"), |t| &mut t.kind_stream),
+    (tr_noop!("Panels: picture"), |t| &mut t.kind_picture),
+    (tr_noop!("Panels: sound"), |t| &mut t.kind_sound),
+    (tr_noop!("Panels: community"), |t| &mut t.kind_community),
+    (tr_noop!("Panels: extras"), |t| &mut t.kind_extras),
+    (tr_noop!("Panels: watching"), |t| &mut t.kind_watching),
 ];
 
 /// The sizes the editor offers, in px, with their range.

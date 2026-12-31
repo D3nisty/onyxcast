@@ -359,6 +359,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let background = window_places::starts_in_background();
     window_places::select_backend(background);
     let main = MainWindow::new()?;
+    fonts::add_own_font();
     fonts::add_cjk_fallbacks();
     #[cfg(target_os = "macos")]
     {

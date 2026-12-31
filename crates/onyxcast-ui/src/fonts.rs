@@ -76,6 +76,18 @@ pub(crate) fn add_icons() {
     }
 }
 
+/// The font of the built-in theme "Onyx Cards", under the SIL Open Font
+/// License (`assets/fonts/OFL.txt`). Its digits are equally wide
+/// (`tools/tabular-digits.mjs`).
+pub(crate) fn add_own_font() {
+    let font: &'static [u8] = include_bytes!("../assets/fonts/SofiaSansSemiCondensed.ttf");
+    let mut collection = slint::fontique_012::shared_collection();
+    let added = collection.register_fonts(fontique::Blob::new(Arc::new(font)), None);
+    if added.is_empty() {
+        log::error!("the font that comes with Onyxcast can't be used");
+    }
+}
+
 /// Adds the CJK fallbacks to Slint's font collection. Call once Slint's
 /// platform is up (after the first window is created), before text shows.
 pub(crate) fn add_cjk_fallbacks() {

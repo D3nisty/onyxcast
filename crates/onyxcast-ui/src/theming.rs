@@ -229,6 +229,11 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_fg_on_rec(color(text_on(t, t.rec)));
     g.set_border(color(t.border));
     g.set_focus(color(t.focus));
+    g.set_plates(t.panel_plates);
+    g.set_kinds(slint::ModelRc::from(t.kinds().map(color)));
+    g.set_on_kinds(slint::ModelRc::from(
+        t.kinds().map(|fill| color(t.text_on(fill))),
+    ));
 
     g.set_family_ui(t.family_ui.as_str().into());
     g.set_family_mono(t.family_mono.as_str().into());

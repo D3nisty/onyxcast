@@ -168,6 +168,10 @@ pub fn run(pin: &Pin, args: &[String]) -> Result<()> {
         &root.join("crates/onyxcast-obs/models/LICENSE"),
         &resources.join("LICENSE-models.txt"),
     )?;
+    copy(
+        &root.join("crates/onyxcast-ui/assets/fonts/OFL.txt"),
+        &resources.join("LICENSE-font.txt"),
+    )?;
     // So does the MIT licence of the icons' font.
     copy(
         &root.join("crates/onyxcast-ui/assets/icons/LICENSE"),
@@ -370,7 +374,8 @@ Copyright (C) 2026 D3nisty.
 Onyxcast is free software under the GNU GPL 3.0 or later. It contains libobs
 and plugins from OBS Studio (GPL 2.0 or later; Onyxcast is not affiliated
 with the OBS Project), Google's MediaPipe Selfie Segmentation models (Apache
-License 2.0) and icons from Microsoft's Fluent UI System Icons (MIT). The
+License 2.0), the font Sofia Sans (SIL Open Font License) and icons from
+Microsoft's Fluent UI System Icons (MIT). The
 texts are in Onyxcast.app/Contents/Resources. Ask
 whoever gave you this version for the source code. / Onyxcast ist freie
 Software unter der GNU GPL 3.0 oder neuer. Den Quellcode gibt es bei dem,
