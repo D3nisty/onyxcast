@@ -1,6 +1,7 @@
 # Onyx Cards. Every kind of panel has a colour of its own, as the cards of
 # a trading card game do: its name plate and frame say what it is for.
-# Red is only for being live.
+# They are jewel tones chosen to sit on the dark purple. Red is only for
+# being live.
 [theme]
 id      = "onyx-cards"
 name    = "Onyx Cards"
@@ -8,24 +9,24 @@ extends = "base-dark"
 schema  = 1
 
 [color]
-bg.app       = "#0E3438"   # the playmat
-bg.panel     = "#0A272B"
-bg.raised    = "#17464A"
-fg.primary   = "#F3F1E4"
-fg.muted     = "#9FC0BD"
-fg.on_accent = "#0A272B"
-accent       = "#A593FF"
-live         = "#FF5A54"
+bg.app       = "#1F1436"   # the playmat, dark purple
+bg.panel     = "#150C27"
+bg.raised    = "#322256"
+fg.primary   = "#F5F0FF"
+fg.muted     = "#B3A4D3"
+fg.on_accent = "#FFFFFF"
+accent       = "#7C4FE8"
+live         = "#E8304C"
 rec          = "#FF9D73"
-border       = "#1F5257"
+border       = "#432F70"
 
 [color.kind]
-stream    = "#F3F1E4"
-picture   = "#A593FF"
-sound     = "#6FE0B7"
-community = "#FF9BD2"
-extras    = "#FF9D73"
-watching  = "#8FD0FF"
+stream    = "#E5DBFC"
+picture   = "#A486FD"
+sound     = "#5BD0CF"
+community = "#EC86E4"
+extras    = "#FA9BAC"
+watching  = "#86AEF7"
 
 [panel]
 plates = true
@@ -42,13 +43,13 @@ md = 9
 lg = 12
 
 [shadow]
-popup = "0 10 24 #03151799"
+popup = "0 10 24 #07031099"
 
 [meter]
-green  = "#6FE0B7"
+green  = "#5BD0CF"
 yellow = "#FFC94A"
 red    = "#FF7C74"
-trough = "#1F5257"
+trough = "#432F70"
 
 [preview]
-background = "#0A272B"
+background = "#150C27"
