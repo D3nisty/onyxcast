@@ -614,6 +614,67 @@ pub struct LibraryCategory {
     pub panels: Vec<String>,
 }
 
+/// A library arranged before schema 2: panels still under their old built-in
+/// heading are left out, so they go to the new one (their task's), and the
+/// old headings go once empty. What the user moved or named stays.
+fn library_by_task(library: Vec<LibraryCategory>) -> Vec<LibraryCategory> {
+    // The headings in English and, from the first versions, in German.
+    let stood_there = |names: &str, panel: &str| match names {
+        "Production" | "Produktion" => matches!(
+            panel,
+            "preview"
+                | "scenes"
+                | "sources"
+                | "transitions"
+                | "vertical-preview"
+                | "camera"
+                | "multiview"
+                | "guests"
+                | "drawing"
+        ),
+        "Audio" => matches!(panel, "mixer" | "soundboard"),
+        "Live" => matches!(
+            panel,
+            "controls" | "stats" | "captions" | "highlights" | "stream-report"
+        ),
+        "Community" => matches!(
+            panel,
+            "chat"
+                | "activity"
+                | "stream-info"
+                | "twitch-actions"
+                | "video-requests"
+                | "giveaway"
+                | "vtube-studio"
+                | "game-overlay"
+                | "watch-channels"
+                | "watch-player"
+                | "watch-chat"
+        ),
+        "Plugins" => panel.starts_with("plugin:"),
+        "Browser docks" | "Browser-Docks" => panel.starts_with("browser:"),
+        _ => false,
+    };
+    let built_in = [
+        "Production",
+        "Produktion",
+        "Audio",
+        "Live",
+        "Community",
+        "Plugins",
+        "Browser docks",
+        "Browser-Docks",
+    ];
+    library
+        .into_iter()
+        .filter_map(|mut c| {
+            c.panels.retain(|p| !stood_there(&c.name, p));
+            let gone = c.panels.is_empty() && built_in.contains(&c.name.as_str());
+            (!gone).then_some(c)
+        })
+        .collect()
+}
+
 /// A browser dock. Layout files name its panel `browser:<id>`. Its address
 /// is kept in the system's password store (`Onyxcast/browser-dock/<id>`),
 /// not in the settings file, since some carry a token.
@@ -1393,6 +1454,10 @@ impl Settings {
                 if settings.schema < 2 && settings.theme.as_deref() == Some("onyx-dark") {
                     settings.theme = None;
                 }
+                // The panel library got the task rail's headings.
+                if settings.schema < 2 {
+                    settings.library = library_by_task(settings.library);
+                }
                 settings.schema = SETTINGS_SCHEMA;
                 settings
             }
@@ -1515,6 +1580,24 @@ mod tests {
         assert_eq!(Settings::load(&path).theme.as_deref(), Some("base-light"));
         std::fs::write(&path, "schema = 2\ntheme = \"onyx-dark\"\n").unwrap();
         assert_eq!(Settings::load(&path).theme.as_deref(), Some("onyx-dark"));
+        // So do the old headings of the panel library, but not what the
+        // user moved or named.
+        let library = "[[library]]\nname = \"Production\"\npanels = [\"preview\", \"chat\"]\n\
+                       [[library]]\nname = \"Audio\"\npanels = [\"mixer\"]\n\
+                       [[library]]\nname = \"Mine\"\npanels = [\"stats\"]\n";
+        std::fs::write(&path, format!("schema = 1\n{library}")).unwrap();
+        let kept: Vec<(String, Vec<String>)> = (Settings::load(&path).library.into_iter())
+            .map(|c| (c.name, c.panels))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("Production".into(), vec!["chat".into()]),
+                ("Mine".into(), vec!["stats".into()])
+            ]
+        );
+        std::fs::write(&path, format!("schema = 2\n{library}")).unwrap();
+        assert_eq!(Settings::load(&path).library.len(), 3);
         // Hotkeys and audio state round-trip.
         let mut settings = Settings::default();
         settings.hotkeys.toggle_stream = Some("Ctrl+Shift+F9".into());

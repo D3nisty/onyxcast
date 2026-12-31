@@ -577,35 +577,16 @@ impl PanelId {
         }
     }
 
-    /// The panel library's heading for this panel.
+    /// The panel library's heading for this panel: its task's, as the task
+    /// rail names it.
     pub fn category(self) -> &'static str {
-        match self {
-            Self::Preview
-            | Self::Scenes
-            | Self::Sources
-            | Self::Transitions
-            | Self::VerticalPreview
-            | Self::Camera
-            | Self::Multiview
-            | Self::Guests
-            | Self::Drawing => "Production",
-            Self::Mixer | Self::Soundboard => "Audio",
-            Self::Controls | Self::Stats | Self::Captions | Self::Highlights | Self::Report => {
-                "Live"
-            }
-            Self::Chat
-            | Self::Activity
-            | Self::StreamInfo
-            | Self::TwitchActions
-            | Self::VideoRequests
-            | Self::Giveaway
-            | Self::VTube
-            | Self::GameOverlay
-            | Self::WatchChannels
-            | Self::WatchPlayer
-            | Self::WatchChat => "Community",
-            Self::Plugin(_) => "Plugins",
-            Self::Browser(_) => "Browser docks",
+        match self.purpose() {
+            Purpose::Stream => "Stream",
+            Purpose::Picture => "Picture",
+            Purpose::Sound => "Sound",
+            Purpose::Community => "Community",
+            Purpose::Extras => "Extras",
+            Purpose::Watching => "Watch",
         }
     }
 
@@ -4155,12 +4136,12 @@ mod tests {
     }
 
     /// The Transitions panel saves as `transitions`, tabs and floats like
-    /// the others, and sits in the library under Production.
+    /// the others, and sits in the library under Picture.
     #[test]
     fn transitions_panel_in_layout_files() {
         assert_eq!(Transitions.key(), "transitions");
         assert_eq!(PanelId::from_key("transitions"), Some(Transitions));
-        assert_eq!(Transitions.category(), "Production");
+        assert_eq!(Transitions.category(), "Picture");
         assert!(PanelId::all().contains(&Transitions));
 
         let mut layout = streaming();
@@ -4236,7 +4217,7 @@ mod tests {
         use PanelId::Camera;
         assert_eq!(Camera.key(), "camera");
         assert_eq!(PanelId::from_key("camera"), Some(Camera));
-        assert_eq!(Camera.category(), "Production");
+        assert_eq!(Camera.category(), "Picture");
         assert!(!streaming().is_open(Camera), "in no layout by default");
     }
 
@@ -4297,7 +4278,7 @@ mod tests {
     fn browser_docks_in_layout_files() {
         let mut layout = streaming();
         let dock = PanelId::register_browser("test-dock", "Chat popout");
-        assert_eq!(dock.category(), "Browser docks");
+        assert_eq!(dock.category(), "Extras");
         assert!(PanelId::all().contains(&dock));
         layout.open(dock);
         let text = layout.to_toml();

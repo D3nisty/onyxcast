@@ -11,15 +11,15 @@ use onyxcast_i18n::{Language, tr, tr_noop};
 
 use crate::dock::PanelId;
 
-/// The built-in headings, in order: their keys, as [`PanelId::category`]
-/// gives them, and English names.
+/// The built-in headings, in order, the same as the task rail's: their keys,
+/// as [`PanelId::category`] gives them, and English names.
 pub(crate) const DEFAULT_CATEGORIES: [&str; 6] = [
-    tr_noop!("Production"),
-    tr_noop!("Audio"),
-    tr_noop!("Live"),
+    tr_noop!("Stream"),
+    tr_noop!("Picture"),
+    tr_noop!("Sound"),
     tr_noop!("Community"),
-    tr_noop!("Plugins"),
-    tr_noop!("Browser docks"),
+    tr_noop!("Extras"),
+    tr_noop!("Watch"),
 ];
 
 /// How category `key` is shown in `language`: a built-in one translated,
@@ -260,10 +260,10 @@ mod tests {
         let mut categories = arrange(&[], &all);
         assert_eq!(
             names(&categories),
-            ["Production", "Audio", "Live", "Community"]
+            ["Stream", "Picture", "Sound", "Community", "Extras", "Watch"]
         );
         assert_eq!(
-            categories[0].panels,
+            categories[1].panels,
             [
                 Preview,
                 Scenes,
@@ -273,6 +273,7 @@ mod tests {
                 Camera,
                 Multiview,
                 Guests,
+                Highlights,
                 Drawing
             ]
         );
@@ -280,24 +281,34 @@ mod tests {
         let new = add(&mut categories);
         assert_eq!(new, "New category");
         assert_eq!(add(&mut categories), "New category 2");
-        assert!(rename(&mut categories, "New category", "Stream"));
-        assert!(!rename(&mut categories, "Stream", "Audio"));
-        move_panel(&mut categories, Chat, "Stream");
-        move_panel(&mut categories, Mixer, "Stream");
+        assert!(rename(&mut categories, "New category", "Mine"));
+        assert!(!rename(&mut categories, "Mine", "Sound"));
+        move_panel(&mut categories, Chat, "Mine");
+        move_panel(&mut categories, Mixer, "Mine");
+        move_panel(&mut categories, Soundboard, "Mine");
         delete(&mut categories, "New category 2");
 
-        // Saved and read back: the same, the empty Audio category included.
+        // Saved and read back: the same, the empty Sound category included.
         let back = arrange(&to_saved(&categories), &all);
         assert_eq!(back, categories);
         assert_eq!(
             names(&back),
-            ["Production", "Audio", "Live", "Community", "Stream"]
+            [
+                "Stream",
+                "Picture",
+                "Sound",
+                "Community",
+                "Extras",
+                "Watch",
+                "Mine"
+            ]
         );
-        assert_eq!(back[4].panels, [Chat, Mixer]);
+        assert_eq!(back[2].panels, []);
+        assert_eq!(back[6].panels, [Chat, Mixer, Soundboard]);
 
         // Deleting moves the panels to the first category.
-        delete(&mut categories, "Stream");
-        assert!(categories[0].panels.ends_with(&[Chat, Mixer]));
+        delete(&mut categories, "Mine");
+        assert!(categories[0].panels.ends_with(&[Chat, Mixer, Soundboard]));
     }
 
     #[test]
@@ -310,6 +321,7 @@ mod tests {
                     Camera,
                     Multiview,
                     Guests,
+                    Highlights,
                     Drawing,
                 ]
                 .contains(p)
@@ -317,32 +329,32 @@ mod tests {
             .collect();
         let mut categories = arrange(&[], &all);
         assert!(shift(&mut categories, Sources, -1));
-        assert_eq!(categories[0].panels, [Preview, Sources, Scenes]);
+        assert_eq!(categories[1].panels, [Preview, Sources, Scenes]);
         // Not past either end.
         assert!(!shift(&mut categories, Preview, -1));
         assert!(!shift(&mut categories, Scenes, 1));
         assert!(shift(&mut categories, Preview, 1));
-        assert_eq!(categories[0].panels, [Sources, Preview, Scenes]);
+        assert_eq!(categories[1].panels, [Sources, Preview, Scenes]);
         // The order is kept when saved.
         let back = arrange(&to_saved(&categories), &all);
-        assert_eq!(back[0].panels, [Sources, Preview, Scenes]);
+        assert_eq!(back[1].panels, [Sources, Preview, Scenes]);
     }
     #[test]
     fn built_in_categories_keep_english_keys_and_show_translated() {
         let all = PanelId::ALL.to_vec();
         let categories = arrange(&[], &all);
-        assert_eq!(display_in(Language::German, "Production"), "Produktion");
+        assert_eq!(display_in(Language::German, "Picture"), "Bild");
         assert_eq!(display_in(Language::German, "Mine"), "Mine");
         // Saved with the keys, whatever the UI language.
         let saved = to_saved(&categories);
-        assert_eq!(saved[0].name, "Production");
+        assert_eq!(saved[1].name, "Picture");
         // A heading saved in German (before the keys) is the built-in one.
         let old = vec![LibraryCategory {
-            name: "Produktion".into(),
+            name: "Bild".into(),
             panels: vec!["chat".into()],
         }];
         let back = arrange(&old, &all);
-        assert_eq!(back[0].name, "Production");
+        assert_eq!(back[0].name, "Picture");
         // Its panels first, then the unplaced ones of that category.
         assert_eq!(
             back[0].panels,
@@ -356,12 +368,13 @@ mod tests {
                 Camera,
                 Multiview,
                 Guests,
+                Highlights,
                 Drawing
             ]
         );
-        assert_eq!(back.iter().filter(|c| c.name == "Production").count(), 1);
+        assert_eq!(back.iter().filter(|c| c.name == "Picture").count(), 1);
         // What the UI sends back (the shown name) finds the key.
-        assert_eq!(key_for(&back, "Production"), "Production");
+        assert_eq!(key_for(&back, "Picture"), "Picture");
         assert_eq!(key_for(&back, "Elsewhere"), "Elsewhere");
     }
 
@@ -372,7 +385,7 @@ mod tests {
             panels: vec!["chat".into(), "chat".into(), "nonsense".into()],
         }];
         let categories = arrange(&saved, &[Preview, Chat]);
-        assert_eq!(names(&categories), ["Mine", "Production"]);
+        assert_eq!(names(&categories), ["Mine", "Picture"]);
         assert_eq!(categories[0].panels, [Chat]);
     }
 }

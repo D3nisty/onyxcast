@@ -210,7 +210,7 @@ export component ReportPanel inherits Panel {
                     text: remark.kind == "good" ? Icons.check : remark.kind == "bad" ? Icons.warning : Icons.info;
                     font-family: Theme.family-icon;
                     font-size: Theme.size-sm;
-                    color: remark.kind == "good" ? Theme.meter-green : remark.kind == "bad" ? Theme.live : Theme.fg-muted;
+                    color: remark.kind == "good" ? Theme.meter-green : remark.kind == "bad" ? Theme.live-text : Theme.fg-muted;
                     accessible-role: none;
                 }
                 Text {

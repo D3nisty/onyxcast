@@ -41,7 +41,7 @@ component PointLine inherits Rectangle {
                 text: root.done ? Icons.check : root.problem ? Icons.warning : Icons.info;
                 font-family: Theme.family-icon;
                 font-size: Theme.size-md;
-                color: root.done ? Theme.accent-text : root.problem ? Theme.live : Theme.fg-muted;
+                color: root.done ? Theme.accent-text : root.problem ? Theme.live-text : Theme.fg-muted;
                 accessible-label: root.done ? @tr("Done") : root.problem ? @tr("Problem") : @tr("Hint");
             }
         }

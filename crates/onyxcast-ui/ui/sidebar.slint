@@ -261,8 +261,9 @@ component PanelRow inherits Rectangle {
             text: PanelIcons.of(root.entry.panel.kind);
             font-family: Theme.family-icon;
             font-size: Theme.size-md + 1px;
-            // The shown panels light up; hidden ones fade back.
-            color: root.entry.shown ? Theme.accent : root.entry.open ? Theme.fg-primary : Theme.fg-muted.with-alpha(0.6);
+            // The shown panels light up; hidden ones fade back. With plates in
+            // the colour their panel has.
+            color: Theme.plates ? Theme.kinds[root.entry.kind].with-alpha(root.entry.open ? 1 : 0.6) : root.entry.shown ? Theme.accent : root.entry.open ? Theme.fg-primary : Theme.fg-muted.with-alpha(0.6);
             horizontal-alignment: center;
             vertical-alignment: center;
             accessible-role: none;

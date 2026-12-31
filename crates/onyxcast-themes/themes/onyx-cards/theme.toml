@@ -16,7 +16,7 @@ fg.primary   = "#F5F0FF"
 fg.muted     = "#B3A4D3"
 fg.on_accent = "#FFFFFF"
 accent       = "#7C4FE8"
-live         = "#E8304C"
+live         = "#DC2743"
 rec          = "#FF9D73"
 border       = "#432F70"
 

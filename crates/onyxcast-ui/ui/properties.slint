@@ -7,7 +7,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, Os, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Button, Card, Icons, Os, Panel, Slider, TextField, Toggle } from "widgets.slint";
 import { App, CropRow, EntryRow, PropRow } from "app.slint";
 import { MediaBar } from "media.slint";
 
@@ -969,53 +969,60 @@ export component PropertiesWindow inherits Window {
     VerticalLayout {
         padding: Theme.space-sm;
         spacing: Theme.space-sm;
-        PropertiesPanel {
+        Card {
             vertical-stretch: 1;
-            rows: App.properties;
-            name: App.properties-name;
-            type-name: App.properties-type;
-            selected: App.selected-source;
-            placeable: App.properties-placeable;
-            crop: App.properties-crop;
-            crop-changed(crop) => {
-                App.crop-source(App.selected-source, crop);
-            }
-            rotation: App.properties-rotation;
-            rotated(text) => {
-                App.rotate-source(App.selected-source, text);
-            }
-            checked(i, on) => {
-                App.prop-checked(i, on);
-            }
-            number(i, value) => {
-                App.prop-number(i, value);
-            }
-            fraction(i, value) => {
-                App.prop-fraction(i, value);
-            }
-            text(i, value) => {
-                App.prop-text(i, value);
-            }
-            option(i, index) => {
-                App.prop-option(i, index);
-            }
-            color-text(i, value) => {
-                App.prop-color(i, value);
-            }
-            font(i, face, size) => {
-                App.prop-font(i, face, size);
-            }
-            browse(i) => {
-                App.prop-browse(i);
-            }
-            press(i) => {
-                App.prop-button(i);
-            }
-            arrange(how) => {
-                App.arrange-source(App.selected-source, how);
-            }
-            rename(name) => {
-                App.rename-source(App.selected-source, name);
+            title: @tr("Properties");
+            // Only what has a picture has a place in it.
+            kind: App.properties-placeable ? 1 : 2;
+            PropertiesPanel {
+                chrome: false;
+                vertical-stretch: 1;
+                rows: App.properties;
+                name: App.properties-name;
+                type-name: App.properties-type;
+                selected: App.selected-source;
+                placeable: App.properties-placeable;
+                crop: App.properties-crop;
+                crop-changed(crop) => {
+                    App.crop-source(App.selected-source, crop);
+                }
+                rotation: App.properties-rotation;
+                rotated(text) => {
+                    App.rotate-source(App.selected-source, text);
+                }
+                checked(i, on) => {
+                    App.prop-checked(i, on);
+                }
+                number(i, value) => {
+                    App.prop-number(i, value);
+                }
+                fraction(i, value) => {
+                    App.prop-fraction(i, value);
+                }
+                text(i, value) => {
+                    App.prop-text(i, value);
+                }
+                option(i, index) => {
+                    App.prop-option(i, index);
+                }
+                color-text(i, value) => {
+                    App.prop-color(i, value);
+                }
+                font(i, face, size) => {
+                    App.prop-font(i, face, size);
+                }
+                browse(i) => {
+                    App.prop-browse(i);
+                }
+                press(i) => {
+                    App.prop-button(i);
+                }
+                arrange(how) => {
+                    App.arrange-source(App.selected-source, how);
+                }
+                rename(name) => {
+                    App.rename-source(App.selected-source, name);
+                }
             }
         }
         HorizontalLayout {
@@ -1039,7 +1046,6 @@ export component PropertiesWindow inherits Window {
             }
             Button {
                 text: @tr("Close");
-                primary: true;
                 clicked => {
                     root.close-window();
                 }

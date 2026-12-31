@@ -416,8 +416,17 @@ impl Tokens {
     /// The accent for text and glyphs: moved towards `fg.primary` just as far
     /// as it takes to read at 4.5:1 on the three backgrounds.
     pub fn accent_text(&self) -> Color {
+        self.readable(self.accent)
+    }
+
+    /// The live red for text and glyphs, as [`Self::accent_text`].
+    pub fn live_text(&self) -> Color {
+        self.readable(self.live)
+    }
+
+    fn readable(&self, colour: Color) -> Color {
         (0..=20u8)
-            .map(|step| self.accent.mix(self.fg_primary, f32::from(step) / 20.0))
+            .map(|step| colour.mix(self.fg_primary, f32::from(step) / 20.0))
             .find(|c| {
                 [self.bg_app, self.bg_panel, self.bg_raised]
                     .iter()

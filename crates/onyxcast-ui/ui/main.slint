@@ -264,7 +264,7 @@ component GridEditBox inherits Rectangle {
             text: root.icon;
             font-family: Theme.family-icon;
             font-size: Theme.size-lg + 6px;
-            color: !root.ok ? Theme.live : Theme.accent-text;
+            color: !root.ok ? Theme.live-text : Theme.accent-text;
             horizontal-alignment: center;
         }
         if root.show-title: Text {
@@ -277,7 +277,7 @@ component GridEditBox inherits Rectangle {
         }
         if root.show-hint: Text {
             text: !root.ok ? @tr("No room here") : root.swapping ? @tr("Release to swap places") : root.held ? @tr("{0} × {1} cells", root.nw, root.nh) : root.selected ? @tr("Arrows move · Shift+arrows resize") : @tr("Drag to move · pull an edge to resize");
-            color: !root.ok ? Theme.live : root.swapping ? Theme.rec : Theme.fg-muted;
+            color: !root.ok ? Theme.live-text : root.swapping ? Theme.rec : Theme.fg-muted;
             font-size: Theme.size-sm;
             horizontal-alignment: center;
             overflow: elide;
@@ -950,7 +950,9 @@ export component MainWindow inherits Window {
                         tooltip: self.show-text ? "" : self.text;
                         text: App.stream-state == "stopping" ? @tr("Ending…") : App.stream-state == "connecting" ? @tr("Cancel") : root.streaming ? @tr("End stream") : @tr("Go live");
                         primary: !root.streaming;
+                        // The lamp on the left is the state; this only ends it.
                         tone: root.streaming ? "live" : "";
+                        outline: true;
                         enabled: App.engine-ready && App.stream-state != "stopping";
                         clicked => {
                             if root.streaming {
@@ -1340,7 +1342,7 @@ component MiniAudio inherits HorizontalLayout {
     Text {
         width: 8 * Theme.size-sm;
         text: !root.present ? @tr("No {}", root.label) : root.muted ? @tr("{} muted", root.label) : root.label;
-        color: root.muted ? Theme.live : Theme.fg-muted;
+        color: root.muted ? Theme.live-text : Theme.fg-muted;
         font-size: Theme.size-sm;
         vertical-alignment: center;
         overflow: elide;
@@ -1409,7 +1411,7 @@ export component MiniWindow inherits Window {
                     horizontal-stretch: 1;
                     Text {
                         text: App.stream-state == "live" ? @tr("● LIVE  {}", App.stream-time) : App.stream-state == "connecting" ? @tr("Connecting…") : App.stream-state == "reconnecting" ? @tr("Reconnecting…") : App.stream-state == "stopping" ? @tr("Ending stream…") : @tr("Not streaming");
-                        color: App.stream-state == "live" ? Theme.live : App.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
+                        color: App.stream-state == "live" ? Theme.live-text : App.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
                         font-size: Theme.size-lg;
                         overflow: elide;
                     }

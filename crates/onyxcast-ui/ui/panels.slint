@@ -107,6 +107,9 @@ export component PreviewPanel inherits Rectangle {
         root.geometry-changed();
         root.program-geometry-changed();
     }
+    // The group's name plate stands at the left end of the bar: its width.
+    in property <length> inset;
+    property <length> room: root.width - root.inset;
     property <length> middle: root.studio ? 76px : 0px;
     property <length> label-height: root.studio ? 22px : 0px;
     property <length> view-y: bar.y + bar.height + root.label-height;
@@ -143,7 +146,8 @@ export component PreviewPanel inherits Rectangle {
 
         HorizontalLayout {
             padding: Theme.space-xs;
-            spacing: Theme.space-sm;
+            padding-left: root.inset + Theme.space-xs;
+            spacing: root.room < 520px ? 2px : Theme.space-sm;
             // A mode, not a held key: stays on until clicked again.
             Button {
                 flat: !root.studio;
@@ -151,7 +155,7 @@ export component PreviewPanel inherits Rectangle {
                 checked: root.studio;
                 icon: Icons.studio;
                 text: @tr("Studio mode");
-                show-text: root.width > 640px;
+                show-text: root.room > 700px;
                 accessible-description: @tr("Edit a scene in the preview while another stays live");
                 clicked => {
                     root.set-studio(!root.studio);
@@ -201,15 +205,15 @@ export component PreviewPanel inherits Rectangle {
                 checked: root.drawing;
                 icon: Icons.edit;
                 text: @tr("Draw");
-                show-text: root.drawing && root.width > 760px;
+                show-text: root.drawing && root.room > 760px;
                 accessible-description: @tr("Draw on the stream's picture with the mouse, above every scene");
                 clicked => {
                     root.toggle-drawing();
                 }
             }
             if root.drawing: DrawingTools {
-                tools: root.width > 560px;
-                colors: root.width > 860px;
+                tools: root.room > 560px;
+                colors: root.room > 860px;
                 tip <=> root.drawing-tip;
             }
             // Only while zoomed: the size, and back to the whole canvas.
@@ -278,12 +282,26 @@ export component PreviewPanel inherits Rectangle {
                     }
                 }
             }
-            if !root.drawing: Toggle {
+            if !root.drawing && root.room > 700px: Toggle {
                 text: @tr("Keep aspect ratio");
                 checked <=> root.keep-aspect;
             }
+            if !root.drawing && root.room <= 700px: Button {
+                flat: !root.keep-aspect;
+                toggle: true;
+                checked: root.keep-aspect;
+                icon: Icons.fit;
+                text: @tr("Keep aspect ratio");
+                tooltip: self.text;
+                clicked => {
+                    root.keep-aspect = !root.keep-aspect;
+                }
+            }
             Text {
                 horizontal-stretch: 1;
+                min-width: 0px;
+                // No single letters: whole or at least the start of it.
+                visible: self.width > 110px;
                 text: root.drawing && root.drawing-tip != "" ? root.drawing-tip : root.drawing ? (root.studio ? @tr("Draw on the live side, your viewers see it · Esc: stop") : @tr("Draw with the mouse, your viewers see it · Esc: stop")) : root.undo-hint != "" ? root.undo-hint : root.redo-hint != "" ? root.redo-hint : root.recording-view ? @tr("This is the recording's picture, not the stream's") : root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
@@ -311,7 +329,7 @@ export component PreviewPanel inherits Rectangle {
         width: root.view-width - 2 * Theme.space-sm;
         height: root.label-height;
         text: @tr("Program (live)");
-        color: Theme.live;
+        color: Theme.live-text;
         font-size: Theme.size-sm;
         font-weight: 600;
         vertical-alignment: center;
@@ -1454,8 +1472,8 @@ export component ControlsPanel inherits Panel {
             // stacking test above counts it already.
             padding-right: 12px;
 
-            // The two big switches. While on they take the live or recording colour,
-            // so the state reads from across the room.
+            // The two big switches. While on they take the live or recording colour.
+            // The live one only as a frame: the status bar's lamp is the state.
             Button {
                 height: Theme.control-height + 10px;
                 icon: root.streaming ? Icons.stop : Icons.stream;
@@ -1463,6 +1481,7 @@ export component ControlsPanel inherits Panel {
                 text: root.stream-state == "stopping" ? @tr("Ending stream…") : root.stream-state == "connecting" ? @tr("Connecting… (click to cancel)") : root.streaming ? @tr("End stream") : @tr("Go live");
                 primary: !root.streaming;
                 tone: root.streaming ? "live" : "";
+                outline: true;
                 enabled: root.engine-ready && root.stream-state != "stopping";
                 clicked => {
                     if root.streaming {
@@ -1583,7 +1602,7 @@ export component ControlsPanel inherits Panel {
                 spacing: Theme.space-sm;
                 Text {
                     text: root.stream-state == "live" ? @tr("Live {}", root.stream-time) : root.stream-state == "connecting" ? @tr("Connecting…") : root.stream-state == "reconnecting" ? @tr("Reconnecting…") : root.stream-state == "stopping" ? @tr("Ending stream…") : @tr("Offline");
-                    color: root.stream-state == "live" ? Theme.live : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
+                    color: root.stream-state == "live" ? Theme.live-text : root.stream-state == "reconnecting" ? Theme.rec : Theme.fg-muted;
                     font-size: Theme.size-md;
                     font-weight: 600;
                     vertical-alignment: center;
@@ -1686,6 +1705,9 @@ export component MixerPanel inherits Panel {
     property <bool> loud-open;
     // Side by side in a wide panel, left to right.
     property <int> columns: clamp(floor(root.width / 250px), 1, max(1, root.audio.length - root.hidden-count));
+    // Too low for a whole channel: each gets one line and one meter, and the
+    // loudness gives them its room.
+    property <bool> low: root.height < 110px;
     property <bool> loud-alone: root.loud-open && App.loud-shown && root.height < 420px;
 
     title: @tr("MIXER");
@@ -1693,7 +1715,7 @@ export component MixerPanel inherits Panel {
     channels := ListFrame {
         vertical-stretch: 1;
         visible: !root.loud-alone;
-        min-height: root.loud-alone ? 0px : 50px;
+        min-height: root.loud-alone || root.low ? 0px : 50px;
         max-height: root.loud-alone ? 0px : 100000px;
         HorizontalLayout {
             spacing: Theme.space-md;
@@ -1737,9 +1759,9 @@ export component MixerPanel inherits Panel {
                             }
                             // The mic button shows the input sensitivity row.
                             property <bool> show-gate;
-                            padding: Theme.space-xs;
-                            spacing: Theme.space-xs;
-                            HorizontalLayout {
+                            padding: root.low ? 2px : Theme.space-xs;
+                            spacing: root.low ? 2px : Theme.space-xs;
+                            if !root.low: HorizontalLayout {
                                 spacing: Theme.space-sm;
                                 Text {
                                     horizontal-stretch: 1;
@@ -1760,7 +1782,7 @@ export component MixerPanel inherits Panel {
                                         text: channel.echo ? Icons.warning : Icons.headphones;
                                         font-family: Theme.family-icon;
                                         font-size: Theme.size-md;
-                                        color: channel.echo ? Theme.live : channel.muted ? Theme.fg-muted : Theme.accent-text;
+                                        color: channel.echo ? Theme.live-text : channel.muted ? Theme.fg-muted : Theme.accent-text;
                                         accessible-role: none;
                                     }
                                     Tooltip {
@@ -1799,7 +1821,7 @@ export component MixerPanel inherits Panel {
                                 }
                                 Text {
                                     text: channel.muted ? @tr("muted") : channel.fader-label;
-                                    color: channel.muted ? Theme.live : Theme.fg-muted;
+                                    color: channel.muted ? Theme.live-text : Theme.fg-muted;
                                     font-family: Theme.family-mono;
                                     font-size: Theme.size-sm;
                                     vertical-alignment: center;
@@ -1812,7 +1834,7 @@ export component MixerPanel inherits Panel {
                                     peak: root.levels[row * 4 + 2];
                                     dimmed: channel.muted;
                                 }
-                                MeterBar {
+                                if !root.low: MeterBar {
                                     level: root.levels[row * 4 + 1];
                                     peak: root.levels[row * 4 + 3];
                                     dimmed: channel.muted;
@@ -1820,8 +1842,17 @@ export component MixerPanel inherits Panel {
                             }
                             HorizontalLayout {
                                 spacing: Theme.space-sm;
+                                if root.low: Text {
+                                    width: 30%;
+                                    text: channel.name;
+                                    color: channel.muted ? Theme.fg-muted : Theme.fg-primary;
+                                    font-size: Theme.size-md;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                                 Slider {
                                     label: @tr("{} volume", channel.name);
+                                    dimmed: channel.muted;
                                     value: channel.fader;
                                     changed(v) => {
                                         root.set-fader(channel.id, v);
@@ -1832,6 +1863,8 @@ export component MixerPanel inherits Panel {
                                     toggle: true;
                                     icon: channel.muted ? Icons.muted : Icons.volume;
                                     checked: channel.muted;
+                                    tone: channel.muted ? "live" : "";
+                                    outline: true;
                                     clicked => {
                                         root.set-muted(channel.id, !channel.muted);
                                     }
@@ -1986,7 +2019,7 @@ export component MixerPanel inherits Panel {
         min-height: root.loud-alone ? 0px : self.max-height;
         details := LoudnessDetails { }
     }
-    if App.loud-shown: LoudnessLine {
+    if App.loud-shown && (root.height >= 135px || root.loud-open): LoudnessLine {
         open <=> root.loud-open;
     }
 }
@@ -2014,7 +2047,7 @@ export component StatsPanel inherits Panel {
             }
             Text {
                 text: line.value;
-                color: line.warn ? Theme.live : Theme.fg-primary;
+                color: line.warn ? Theme.live-text : Theme.fg-primary;
                 font-family: Theme.family-mono;
                 font-size: Theme.size-md;
                 vertical-alignment: center;
@@ -2195,7 +2228,6 @@ export component ActivityPanel inherits Panel {
     in property <string> shoutout-why;
     // The time goes below the text, so the shoutout button keeps its place.
     property <bool> narrow: root.width < 300px;
-    callback clear();
     // A raid's channel, by its id.
     callback shoutout(string);
     callback shoutout-pointed(string);
@@ -2212,8 +2244,10 @@ export component ActivityPanel inherits Panel {
         ListView {
             for item in root.activity: VerticalLayout {
                 padding-bottom: Theme.space-xs;
-                property <string> meta: item.time + " · " + item.service + (item.outcome == "" ? "" : " · " + item.outcome);
-                property <color> tint: item.kind == "tip" || item.kind == "cheer" || item.kind == "superchat" || item.kind == "kicks" ? Theme.rec : item.kind == "raid" ? Theme.live : item.kind == "follow" ? Theme.fg-muted : Theme.accent;
+                // Which platform it was only matters with several.
+                property <bool> short: root.narrow && root.width >= 190px && App.chat-platforms.length < 2 && item.outcome == "";
+                property <string> meta: short ? item.time : item.time + " · " + item.service + (item.outcome == "" ? "" : " · " + item.outcome);
+                property <color> tint: item.kind == "tip" || item.kind == "cheer" || item.kind == "superchat" || item.kind == "kicks" ? Theme.rec : item.kind == "raid" ? Theme.kinds[3] : item.kind == "follow" ? Theme.fg-muted : Theme.accent;
                 Rectangle {
                     border-radius: Theme.radius-md;
                     background: tint.with-alpha(0.12);
@@ -2251,14 +2285,14 @@ export component ActivityPanel inherits Panel {
                                     wrap: word-wrap;
                                     vertical-alignment: center;
                                 }
-                                if !root.narrow: Text {
+                                if !root.narrow || short: Text {
                                     text: meta;
                                     color: Theme.fg-muted;
                                     font-size: Theme.size-sm;
                                     vertical-alignment: center;
                                 }
                             }
-                            if root.narrow: Text {
+                            if root.narrow && !short: Text {
                                 text: meta;
                                 color: Theme.fg-muted;
                                 font-size: Theme.size-sm;
@@ -2314,16 +2348,6 @@ export component ActivityPanel inherits Panel {
                         }
                     }
                 }
-            }
-        }
-    }
-    HorizontalLayout {
-        alignment: start;
-        Button {
-            text: @tr("Clear");
-            enabled: root.activity.length > 0;
-            clicked => {
-                root.clear();
             }
         }
     }
@@ -2446,7 +2470,7 @@ export component PluginPanel inherits Panel {
 
     if root.data.error != "": Text {
         text: root.data.error;
-        color: Theme.live;
+        color: Theme.live-text;
         font-size: Theme.size-sm;
         wrap: word-wrap;
     }
@@ -2521,8 +2545,11 @@ export component PluginPanel inherits Panel {
 // windows put this in their content area; it fills it.
 export component PanelContent inherits Rectangle {
     in property <PanelRef> panel;
+    // See `PreviewPanel.inset`.
+    in property <length> inset;
 
     if root.panel.kind == PanelKind.preview: PreviewPanel {
+        inset: root.inset;
         width: parent.width;
         height: parent.height;
         engine-ready: App.engine-ready;
@@ -2790,9 +2817,6 @@ export component PanelContent inherits Rectangle {
         activity: App.activity;
         status: App.activity-status;
         shoutout-why: App.twitch-shoutout-why;
-        clear => {
-            App.clear-activity();
-        }
         shoutout(id) => {
             App.twitch-shoutout(id);
         }

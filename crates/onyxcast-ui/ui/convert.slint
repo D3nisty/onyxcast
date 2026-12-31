@@ -58,7 +58,7 @@ component ConvertLine inherits Rectangle {
             Text {
                 min-width: 0px;
                 text: root.item.detail;
-                color: root.item.failed ? Theme.live : root.item.done ? Theme.fg-primary : Theme.fg-muted;
+                color: root.item.failed ? Theme.live-text : root.item.done ? Theme.fg-primary : Theme.fg-muted;
                 font-size: Theme.size-sm;
                 wrap: word-wrap;
                 accessible-role: none;

@@ -327,7 +327,7 @@ export component TwitchActionsPanel inherits Panel {
             }
             if App.twitch-panel.ad-state != "": Text {
                 text: App.twitch-panel.ad-state;
-                color: App.twitch-panel.ad-running ? Theme.live : Theme.fg-primary;
+                color: App.twitch-panel.ad-running ? Theme.live-text : Theme.fg-primary;
                 font-size: Theme.size-md;
                 font-weight: App.twitch-panel.ad-running ? 600 : 400;
                 wrap: word-wrap;
@@ -523,7 +523,7 @@ component RaidedRow inherits HorizontalLayout {
                 }
                 if root.raided.live: Text {
                     text: @tr("LIVE");
-                    color: Theme.live;
+                    color: Theme.live-text;
                     font-size: Theme.size-sm;
                     font-weight: 700;
                     vertical-alignment: center;
@@ -908,7 +908,7 @@ export component TwitchWindow inherits Window {
 
             if root.problem != "": Text {
                 text: root.problem;
-                color: Theme.live;
+                color: Theme.live-text;
                 font-size: Theme.size-sm;
                 wrap: word-wrap;
             }

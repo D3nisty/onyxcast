@@ -232,7 +232,7 @@ export component CameraPanel inherits Panel {
 
             if CameraUi.status != "": Text {
                 text: CameraUi.status;
-                color: CameraUi.problem ? Theme.live : Theme.fg-muted;
+                color: CameraUi.problem ? Theme.live-text : Theme.fg-muted;
                 font-size: Theme.size-sm;
                 wrap: word-wrap;
             }
@@ -423,7 +423,7 @@ component CameraListRow inherits Rectangle {
             }
             Hint {
                 text: root.data.detail;
-                color: root.data.problem ? Theme.live : Theme.fg-muted;
+                color: root.data.problem ? Theme.live-text : Theme.fg-muted;
                 accessible-role: none;
             }
         }
@@ -676,7 +676,7 @@ export component CameraWindow inherits Window {
                         }
                         Hint {
                             text: root.helper-status;
-                            color: root.helper-problem ? Theme.live : Theme.fg-muted;
+                            color: root.helper-problem ? Theme.live-text : Theme.fg-muted;
                         }
                         HorizontalLayout {
                             spacing: Theme.space-xs;
@@ -790,7 +790,7 @@ export component CameraWindow inherits Window {
                     if root.form == "fingerprint": VerticalLayout {
                         spacing: Theme.space-sm;
                         if root.fingerprint-changed: Paragraph {
-                            color: Theme.live;
+                            color: Theme.live-text;
                             text: @tr("The camera's fingerprint is not the one you confirmed before. That is normal after the camera was reset; otherwise somebody else may be answering at this address.");
                         }
                         Paragraph {
@@ -877,7 +877,7 @@ export component CameraWindow inherits Window {
 
             if root.problem != "": Text {
                 text: root.problem;
-                color: Theme.live;
+                color: Theme.live-text;
                 font-size: Theme.size-sm;
                 wrap: word-wrap;
             }

@@ -230,6 +230,7 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_accent(color(t.accent));
     g.set_accent_text(color(t.accent_text()));
     g.set_live(color(t.live));
+    g.set_live_text(color(t.live_text()));
     g.set_rec(color(t.rec));
     g.set_fg_on_live(color(text_on(t, t.live)));
     g.set_fg_on_rec(color(text_on(t, t.rec)));

@@ -177,6 +177,9 @@ export component Button inherits Rectangle {
     in property <bool> show-text;
     // Something is on: "live" or "rec" fills the button with that colour.
     in property <string> tone;
+    // With the tone "live": only a frame and text in that colour, filled
+    // while the mouse is on it. For what isn't the state itself.
+    in property <bool> outline;
     // No fill until hovered: for quiet actions in headers and bars.
     in property <bool> flat;
     // On a selected row that is a solid plate (`ListRow`): its glyph is
@@ -201,7 +204,8 @@ export component Button inherits Rectangle {
     property <string> tip: root.tooltip != "" ? root.tooltip : root.elided ? (root.full-text != "" ? root.full-text : root.text) : "";
     property <color> fill: root.tone == "live" ? Theme.live : root.tone == "rec" ? Theme.rec : root.primary ? Theme.accent : transparent;
     property <color> on-fill: root.tone == "live" ? Theme.fg-on-live : root.tone == "rec" ? Theme.fg-on-rec : Theme.fg-on-accent;
-    property <bool> filled: root.tone != "" || root.primary;
+    property <bool> outlined: root.outline && root.tone != "" && !touch.has-hover && !touch.pressed;
+    property <bool> filled: (root.tone != "" || root.primary) && !root.outlined;
 
     height: Theme.control-height;
     // Icon buttons give up some width before a row runs out of room.
@@ -223,10 +227,11 @@ export component Button inherits Rectangle {
     // copies made up most of the program's generated code.
     face := Rectangle {
         border-radius: Theme.radius-md;
-        border-width: focus.has-focus ? 2px : root.checked && Theme.plates && !root.filled && !root.on-plate ? 1px : 0px;
-        border-color: focus.has-focus ? Theme.focus : Theme.accent-text;
+        border-width: focus.has-focus ? 2px : root.outlined || (root.checked && Theme.plates && !root.filled && !root.on-plate) ? 1px : 0px;
+        border-color: focus.has-focus ? Theme.focus : root.outlined ? root.fill : Theme.accent-text;
         background: root.filled
             ? (touch.pressed ? root.fill.darker(0.2) : touch.has-hover ? root.fill.brighter(0.12) : root.fill)
+            : root.outlined ? root.fill.with-alpha(0.14)
             : root.on-plate && Theme.plates
                 ? Theme.fg-on-accent.with-alpha(touch.pressed ? 0.3 : touch.has-hover ? 0.2 : root.checked ? 0.14 : 0)
             : root.checked
@@ -241,16 +246,16 @@ export component Button inherits Rectangle {
             if root.icon != "": Text {
                 text: root.icon;
                 font-family: Theme.family-icon;
-                color: root.filled ? root.on-fill : root.on-plate && Theme.plates ? Theme.fg-on-accent.with-alpha(root.checked || touch.has-hover ? 1 : 0.7) : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
+                color: root.filled ? root.on-fill : root.outlined ? Theme.live-text : root.on-plate && Theme.plates ? Theme.fg-on-accent.with-alpha(root.checked || touch.has-hover ? 1 : 0.7) : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
                 font-size: root.icon-size;
                 vertical-alignment: center;
                 accessible-role: none;
             }
             if !root.icon-only: Text {
                 text: root.text;
-                color: root.filled ? root.on-fill : Theme.fg-primary;
+                color: root.filled ? root.on-fill : root.outlined ? Theme.live-text : Theme.fg-primary;
                 font-size: Theme.size-md;
-                font-weight: root.filled ? 600 : 500;
+                font-weight: root.filled || root.outlined ? 600 : 500;
                 vertical-alignment: center;
                 overflow: elide;
                 accessible-role: none;
@@ -318,6 +323,7 @@ export component Lamp inherits Rectangle {
 
     property <color> tint: root.tone == "rec" ? Theme.rec : Theme.live;
     property <color> on-tint: root.tone == "rec" ? Theme.fg-on-rec : Theme.fg-on-live;
+    property <color> pending-text: root.tone == "rec" ? Theme.rec : Theme.live-text;
 
     height: Theme.control-height;
     min-width: row.min-width + 2 * Theme.space-md;
@@ -336,7 +342,7 @@ export component Lamp inherits Rectangle {
             text: root.icon;
             font-family: Theme.family-icon;
             font-size: Theme.size-md;
-            color: root.on ? root.on-tint : root.pending ? root.tint : Theme.fg-muted.with-alpha(0.7);
+            color: root.on ? root.on-tint : root.pending ? root.pending-text : Theme.fg-muted.with-alpha(0.7);
             vertical-alignment: center;
         }
         Text {
@@ -344,7 +350,7 @@ export component Lamp inherits Rectangle {
             font-size: Theme.size-sm;
             font-weight: 700;
             letter-spacing: 1px;
-            color: root.on ? root.on-tint : root.pending ? root.tint : Theme.fg-muted;
+            color: root.on ? root.on-tint : root.pending ? root.pending-text : Theme.fg-muted;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -905,6 +911,8 @@ export component TextField inherits Rectangle {
 // A horizontal fader, 0 to 1. Drag, click, or use the arrow keys.
 export component Slider inherits Rectangle {
     in-out property <float> value;
+    // It has no effect right now (a muted channel): without the accent.
+    in property <bool> dimmed;
     in property <bool> enabled: true;
     in property <string> label;
     // What a screen reader hears as the value (e.g. "8 px"); a percentage
@@ -961,7 +969,7 @@ export component Slider inherits Rectangle {
             x: 0;
             width: parent.width * root.value;
             border-radius: 2px;
-            background: Theme.accent;
+            background: root.dimmed ? Theme.fg-muted.with-alpha(0.6) : Theme.accent;
         }
     }
 

@@ -598,8 +598,10 @@ export struct TabItem {
 export struct PanelEntry {
     panel: PanelRef,
     title: string,
-    // The panel library's heading: Production, Audio, Live, Community, Plugins.
+    // The panel library's heading: the task rail's names, or the user's own.
     category: string,
+    // What the panel is for: its colour in `Theme.kinds`.
+    kind: int,
     // A heading row: `title` is the category's name.
     header: bool,
     open: bool,

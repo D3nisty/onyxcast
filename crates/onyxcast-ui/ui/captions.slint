@@ -29,7 +29,7 @@ export component CaptionsPanel inherits Panel {
     }
     Text {
         text: App.captions-status;
-        color: App.captions-failed ? Theme.live : App.captions-listening ? Theme.fg-primary : Theme.fg-muted;
+        color: App.captions-failed ? Theme.live-text : App.captions-listening ? Theme.fg-primary : Theme.fg-muted;
         font-size: Theme.size-sm;
         wrap: word-wrap;
     }

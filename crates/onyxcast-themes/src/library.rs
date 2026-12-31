@@ -488,7 +488,11 @@ mod tests {
             for bg in [t.bg_app, t.bg_panel, t.bg_raised] {
                 let ratio = t.accent_text().contrast(bg);
                 assert!(ratio >= 4.5, "{}: accent text is {ratio:.2}:1", info.id);
+                let ratio = t.live_text().contrast(bg);
+                assert!(ratio >= 4.5, "{}: live text is {ratio:.2}:1", info.id);
             }
+            let ratio = t.text_on(t.live).contrast(t.live);
+            assert!(ratio >= 4.5, "{}: text on live is {ratio:.2}:1", info.id);
             let ratio = t.fg_on_accent.contrast(t.accent);
             assert!(
                 ratio >= min,

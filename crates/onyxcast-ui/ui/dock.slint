@@ -3,7 +3,7 @@
 // (src/dock.rs); these only draw and report what the user does.
 
 import { Theme } from "theme.slint";
-import { Icons } from "widgets.slint";
+import { Button, Icons } from "widgets.slint";
 import { App, PanelKind, PanelRef, TabItem } from "app.slint";
 import { PanelContent } from "panels.slint";
 import { PanelIcons } from "sidebar.slint";
@@ -206,16 +206,22 @@ export component DockGroup inherits Rectangle {
     property <color> tint: root.active >= 0 && root.active < root.tabs.length ? Theme.kinds[root.tabs[root.active].kind] : Theme.border;
     property <length> frame: Theme.plates ? 2px : 1px;
 
+    // The preview's bar moves up beside its name plate, for a larger picture.
+    // Not while arranging: the header has other buttons then.
+    property <bool> merged: Theme.plates && !App.editing && !root.boxed && root.tabs.length == 1 && root.active-panel.kind == PanelKind.preview && root.width >= 480px;
+
     background: Theme.bg-panel;
     border-radius: Theme.radius-lg;
     border-width: Theme.plates ? 2px : Theme.hairline;
     // In edit mode every group shows it can be moved.
-    border-color: App.editing ? Theme.accent.with-alpha(0.55) : Theme.plates ? root.tint.mix(Theme.bg-panel, 0.36) : Theme.border;
+    border-color: Theme.plates ? root.tint.mix(Theme.bg-panel, App.editing ? 0.75 : 0.36) : App.editing ? Theme.accent.with-alpha(0.55) : Theme.border;
     clip: true;
 
     VerticalLayout {
         padding: root.frame;
-        HorizontalLayout {
+        header := HorizontalLayout {
+            // Above the preview's bar.
+            z: 1;
             padding-left: Theme.plates ? 0px : Theme.space-xs;
             padding-right: Theme.space-xs;
             padding-top: Theme.plates ? 0px : 2px;
@@ -244,8 +250,22 @@ export component DockGroup inherits Rectangle {
                     root.drag-cancel();
                 }
             }
-            Rectangle {
+            gap := Rectangle {
                 horizontal-stretch: 1;
+            }
+            if !App.editing && root.active-panel.kind == PanelKind.activity && App.activity.length > 0: VerticalLayout {
+                alignment: center;
+                Button {
+                    height: Theme.row-height - 4px;
+                    flat: true;
+                    icon: Icons.remove;
+                    icon-size: Theme.size-sm + 1px;
+                    text: @tr("Clear");
+                    tooltip: self.text;
+                    clicked => {
+                        App.clear-activity();
+                    }
+                }
             }
             // A browser dock's page can be loaded again (outside edit mode,
             // where the page is showing).
@@ -276,9 +296,15 @@ export component DockGroup inherits Rectangle {
             height: Theme.plates ? 0px : Theme.hairline;
             background: Theme.border;
         }
-        PanelContent {
+        Rectangle {
             vertical-stretch: 1;
-            panel: root.active-panel;
+            PanelContent {
+                y: root.merged ? -header.height : 0px;
+                width: parent.width;
+                height: parent.height - self.y;
+                inset: root.merged ? gap.x : 0px;
+                panel: root.active-panel;
+            }
         }
     }
 }

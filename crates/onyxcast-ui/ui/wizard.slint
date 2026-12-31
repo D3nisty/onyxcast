@@ -473,7 +473,7 @@ export component WizardWindow inherits Window {
 
             if root.message != "": Text {
                 text: root.message;
-                color: root.message-error ? Theme.live : Theme.fg-muted;
+                color: root.message-error ? Theme.live-text : Theme.fg-muted;
                 font-size: Theme.size-sm;
                 wrap: word-wrap;
                 accessible-role: text;

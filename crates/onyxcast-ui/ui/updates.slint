@@ -62,7 +62,7 @@ export component UpdatesSection inherits VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
             text: UpdatesUi.checking ? @tr("Asking GitHub…") : UpdatesUi.result;
-            color: UpdatesUi.failed && !UpdatesUi.checking ? Theme.live : Theme.fg-muted;
+            color: UpdatesUi.failed && !UpdatesUi.checking ? Theme.live-text : Theme.fg-muted;
             font-size: Theme.size-sm;
             vertical-alignment: center;
             wrap: word-wrap;

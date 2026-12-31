@@ -3357,7 +3357,7 @@ export component SettingsWindow inherits Window {
                                 horizontal-stretch: 1;
                                 min-height: Theme.control-height;
                                 text: root.remote-status;
-                                color: root.remote-failed ? Theme.live : root.remote-running ? Theme.fg-primary : Theme.fg-muted;
+                                color: root.remote-failed ? Theme.live-text : root.remote-running ? Theme.fg-primary : Theme.fg-muted;
                                 vertical-alignment: center;
                                 wrap: word-wrap;
                             }
@@ -3497,7 +3497,7 @@ export component SettingsWindow inherits Window {
                                 horizontal-stretch: 1;
                                 min-height: Theme.control-height;
                                 text: App.captions-status;
-                                color: App.captions-failed ? Theme.live : App.captions-listening ? Theme.fg-primary : Theme.fg-muted;
+                                color: App.captions-failed ? Theme.live-text : App.captions-listening ? Theme.fg-primary : Theme.fg-muted;
                                 vertical-alignment: center;
                                 wrap: word-wrap;
                             }
@@ -3718,7 +3718,7 @@ export component SettingsWindow inherits Window {
             Text {
                 horizontal-stretch: 1;
                 text: root.message;
-                color: root.message-error ? Theme.live : Theme.fg-muted;
+                color: root.message-error ? Theme.live-text : Theme.fg-muted;
                 font-size: Theme.size-sm;
                 vertical-alignment: center;
                 wrap: word-wrap;

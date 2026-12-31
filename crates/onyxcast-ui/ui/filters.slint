@@ -4,7 +4,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, ListFrame, ListRow } from "widgets.slint";
+import { Button, Card, Icons, ListFrame, ListRow } from "widgets.slint";
 import { PropRow } from "app.slint";
 import { PropEditor, SyncedField } from "properties.slint";
 
@@ -59,6 +59,8 @@ export component FiltersWindow inherits Window {
     callback entry(int, string, int, string);
     callback close-window();
 
+    // The colour of what the source has: a picture, or only sound.
+    property <int> kind: root.has-audio-choices && !root.has-video-choices ? 2 : 1;
     property <FilterRow> current: root.selected >= 0 && root.selected < root.filters.length ? root.filters[root.selected] : { name: "", type-name: "", enabled: false };
 
 
@@ -93,9 +95,10 @@ export component FiltersWindow inherits Window {
             spacing: Theme.space-sm;
 
             // The filters, in the order they run.
-            VerticalLayout {
-                width: 264px;
-                spacing: Theme.space-xs;
+            Card {
+                width: 296px;
+                title: @tr("Filters");
+                kind: root.kind;
                 Text {
                     text: root.filters.length == 0 ? @tr("No filters yet") : @tr("Runs top to bottom");
                     color: Theme.fg-muted;
@@ -163,163 +166,157 @@ export component FiltersWindow inherits Window {
                 }
             }
 
-            Rectangle {
-                width: Theme.hairline;
-                background: Theme.border;
-            }
-
-            // Picking a filter to add.
-            if root.adding: VerticalLayout {
+            Card {
                 horizontal-stretch: 1;
-                spacing: Theme.space-xs;
-                Text {
-                    text: @tr("Add a filter to {}", root.source-name);
-                    color: Theme.fg-primary;
-                    font-size: Theme.size-lg;
-                    font-weight: 600;
-                    overflow: elide;
-                }
-                Text {
-                    text: @tr("Tip: Chroma Key removes a green screen, Noise Suppression cleans up a microphone.");
-                    color: Theme.fg-muted;
-                    font-size: Theme.size-sm;
-                    wrap: word-wrap;
-                }
-                choices := ScrollView {
-                    vertical-stretch: 1;
-                    content-width: self.visible-width;
-                    content-height: list.preferred-height;
-                    list := VerticalLayout {
-                        width: choices.visible-width;
-                        spacing: 0px;
-                        alignment: start;
-                        ChoiceHeading {
-                            visible: root.has-video-choices;
-                            height: root.has-video-choices ? self.preferred-height : 0px;
-                            text: @tr("Picture");
-                        }
-                        for choice in root.choices: ListRow {
-                            visible: !choice.audio;
-                            height: choice.audio ? 0px : Theme.row-height;
-                            text: choice.name;
-                            selectable: false;
-                            clicked => {
-                                root.adding = false;
-                                root.add(choice.id);
+                title: root.adding ? @tr("Add a filter to {}", root.source-name) : root.selected >= 0 ? root.current.name : @tr("What filters do");
+                kind: root.kind;
+
+                // Picking a filter to add.
+                if root.adding: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space-xs;
+                    Text {
+                        text: @tr("Tip: Chroma Key removes a green screen, Noise Suppression cleans up a microphone.");
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-sm;
+                        wrap: word-wrap;
+                    }
+                    choices := ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+                        content-height: list.preferred-height;
+                        list := VerticalLayout {
+                            width: choices.visible-width;
+                            spacing: 0px;
+                            alignment: start;
+                            ChoiceHeading {
+                                visible: root.has-video-choices;
+                                height: root.has-video-choices ? self.preferred-height : 0px;
+                                text: @tr("Picture");
                             }
-                        }
-                        ChoiceHeading {
-                            visible: root.has-audio-choices;
-                            height: root.has-audio-choices ? self.preferred-height + Theme.space-sm : 0px;
-                            vertical-alignment: bottom;
-                            text: @tr("Sound");
-                        }
-                        for choice in root.choices: ListRow {
-                            visible: choice.audio;
-                            height: choice.audio ? Theme.row-height : 0px;
-                            text: choice.name;
-                            selectable: false;
-                            clicked => {
-                                root.adding = false;
-                                root.add(choice.id);
+                            for choice in root.choices: ListRow {
+                                visible: !choice.audio;
+                                height: choice.audio ? 0px : Theme.row-height;
+                                text: choice.name;
+                                selectable: false;
+                                clicked => {
+                                    root.adding = false;
+                                    root.add(choice.id);
+                                }
                             }
-                        }
-                        if root.choices.length == 0: Text {
-                            text: @tr("No filters fit this source.");
-                            color: Theme.fg-muted;
-                            wrap: word-wrap;
+                            ChoiceHeading {
+                                visible: root.has-audio-choices;
+                                height: root.has-audio-choices ? self.preferred-height + Theme.space-sm : 0px;
+                                vertical-alignment: bottom;
+                                text: @tr("Sound");
+                            }
+                            for choice in root.choices: ListRow {
+                                visible: choice.audio;
+                                height: choice.audio ? Theme.row-height : 0px;
+                                text: choice.name;
+                                selectable: false;
+                                clicked => {
+                                    root.adding = false;
+                                    root.add(choice.id);
+                                }
+                            }
+                            if root.choices.length == 0: Text {
+                                text: @tr("No filters fit this source.");
+                                color: Theme.fg-muted;
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }
-            }
 
-            // The chosen filter's settings.
-            if !root.adding && root.selected >= 0: VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: Theme.space-sm;
-                HorizontalLayout {
+                // The chosen filter's settings.
+                if !root.adding && root.selected >= 0: VerticalLayout {
+                    horizontal-stretch: 1;
                     spacing: Theme.space-sm;
-                    Text {
-                        text: @tr("Name");
-                        color: Theme.fg-muted;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
-                    }
-                    SyncedField {
-                        value: root.current.name;
-                        placeholder: @tr("Name");
-                        accessible-label: @tr("Filter name");
-                        accepted(text) => {
-                            root.rename(root.current.name, text);
-                        }
-                    }
-                    Text {
-                        text: root.current.enabled ? root.current.type-name : @tr("{} · off", root.current.type-name);
-                        color: Theme.fg-muted;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
-                        horizontal-stretch: 0;
-                        overflow: elide;
-                    }
-                }
-                scroll := ScrollView {
-                    vertical-stretch: 1;
-                    content-width: self.visible-width;
-                    content-height: content.preferred-height;
-                    content := VerticalLayout {
-                        width: scroll.visible-width;
-                        padding-right: Theme.space-md;
-                        padding-bottom: Theme.space-sm;
-                        spacing: Theme.space-md;
-                        alignment: start;
-                        for row[i] in root.rows: PropEditor {
-                            data: row;
-                            entry(action, index, text) => {
-                                root.entry(i, action, index, text);
-                            }
-                            checked(on) => {
-                                root.checked(i, on);
-                            }
-                            number(value) => {
-                                root.number(i, value);
-                            }
-                            fraction(value) => {
-                                root.fraction(i, value);
-                            }
-                            text(value) => {
-                                root.text(i, value);
-                            }
-                            option(index) => {
-                                root.option(i, index);
-                            }
-                            color-text(value) => {
-                                root.color-text(i, value);
-                            }
-                            font(face, size) => {
-                                root.font(i, face, size);
-                            }
-                            browse => {
-                                root.browse(i);
-                            }
-                            press => {
-                                root.press(i);
-                            }
-                        }
-                        if root.rows.length == 0: Text {
-                            text: @tr("This filter has no settings.");
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        Text {
+                            text: @tr("Name");
                             color: Theme.fg-muted;
-                            wrap: word-wrap;
+                            font-size: Theme.size-sm;
+                            vertical-alignment: center;
+                        }
+                        SyncedField {
+                            value: root.current.name;
+                            placeholder: @tr("Name");
+                            accessible-label: @tr("Filter name");
+                            accepted(text) => {
+                                root.rename(root.current.name, text);
+                            }
+                        }
+                        Text {
+                            text: root.current.enabled ? root.current.type-name : @tr("{} · off", root.current.type-name);
+                            color: Theme.fg-muted;
+                            font-size: Theme.size-sm;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                            overflow: elide;
+                        }
+                    }
+                    scroll := ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+                        content-height: content.preferred-height;
+                        content := VerticalLayout {
+                            width: scroll.visible-width;
+                            padding-right: Theme.space-md;
+                            padding-bottom: Theme.space-sm;
+                            spacing: Theme.space-md;
+                            alignment: start;
+                            for row[i] in root.rows: PropEditor {
+                                data: row;
+                                entry(action, index, text) => {
+                                    root.entry(i, action, index, text);
+                                }
+                                checked(on) => {
+                                    root.checked(i, on);
+                                }
+                                number(value) => {
+                                    root.number(i, value);
+                                }
+                                fraction(value) => {
+                                    root.fraction(i, value);
+                                }
+                                text(value) => {
+                                    root.text(i, value);
+                                }
+                                option(index) => {
+                                    root.option(i, index);
+                                }
+                                color-text(value) => {
+                                    root.color-text(i, value);
+                                }
+                                font(face, size) => {
+                                    root.font(i, face, size);
+                                }
+                                browse => {
+                                    root.browse(i);
+                                }
+                                press => {
+                                    root.press(i);
+                                }
+                            }
+                            if root.rows.length == 0: Text {
+                                text: @tr("This filter has no settings.");
+                                color: Theme.fg-muted;
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }
-            }
 
-            if !root.adding && root.selected < 0: Text {
-                horizontal-stretch: 1;
-                text: @tr("Filters change a source's picture or sound: remove a green screen, correct colours, sharpen, crop, or clean up and level a microphone.\n\nAdd one with “Add filter”.");
-                color: Theme.fg-muted;
-                wrap: word-wrap;
-                vertical-alignment: top;
+                if !root.adding && root.selected < 0: Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Filters change a source's picture or sound: remove a green screen, correct colours, sharpen, crop, or clean up and level a microphone.\n\nAdd one with “Add filter”.");
+                    color: Theme.fg-muted;
+                    wrap: word-wrap;
+                    vertical-alignment: top;
+                }
             }
         }
 
@@ -327,7 +324,6 @@ export component FiltersWindow inherits Window {
             alignment: end;
             Button {
                 text: @tr("Close");
-                primary: true;
                 clicked => {
                     root.close-window();
                 }
