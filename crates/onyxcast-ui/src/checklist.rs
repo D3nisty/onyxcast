@@ -471,7 +471,7 @@ fn edit_title(shell: &Shell) {
     if docking::mini_active(shell) {
         docking::toggle_mini(shell);
     }
-    docking::show_panel(shell, PanelId::StreamInfo);
+    docking::reveal_panel(shell, PanelId::StreamInfo);
 }
 
 // --- The settings -----------------------------------------------------------------

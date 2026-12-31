@@ -1,0 +1,316 @@
+// The task rail and the shelf beside it (docs/concept.md §5.2). The rail
+// names what a streamer does; a click opens that task's panels on the shelf,
+// also while the layout is locked. Rust decides what is on it
+// (src/docking.rs); these only draw and report.
+
+import { Theme } from "theme.slint";
+import { Icons } from "widgets.slint";
+import { App, PanelRef, ShelfPanel, TabItem } from "app.slint";
+import { DockGroup } from "dock.slint";
+import { PanelIcons } from "sidebar.slint";
+
+// A button of the rail: a glyph over its name. The open one is a plate in
+// its task's colour.
+component RailButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    // What it does, for screen readers.
+    in property <string> hint;
+    in property <color> tint: Theme.fg-muted;
+    in property <color> plate: Theme.accent;
+    in property <color> on-plate: Theme.fg-on-accent;
+    in property <bool> active;
+    in property <bool> toggle: true;
+    callback clicked();
+
+    border-radius: Theme.radius-md;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.focus;
+    background: root.active ? root.plate : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised : transparent;
+    accessible-role: button;
+    accessible-label: root.hint;
+    accessible-checkable: root.toggle;
+    accessible-checked: root.toggle && root.active;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    // Too low for both: the glyph alone.
+    property <bool> named: root.height >= Theme.size-lg + Theme.size-sm + 14px;
+
+    Text {
+        y: root.named ? (parent.height - self.height - Theme.size-sm - 5px) / 2 : (parent.height - self.height) / 2;
+        width: parent.width;
+        height: Theme.size-lg + 6px;
+        text: root.icon;
+        font-family: Theme.family-icon;
+        font-size: Theme.size-lg + 3px;
+        color: root.active ? root.on-plate : root.tint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.named: Text {
+        x: 2px;
+        y: (parent.height + Theme.size-lg + 6px - Theme.size-sm - 5px) / 2;
+        width: parent.width - 4px;
+        height: Theme.size-sm + 5px;
+        text: root.text;
+        font-size: Theme.size-sm;
+        font-weight: root.active ? 700 : 600;
+        color: root.active ? root.on-plate : touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+    // As in Button: no focus on click by itself, which took the first press.
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component TaskRail inherits Rectangle {
+    // The open task, by its number in `Purpose` (src/dock.rs); -1: none.
+    in property <int> task: -1;
+    callback choose(int);
+    callback mini-mode();
+    callback edit();
+    callback settings();
+
+    width: 84px;
+    background: Theme.bg-panel;
+
+    property <[string]> names: [@tr("Stream"), @tr("Picture"), @tr("Sound"), @tr("Community"), @tr("Extras"), @tr("Watch")];
+    property <[string]> icons: [Icons.stream, Icons.preview, Icons.volume, Icons.chat, Icons.plugin, Icons.heart];
+    // Nine buttons and the gap between the two parts.
+    property <length> step: clamp((root.height - 2 * Theme.space-sm - 8 * 4px - Theme.space-md) / 9, 30px, 58px);
+
+    // At a place of its own: the buttons' height follows from the rail's,
+    // so the rail's must not follow from theirs.
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: Theme.space-sm;
+        spacing: 4px;
+        for name[i] in root.names: RailButton {
+            height: root.step;
+            icon: root.icons[i];
+            text: name;
+            hint: @tr("Panels for: {}", name);
+            tint: Theme.kinds[i];
+            plate: Theme.kinds[i];
+            on-plate: Theme.on-kinds[i];
+            active: root.task == i;
+            clicked => {
+                root.choose(i);
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        RailButton {
+            height: root.step;
+            icon: Icons.collapse;
+            text: @tr("Mini");
+            hint: @tr("Mini mode");
+            toggle: false;
+            clicked => {
+                root.mini-mode();
+            }
+        }
+        RailButton {
+            height: root.step;
+            icon: App.editing ? Icons.check : Icons.edit;
+            text: App.editing ? @tr("Done") : @tr("Arrange");
+            hint: App.editing ? @tr("Done") : @tr("Edit layout");
+            active: App.editing;
+            clicked => {
+                root.edit();
+            }
+        }
+        RailButton {
+            height: root.step;
+            icon: Icons.settings;
+            text: @tr("Options");
+            hint: @tr("Settings");
+            toggle: false;
+            clicked => {
+                root.settings();
+            }
+        }
+    }
+}
+
+// One of the task's panels: on the shelf, in the layout, or neither. In edit
+// mode it can be dragged onto the layout like a tab.
+component ShelfChip inherits Rectangle {
+    in property <ShelfPanel> entry;
+    in property <color> tint;
+    in property <color> on-tint;
+    callback choose();
+    callback drag(length, length);
+    callback drop(length, length);
+    callback drag-cancel();
+
+    property <bool> dragging;
+
+    height: Theme.row-height;
+    border-radius: Theme.radius-md;
+    background: root.entry.here ? root.tint : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.entry.placed ? transparent : Theme.bg-raised;
+    border-width: root.entry.placed ? Theme.hairline : 0px;
+    border-color: Theme.border;
+    accessible-role: button;
+    accessible-label: root.entry.placed ? @tr("{}, in the layout", root.entry.title) : root.entry.title;
+    accessible-checkable: true;
+    accessible-checked: root.entry.here;
+    accessible-action-default => {
+        root.choose();
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        spacing: Theme.space-xs + 1px;
+        Text {
+            text: PanelIcons.of(root.entry.panel.kind);
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm + 1px;
+            color: root.entry.here ? root.on-tint : root.tint;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        Text {
+            text: root.entry.title;
+            font-size: Theme.size-sm + 1px;
+            font-weight: root.entry.here ? 700 : 500;
+            color: root.entry.here ? root.on-tint : root.entry.placed ? Theme.fg-muted : Theme.fg-primary;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.entry.placed: Text {
+            text: Icons.check;
+            font-family: Theme.family-icon;
+            font-size: Theme.size-sm - 2px;
+            color: Theme.fg-muted;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    root.dragging = false;
+                } else if event.kind == PointerEventKind.up {
+                    if root.dragging {
+                        root.dragging = false;
+                        root.drop(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    } else if self.has-hover {
+                        root.choose();
+                    }
+                } else if event.kind == PointerEventKind.cancel && root.dragging {
+                    root.dragging = false;
+                    root.drag-cancel();
+                }
+            }
+        }
+        moved => {
+            if self.pressed && App.editing {
+                if !root.dragging && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
+                    root.dragging = true;
+                }
+                if root.dragging {
+                    root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+    }
+}
+
+export component Shelf inherits Rectangle {
+    in property <int> task;
+    in property <[ShelfPanel]> panels;
+    // The panel it shows, as the one tab of a group.
+    in property <[TabItem]> tabs;
+    in property <PanelRef> panel;
+    callback choose(PanelRef);
+
+    VerticalLayout {
+        spacing: Theme.space-sm;
+        FlexboxLayout {
+            spacing: Theme.space-xs;
+            alignment: start;
+            for entry in root.panels: ShelfChip {
+                entry: entry;
+                tint: Theme.kinds[max(0, root.task)];
+                on-tint: Theme.on-kinds[max(0, root.task)];
+                choose => {
+                    root.choose(entry.panel);
+                }
+                drag(x, y) => {
+                    App.tab-drag(entry.panel, x, y);
+                }
+                drop(x, y) => {
+                    App.tab-drop(entry.panel, x, y);
+                }
+                drag-cancel => {
+                    App.tab-drag-cancel();
+                }
+            }
+        }
+        if root.tabs.length > 0: DockGroup {
+            vertical-stretch: 1;
+            tabs: root.tabs;
+            active: 0;
+            active-panel: root.panel;
+            close(panel) => {
+                App.close-panel(panel);
+            }
+            float-or-dock => {
+                App.float-or-dock(-1);
+            }
+            drag(panel, x, y) => {
+                App.tab-drag(panel, x, y);
+            }
+            drop(panel, x, y) => {
+                App.tab-drop(panel, x, y);
+            }
+            drag-cancel => {
+                App.tab-drag-cancel();
+            }
+        }
+        if root.tabs.length == 0: Rectangle {
+            vertical-stretch: 1;
+            Text {
+                x: Theme.space-md;
+                width: parent.width - 2 * Theme.space-md;
+                height: parent.height;
+                text: root.panels.length == 0 ? @tr("There are no panels for this yet. Browser docks and plugins show up here.") : @tr("Choose a panel above. The ones with a tick are in your layout already; a click brings them to the front.");
+                color: Theme.fg-muted;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

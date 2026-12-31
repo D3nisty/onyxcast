@@ -22,14 +22,15 @@ use slint::{
 };
 
 use crate::dock::{
-    Arrange, Cells, Drop, Frame, GridMove, GroupRef, Layout, PanelId, Rect, Step, Tabs, Target,
+    Arrange, Cells, Drop, Frame, GridMove, GroupFrame, GroupRef, Layout, PanelId, Purpose, Rect,
+    Step, Tabs, Target,
 };
 use crate::layouts::{DEFAULT_PRESET, Presets};
 use crate::library;
 use crate::{
     App, AppWindow, FloatWindow, GroupItem, MiniWindow, PanelEntry, PanelKind, PanelRef,
-    PresetItem, Shell, SplitterItem, TabItem, current_shell, dark_theme, defer, init_window,
-    native_handle,
+    PresetItem, ShelfPanel, Shell, SplitterItem, TabItem, current_shell, dark_theme, defer,
+    init_window, native_handle,
 };
 
 /// The window a callback came from, or the preview is in.
@@ -71,6 +72,10 @@ pub(crate) struct Dock {
     splitters: Rc<VecModel<SplitterItem>>,
     preset_items: Rc<VecModel<PresetItem>>,
     panel_list: Rc<VecModel<PanelEntry>>,
+    /// The open task's panels, as the shelf lists them.
+    shelf_panels: Rc<VecModel<ShelfPanel>>,
+    /// The panel last on the shelf for each task.
+    shelf_last: RefCell<HashMap<Purpose, PanelId>>,
     floats: RefCell<Vec<FloatEntry>>,
     mini: RefCell<Option<MiniWindow>>,
     mini_active: Cell<bool>,
@@ -120,6 +125,8 @@ impl Dock {
             splitters: Rc::new(VecModel::default()),
             preset_items: Rc::new(VecModel::default()),
             panel_list: Rc::new(VecModel::default()),
+            shelf_panels: Rc::new(VecModel::default()),
+            shelf_last: RefCell::new(HashMap::new()),
             drag_cancelled: Cell::new(false),
             floats: RefCell::new(Vec::new()),
             mini: RefCell::new(None),
@@ -163,6 +170,20 @@ pub(crate) fn connect_main(shell: &Shell) {
     main.set_splitters(ModelRc::from(dock.splitters.clone()));
     main.set_presets(ModelRc::from(dock.preset_items.clone()));
     main.set_panel_list(ModelRc::from(dock.panel_list.clone()));
+    main.set_shelf_panels(ModelRc::from(dock.shelf_panels.clone()));
+    main.on_choose_task(|task| defer(move |shell| choose_task(shell, task)));
+    main.on_choose_shelf_panel(|panel| {
+        defer(move |shell| choose_shelf_panel(shell, panel_id(panel)));
+    });
+    main.on_shelf_resized(|delta| {
+        if let Some(shell) = current_shell()
+            && editing(&shell)
+        {
+            shell.dock.layout.borrow_mut().resize_shelf(delta);
+            refresh_frame(&shell);
+            save_soon(&shell);
+        }
+    });
 
     main.on_dock_resized(|| {
         if let Some(shell) = current_shell() {
@@ -449,6 +470,69 @@ pub(crate) fn change(shell: &Shell, f: impl FnOnce(&mut Layout)) {
     apply_layout(shell);
 }
 
+/// A click on the task rail: opens the shelf with that task's panels, or
+/// closes it if it shows them already.
+fn choose_task(shell: &Shell, task: i32) {
+    let Some(&task) = usize::try_from(task).ok().and_then(|i| Purpose::ALL.get(i)) else {
+        return;
+    };
+    let (open, panel) = {
+        let layout = shell.dock.layout.borrow();
+        let last = shell.dock.shelf_last.borrow().get(&task).copied();
+        let free = |p: &PanelId| p.purpose() == task && !layout.is_open(*p);
+        (
+            layout.shelf.as_ref().is_some_and(|s| s.task == task),
+            (last.into_iter())
+                .chain(PanelId::all())
+                .find(|p| p.is_available() && free(p)),
+        )
+    };
+    change(shell, |l| {
+        if open {
+            l.shelf = None;
+        } else {
+            l.open_shelf(task, panel);
+        }
+    });
+}
+
+/// A click on one of the shelf's panels: onto the shelf, or to the front
+/// where it is already.
+fn choose_shelf_panel(shell: &Shell, panel: PanelId) {
+    let place = shell.dock.layout.borrow().find(panel);
+    match place {
+        None => {
+            let task = panel.purpose();
+            shell.dock.shelf_last.borrow_mut().insert(task, panel);
+            change(shell, |l| l.open_shelf(task, Some(panel)));
+        }
+        Some(GroupRef::Shelf) => {}
+        Some(_) => {
+            show_panel(shell, panel);
+            let host = {
+                let layout = shell.dock.layout.borrow();
+                match layout.find(panel) {
+                    Some(GroupRef::Floating(i, _)) => Some(Host::Float(layout.floating[i].id)),
+                    _ => None,
+                }
+            };
+            if let Some(window) = host.and_then(|host| host_handle(shell, host)) {
+                onyxcast_core::bring_to_front(window);
+            }
+        }
+    }
+}
+
+/// Shows `panel` without changing the layout: where it is open, or else on
+/// the shelf.
+pub(crate) fn reveal_panel(shell: &Shell, panel: PanelId) {
+    if editing(shell) {
+        show_panel(shell, panel);
+    } else {
+        choose_shelf_panel(shell, panel);
+    }
+}
+
 /// Shows `panel` (§5.2): brings it to the front where it is open, or adds
 /// it where it fits in the dock area as it is now, next to the panels of its
 /// library category.
@@ -475,7 +559,10 @@ pub(crate) fn show_panel(shell: &Shell, panel: PanelId) {
 fn remember_arranged_size(shell: &Shell) {
     let area = dock_area(shell);
     if area.width > 0.0 && area.height > 0.0 {
-        shell.dock.layout.borrow_mut().designed = Some([area.width, area.height]);
+        // With the rail and the shelf: opening the shelf takes its room from
+        // the panels instead of zooming everything out.
+        let width = area.width + shell.main.get_side_width();
+        shell.dock.layout.borrow_mut().designed = Some([width, area.height]);
     }
 }
 
@@ -487,8 +574,9 @@ pub(crate) fn arranged_window_size(shell: &Shell) -> Option<(f32, f32)> {
     let window = shell.main.window();
     let size = window.size().to_logical(window.scale_factor());
     let area = dock_area(shell);
+    let side = shell.main.get_side_width();
     Some((
-        width + (size.width - area.width).max(0.0),
+        width + (size.width - area.width - side).max(0.0),
         height + (size.height - area.height).max(0.0),
     ))
 }
@@ -519,6 +607,29 @@ fn refresh_frame(shell: &Shell) {
     app.set_watch_foldable(frame.foldable);
     show_frame(&frame, &dock.groups, &dock.splitters);
     *dock.frame.borrow_mut() = frame;
+    let layout = dock.layout.borrow();
+    let task = (layout.shelf.as_ref()).map_or(-1, |s| s.task as i32);
+    shell.main.set_shelf_task(task);
+    shell.main.set_shelf_width(layout.shelf_width());
+    let tabs = shell.main.get_shelf_tabs();
+    let group = (layout.shelf.as_ref()).map_or_else(|| Tabs::new([]), |s| s.group.clone());
+    shell.main.set_shelf_tabs(tabs_model(&group, Some(tabs)));
+    if let Some(panel) = group.active_panel() {
+        shell.main.set_shelf_panel(panel_kind(panel));
+    }
+}
+
+/// The shelf as a group beside the dock area, in the area's coordinates.
+fn shelf_frame(shell: &Shell) -> Option<GroupFrame> {
+    let layout = shell.dock.layout.borrow();
+    let group = layout.shelf.as_ref()?.group.clone();
+    let width = layout.shelf_width();
+    Some(GroupFrame {
+        group: GroupRef::Shelf,
+        rect: Rect::new(-width, 0.0, width, shell.main.get_dock_height()),
+        tabs: group,
+        cells: None,
+    })
 }
 
 /// Whether the channel list is narrowed. While the panels are arranged it
@@ -630,6 +741,20 @@ fn refresh_lists(shell: &Shell) {
         rows
     };
     set_rows(&dock.panel_list, entries);
+    let shelf: Vec<ShelfPanel> = {
+        let layout = dock.layout.borrow();
+        let task = layout.shelf.as_ref().map(|s| s.task);
+        (PanelId::all().into_iter())
+            .filter(|p| Some(p.purpose()) == task && p.is_available())
+            .map(|p| ShelfPanel {
+                panel: panel_kind(p),
+                title: p.title().into(),
+                here: layout.shelf_panel() == Some(p),
+                placed: layout.is_open(p) && layout.shelf_panel() != Some(p),
+            })
+            .collect()
+    };
+    set_rows(&dock.shelf_panels, shelf);
     let names: Vec<SharedString> = (categories.iter())
         .map(|c| library::display(&c.name).into())
         .collect();
@@ -868,6 +993,8 @@ pub(crate) fn save_now(shell: &Shell) {
 /// The layout's group behind a window's group index.
 fn group_ref(shell: &Shell, host: Host, group: i32) -> Option<GroupRef> {
     match host {
+        // The shelf is no group of the frame.
+        Host::Main if group < 0 => Some(GroupRef::Shelf),
         Host::Main => {
             let frame = shell.dock.frame.borrow();
             let group = frame.groups.get(usize::try_from(group).ok()?)?;
@@ -895,10 +1022,10 @@ fn float_or_dock(shell: &Shell, host: Host, group: i32) {
     }
     match host {
         Host::Main => {
-            let Some(group) = usize::try_from(group)
-                .ok()
-                .and_then(|i| shell.dock.frame.borrow().groups.get(i).cloned())
-            else {
+            let Some(group) = (match usize::try_from(group) {
+                Ok(i) => shell.dock.frame.borrow().groups.get(i).cloned(),
+                Err(_) => shelf_frame(shell),
+            }) else {
                 return;
             };
             // The new window opens where the group was.
@@ -1307,6 +1434,7 @@ fn panel_size(shell: &Shell, panel: PanelId) -> (f32, f32) {
             let f = &layout.floating[i];
             Some((f.width, f.height))
         }
+        Some(GroupRef::Shelf) => Some((layout.shelf_width(), shell.main.get_dock_height())),
         None => None,
     };
     let (width, height) = size.unwrap_or(FLOAT_SIZE);

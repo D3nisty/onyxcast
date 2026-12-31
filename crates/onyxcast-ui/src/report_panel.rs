@@ -12,7 +12,7 @@ use onyxcast_services::{Activity, ChatMessage};
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::dock::PanelId;
-use crate::docking::{panel_shown, set_rows, show_panel};
+use crate::docking::{panel_shown, reveal_panel, set_rows};
 use crate::loudness::{self, Verdict};
 use crate::raid_history::now;
 use crate::report::{Counters, Report, Reports};
@@ -637,7 +637,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
         defer(|shell| {
             shell.report.chosen.set(None);
             show(shell);
-            show_panel(shell, PanelId::Report);
+            reveal_panel(shell, PanelId::Report);
         });
     });
     app.on_choose_report(|place| {

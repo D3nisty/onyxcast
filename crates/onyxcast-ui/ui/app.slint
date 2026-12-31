@@ -605,6 +605,16 @@ export struct PanelEntry {
     last: bool,
 }
 
+// One of the open task's panels on the shelf beside the task rail.
+export struct ShelfPanel {
+    panel: PanelRef,
+    title: string,
+    // It is the one the shelf shows.
+    here: bool,
+    // It has a place in the layout or a window of its own.
+    placed: bool,
+}
+
 // A docked tab group, placed by Rust's dock layout (src/dock.rs).
 export struct GroupItem {
     x: length,

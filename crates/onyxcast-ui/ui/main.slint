@@ -5,27 +5,14 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, Icons, Os, Lamp, MeterBar } from "widgets.slint";
-import { App, AudioRow, GroupItem, PanelEntry, PanelRef, PresetItem, SceneRow, SplitterItem, TabItem } from "app.slint";
+import { App, AudioRow, GroupItem, PanelEntry, PanelRef, PresetItem, SceneRow, ShelfPanel, SplitterItem, TabItem } from "app.slint";
 import { DockGroup } from "dock.slint";
 import { Splitter } from "splitter.slint";
 import { PauseRecordingButton } from "panels.slint";
 import { PanelIcons, Sidebar } from "sidebar.slint";
 import { ViewerCount } from "viewers.slint";
 import { UpdatesUi } from "shared.slint";
-
-// The thin line between the parts of the stream path in the top bar.
-component PathLine inherits VerticalLayout {
-    in property <color> ink;
-    alignment: center;
-    min-width: 12px;
-    max-width: 64px;
-    horizontal-stretch: 1;
-    Rectangle {
-        height: 2px;
-        border-radius: 1px;
-        background: root.ink;
-    }
-}
+import { Shelf, TaskRail } from "shelf.slint";
 
 // A press-and-drag area of an edit box; reports the pointer in window
 // coordinates, so it keeps working while the box moves under it.
@@ -561,7 +548,22 @@ export component MainWindow inherits Window {
     out property <length> dock-y: dock.absolute-position.y;
     out property <length> dock-width: dock.width;
     out property <length> dock-height: dock.height;
+    // The task rail and the shelf: what is left of the dock area but the
+    // window's padding.
+    out property <length> side-width: dock.absolute-position.x - Theme.space-sm;
     callback dock-resized();
+
+    // The shelf beside the rail: the open task (-1: closed), its panels and
+    // the one it shows (one tab, or none).
+    in property <int> shelf-task: -1;
+    in property <length> shelf-width;
+    in property <[ShelfPanel]> shelf-panels;
+    in property <[TabItem]> shelf-tabs;
+    in property <PanelRef> shelf-panel;
+    callback choose-task(int);
+    callback choose-shelf-panel(PanelRef);
+    // Its edge was dragged (edit mode).
+    callback shelf-resized(length);
     // The window's logical size changed: Rust refits the UI zoom (zoom.rs).
     // The window is under 1100 logical pixels wide (zoom.rs): the edit
     // bar shows its buttons as icons only.
@@ -704,483 +706,248 @@ export component MainWindow inherits Window {
             reject
         }
 
-        VerticalLayout {
-            padding: Theme.space-sm;
-            padding-top: Theme.space-xs;
-            spacing: Theme.space-sm;
-
-            // --- Top bar: the sidebar switch, the stream's path, layouts and
-            // the app's own buttons.
-            HorizontalLayout {
-                spacing: Theme.space-sm;
-                height: Theme.control-height + 2 * Theme.space-xs;
-                padding-top: Theme.space-xs;
-                padding-bottom: Theme.space-xs;
-
-                Text {
-                    text: "Onyxcast";
-                    color: Theme.fg-primary;
-                    font-size: Theme.size-lg;
-                    font-weight: 700;
-                    vertical-alignment: center;
+        HorizontalLayout {
+            // What a streamer does, one button each: its panels open on the
+            // shelf.
+            TaskRail {
+                task: root.shelf-task;
+                choose(task) => {
+                    root.choose-task(task);
                 }
-                // Edit mode: how to move things, the panel library, the
-                // arrangement and Reset. It takes the stream line's place in
-                // the top bar, so the dock area keeps its size (Done is the
-                // Edit layout button further right).
-                // Narrow (a small window, a big interface size), the
-                // buttons show only their icons and the bar clips, so
-                // nothing runs over the layout buttons (QA run 15).
-                if App.editing: edit-bar := Rectangle {
-                    // From Rust (zoom.rs), not the layout: the bar's width
-                    // comes from its buttons.
-                    property <bool> tight: root.narrow;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    clip: true;
-                    background: Theme.accent.with-alpha(0.16);
-                    border-radius: Theme.radius-md;
-                    border-width: 1px;
-                    border-color: Theme.accent.with-alpha(0.5);
-                    HorizontalLayout {
-                        padding-left: Theme.space-sm;
-                        padding-right: 2px;
-                        padding-top: 2px;
-                        padding-bottom: 2px;
-                        spacing: Theme.space-sm;
-                        Button {
-                            height: Theme.control-height - 4px;
-                            text: root.library-open ? @tr("Hide the panel library") : @tr("Panel library");
-                            tooltip: edit-bar.tight || root.library-open ? self.text : "";
-                            icon: Icons.add;
-                            show-text: !root.library-open && !edit-bar.tight;
-                            checked: root.library-open;
-                            flat: true;
-                            clicked => {
-                                root.library-open = !root.library-open;
-                            }
-                        }
-                        Text {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: 0px;
-                            visible: self.width > 48px;
-                            text: root.grid-mode && Os.mac ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: ⌃+Tab picks a panel, arrows move it, Shift+arrows resize.") : root.grid-mode ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize.") : @tr("Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.");
-                            color: Theme.fg-muted;
-                            font-size: Theme.size-sm;
-                            // Top-aligned when it wraps past the bar: centred, it would show only the
-                            // middle line of a hint taller than the bar (QA F54).
-                            vertical-alignment: self.preferred-height > self.height ? TextVerticalAlignment.top : TextVerticalAlignment.center;
-                            // Hints wrap (concept §5.17): two lines fit the bar;
-                            // only what still doesn't is elided.
-                            wrap: word-wrap;
-                            overflow: elide;
-                        }
-                        Rectangle {
-                            background: Theme.bg-panel;
-                            border-radius: Theme.radius-md;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            width: arrange-row.preferred-width;
-                            arrange-row := HorizontalLayout {
-                                padding: 2px;
-                                spacing: 2px;
-                                Button {
-                                    height: Theme.control-height - 8px;
-                                    text: @tr("Grid");
-                                    icon: edit-bar.tight ? Icons.grid : "";
-                                    tooltip: edit-bar.tight ? self.text : "";
-                                    checked: root.grid-mode;
-                                    flat: true;
-                                    clicked => {
-                                        root.set-grid(true);
-                                    }
-                                }
-                                Button {
-                                    height: Theme.control-height - 8px;
-                                    text: @tr("Docked");
-                                    icon: edit-bar.tight ? Icons.dock : "";
-                                    tooltip: edit-bar.tight ? self.text : "";
-                                    checked: !root.grid-mode;
-                                    flat: true;
-                                    clicked => {
-                                        root.set-grid(false);
-                                    }
-                                }
-                            }
-                        }
-                        Button {
-                            height: Theme.control-height - 4px;
-                            text: @tr("Reset layout");
-                            tooltip: edit-bar.tight ? self.text : "";
-                            icon: Icons.reset;
-                            show-text: !edit-bar.tight;
-                            flat: true;
-                            clicked => {
-                                root.reset-layout();
-                            }
-                        }
-                    }
+                mini-mode => {
+                    root.mini-mode();
                 }
-                // The stream's path: scene → encoder → Twitch. It lights up
-                // in the live colour while the stream is on.
-                if !App.editing: stream-line := HorizontalLayout {
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    spacing: Theme.space-xs;
-                    padding-left: Theme.space-md;
-                    padding-right: Theme.space-md;
-                    property <color> ink: root.live ? Theme.live : Theme.border;
-                    for scene in App.scenes: Text {
-                        visible: scene.id == App.live-scene;
-                        width: scene.id == App.live-scene ? min(self.preferred-width, 160px) : 0px;
-                        text: scene.name;
-                        color: Theme.fg-primary;
-                        font-size: Theme.size-sm;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    PathLine {
-                        ink: stream-line.ink;
-                    }
-                    Text {
-                        text: App.encoder != "" ? App.encoder : @tr("Encoder");
-                        color: Theme.fg-muted;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    PathLine {
-                        ink: stream-line.ink;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 10px;
-                            height: 10px;
-                            border-radius: 5px;
-                            background: root.live ? Theme.live : App.stream-platform != "" || App.twitch-connected ? Theme.fg-muted : transparent;
-                            border-width: 2px;
-                            border-color: root.live ? Theme.live : Theme.fg-muted;
-                        }
-                    }
-                    Text {
-                        text: App.stream-platform != "" ? App.stream-platform : App.twitch-connected ? "Twitch" : @tr("Twitch (not connected)");
-                        color: root.live ? Theme.fg-primary : Theme.fg-muted;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                    }
+                edit => {
+                    root.set-editing(!App.editing);
                 }
-
-                // A new version (src/updates.rs). It takes its room from the
-                // stream line and never comes while live.
-                if !App.editing && UpdatesUi.offered: Button {
-                    text: @tr("Onyxcast {} is out", UpdatesUi.version);
-                    tooltip: self.text;
-                    icon: Icons.download;
-                    checked: true;
-                    clicked => {
-                        UpdatesUi.show();
-                    }
-                }
-
-                // Layout presets as one segmented control.
-                Rectangle {
-                    background: Theme.bg-panel;
-                    border-radius: Theme.radius-md;
-                    border-width: Theme.hairline;
-                    border-color: Theme.border;
-                    width: presets-row.preferred-width;
-                    presets-row := HorizontalLayout {
-                        padding: 2px;
-                        spacing: 2px;
-                        for preset in root.presets: Button {
-                            height: Theme.control-height - 4px;
-                            text: preset.name;
-                            checked: preset.active;
-                            flat: true;
-                            clicked => {
-                                root.choose-preset(preset.id);
-                            }
-                        }
-                    }
-                }
-                Button {
-                    text: @tr("Theme: {} (click for the next one)", App.theme-name);
-                    icon: Icons.theme;
-                    flat: true;
-                    clicked => {
-                        App.next-theme();
-                    }
-                }
-                Button {
-                    // The only Done: edit mode has no banner of its own.
-                    text: App.editing ? @tr("Done") : @tr("Edit layout");
-                    icon: App.editing ? Icons.check : Icons.edit;
-                    // Narrow: icons only, so the edit bar keeps its room
-                    // (QA run 19: Reset layout was cut off at 150 %).
-                    show-text: !root.narrow;
-                    tooltip: root.narrow ? self.text : "";
-                    primary: App.editing;
-                    clicked => {
-                        root.set-editing(!App.editing);
-                    }
-                }
-                Button {
-                    text: @tr("Mini mode");
-                    flat: true;
-                    clicked => {
-                        root.mini-mode();
-                    }
-                }
-                Button {
-                    text: @tr("Settings");
-                    icon: Icons.settings;
-                    show-text: !root.narrow;
-                    tooltip: root.narrow ? self.text : "";
-                    clicked => {
-                        App.open-settings();
-                    }
+                settings => {
+                    App.open-settings();
                 }
             }
-
-            HorizontalLayout {
-                vertical-stretch: 1;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: Theme.space-sm;
                 spacing: Theme.space-sm;
 
-                // --- Dock area -------------------------------------------------------------
-                dock := Rectangle {
-                    horizontal-stretch: 1;
-                    changed width => {
-                        root.dock-resized();
-                    }
-                    changed height => {
-                        root.dock-resized();
-                    }
-
-                    // The raster everything snaps to, while editing the grid.
-                    if App.editing && root.grid-mode: Rectangle {
-                        for c in root.grid-cols + 1: Rectangle {
-                            x: parent.width * c / root.grid-cols - 0.5px;
-                            width: 1px;
-                            height: parent.height;
-                            background: Theme.fg-muted.with-alpha(mod(c, 4) == 0 ? 0.22 : 0.09);
-                        }
-                        for r in root.grid-rows + 1: Rectangle {
-                            y: parent.height * r / root.grid-rows - 0.5px;
-                            height: 1px;
-                            width: parent.width;
-                            background: Theme.fg-muted.with-alpha(mod(r, 4) == 0 ? 0.22 : 0.09);
-                        }
-                    }
-
-                    for group[index] in root.groups: DockGroup {
-                        boxed: App.editing && root.grid-mode;
-                        x: group.x;
-                        y: group.y;
-                        width: group.width;
-                        height: group.height;
-                        tabs: group.tabs;
-                        active: group.active;
-                        active-panel: group.active-panel;
-                        activate(tab) => {
-                            App.activate-tab(index, tab);
-                            // In docked edit mode a pressed tab picks its
-                            // group for the keyboard.
-                            if App.editing && !root.grid-mode {
-                                root.selected-box = index;
-                                keys.focus();
-                            }
-                        }
-                        close(panel) => {
-                            App.close-panel(panel);
-                        }
-                        float-or-dock => {
-                            App.float-or-dock(index);
-                        }
-                        drag(panel, x, y) => {
-                            App.tab-drag(panel, x, y);
-                        }
-                        drop(panel, x, y) => {
-                            App.tab-drop(panel, x, y);
-                        }
-                        drag-cancel => {
-                            App.tab-drag-cancel();
-                        }
-                    }
-
-                    // The focus ring of the docked group the keyboard moves,
-                    // just inside its edge (grid boxes draw their own).
-                    if App.editing && !root.grid-mode && root.selected-box >= 0 && root.selected-box < root.groups.length: Rectangle {
-                        x: root.groups[root.selected-box].x + 3px;
-                        y: root.groups[root.selected-box].y + 3px;
-                        width: max(0px, root.groups[root.selected-box].width - 6px);
-                        height: max(0px, root.groups[root.selected-box].height - 6px);
-                        border-radius: max(0px, Theme.radius-lg - 3px);
-                        border-width: 2px;
-                        border-color: Theme.focus;
-                    }
-
-                    for splitter[index] in root.splitters: Splitter {
-                        x: splitter.x;
-                        y: splitter.y;
-                        width: splitter.width;
-                        height: splitter.height;
-                        horizontal: splitter.horizontal;
-                        moved(delta) => {
-                            root.splitter-moved(index, delta);
-                        }
-                    }
-
-                    // In grid edit mode every group is a box to move and
-                    // resize; the panels underneath wait until Done.
-                    for group[index] in root.groups: GridEditBox {
-                        visible: App.editing && root.grid-mode && group.cells-w > 0;
-                        title: group.tabs.length == 0 ? "" : group.active < group.tabs.length ? group.tabs[group.active].title : "";
-                        tabs: group.tabs;
-                        icon: PanelIcons.of(group.active-panel.kind);
-                        cx: group.cells-x;
-                        cy: group.cells-y;
-                        cw: group.cells-w;
-                        ch: group.cells-h;
-                        cols: root.grid-cols;
-                        rows: root.grid-rows;
-                        cell-width: dock.width / root.grid-cols;
-                        cell-height: dock.height / root.grid-rows;
-                        check(x, y, w, h) => {
-                            return root.grid-check(index, x, y, w, h);
-                        }
-                        place(x, y, w, h) => {
-                            root.grid-place(index, x, y, w, h);
-                        }
-                        selected: index == root.selected-box;
-                        select => {
-                            root.selected-box = index;
-                            keys.focus();
-                        }
-                        cancels: root.box-cancels;
-                        hold(held) => {
-                            root.box-held = held;
-                        }
-                    }
-
-                    if root.groups.length == 0: Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: App.editing ? @tr("Drag a panel from the library onto the layout.") : Os.mac ? @tr("Every panel is hidden. Edit the layout (⌘E) to add some.") : @tr("Every panel is hidden. Edit the layout (Ctrl+E) to add some.");
-                        color: Theme.fg-muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    // Where the panel would go: an area, or a line between tabs.
-                    if App.drop-visible: DropHint { }
-
-                    // The panel library floats over the layout, so the layout
-                    // keeps the size it will have after Done. Folded, it is
-                    // the Panel library button in the top bar, so nothing
-                    // covers a group's tabs.
-                    if App.editing && root.library-open: Sidebar {
-                        x: Theme.space-sm;
-                        y: Theme.space-sm;
-                        height: parent.height - 2 * Theme.space-sm;
-                        open <=> root.library-open;
-                        panels: root.panel-list;
-                        categories: root.library-categories;
-                        open-panel(panel) => {
-                            root.open-panel(panel);
-                        }
-                        toggle(panel) => {
-                            root.toggle-panel(panel);
-                        }
-                        drag(panel, x, y) => {
-                            App.tab-drag(panel, x, y);
-                        }
-                        drop(panel, x, y) => {
-                            App.tab-drop(panel, x, y);
-                        }
-                        drag-cancel => {
-                            App.tab-drag-cancel();
-                        }
-                        move-panel(panel, name) => {
-                            root.library-move(panel, name);
-                        }
-                        panel-menu(panel, key) => {
-                            root.library-panel-menu(panel, key);
-                        }
-                        rename-category(from, to) => {
-                            root.library-rename(from, to);
-                        }
-                        add-category => {
-                            root.library-add();
-                        }
-                        delete-category(name) => {
-                            root.library-delete(name);
-                        }
-                        edit-browser-dock(slot) => {
-                            App.edit-browser-dock(slot);
-                        }
-                        import-browser-docks => {
-                            App.import-obs-docks();
-                        }
-                        export-browser-docks => {
-                            App.export-obs-docks();
-                        }
-                    }
-
-                    // Dropping here opens the panel in its own window: the
-                    // only way a drag floats a panel.
-                    if App.dragging: Rectangle {
-                        // ui size must match FLOAT_TARGET in src/docking.rs.
-                        width: 230px;
-                        height: 40px;
-                        x: (parent.width - self.width) / 2;
-                        y: 10px;
-                        border-radius: self.height / 2;
-                        background: root.float-hot ? Theme.accent : Theme.bg-raised;
-                        border-width: Theme.hairline;
-                        border-color: root.float-hot ? Theme.accent : Theme.border;
-                        drop-shadow-blur: 18px;
-                        drop-shadow-offset-y: 6px;
-                        drop-shadow-color: #00000080;
-                        HorizontalLayout {
-                            alignment: center;
-                            spacing: Theme.space-sm;
-                            Text {
-                                text: Icons.float;
-                                font-family: Theme.family-icon;
-                                font-size: Theme.size-md;
-                                color: root.float-hot ? Theme.fg-on-accent : Theme.fg-muted;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: @tr("Open in its own window");
-                                font-weight: 600;
-                                color: root.float-hot ? Theme.fg-on-accent : Theme.fg-primary;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // --- Stream bar: the two switches and how they are doing, always
-            // in the same place.
-            Rectangle {
-                height: Theme.control-height + 2 * Theme.space-sm;
-                background: Theme.bg-panel;
-                border-radius: Theme.radius-lg;
-                border-width: Theme.hairline;
-                border-color: root.live ? Theme.live.with-alpha(0.55) : Theme.border;
+                // --- Status bar: how the stream and the recording are doing, the
+                // layouts, and the two switches, always in the same place.
                 HorizontalLayout {
-                    padding: Theme.space-sm;
                     spacing: Theme.space-sm;
+                    height: Theme.control-height + 4px;
+
+                    Lamp {
+                        icon: Icons.stream;
+                        text: App.stream-state == "live" ? @tr("LIVE") : App.stream-state == "connecting" ? @tr("CONNECTING") : App.stream-state == "reconnecting" ? @tr("RECONNECTING") : App.stream-state == "stopping" ? @tr("ENDING") : @tr("OFFLINE");
+                        detail: root.live ? App.stream-time : "";
+                        on: root.live;
+                        pending: root.streaming && !root.live;
+                    }
+                    if App.recording || App.recording-stopping: Lamp {
+                        icon: Icons.record;
+                        tone: "rec";
+                        text: App.recording-stopping ? @tr("SAVING") : App.recording-paused ? @tr("PAUSED") : @tr("REC");
+                        detail: App.recording ? App.recording-time : "";
+                        on: App.recording && !App.recording-stopping && !App.recording-paused;
+                        pending: App.recording-stopping || App.recording-paused;
+                    }
+                    if App.viewers != "" && !App.editing: ViewerCount { }
+                    // What the stream is called, and how it is doing: the
+                    // bitrate and lost frames while live, else the latest notice.
+                    if !App.editing: facts := Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        property <string> heading: App.channel-title != "" && App.twitch-connected ? (App.channel-category != "" ? App.channel-title + " · " + App.channel-category : App.channel-title) : "";
+                        property <bool> healthy: root.streaming && App.stream-health != "";
+                        property <string> status: self.healthy ? App.stream-health : App.notice;
+                        VerticalLayout {
+                            alignment: center;
+                            padding-left: Theme.space-xs;
+                            if facts.heading != "": Text {
+                                text: facts.heading;
+                                color: Theme.fg-primary;
+                                font-size: Theme.size-sm + 1px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            if facts.status != "" || facts.heading == "": Text {
+                                text: facts.status;
+                                color: Theme.fg-muted;
+                                font-family: facts.healthy ? Theme.family-mono : Theme.family-ui;
+                                font-size: Theme.size-sm;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    // Edit mode: how to move things, the panel library, the
+                    // arrangement, Reset and Done. It takes the texts' place, so the
+                    // dock area keeps its size.
+                    // Narrow (a small window, a big interface size), the
+                    // buttons show only their icons and the bar clips, so
+                    // nothing runs over the layout buttons (QA run 15).
+                    if App.editing: edit-bar := Rectangle {
+                        // From Rust (zoom.rs), not the layout: the bar's width
+                        // comes from its buttons.
+                        property <bool> tight: root.narrow;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        clip: true;
+                        background: Theme.accent.with-alpha(0.16);
+                        border-radius: Theme.radius-md;
+                        border-width: 1px;
+                        border-color: Theme.accent.with-alpha(0.5);
+                        HorizontalLayout {
+                            padding-left: Theme.space-sm;
+                            padding-right: 2px;
+                            padding-top: 2px;
+                            padding-bottom: 2px;
+                            spacing: Theme.space-sm;
+                            Button {
+                                height: Theme.control-height - 4px;
+                                text: root.library-open ? @tr("Hide the panel library") : @tr("Panel library");
+                                tooltip: edit-bar.tight || root.library-open ? self.text : "";
+                                icon: Icons.add;
+                                show-text: !root.library-open && !edit-bar.tight;
+                                checked: root.library-open;
+                                flat: true;
+                                clicked => {
+                                    root.library-open = !root.library-open;
+                                }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: 0px;
+                                visible: self.width > 48px;
+                                text: root.grid-mode && Os.mac ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: ⌃+Tab picks a panel, arrows move it, Shift+arrows resize.") : root.grid-mode ? @tr("Grab a panel anywhere to move it, pull an edge or corner to resize. Keys: Ctrl+Tab picks a panel, arrows move it, Shift+arrows resize.") : @tr("Drag a tab onto a highlighted spot. Switch to Grid to move panels freely.");
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-sm;
+                                // Top-aligned when it wraps past the bar: centred, it would show only the
+                                // middle line of a hint taller than the bar (QA F54).
+                                vertical-alignment: self.preferred-height > self.height ? TextVerticalAlignment.top : TextVerticalAlignment.center;
+                                // Hints wrap (concept §5.17): two lines fit the bar;
+                                // only what still doesn't is elided.
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                background: Theme.bg-panel;
+                                border-radius: Theme.radius-md;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                width: arrange-row.preferred-width;
+                                arrange-row := HorizontalLayout {
+                                    padding: 2px;
+                                    spacing: 2px;
+                                    Button {
+                                        height: Theme.control-height - 8px;
+                                        text: @tr("Grid");
+                                        icon: edit-bar.tight ? Icons.grid : "";
+                                        tooltip: edit-bar.tight ? self.text : "";
+                                        checked: root.grid-mode;
+                                        flat: true;
+                                        clicked => {
+                                            root.set-grid(true);
+                                        }
+                                    }
+                                    Button {
+                                        height: Theme.control-height - 8px;
+                                        text: @tr("Docked");
+                                        icon: edit-bar.tight ? Icons.dock : "";
+                                        tooltip: edit-bar.tight ? self.text : "";
+                                        checked: !root.grid-mode;
+                                        flat: true;
+                                        clicked => {
+                                            root.set-grid(false);
+                                        }
+                                    }
+                                }
+                            }
+                            Button {
+                                height: Theme.control-height - 4px;
+                                text: @tr("Theme: {} (click for the next one)", App.theme-name);
+                                tooltip: self.text;
+                                icon: Icons.theme;
+                                flat: true;
+                                clicked => {
+                                    App.next-theme();
+                                }
+                            }
+                            Button {
+                                height: Theme.control-height - 4px;
+                                text: @tr("Reset layout");
+                                tooltip: edit-bar.tight ? self.text : "";
+                                icon: Icons.reset;
+                                show-text: !edit-bar.tight;
+                                flat: true;
+                                clicked => {
+                                    root.reset-layout();
+                                }
+                            }
+                            Button {
+                                height: Theme.control-height - 4px;
+                                text: @tr("Done");
+                                icon: Icons.check;
+                                show-text: true;
+                                primary: true;
+                                clicked => {
+                                    root.set-editing(false);
+                                }
+                            }
+                        }
+                    }
+
+                    // A new version (src/updates.rs). It takes its room from the
+                    // texts and never comes while live.
+                    if !App.editing && UpdatesUi.offered: Button {
+                        text: @tr("Onyxcast {} is out", UpdatesUi.version);
+                        tooltip: self.text;
+                        icon: Icons.download;
+                        checked: true;
+                        clicked => {
+                            UpdatesUi.show();
+                        }
+                    }
+
+                    // Layout presets as one segmented control.
+                    Rectangle {
+                        background: Theme.bg-panel;
+                        border-radius: Theme.radius-md;
+                        border-width: Theme.hairline;
+                        border-color: Theme.border;
+                        width: presets-row.preferred-width;
+                        presets-row := HorizontalLayout {
+                            padding: 2px;
+                            spacing: 2px;
+                            for preset in root.presets: Button {
+                                height: Theme.control-height - 4px;
+                                text: preset.name;
+                                checked: preset.active;
+                                flat: true;
+                                clicked => {
+                                    root.choose-preset(preset.id);
+                                }
+                            }
+                        }
+                    }
+                    Button {
+                        icon: App.recording ? Icons.stop : Icons.record;
+                        show-text: !root.narrow;
+                        tooltip: root.narrow ? self.text : "";
+                        text: App.recording-stopping ? @tr("Saving…") : App.recording ? @tr("Stop rec") : @tr("Record");
+                        tone: App.recording && !App.recording-stopping ? "rec" : "";
+                        enabled: App.engine-ready && !App.recording-stopping;
+                        clicked => {
+                            if App.recording {
+                                App.stop-recording();
+                            } else {
+                                App.start-recording();
+                            }
+                        }
+                    }
                     Button {
                         icon: root.streaming ? Icons.stop : Icons.stream;
-                        show-text: true;
+                        show-text: !root.narrow;
+                        tooltip: self.show-text ? "" : self.text;
                         text: App.stream-state == "stopping" ? @tr("Ending…") : App.stream-state == "connecting" ? @tr("Cancel") : root.streaming ? @tr("End stream") : @tr("Go live");
                         primary: !root.streaming;
                         tone: root.streaming ? "live" : "";
@@ -1193,51 +960,242 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                    Button {
-                        icon: App.recording ? Icons.stop : Icons.record;
-                        show-text: true;
-                        text: App.recording-stopping ? @tr("Saving…") : App.recording ? @tr("Stop rec") : @tr("Record");
-                        tone: App.recording && !App.recording-stopping ? "rec" : "";
-                        enabled: App.engine-ready && !App.recording-stopping;
-                        clicked => {
-                            if App.recording {
-                                App.stop-recording();
-                            } else {
-                                App.start-recording();
-                            }
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+
+                    if root.shelf-task >= 0: Shelf {
+                        width: root.shelf-width;
+                        task: root.shelf-task;
+                        panels: root.shelf-panels;
+                        tabs: root.shelf-tabs;
+                        panel: root.shelf-panel;
+                        choose(panel) => {
+                            root.choose-shelf-panel(panel);
                         }
                     }
-                    Rectangle {
-                        width: Theme.hairline;
-                        background: Theme.border;
+                    if root.shelf-task >= 0: Splitter {
+                        width: Theme.space-sm;
+                        horizontal: true;
+                        moved(delta) => {
+                            root.shelf-resized(delta);
+                        }
                     }
-                    Lamp {
-                        icon: Icons.stream;
-                        text: App.stream-state == "live" ? @tr("LIVE") : App.stream-state == "connecting" ? @tr("CONNECTING") : App.stream-state == "reconnecting" ? @tr("RECONNECTING") : App.stream-state == "stopping" ? @tr("ENDING") : @tr("OFFLINE");
-                        detail: root.live ? App.stream-time : "";
-                        on: root.live;
-                        pending: root.streaming && !root.live;
-                    }
-                    if App.viewers != "": ViewerCount { }
-                    Lamp {
-                        icon: Icons.record;
-                        tone: "rec";
-                        text: App.recording-stopping ? @tr("SAVING") : App.recording-paused ? @tr("PAUSED") : @tr("REC");
-                        detail: App.recording ? App.recording-time : "";
-                        on: App.recording && !App.recording-stopping && !App.recording-paused;
-                        pending: App.recording-stopping || App.recording-paused;
-                    }
-                    // Bitrate, dropped frames: only while streaming. Else the
-                    // latest notice.
-                    Text {
+
+                    // --- Dock area -------------------------------------------------------------
+                    dock := Rectangle {
                         horizontal-stretch: 1;
-                        min-width: 0px;
-                        text: root.streaming && App.stream-health != "" ? App.stream-health : App.notice;
-                        color: Theme.fg-muted;
-                        font-family: root.streaming && App.stream-health != "" ? Theme.family-mono : Theme.family-ui;
-                        font-size: Theme.size-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
+                        changed width => {
+                            root.dock-resized();
+                        }
+                        changed height => {
+                            root.dock-resized();
+                        }
+
+                        // The raster everything snaps to, while editing the grid.
+                        if App.editing && root.grid-mode: Rectangle {
+                            for c in root.grid-cols + 1: Rectangle {
+                                x: parent.width * c / root.grid-cols - 0.5px;
+                                width: 1px;
+                                height: parent.height;
+                                background: Theme.fg-muted.with-alpha(mod(c, 4) == 0 ? 0.22 : 0.09);
+                            }
+                            for r in root.grid-rows + 1: Rectangle {
+                                y: parent.height * r / root.grid-rows - 0.5px;
+                                height: 1px;
+                                width: parent.width;
+                                background: Theme.fg-muted.with-alpha(mod(r, 4) == 0 ? 0.22 : 0.09);
+                            }
+                        }
+
+                        for group[index] in root.groups: DockGroup {
+                            boxed: App.editing && root.grid-mode;
+                            x: group.x;
+                            y: group.y;
+                            width: group.width;
+                            height: group.height;
+                            tabs: group.tabs;
+                            active: group.active;
+                            active-panel: group.active-panel;
+                            activate(tab) => {
+                                App.activate-tab(index, tab);
+                                // In docked edit mode a pressed tab picks its
+                                // group for the keyboard.
+                                if App.editing && !root.grid-mode {
+                                    root.selected-box = index;
+                                    keys.focus();
+                                }
+                            }
+                            close(panel) => {
+                                App.close-panel(panel);
+                            }
+                            float-or-dock => {
+                                App.float-or-dock(index);
+                            }
+                            drag(panel, x, y) => {
+                                App.tab-drag(panel, x, y);
+                            }
+                            drop(panel, x, y) => {
+                                App.tab-drop(panel, x, y);
+                            }
+                            drag-cancel => {
+                                App.tab-drag-cancel();
+                            }
+                        }
+
+                        // The focus ring of the docked group the keyboard moves,
+                        // just inside its edge (grid boxes draw their own).
+                        if App.editing && !root.grid-mode && root.selected-box >= 0 && root.selected-box < root.groups.length: Rectangle {
+                            x: root.groups[root.selected-box].x + 3px;
+                            y: root.groups[root.selected-box].y + 3px;
+                            width: max(0px, root.groups[root.selected-box].width - 6px);
+                            height: max(0px, root.groups[root.selected-box].height - 6px);
+                            border-radius: max(0px, Theme.radius-lg - 3px);
+                            border-width: 2px;
+                            border-color: Theme.focus;
+                        }
+
+                        for splitter[index] in root.splitters: Splitter {
+                            x: splitter.x;
+                            y: splitter.y;
+                            width: splitter.width;
+                            height: splitter.height;
+                            horizontal: splitter.horizontal;
+                            moved(delta) => {
+                                root.splitter-moved(index, delta);
+                            }
+                        }
+
+                        // In grid edit mode every group is a box to move and
+                        // resize; the panels underneath wait until Done.
+                        for group[index] in root.groups: GridEditBox {
+                            visible: App.editing && root.grid-mode && group.cells-w > 0;
+                            title: group.tabs.length == 0 ? "" : group.active < group.tabs.length ? group.tabs[group.active].title : "";
+                            tabs: group.tabs;
+                            icon: PanelIcons.of(group.active-panel.kind);
+                            cx: group.cells-x;
+                            cy: group.cells-y;
+                            cw: group.cells-w;
+                            ch: group.cells-h;
+                            cols: root.grid-cols;
+                            rows: root.grid-rows;
+                            cell-width: dock.width / root.grid-cols;
+                            cell-height: dock.height / root.grid-rows;
+                            check(x, y, w, h) => {
+                                return root.grid-check(index, x, y, w, h);
+                            }
+                            place(x, y, w, h) => {
+                                root.grid-place(index, x, y, w, h);
+                            }
+                            selected: index == root.selected-box;
+                            select => {
+                                root.selected-box = index;
+                                keys.focus();
+                            }
+                            cancels: root.box-cancels;
+                            hold(held) => {
+                                root.box-held = held;
+                            }
+                        }
+
+                        if root.groups.length == 0: Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: App.editing ? @tr("Drag a panel from the library onto the layout.") : Os.mac ? @tr("Every panel is hidden. Edit the layout (⌘E) to add some.") : @tr("Every panel is hidden. Edit the layout (Ctrl+E) to add some.");
+                            color: Theme.fg-muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        // Where the panel would go: an area, or a line between tabs.
+                        if App.drop-visible: DropHint { }
+
+                        // The panel library floats over the layout, so the layout
+                        // keeps the size it will have after Done. Folded, it is
+                        // the Panel library button in the top bar, so nothing
+                        // covers a group's tabs.
+                        if App.editing && root.library-open: Sidebar {
+                            x: Theme.space-sm;
+                            y: Theme.space-sm;
+                            height: parent.height - 2 * Theme.space-sm;
+                            open <=> root.library-open;
+                            panels: root.panel-list;
+                            categories: root.library-categories;
+                            open-panel(panel) => {
+                                root.open-panel(panel);
+                            }
+                            toggle(panel) => {
+                                root.toggle-panel(panel);
+                            }
+                            drag(panel, x, y) => {
+                                App.tab-drag(panel, x, y);
+                            }
+                            drop(panel, x, y) => {
+                                App.tab-drop(panel, x, y);
+                            }
+                            drag-cancel => {
+                                App.tab-drag-cancel();
+                            }
+                            move-panel(panel, name) => {
+                                root.library-move(panel, name);
+                            }
+                            panel-menu(panel, key) => {
+                                root.library-panel-menu(panel, key);
+                            }
+                            rename-category(from, to) => {
+                                root.library-rename(from, to);
+                            }
+                            add-category => {
+                                root.library-add();
+                            }
+                            delete-category(name) => {
+                                root.library-delete(name);
+                            }
+                            edit-browser-dock(slot) => {
+                                App.edit-browser-dock(slot);
+                            }
+                            import-browser-docks => {
+                                App.import-obs-docks();
+                            }
+                            export-browser-docks => {
+                                App.export-obs-docks();
+                            }
+                        }
+
+                        // Dropping here opens the panel in its own window: the
+                        // only way a drag floats a panel.
+                        if App.dragging: Rectangle {
+                            // ui size must match FLOAT_TARGET in src/docking.rs.
+                            width: 230px;
+                            height: 40px;
+                            x: (parent.width - self.width) / 2;
+                            y: 10px;
+                            border-radius: self.height / 2;
+                            background: root.float-hot ? Theme.accent : Theme.bg-raised;
+                            border-width: Theme.hairline;
+                            border-color: root.float-hot ? Theme.accent : Theme.border;
+                            drop-shadow-blur: 18px;
+                            drop-shadow-offset-y: 6px;
+                            drop-shadow-color: #00000080;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: Theme.space-sm;
+                                Text {
+                                    text: Icons.float;
+                                    font-family: Theme.family-icon;
+                                    font-size: Theme.size-md;
+                                    color: root.float-hot ? Theme.fg-on-accent : Theme.fg-muted;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: @tr("Open in its own window");
+                                    font-weight: 600;
+                                    color: root.float-hot ? Theme.fg-on-accent : Theme.fg-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
                 }
             }

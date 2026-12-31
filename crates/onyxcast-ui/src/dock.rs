@@ -56,7 +56,8 @@ impl Arrange {
 
 /// What a panel is for. Themes give each kind a colour; the order is that
 /// of `Tokens::kinds`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Purpose {
     Stream,
     Picture,
@@ -64,6 +65,32 @@ pub enum Purpose {
     Community,
     Extras,
     Watching,
+}
+
+impl Purpose {
+    pub const ALL: [Self; 6] = [
+        Self::Stream,
+        Self::Picture,
+        Self::Sound,
+        Self::Community,
+        Self::Extras,
+        Self::Watching,
+    ];
+}
+
+/// The shelf's width in logical pixels: at first, and its limits.
+pub const SHELF_WIDTH: f32 = 320.0;
+const SHELF_LIMITS: (f32, f32) = (240.0, 640.0);
+
+/// The column beside the task rail (§5.2): the panels of one task that have
+/// no place in the layout, one at a time. Opening one changes nothing about
+/// the layout, so it also works while that is locked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shelf {
+    pub task: Purpose,
+    /// The shown panel; none if the layout has all of the task's panels.
+    #[serde(flatten)]
+    pub group: Tabs,
 }
 
 /// A place on the grid, in cells.
@@ -768,6 +795,12 @@ pub struct Layout {
     /// that (src/zoom.rs) rather than squeezing the panels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub designed: Option<[f32; 2]>,
+    /// The shelf's width, once the user changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf_width: Option<f32>,
+    /// The open shelf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<Shelf>,
 }
 
 fn schema() -> u32 {
@@ -784,6 +817,8 @@ pub enum GroupRef {
     Floating(usize, Vec<usize>),
     /// An index into [`Layout::grid`].
     Grid(usize),
+    /// The shelf beside the task rail.
+    Shelf,
 }
 
 /// Where in (or next to) a group a dropped panel goes.
@@ -883,6 +918,8 @@ impl Layout {
             grid: Vec::new(),
             floating: Vec::new(),
             designed: None,
+            shelf_width: None,
+            shelf: None,
         }
     }
 
@@ -920,6 +957,9 @@ impl Layout {
                 }
             }
         }
+        if self.shelf_panel() == Some(panel) {
+            return Some(GroupRef::Shelf);
+        }
         (self.floating.iter().enumerate())
             .find_map(|(i, f)| find_in(&f.root, panel).map(|path| GroupRef::Floating(i, path)))
     }
@@ -953,6 +993,7 @@ impl Layout {
                 }
             }
             GroupRef::Grid(index) => self.grid.get(*index).map(|g| &g.group),
+            GroupRef::Shelf => self.shelf.as_ref().map(|s| &s.group),
         }
     }
 
@@ -969,7 +1010,50 @@ impl Layout {
                 }
             }
             GroupRef::Grid(index) => self.grid.get_mut(*index).map(|g| &mut g.group),
+            GroupRef::Shelf => self.shelf.as_mut().map(|s| &mut s.group),
         }
+    }
+
+    /// The panel on the shelf.
+    pub fn shelf_panel(&self) -> Option<PanelId> {
+        self.shelf.as_ref()?.group.active_panel()
+    }
+
+    /// Opens the shelf for `task`, with `panel` on it unless that has a
+    /// place in the layout or a window of its own.
+    pub fn open_shelf(&mut self, task: Purpose, panel: Option<PanelId>) {
+        self.shelf = None;
+        let group = Tabs::new(
+            (panel.into_iter())
+                .filter(|&p| !self.is_open(p))
+                .collect::<Vec<_>>(),
+        );
+        self.shelf = Some(Shelf { task, group });
+        self.normalize();
+    }
+
+    /// The shelf's width, 0 while it is closed. Never less than its panel
+    /// needs.
+    pub fn shelf_width(&self) -> f32 {
+        if self.shelf.is_none() {
+            return 0.0;
+        }
+        let (low, high) = SHELF_LIMITS;
+        let width = self.shelf_width.unwrap_or(SHELF_WIDTH);
+        let need = self.shelf_panel().map_or(0.0, |p| p.min_size().0);
+        if width.is_finite() {
+            width
+        } else {
+            SHELF_WIDTH
+        }
+        .clamp(low, high)
+        .max(need)
+    }
+
+    /// Makes the shelf `delta` logical pixels wider.
+    pub fn resize_shelf(&mut self, delta: f32) {
+        let (low, high) = SHELF_LIMITS;
+        self.shelf_width = Some((self.shelf_width() + delta).clamp(low, high).round());
     }
 
     /// Shows the tab at `index` in `group`.
@@ -1509,7 +1593,7 @@ impl Layout {
                 let place = match self.find(anchor) {
                     Some(GroupRef::Docked(path)) => self.root.as_mut().map(|root| (root, path)),
                     Some(GroupRef::Floating(i, path)) => Some((&mut self.floating[i].root, path)),
-                    Some(GroupRef::Grid(_)) | None => None,
+                    Some(GroupRef::Grid(_) | GroupRef::Shelf) | None => None,
                 };
                 let Some((root, path)) = place else {
                     // The anchor is gone: dock at the edge.
@@ -1880,6 +1964,14 @@ impl Layout {
         match self.arrange {
             Arrange::Docked => self.root = self.root.take().and_then(|r| normalize(r, &mut seen)),
             Arrange::Grid => self.normalize_grid(&mut seen),
+        }
+        // The shelf only has what the layout doesn't, and one panel.
+        if let Some(shelf) = &mut self.shelf {
+            shelf.group.tabs.truncate(1);
+            dedupe(&mut shelf.group, &mut seen);
+            if let Some(panel) = shelf.group.active_panel() {
+                shelf.task = panel.purpose();
+            }
         }
         let shown = seen.len();
         self.floating.retain_mut(|f| {
@@ -4452,5 +4544,89 @@ mod tests {
         for group in layout.frame(default_area()).groups {
             assert!(group.rect.height >= MIN_GROUP, "{group:?}");
         }
+    }
+
+    /// The shelf shows what the layout doesn't have, one panel at a time,
+    /// and never changes where the others are.
+    #[test]
+    fn the_shelf_leaves_the_layout_alone() {
+        for arrange in [Arrange::Docked, Arrange::Grid] {
+            let mut layout = crate::layouts::Presets::built_in("streaming").unwrap();
+            let area = Rect::new(0.0, 0.0, DEFAULT_AREA.0, DEFAULT_AREA.1);
+            layout.set_arrange(arrange, area);
+            let before = layout.frame(area);
+            assert_eq!(layout.shelf_width(), 0.0);
+
+            layout.open_shelf(Purpose::Sound, Some(PanelId::Soundboard));
+            assert_eq!(layout.find(PanelId::Soundboard), Some(GroupRef::Shelf));
+            assert!(layout.is_shown(PanelId::Soundboard));
+            assert_eq!(layout.shelf_width(), SHELF_WIDTH);
+            // Saved and loaded.
+            assert_eq!(
+                Layout::from_toml(&layout.to_toml()).unwrap().shelf,
+                layout.shelf
+            );
+
+            // The next panel takes its place.
+            layout.open_shelf(Purpose::Picture, Some(PanelId::Camera));
+            assert!(!layout.is_open(PanelId::Soundboard));
+            assert_eq!(layout.shelf_panel(), Some(PanelId::Camera));
+
+            // What has a place stays there; the shelf is open, but empty.
+            layout.open_shelf(Purpose::Sound, Some(PanelId::Mixer));
+            assert_eq!(layout.shelf_panel(), None);
+            assert_eq!(layout.shelf.as_ref().unwrap().task, Purpose::Sound);
+            assert!(!matches!(
+                layout.find(PanelId::Mixer),
+                Some(GroupRef::Shelf)
+            ));
+            assert_eq!(layout.frame(area), before);
+
+            // Switching the arrangement keeps it on the shelf only.
+            layout.open_shelf(Purpose::Picture, Some(PanelId::Camera));
+            let other = if arrange == Arrange::Grid {
+                Arrange::Docked
+            } else {
+                Arrange::Grid
+            };
+            layout.set_arrange(other, area);
+            assert_eq!(layout.find(PanelId::Camera), Some(GroupRef::Shelf));
+            layout.set_arrange(arrange, area);
+            assert_eq!(layout.frame(area), before);
+        }
+    }
+
+    #[test]
+    fn from_the_shelf_into_the_layout() {
+        let mut layout = crate::layouts::Presets::built_in("streaming").unwrap();
+        layout.open_shelf(Purpose::Picture, Some(PanelId::Camera));
+        layout.move_panel(PanelId::Camera, Target::Edge(Zone::Right));
+        assert!(matches!(
+            layout.find(PanelId::Camera),
+            Some(GroupRef::Docked(_))
+        ));
+        assert_eq!(layout.shelf_panel(), None);
+
+        // Into its own window.
+        layout.open_shelf(Purpose::Sound, Some(PanelId::Soundboard));
+        layout.float_group(&GroupRef::Shelf, Rect::new(10.0, 10.0, 300.0, 300.0));
+        assert!(matches!(
+            layout.find(PanelId::Soundboard),
+            Some(GroupRef::Floating(..))
+        ));
+
+        // The width has limits, and grows for a panel that needs more.
+        layout.open_shelf(Purpose::Extras, None);
+        layout.resize_shelf(-1000.0);
+        assert_eq!(layout.shelf_width(), 240.0);
+        layout.open_shelf(Purpose::Watching, Some(PanelId::WatchPlayer));
+        assert_eq!(layout.shelf_width(), PanelId::WatchPlayer.min_size().0);
+        // A file edited by hand: a panel twice.
+        let text = layout.to_toml().replace("watch-player", "preview");
+        let layout = Layout::from_toml(&text).unwrap();
+        assert!(matches!(
+            layout.find(PanelId::Preview),
+            Some(GroupRef::Docked(_))
+        ));
     }
 }
