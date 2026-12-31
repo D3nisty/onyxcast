@@ -300,8 +300,10 @@ export component PreviewPanel inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                // No single letters: whole or at least the start of it.
-                visible: self.width > 110px;
+                // The general hint only whole. What the pointed-at button would
+                // undo, or a mode that is on, also with its end cut.
+                property <bool> matters: root.drawing || root.undo-hint != "" || root.redo-hint != "" || root.recording-view || root.lock-preview || root.crop-mode;
+                visible: self.width >= self.preferred-width || (self.matters && self.width > 110px);
                 text: root.drawing && root.drawing-tip != "" ? root.drawing-tip : root.drawing ? (root.studio ? @tr("Draw on the live side, your viewers see it · Esc: stop") : @tr("Draw with the mouse, your viewers see it · Esc: stop")) : root.undo-hint != "" ? root.undo-hint : root.redo-hint != "" ? root.redo-hint : root.recording-view ? @tr("This is the recording's picture, not the stream's") : root.lock-preview ? @tr("Locked: click to select, nothing moves") : root.crop-mode ? @tr("Drag a side in to cut it off · Alt: resize") : @tr("Drag to move, corners and edges to resize · Alt: crop");
                 color: Theme.fg-muted;
                 font-size: Theme.size-sm;
