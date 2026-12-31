@@ -1,5 +1,5 @@
-# The default theme: Onyx Night. Midnight blue and calm; colour appears
-# only where something is on (live, recording, the selection). The id stays
+# Onyx Night, the default until Onyx Cards. Midnight blue and calm; colour
+# appears only where something is on (live, recording, the selection). The id stays
 # "onyx-dark" so saved settings and user themes that extend it keep working.
 [theme]
 id      = "onyx-dark"

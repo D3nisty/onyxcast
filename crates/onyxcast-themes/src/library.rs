@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::tokens::{Kind, SCHEMA, Tokens, Value, kind_of};
 
 /// The theme used when none is chosen or the chosen one is missing.
-pub const DEFAULT_THEME: &str = "onyx-dark";
+pub const DEFAULT_THEME: &str = "onyx-cards";
 /// Every inheritance chain ends here, so every token always has a value.
 pub const ROOT_THEME: &str = "base-dark";
 /// How many `extends` steps a chain may take.
@@ -484,6 +484,10 @@ mod tests {
                         info.id
                     );
                 }
+            }
+            for bg in [t.bg_app, t.bg_panel, t.bg_raised] {
+                let ratio = t.accent_text().contrast(bg);
+                assert!(ratio >= 4.5, "{}: accent text is {ratio:.2}:1", info.id);
             }
             let ratio = t.fg_on_accent.contrast(t.accent);
             assert!(

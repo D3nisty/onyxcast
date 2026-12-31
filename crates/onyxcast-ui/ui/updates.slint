@@ -33,16 +33,12 @@ component SkipButton inherits Button {
 export component UpdatesSection inherits VerticalLayout {
     // A narrow window: the buttons one under the other.
     in property <bool> stacked;
+    // The card's explanations are open.
+    in property <bool> help;
     property <bool> show-notes;
 
     spacing: Theme.space-sm;
 
-    Text {
-        text: @tr("NEW VERSIONS");
-        color: Theme.fg-muted;
-        font-size: Theme.size-sm;
-        font-weight: 600;
-    }
     Toggle {
         text: @tr("Look for a new version once a day");
         checked <=> UpdatesUi.check;
@@ -50,7 +46,7 @@ export component UpdatesSection inherits VerticalLayout {
             UpdatesUi.check-changed();
         }
     }
-    Note {
+    if root.help: Note {
         text: @tr("This asks GitHub, where Onyxcast is published, and says nothing but the app's name. Nothing is downloaded or installed by itself.");
     }
     HorizontalLayout {

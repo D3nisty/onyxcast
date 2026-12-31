@@ -133,12 +133,20 @@ pub(crate) fn fill_backup(shell: &Shell) {
     with_window(shell, |w| w.set_backup_waits(crate::backup::waits().into()));
 }
 
+/// The place of `name` in a drop-down list of `names`, -1 for none.
+fn index_in(names: &[String], name: &str) -> i32 {
+    (names.iter())
+        .position(|n| n == name)
+        .map_or(-1, |i| i as i32)
+}
+
 fn fill_collections(shell: &Shell, w: &SettingsWindow) {
     let current = shell.collection.borrow().clone();
     let mut names = shell.collections.list();
     if !names.contains(&current) {
         names.push(current.clone());
     }
+    w.set_collection_index(index_in(&names, &current));
     let names: Vec<slint::SharedString> = names.into_iter().map(Into::into).collect();
     w.set_collections(ModelRc::from(Rc::new(VecModel::from(names))));
     w.set_collection(current.as_str().into());
@@ -1232,8 +1240,9 @@ fn fill(shell: &Shell, w: &SettingsWindow) {
     w.set_meter_rate(rate.to_string().into());
     let name = shell.profile_name.borrow().clone();
     let p = shell.profile.borrow();
-    let profiles: Vec<slint::SharedString> =
-        shell.profiles.list().into_iter().map(Into::into).collect();
+    let profiles = shell.profiles.list();
+    w.set_profile_index(index_in(&profiles, &name));
+    let profiles: Vec<slint::SharedString> = profiles.into_iter().map(Into::into).collect();
     w.set_profiles(ModelRc::from(Rc::new(VecModel::from(profiles))));
     w.set_profile(name.as_str().into());
     w.set_new_profile_name("".into());

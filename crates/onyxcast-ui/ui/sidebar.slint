@@ -398,7 +398,7 @@ component PanelRow inherits Rectangle {
                     Text {
                         x: Theme.space-sm;
                         text: name;
-                        color: name == root.entry.category ? Theme.accent : Theme.fg-primary;
+                        color: name == root.entry.category ? Theme.accent-text : Theme.fg-primary;
                         font-weight: name == root.entry.category ? 700 : 400;
                         vertical-alignment: center;
                     }
@@ -512,7 +512,7 @@ component AddRow inherits Rectangle {
         Text {
             text: root.icon;
             font-family: Theme.family-icon;
-            color: Theme.accent;
+            color: Theme.accent-text;
             vertical-alignment: center;
             accessible-role: none;
         }
@@ -569,12 +569,11 @@ export component Sidebar inherits Rectangle {
             padding-left: Theme.space-sm;
             Text {
                 horizontal-stretch: 1;
-                text: @tr("PANEL LIBRARY");
+                text: @tr("Panel library");
                 overflow: elide;
                 color: Theme.fg-primary;
-                font-size: Theme.size-sm;
-                font-weight: 700;
-                letter-spacing: 1.2px;
+                font-size: Theme.size-md;
+                font-weight: 600;
                 vertical-alignment: center;
             }
             RowButton {

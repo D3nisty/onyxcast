@@ -16,7 +16,7 @@ pub use onyxcast_i18n::LanguageSetting;
 
 /// The settings file format this build writes. Older files are migrated
 /// forward when loaded.
-pub const SETTINGS_SCHEMA: u32 = 1;
+pub const SETTINGS_SCHEMA: u32 = 2;
 
 /// The smallest and largest interface size, in percent.
 pub const UI_SCALE_MIN: u32 = 50;
@@ -1388,6 +1388,11 @@ impl Settings {
                         settings.schema
                     );
                 }
+                // Onyx Cards became the default theme with schema 2. Who had the
+                // old default sees it once; choosing Onyx Night again stays.
+                if settings.schema < 2 && settings.theme.as_deref() == Some("onyx-dark") {
+                    settings.theme = None;
+                }
                 settings.schema = SETTINGS_SCHEMA;
                 settings
             }
@@ -1503,6 +1508,13 @@ mod tests {
         // Unknown keys and a missing schema are fine.
         std::fs::write(&path, "theme = \"x\"\nfuture = 1\n").unwrap();
         assert_eq!(Settings::load(&path).theme.as_deref(), Some("x"));
+        // The old default theme gives way to the new one once.
+        std::fs::write(&path, "schema = 1\ntheme = \"onyx-dark\"\n").unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
+        std::fs::write(&path, "schema = 1\ntheme = \"base-light\"\n").unwrap();
+        assert_eq!(Settings::load(&path).theme.as_deref(), Some("base-light"));
+        std::fs::write(&path, "schema = 2\ntheme = \"onyx-dark\"\n").unwrap();
+        assert_eq!(Settings::load(&path).theme.as_deref(), Some("onyx-dark"));
         // Hotkeys and audio state round-trip.
         let mut settings = Settings::default();
         settings.hotkeys.toggle_stream = Some("Ctrl+Shift+F9".into());

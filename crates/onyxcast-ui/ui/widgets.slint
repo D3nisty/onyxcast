@@ -223,14 +223,15 @@ export component Button inherits Rectangle {
     // copies made up most of the program's generated code.
     face := Rectangle {
         border-radius: Theme.radius-md;
-        border-width: focus.has-focus ? 2px : 0px;
-        border-color: Theme.focus;
+        border-width: focus.has-focus ? 2px : root.checked && Theme.plates && !root.filled && !root.on-plate ? 1px : 0px;
+        border-color: focus.has-focus ? Theme.focus : Theme.accent-text;
         background: root.filled
             ? (touch.pressed ? root.fill.darker(0.2) : touch.has-hover ? root.fill.brighter(0.12) : root.fill)
             : root.on-plate && Theme.plates
                 ? Theme.fg-on-accent.with-alpha(touch.pressed ? 0.3 : touch.has-hover ? 0.2 : root.checked ? 0.14 : 0)
             : root.checked
-                ? Theme.accent.with-alpha(touch.has-hover ? 0.38 : 0.28)
+                // With plates the raised buttons beside it have a colour too.
+                ? Theme.accent.with-alpha((touch.has-hover ? 0.38 : 0.28) + (Theme.plates ? 0.3 : 0))
                 : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.flat ? transparent : Theme.bg-raised;
         opacity: root.enabled ? 1 : 0.45;
 
@@ -754,7 +755,7 @@ export component ListRow inherits Rectangle {
             text: Icons.check;
             font-family: Theme.family-icon;
             font-size: Theme.size-sm;
-            color: Theme.accent;
+            color: Theme.accent-text;
             vertical-alignment: center;
             accessible-role: none;
         }
@@ -1220,4 +1221,116 @@ export component FormRow inherits HorizontalLayout {
         overflow: elide;
     }
     @children
+}
+
+// Settings that belong together (docs/concept.md §5.3): a card with its name
+// on a plate in the top left corner, in the colour of its purpose
+// (`Theme.kinds`). Themes without plates write the name plainly. With
+// `explains`, a question mark in the top right corner shows and hides the
+// explanations: the card's children look at `help`.
+export component Card inherits VerticalLayout {
+    in property <string> title;
+    in property <int> kind;
+    in property <bool> explains;
+    in-out property <bool> help;
+    // Off: takes no room. Its children must be gone, too.
+    in property <bool> shown: true;
+    // How far below the card's top its children's places count from.
+    out property <length> inset: root.shown ? root.head + 2px : 0px;
+    // Without the room below it.
+    out property <length> card-height: frame.height;
+
+    property <length> head: max(Theme.row-height, Theme.control-height);
+    property <color> tint: Theme.kinds[root.kind];
+
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    padding-bottom: root.shown ? Theme.space-md : 0px;
+
+    frame := Rectangle {
+        background: root.shown ? Theme.bg-panel : transparent;
+        border-radius: Theme.radius-lg;
+        border-width: !root.shown ? 0px : Theme.plates ? 2px : Theme.hairline;
+        border-color: Theme.plates ? root.tint.mix(Theme.bg-panel, 0.36) : Theme.border;
+
+        VerticalLayout {
+            padding: root.shown ? 2px : 0px;
+            if root.shown: HorizontalLayout {
+                height: root.head;
+                padding-right: Theme.space-xs;
+                plate := Rectangle {
+                    horizontal-stretch: 0;
+                    background: Theme.plates ? root.tint : transparent;
+                    border-top-left-radius: Theme.radius-lg - 2px;
+                    border-bottom-right-radius: Theme.radius-md;
+                    HorizontalLayout {
+                        padding-left: Theme.space-md;
+                        padding-right: Theme.space-md;
+                        Text {
+                            text: root.title;
+                            color: Theme.plates ? Theme.on-kinds[root.kind] : Theme.fg-primary;
+                            font-size: Theme.size-md;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if root.explains: VerticalLayout {
+                    alignment: center;
+                    help-button := Rectangle {
+                        width: self.height;
+                        height: Theme.size-md + 9px;
+                        border-radius: self.height / 2;
+                        border-width: help-focus.has-focus ? 2px : max(1px, Theme.hairline);
+                        border-color: help-focus.has-focus ? Theme.focus : root.help ? Theme.accent : Theme.fg-muted;
+                        background: root.help ? Theme.accent : help-touch.has-hover ? Theme.bg-raised : transparent;
+                        accessible-role: button;
+                        accessible-label: @tr("Explain “{}”", root.title);
+                        accessible-checkable: true;
+                        accessible-checked: root.help;
+                        accessible-action-default => {
+                            root.help = !root.help;
+                        }
+                        Text {
+                            text: "?";
+                            color: root.help ? Theme.fg-on-accent : help-touch.has-hover ? Theme.fg-primary : Theme.fg-muted;
+                            font-size: Theme.size-sm;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                        help-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                help-focus.focus();
+                                root.help = !root.help;
+                            }
+                        }
+                        help-focus := FocusScope {
+                            focus-on-click: false;
+                            key-pressed(event) => {
+                                if event.text == " " || event.text == "\n" {
+                                    root.help = !root.help;
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                padding: root.shown ? Theme.space-md : 0px;
+                padding-top: root.shown ? Theme.space-sm + 2px : 0px;
+                spacing: root.shown ? Theme.space-sm : 0px;
+                @children
+            }
+        }
+    }
 }

@@ -69,6 +69,11 @@ impl Themes {
         resolved
     }
 
+    /// The theme `id` as it would look, without switching to it.
+    pub(crate) fn preview(&self, id: &str) -> Resolved {
+        self.library.resolve(id)
+    }
+
     /// Switches to the next theme in the library.
     pub(crate) fn next(&mut self) -> Resolved {
         let themes = self.library.themes();
@@ -223,6 +228,7 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_fg_muted(color(t.fg_muted));
     g.set_fg_on_accent(color(t.fg_on_accent));
     g.set_accent(color(t.accent));
+    g.set_accent_text(color(t.accent_text()));
     g.set_live(color(t.live));
     g.set_rec(color(t.rec));
     g.set_fg_on_live(color(text_on(t, t.live)));

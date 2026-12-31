@@ -92,7 +92,7 @@ component EditChip inherits Rectangle {
             text: PanelIcons.of(root.panel.kind);
             font-family: Theme.family-icon;
             font-size: Theme.size-sm;
-            color: Theme.accent;
+            color: Theme.accent-text;
             vertical-alignment: center;
             accessible-role: none;
         }
@@ -264,7 +264,7 @@ component GridEditBox inherits Rectangle {
             text: root.icon;
             font-family: Theme.family-icon;
             font-size: Theme.size-lg + 6px;
-            color: !root.ok ? Theme.live : Theme.accent;
+            color: !root.ok ? Theme.live : Theme.accent-text;
             horizontal-alignment: center;
         }
         if root.show-title: Text {
@@ -448,7 +448,7 @@ component DragGhost inherits Rectangle {
             Text {
                 text: PanelIcons.of(App.drag-panel.kind);
                 font-family: Theme.family-icon;
-                color: Theme.accent;
+                color: Theme.accent-text;
                 vertical-alignment: center;
             }
             Text {

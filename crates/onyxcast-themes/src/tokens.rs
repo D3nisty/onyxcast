@@ -18,6 +18,18 @@ impl Color {
         Self { r, g, b, a: 255 }
     }
 
+    /// This colour with `part` (0 to 1) of `other` mixed in.
+    fn mix(self, other: Self, part: f32) -> Self {
+        let mix =
+            |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * part).round() as u8;
+        Self {
+            r: mix(self.r, other.r),
+            g: mix(self.g, other.g),
+            b: mix(self.b, other.b),
+            a: self.a,
+        }
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         let hex = text.strip_prefix('#')?;
         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -399,6 +411,19 @@ impl Tokens {
             self.kind_extras,
             self.kind_watching,
         ]
+    }
+
+    /// The accent for text and glyphs: moved towards `fg.primary` just as far
+    /// as it takes to read at 4.5:1 on the three backgrounds.
+    pub fn accent_text(&self) -> Color {
+        (0..=20u8)
+            .map(|step| self.accent.mix(self.fg_primary, f32::from(step) / 20.0))
+            .find(|c| {
+                [self.bg_app, self.bg_panel, self.bg_raised]
+                    .iter()
+                    .all(|bg| c.contrast(*bg) >= 4.5)
+            })
+            .unwrap_or(self.fg_primary)
     }
 
     /// The text colour that reads best on `fill`.

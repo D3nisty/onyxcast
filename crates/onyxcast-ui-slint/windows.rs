@@ -16,6 +16,19 @@ pub fn compile(entry: &str) {
         .with_style("fluent".into())
         .with_bundled_translations(Path::new(&catalogs).join(name))
         .with_default_translation_context(slint_build::DefaultTranslationContext::None);
-    slint_build::compile_with_config(Path::new("../onyxcast-ui/ui").join(entry), config)
-        .unwrap_or_else(|error| panic!("compiling ui/{entry}: {error}"));
+    let file = Path::new("../onyxcast-ui/ui").join(entry);
+    // The compiler follows what depends on what by recursion, and a long
+    // window (the settings) is too deep for the 1 MB Windows gives `main`.
+    let compiled = std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            slint_build::compile_with_config(file, config).map_err(|error| error.to_string())
+        })
+        .expect("a thread for the compiler")
+        .join();
+    match compiled {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => panic!("compiling ui/{entry}: {error}"),
+        Err(_) => panic!("compiling ui/{entry}: the compiler panicked, see above"),
+    }
 }

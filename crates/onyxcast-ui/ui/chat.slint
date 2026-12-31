@@ -32,7 +32,7 @@ component ChatPiece inherits HorizontalLayout {
     }
     if root.token.frames.length == 0: Text {
         text: root.token.text;
-        color: root.token.badge ? Theme.accent : Theme.fg-primary;
+        color: root.token.badge ? Theme.accent-text : Theme.fg-primary;
         font-size: root.token.badge ? root.text-size * 0.85 : root.text-size;
         font-weight: root.token.badge ? 600 : 400;
         overflow: elide;
@@ -540,7 +540,7 @@ component ChatMessage inherits Rectangle {
                     : Icons.info;
                 font-family: Theme.family-icon;
                 font-size: root.text-size * 0.9;
-                color: Theme.accent;
+                color: Theme.accent-text;
                 horizontal-stretch: 0;
                 accessible-role: none;
             }

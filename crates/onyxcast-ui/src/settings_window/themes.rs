@@ -12,7 +12,7 @@ use onyxcast_i18n::{tr, tr_noop};
 use onyxcast_themes::{Color, MeterStyle, Resolved, Scheme, Tokens, all_families};
 use slint::{Model, ModelRc, VecModel};
 
-use crate::{SettingsWindow, Shell, ThemeColorRow, ThemeNumberRow, defer};
+use crate::{SettingsWindow, Shell, ThemeColorRow, ThemeLook, ThemeNumberRow, defer};
 
 type ColorSlot = fn(&mut Tokens) -> &mut Color;
 type NumberSlot = fn(&mut Tokens) -> &mut f32;
@@ -127,14 +127,45 @@ fn number_row(label: &str, value: f32, min: f32, max: f32) -> ThemeNumberRow {
     }
 }
 
+/// What a theme's small picture shows.
+fn look(name: &str, t: &Tokens) -> ThemeLook {
+    ThemeLook {
+        name: name.into(),
+        app: slint_color(t.bg_app),
+        panel: slint_color(t.bg_panel),
+        raised: slint_color(t.bg_raised),
+        text: slint_color(t.fg_primary),
+        accent: slint_color(t.accent),
+        border: slint_color(t.border),
+        plates: t.panel_plates,
+        first: slint_color(t.kind_picture),
+        second: slint_color(t.kind_sound),
+        third: slint_color(t.kind_community),
+        corner: t.radius_lg,
+    }
+}
+
+/// Paints the current theme's picture again, after an edit.
+fn show_look(shell: &Shell, w: &SettingsWindow) {
+    let looks = w.get_theme_looks();
+    if let Ok(row) = usize::try_from(w.get_theme_index())
+        && row < looks.row_count()
+    {
+        let theme = shell.theme.borrow();
+        looks.set_row_data(row, look(&theme.info.name, &theme.tokens));
+    }
+}
+
 /// Shows the themes, the current one and, for a user theme, its tokens.
 pub(super) fn fill(shell: &Shell, w: &SettingsWindow) {
     let themes = shell.themes.borrow();
     let list = themes.list();
     let theme = shell.theme.borrow();
     let id = &theme.info.id;
-    let names: Vec<slint::SharedString> = list.iter().map(|t| t.name.as_str().into()).collect();
-    w.set_theme_names(ModelRc::from(Rc::new(VecModel::from(names))));
+    let looks: Vec<ThemeLook> = (list.iter())
+        .map(|t| look(&t.name, &themes.preview(&t.id).tokens))
+        .collect();
+    w.set_theme_looks(ModelRc::from(Rc::new(VecModel::from(looks))));
     let index = list
         .iter()
         .position(|t| &t.id == id)
@@ -193,10 +224,7 @@ pub(super) fn connect(w: &SettingsWindow) {
                 shell.each_app(|app| app.set_theme_name(label.as_str().into()));
                 super::with_window(shell, |w| {
                     w.set_theme_name(label.as_str().into());
-                    let list = shell.themes.borrow().list();
-                    let names: Vec<slint::SharedString> =
-                        list.iter().map(|t| t.name.as_str().into()).collect();
-                    w.set_theme_names(ModelRc::from(Rc::new(VecModel::from(names))));
+                    show_look(shell, w);
                 });
             }
         });
@@ -373,6 +401,7 @@ fn edit(shell: &Shell, change: impl FnOnce(&mut Tokens)) {
     resolved.diagnostics.clear();
     save(shell, &resolved, false);
     crate::apply_theme(shell, resolved);
+    super::with_window(shell, |w| show_look(shell, w));
 }
 
 /// Writes `resolved` to its file; says why not in the window.

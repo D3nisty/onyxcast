@@ -164,7 +164,7 @@ component Showcase inherits Rectangle {
                 height: parent.height - 7px;
                 text: Icons.globe;
                 font-size: parent.height * 0.4;
-                color: Theme.accent;
+                color: Theme.accent-text;
             }
         }
     }
@@ -472,7 +472,7 @@ component Showcase inherits Rectangle {
                 height: parent.height;
                 text: track.on ? Icons.play : Icons.file;
                 font-family: Theme.family-icon;
-                color: track.on ? Theme.accent : Theme.fg-muted;
+                color: track.on ? Theme.accent-text : Theme.fg-muted;
                 font-size: root.h * 0.08;
                 vertical-alignment: center;
             }
@@ -878,7 +878,7 @@ component Showcase inherits Rectangle {
                 Glyph {
                     text: Icons.heart;
                     font-size: Theme.size-lg;
-                    color: Theme.accent;
+                    color: Theme.accent-text;
                 }
                 Text {
                     text: newest.names[min(2, floor(root.t * 3))];
@@ -1231,7 +1231,7 @@ component Step inherits HorizontalLayout {
             background: Theme.accent.with-alpha(0.22);
             Text {
                 text: root.number;
-                color: Theme.accent;
+                color: Theme.accent-text;
                 font-weight: 700;
                 font-size: Theme.size-sm;
                 accessible-role: none;
@@ -1450,7 +1450,7 @@ export component AddSourceWindow inherits Window {
                             background: Theme.accent.with-alpha(0.18);
                             chip := Text {
                                 text: root.current.category;
-                                color: Theme.accent;
+                                color: Theme.accent-text;
                                 font-size: Theme.size-sm;
                                 font-weight: 600;
                             }
@@ -1463,7 +1463,7 @@ export component AddSourceWindow inherits Window {
                     wrap: word-wrap;
                 }
                 if root.scene-kind: Heading {
-                    text: @tr("WHICH SCENE");
+                    text: @tr("Which scene");
                 }
                 if root.scene-kind && root.scenes.length == 0: Text {
                     text: @tr("There is no scene to add here: a scene can't show itself, nor one that shows it.");
@@ -1488,7 +1488,7 @@ export component AddSourceWindow inherits Window {
                     }
                 }
                 if root.current.steps.length > 0: Heading {
-                    text: @tr("HOW TO");
+                    text: @tr("How to");
                 }
                 for step[i] in root.current.steps: Step {
                     number: i + 1;
@@ -1502,7 +1502,7 @@ export component AddSourceWindow inherits Window {
                         spacing: Theme.space-sm;
                         Glyph {
                             text: Icons.info;
-                            color: Theme.accent;
+                            color: Theme.accent-text;
                             font-size: Theme.size-lg;
                             vertical-alignment: top;
                         }

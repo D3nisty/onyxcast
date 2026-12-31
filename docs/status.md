@@ -18,9 +18,10 @@ As of 2026-12-31, version 0.2.0-beta.3. [`concept.md`](concept.md) says how each
 - **Checklist before going live** (§5.64): "Go Live" asks first if the microphone is muted, the title is missing or the same as last time, the live scene is empty and the like, and shows the user's own points.
 - **Backup** (§5.63): everything set up in Onyxcast in one file, with the scenes' pictures, videos and sounds, and back from it, also on another PC.
 - **Upright videos of highlights** (§5.42): the Trim window makes 1080×1920 videos for TikTok, Shorts and Reels: a section of the clip, the whole clip above itself blurred, or the camera on top of the game.
-- **Redesign, step 1 of 4: the look** (§4): the theme Onyx Cards, panels as trading cards with a colour for each purpose. Chosen in Settings → Appearance; not the default yet. The other themes look as before.
+- **Redesign, step 1 of 4: the look** (§4): the theme Onyx Cards, panels as trading cards with a colour for each purpose. Chosen in Settings → Appearance. The other themes look as before.
 - **Redesign, step 2 of 4: the order** (§5.2): a rail on the left with six tasks (stream, picture, sound, community, extras, watching). A click opens the shelf beside it with that task’s panels, also while the layout is locked; from there a panel can be dragged into the layout or into a window of its own. One status bar at the top shows live, recording, viewers, title and connection.
 - **Redesign, step 3 of 4: scenes as cards** (§5.2): each scene is a small card with its picture and its name; the one on air wears a badge. A button in the panel goes back to the plain list. The mixer sets its channels side by side when there is room, and the Streaming layout is new: preview, scenes and mixer below each other, activity and chat on the right, the sources on the shelf. Layouts somebody has changed stay as they are.
+- **Redesign, step 4 of 4: the settings** (§5.5): every page is a stack of cards, the open tab lists its cards for jumping to one, and longer explanations wait behind a “?” on the card. Themes are chosen from small pictures. Onyx Cards, by now in dark purple, is the default: settings that name the old default move to it once, and choosing Onyx Night again stays.
 
 Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The stream report counted a two-minute stream to the local stand-ins right; its long charts were tried with made-up streams. The app was used by hand in the background.
 
@@ -76,12 +77,13 @@ The redesign (§4), in four steps that are each tried and committed on their own
 - [x] Look: the theme Onyx Cards
 - [x] Order: a rail with the tasks, a shelf for panels that are not in the layout, one status bar
 - [x] Scenes as cards with pictures, the mixer in columns, a new Streaming layout
-- [ ] Settings and dialogs; then Onyx Cards becomes the default
+- [x] Settings and dialogs; Onyx Cards is the default
 
 After that, what comes next is up to the owner.
 
 Small things known:
 
 - [ ] Showing an empty scene flashes what was last painted under the preview (its "Starting libobs…") for one frame; white if the app was started in a light theme
+- [ ] A window that opens at its remembered, larger size (seen with Properties) can show a white patch in its lower right corner for a moment, until it is painted again
 - [ ] Whether the setup assistant opens by itself on a fresh install was never tried
 - [ ] The windows of the installer were never looked at, only the silent way was tried

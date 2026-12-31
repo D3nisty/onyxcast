@@ -2,8 +2,8 @@
 //!
 //! Slint can't search its own `@tr` texts, so the index is built here from
 //! the same strings: each option's label (a form row's label is the same
-//! message id as in ui/settings.slint; sections are written as text, not
-//! in capitals), its section and tab, and a few keywords and synonyms.
+//! message id as in ui/settings.slint; a section is the name of its card),
+//! its section and tab, and a few keywords and synonyms.
 //! Matching ignores case and accents and finds every typed word anywhere
 //! in those texts.
 //!
@@ -99,7 +99,7 @@ impl Tab {
 /// One option that can be found.
 struct Entry {
     tab: Tab,
-    /// Its section's heading, as written (not in capitals).
+    /// The name of its card.
     section: &'static str,
     label: &'static str,
     /// Where it is on its page: an anchor of `span` in ui/settings.slint.
@@ -125,61 +125,71 @@ const fn entry(
     }
 }
 
-// Sections, as the pages head them (there in capitals).
+// The cards the pages are made of.
 const SETUP: &str = tr_noop!("Setup");
-const PROFILE: &str = tr_noop!("Profile");
-const COLLECTION: &str = tr_noop!("Scene collection");
+const SCENES: &str = tr_noop!("Profile and scenes");
 const BACKUP: &str = tr_noop!("Backup");
-const LANGUAGE: &str = tr_noop!("Language");
-const TRAY: &str = tr_noop!("Notification area");
+const LANGUAGE: &str = tr_noop!("Language and icon");
 const GAMES: &str = tr_noop!("Games");
 const UPDATES: &str = tr_noop!("New versions");
-const INTERFACE: &str = tr_noop!("Interface");
+const SIZE: &str = tr_noop!("Size");
 const THEME: &str = tr_noop!("Theme");
-const STREAM: &str = tr_noop!("Stream");
+const SERVER: &str = tr_noop!("Server and key");
+const DELAY: &str = tr_noop!("Reconnecting and delay");
+const ENHANCED: &str = tr_noop!("Enhanced Broadcasting");
 const DESTINATIONS: &str = tr_noop!("Further destinations");
 const CHECKLIST: &str = tr_noop!("Before you go live");
 const ENCODER: &str = tr_noop!("Encoder");
 const RECORDING: &str = tr_noop!("Recording");
-const VIDEO: &str = tr_noop!("Video");
+const TRACKS: &str = tr_noop!("Splitting and tracks");
+const PICTURE: &str = tr_noop!("Picture");
 const VERTICAL: &str = tr_noop!("Vertical picture");
-const AUDIO: &str = tr_noop!("Audio");
+const DEVICES: &str = tr_noop!("Devices");
 const MONITORING: &str = tr_noop!("Monitoring");
-const METERS: &str = tr_noop!("Mixer meters");
-const ACCOUNTS: &str = tr_noop!("Accounts");
+const MIXER: &str = tr_noop!("Mixer");
+const TWITCH: &str = "Twitch";
+const MORE_TWITCH: &str = tr_noop!("More for Twitch");
+const YOUTUBE: &str = "YouTube";
+const KICK: &str = "Kick";
+const TIPS: &str = tr_noop!("Tips");
 const ALERTS: &str = tr_noop!("Alerts");
+const SPEECH: &str = tr_noop!("Read aloud");
 const GOAL: &str = tr_noop!("Goal bar");
 const HOTKEYS: &str = tr_noop!("Global hotkeys");
 const REMOTE: &str = tr_noop!("Remote control");
+const CONNECTION: &str = tr_noop!("Connection");
 const CAPTIONS: &str = tr_noop!("Live captions");
+const MODEL: &str = tr_noop!("Speech model");
+const WORDS: &str = tr_noop!("What it writes down");
+const WHERE_TO: &str = tr_noop!("Where to");
 
 /// Every option that can be found, in the order of the tabs.
 #[rustfmt::skip]
 const ENTRIES: &[Entry] = &[
     // General
     entry(Tab::General, SETUP, tr_noop!("Setup wizard"), "wizard", &["auto configuration", "first run", "bandwidth test", "upload test", "speed test", "recommended settings", "einrichtung", "assistent"]),
-    entry(Tab::General, PROFILE, tr_noop!("Profile"), "profile", &["profiles", "new profile", "add profile", "delete profile", "copy"]),
-    entry(Tab::General, COLLECTION, tr_noop!("Scene collection"), "collection", &["scenes", "sources", "collections", "new collection", "delete collection"]),
-    entry(Tab::General, COLLECTION, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
-    entry(Tab::General, COLLECTION, tr_noop!("Missing files"), "missing-files", &["missing", "moved files", "lost", "relink", "relocate", "broken", "path", "folder", "verschoben", "verloren", "fehlende", "pfad", "ordner"]),
+    entry(Tab::General, SCENES, tr_noop!("Profile"), "profile", &["profiles", "new profile", "add profile", "delete profile", "copy"]),
+    entry(Tab::General, SCENES, tr_noop!("Scene collection"), "collection", &["scenes", "sources", "collections", "new collection", "delete collection"]),
+    entry(Tab::General, SCENES, tr_noop!("Import from OBS Studio"), "import-obs", &["obs", "import", "migrate", "copy"]),
+    entry(Tab::General, SCENES, tr_noop!("Missing files"), "missing-files", &["missing", "moved files", "lost", "relink", "relocate", "broken", "path", "folder", "verschoben", "verloren", "fehlende", "pfad", "ordner"]),
     entry(Tab::General, BACKUP, tr_noop!("Save or restore a backup"), "backup", &["backup", "export", "import", "zip", "new pc", "another pc", "move", "transfer", "sicherung", "sichern", "wiederherstellen", "umzug", "umziehen", "exportieren", "importieren"]),
     // The languages by their own names too, so either finds the row.
     entry(Tab::General, LANGUAGE, tr_noop!("Language"), "language", &["sprache", "english", "englisch", "deutsch", "german", "translation", "locale", "system language"]),
-    entry(Tab::General, TRAY, tr_noop!("Icon beside the clock"), "tray", &["tray", "system tray", "systray", "notification area", "taskbar", "minimise", "minimize", "hide", "background", "infobereich", "taskleiste", "minimieren", "verstecken", "symbol", "hintergrund"]),
+    entry(Tab::General, LANGUAGE, tr_noop!("Icon beside the clock"), "tray", &["tray", "system tray", "systray", "notification area", "taskbar", "minimise", "minimize", "hide", "background", "infobereich", "taskleiste", "minimieren", "verstecken", "symbol", "hintergrund"]),
     entry(Tab::General, GAMES, tr_noop!("League of Legends automation"), "lol-auto", &["lol", "league", "riot", "game", "pentakill", "multikill", "replay", "clip", "events", "spiel", "automatik"]),
     entry(Tab::General, UPDATES, tr_noop!("Look for a new version once a day"), "updates", &["update", "updates", "upgrade", "Check now", "release", "what's new", "changelog", "github", "aktualisierung", "aktualisieren"]),
     // Appearance
-    entry(Tab::Appearance, INTERFACE, tr_noop!("Interface size"), "ui-scale", &["zoom", "scale", "bigger", "larger", "smaller", "text size", "button size", "ui size", "accessibility", "größer", "groß", "skalierung", "barrierefreiheit"]),
+    entry(Tab::Appearance, SIZE, tr_noop!("Interface size"), "ui-scale", &["zoom", "scale", "bigger", "larger", "smaller", "text size", "button size", "ui size", "accessibility", "größer", "groß", "skalierung", "barrierefreiheit"]),
     entry(Tab::Appearance, THEME, tr_noop!("Theme"), "theme", &["themes", "dark", "light", "colours", "colors", "colour", "color", "colour picker", "font", "fonts", "font size", "design", "customize", "look", "skin", "corners", "spacing", "farbe", "farben", "farbwähler", "schrift", "schriftart", "schriftgröße", "aussehen", "thema", "ecken", "abstand", "hell", "dunkel"]),
-    entry(Tab::Appearance, INTERFACE, tr_noop!("Chat text size"), "chat-text", &["chat", "font size", "text size", "font", "bigger", "smaller", "chat font", "schriftgröße", "textgröße", "schrift", "größer", "kleiner"]),
+    entry(Tab::Appearance, SIZE, tr_noop!("Chat text size"), "chat-text", &["chat", "font size", "text size", "font", "bigger", "smaller", "chat font", "schriftgröße", "textgröße", "schrift", "größer", "kleiner"]),
     // Stream
-    entry(Tab::Stream, STREAM, tr_noop!("Service"), "service", &["platform", "twitch", "youtube", "kick", "tiktok", "x", "twitter", "facebook", "trovo", "linkedin", "restream", "show all services"]),
-    entry(Tab::Stream, STREAM, tr_noop!("Show all services"), "service", &["more services", "platforms", "linkedin", "restream"]),
-    entry(Tab::Stream, STREAM, tr_noop!("Server"), "server", &["rtmp", "rtmps", "srt", "rist", "whip", "url", "ingest", "address", "custom"]),
-    entry(Tab::Stream, STREAM, tr_noop!("Stream key / token"), "key", &["key", "token", "password", "secret", "bearer", "credential"]),
-    entry(Tab::Stream, STREAM, tr_noop!("Reconnect"), "reconnect", &["retry", "retries", "auto reconnect", "connection", "dropped"]),
-    entry(Tab::Stream, STREAM, tr_noop!("Stream delay"), "delay", &["delay", "latency", "preserve cut point", "seconds late"]),
-    entry(Tab::Stream, STREAM, tr_noop!("Enhanced Broadcasting"), "enhanced", &["twitch", "multitrack", "multitrack video", "several qualities", "multiple encodes", "transcoding", "transcodes", "quality options", "simulcast", "mehrere qualitäten", "qualität", "auflösungen"]),
+    entry(Tab::Stream, SERVER, tr_noop!("Service"), "service", &["platform", "twitch", "youtube", "kick", "tiktok", "x", "twitter", "facebook", "trovo", "linkedin", "restream", "show all services"]),
+    entry(Tab::Stream, SERVER, tr_noop!("Show all services"), "service", &["more services", "platforms", "linkedin", "restream"]),
+    entry(Tab::Stream, SERVER, tr_noop!("Server"), "server", &["rtmp", "rtmps", "srt", "rist", "whip", "url", "ingest", "address", "custom"]),
+    entry(Tab::Stream, SERVER, tr_noop!("Stream key / token"), "key", &["key", "token", "password", "secret", "bearer", "credential"]),
+    entry(Tab::Stream, DELAY, tr_noop!("Reconnect"), "reconnect", &["retry", "retries", "auto reconnect", "connection", "dropped"]),
+    entry(Tab::Stream, DELAY, tr_noop!("Stream delay"), "delay", &["delay", "latency", "preserve cut point", "seconds late"]),
+    entry(Tab::Stream, ENHANCED, tr_noop!("Enhanced Broadcasting"), "enhanced", &["twitch", "multitrack", "multitrack video", "several qualities", "multiple encodes", "transcoding", "transcodes", "quality options", "simulcast", "mehrere qualitäten", "qualität", "auflösungen"]),
     entry(Tab::Stream, DESTINATIONS, tr_noop!("Further destinations"), "destinations", &["Add destination", "multistream", "multistreaming", "multi stream", "simulcast", "restream", "several platforms", "second platform", "youtube", "kick", "twitch", "tiktok", "mehrere plattformen", "gleichzeitig"]),
     entry(Tab::Stream, CHECKLIST, tr_noop!("Look for mistakes before the stream starts"), "checklist", &["checklist", "check", "go live", "muted", "microphone", "title", "forgotten", "reminder", "own points", "Your own points, one per line", "checkliste", "vergessen", "erinnerung", "stummgeschaltet"]),
     // Output
@@ -193,32 +203,32 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Output, RECORDING, tr_noop!("Codec"), "rec-codec", &["hevc", "h.265", "h265", "av1", "h264", "recording codec", "file size", "smaller files"]),
     entry(Tab::Output, RECORDING, tr_noop!("Quality"), "rec-quality", &["recording quality", "crf", "cq", "file size"]),
     entry(Tab::Output, RECORDING, tr_noop!("Replay buffer"), "replay", &["instant replay", "clip", "save replay", "seconds"]),
-    entry(Tab::Output, RECORDING, tr_noop!("File splitting"), "split", &["split", "automatic split", "minutes", "size", "mb", "parts"]),
-    entry(Tab::Output, RECORDING, tr_noop!("Audio tracks"), "rec-tracks", &["multitrack", "recorded tracks", "tracks"]),
+    entry(Tab::Output, TRACKS, tr_noop!("File splitting"), "split", &["split", "automatic split", "minutes", "size", "mb", "parts"]),
+    entry(Tab::Output, TRACKS, tr_noop!("Audio tracks"), "rec-tracks", &["multitrack", "recorded tracks", "tracks"]),
     // Video
-    entry(Tab::Video, VIDEO, tr_noop!("Canvas"), "canvas", &["resolution", "base resolution", "canvas size", "1920x1080"]),
-    entry(Tab::Video, VIDEO, tr_noop!("Output (scaled)"), "output", &["resolution", "output resolution", "downscale", "scaled", "720p", "1080p"]),
-    entry(Tab::Video, VIDEO, tr_noop!("FPS"), "fps", &["frame rate", "framerate", "frames per second", "60", "30"]),
+    entry(Tab::Video, PICTURE, tr_noop!("Canvas"), "canvas", &["resolution", "base resolution", "canvas size", "1920x1080"]),
+    entry(Tab::Video, PICTURE, tr_noop!("Output (scaled)"), "output", &["resolution", "output resolution", "downscale", "scaled", "720p", "1080p"]),
+    entry(Tab::Video, PICTURE, tr_noop!("FPS"), "fps", &["frame rate", "framerate", "frames per second", "60", "30"]),
     entry(Tab::Video, VERTICAL, tr_noop!("Vertical picture"), "vertical", &["9:16", "portrait", "upright", "second canvas", "dual output", "tiktok", "shorts", "reels", "instagram", "mobile"]),
     entry(Tab::Video, VERTICAL, tr_noop!("Vertical size"), "vertical-size", &["1080x1920", "720x1280", "resolution", "portrait"]),
     entry(Tab::Video, VERTICAL, tr_noop!("Vertical encoder"), "vertical-encoder", &["nvenc", "x264", "portrait"]),
     entry(Tab::Video, VERTICAL, tr_noop!("Vertical bitrate"), "vertical-encoder", &["kbps", "quality", "portrait"]),
     entry(Tab::Video, VERTICAL, tr_noop!("Vertical recording"), "vertical-record", &["record", "file", "clip", "portrait"]),
     // Audio
-    entry(Tab::Audio, AUDIO, tr_noop!("Audio devices"), "audio-devices", &["desktop audio", "mic", "microphone", "aux", "input", "output", "speakers", "headset", "device", "sound"]),
+    entry(Tab::Audio, DEVICES, tr_noop!("Audio devices"), "audio-devices", &["desktop audio", "mic", "microphone", "aux", "input", "output", "speakers", "headset", "device", "sound"]),
     entry(Tab::Audio, MONITORING, tr_noop!("Monitoring device"), "monitoring", &["audio monitoring", "monitor", "hear", "Hear yourself", "listen", "headphones", "headset", "speakers", "output", "echo"]),
-    entry(Tab::Audio, METERS, tr_noop!("Mixer meters"), "meters", &["meter", "vu", "levels", "update rate", "cpu"]),
-    entry(Tab::Audio, METERS, tr_noop!("Show how loud the stream is"), "loudness", &["loudness", "lufs", "lautheit", "volume", "too quiet", "too loud", "peak", "ebu r128"]),
+    entry(Tab::Audio, MIXER, tr_noop!("Mixer meters"), "meters", &["meter", "vu", "levels", "update rate", "cpu"]),
+    entry(Tab::Audio, MIXER, tr_noop!("Show how loud the stream is"), "loudness", &["loudness", "lufs", "lautheit", "volume", "too quiet", "too loud", "peak", "ebu r128"]),
     // Accounts & Alerts
-    entry(Tab::Accounts, ACCOUNTS, "Twitch", "twitch", &["login", "log in", "connect", "client id", "chat", "account", "title"]),
-    entry(Tab::Accounts, ACCOUNTS, tr_noop!("Twitch Client ID"), "twitch", &["client id", "dev.twitch.tv", "app"]),
-    entry(Tab::Accounts, ACCOUNTS, tr_noop!("Shoutout after raids"), "auto-shoutout", &["shoutout", "automatic", "raid", "viewers", "twitch"]),
-    entry(Tab::Accounts, ACCOUNTS, tr_noop!("Channel points"), "channel-points", &["rewards", "redemptions", "redeem", "twitch", "Actions of channel points", "belohnungen", "einlösen"]),
-    entry(Tab::Accounts, ACCOUNTS, tr_noop!("Chat bot"), "chat-bot", &["bot", "commands", "command", "timer", "regular messages", "twitch", "nightbot", "befehle"]),
-    entry(Tab::Accounts, ACCOUNTS, "YouTube", "youtube", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "google", "super chat", "member"]),
-    entry(Tab::Accounts, ACCOUNTS, "Kick", "kick", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "webhook", "tunnel", "kicks"]),
-    entry(Tab::Accounts, ACCOUNTS, tr_noop!("Streamlabs token"), "streamlabs", &["tips", "donations", "socket api", "token"]),
-    entry(Tab::Accounts, ACCOUNTS, tr_noop!("StreamElements JWT"), "streamelements", &["tips", "donations", "jwt", "token"]),
+    entry(Tab::Accounts, TWITCH, "Twitch", "twitch", &["login", "log in", "connect", "client id", "chat", "account", "title"]),
+    entry(Tab::Accounts, TWITCH, tr_noop!("Twitch Client ID"), "twitch", &["client id", "dev.twitch.tv", "app"]),
+    entry(Tab::Accounts, MORE_TWITCH, tr_noop!("Shoutout after raids"), "auto-shoutout", &["shoutout", "automatic", "raid", "viewers", "twitch"]),
+    entry(Tab::Accounts, MORE_TWITCH, tr_noop!("Channel points"), "channel-points", &["rewards", "redemptions", "redeem", "twitch", "Actions of channel points", "belohnungen", "einlösen"]),
+    entry(Tab::Accounts, MORE_TWITCH, tr_noop!("Chat bot"), "chat-bot", &["bot", "commands", "command", "timer", "regular messages", "twitch", "nightbot", "befehle"]),
+    entry(Tab::Accounts, YOUTUBE, "YouTube", "youtube", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "google", "super chat", "member"]),
+    entry(Tab::Accounts, KICK, "Kick", "kick", &["login", "log in", "connect", "client id", "client secret", "chat", "account", "webhook", "tunnel", "kicks"]),
+    entry(Tab::Accounts, TIPS, tr_noop!("Streamlabs token"), "streamlabs", &["tips", "donations", "socket api", "token"]),
+    entry(Tab::Accounts, TIPS, tr_noop!("StreamElements JWT"), "streamelements", &["tips", "donations", "jwt", "token"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts"), "alerts", &["notifications", "test alert", "on stream", "popup"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alerts for each event"), "alert-events", &["show for", "follows", "subs", "resubs", "gifted subs", "cheers", "bits", "raids", "tips", "Channel points", "redemptions", "Giveaway winners", "giveaway", "raffle", "gewinnspiel", "events", "steps", "text", "own look"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Default look and sound"), "alert-events", &["alert duration", "seconds", "how long", "alert position", "Position", "top", "centre", "center", "bottom", "font", "Text size", "Text colour", "color", "animation", "fade", "slide", "pop"]),
@@ -226,24 +236,24 @@ const ENTRIES: &[Entry] = &[
     entry(Tab::Accounts, ALERTS, tr_noop!("Alert picture or video"), "alert-events", &["alert image", "Picture or video", "gif", "png", "webm", "picture", "animation"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Alert sound"), "alert-events", &["Sound", "Sound volume", "mp3", "wav", "ogg", "audio", "chime", "Default chime", "default sound", "no sound", "alert volume", "loudness"]),
     entry(Tab::Accounts, ALERTS, tr_noop!("Play alert sounds on my speakers"), "alert-monitor", &["Hear it", "monitoring", "monitor", "hear", "speakers", "headphones", "listen", "locally"]),
-    entry(Tab::Accounts, ALERTS, tr_noop!("Read alerts aloud"), "speech", &["text to speech", "tts", "Read aloud", "voice", "messages", "speak", "speech", "vorlesen", "sprachausgabe", "stimme"]),
+    entry(Tab::Accounts, SPEECH, tr_noop!("Read alerts aloud"), "speech", &["text to speech", "tts", "Read aloud", "voice", "messages", "speak", "speech", "vorlesen", "sprachausgabe", "stimme"]),
     entry(Tab::Accounts, GOAL, tr_noop!("Goal bar"), "goal", &["goal", "progress", "target", "follower goal", "sub goal", "bits", "tips", "selective recording"]),
     // Hotkeys
     entry(Tab::Hotkeys, HOTKEYS, tr_noop!("Global hotkeys"), "hotkeys", &["shortcuts", "keyboard", "keys", "bindings", "key bindings"]),
     entry(Tab::Hotkeys, HOTKEYS, tr_noop!("In studio mode, go live at once"), "hotkeys", &["studio mode", "scene hotkey"]),
     // Remote control
     entry(Tab::Remote, REMOTE, tr_noop!("Remote control"), "remote", &["websocket", "obs-websocket", "stream deck", "streamdeck", "companion", "touch portal", "streamer.bot", "phone", "tablet", "api", "fernbedienung", "handy"]),
-    entry(Tab::Remote, REMOTE, tr_noop!("Port"), "remote-port", &["port", "4455", "websocket"]),
-    entry(Tab::Remote, REMOTE, tr_noop!("Who may connect"), "remote-access", &["local network", "lan", "wlan", "wi-fi", "127.0.0.1", "localhost", "ip address", "netzwerk"]),
-    entry(Tab::Remote, REMOTE, tr_noop!("Password"), "remote-password", &["password", "websocket", "secret", "copy", "New password"]),
+    entry(Tab::Remote, CONNECTION, tr_noop!("Port"), "remote-port", &["port", "4455", "websocket"]),
+    entry(Tab::Remote, CONNECTION, tr_noop!("Who may connect"), "remote-access", &["local network", "lan", "wlan", "wi-fi", "127.0.0.1", "localhost", "ip address", "netzwerk"]),
+    entry(Tab::Remote, CONNECTION, tr_noop!("Password"), "remote-password", &["password", "websocket", "secret", "copy", "New password"]),
     // Captions
     entry(Tab::Captions, CAPTIONS, tr_noop!("Live captions"), "captions", &["subtitles", "speech recognition", "speech to text", "transcript", "cc", "accessibility", "deaf", "untertitel", "spracherkennung", "barrierefreiheit", "gehörlos"]),
-    entry(Tab::Captions, CAPTIONS, tr_noop!("Speech"), "captions-language", &["caption language", "speech model", "english", "deutsch", "german", "sprache", "spracherkennung"]),
-    entry(Tab::Captions, CAPTIONS, tr_noop!("Speech model"), "captions-model", &["download", "delete", "recognition", "herunterladen", "sprachmodell"]),
-    entry(Tab::Captions, CAPTIONS, tr_noop!("Listen to"), "captions-channel", &["mic", "microphone", "audio channel", "source", "mikrofon"]),
-    entry(Tab::Captions, CAPTIONS, tr_noop!("Hidden words"), "captions-hidden", &["swear words", "censor", "filter", "blacklist", "bad words", "schimpfwörter", "zensieren"]),
-    entry(Tab::Captions, CAPTIONS, tr_noop!("Send with the stream as closed captions"), "captions-stream", &["cc", "cea-708", "608", "twitch", "youtube", "viewers", "untertitel"]),
-    entry(Tab::Captions, CAPTIONS, tr_noop!("Save next to the recording as subtitles"), "captions-file", &["srt", "subtitle file", "recording", "aufnahme", "untertitel"]),
+    entry(Tab::Captions, MODEL, tr_noop!("Speech"), "captions-language", &["caption language", "speech model", "english", "deutsch", "german", "sprache", "spracherkennung"]),
+    entry(Tab::Captions, MODEL, tr_noop!("Speech model"), "captions-model", &["download", "delete", "recognition", "herunterladen", "sprachmodell"]),
+    entry(Tab::Captions, WORDS, tr_noop!("Listen to"), "captions-channel", &["mic", "microphone", "audio channel", "source", "mikrofon"]),
+    entry(Tab::Captions, WORDS, tr_noop!("Hidden words"), "captions-hidden", &["swear words", "censor", "filter", "blacklist", "bad words", "schimpfwörter", "zensieren"]),
+    entry(Tab::Captions, WHERE_TO, tr_noop!("Send with the stream as closed captions"), "captions-stream", &["cc", "cea-708", "608", "twitch", "youtube", "viewers", "untertitel"]),
+    entry(Tab::Captions, WHERE_TO, tr_noop!("Save next to the recording as subtitles"), "captions-file", &["srt", "subtitle file", "recording", "aufnahme", "untertitel"]),
 ];
 
 /// `text`, an English message id, in `language`: the same lookup as the
@@ -274,10 +284,10 @@ pub(crate) struct Hit {
 }
 
 /// The options matching `query`, best first: those whose label starts
-/// with it, then those with a label word starting with it, then the rest
-/// in the order of the tabs. `hotkeys` are the hotkey list's rows (label,
-/// group's heading, group's English key), found by their label and group
-/// too. An empty query finds nothing.
+/// with it, then those with a label word starting with it, then those
+/// ending with it, then the rest in the order of the tabs. `hotkeys` are
+/// the hotkey list's rows (label, group's heading, group's English key),
+/// found by their label and group too. An empty query finds nothing.
 pub(crate) fn search(query: &str, hotkeys: &[(String, String, String)]) -> Vec<Hit> {
     search_in(onyxcast_i18n::language(), query, hotkeys)
 }
@@ -295,8 +305,12 @@ fn search_in(language: Language, query: &str, hotkeys: &[(String, String, String
             0
         } else if label.split_whitespace().any(|w| w.starts_with(&words[0])) {
             1
-        } else {
+        } else if label.ends_with(&whole) {
+            // What a German compound is: a "Streamverzögerung" is a
+            // "Verzögerung", but a "Chat-Schriftgröße" isn't a "Schrift".
             2
+        } else {
+            3
         }
     };
     let matches = |texts: &[&str]| {
@@ -524,6 +538,16 @@ mod tests {
         assert_eq!(Tab::from_index(-1), None);
         assert_eq!(Tab::from_key(""), Tab::General);
         assert_eq!(Tab::from_key("gone"), Tab::General);
+    }
+
+    /// Every section is a card's name in ui/settings.slint.
+    #[test]
+    fn sections_are_cards_of_the_window() {
+        let slint = include_str!("../../ui/settings.slint");
+        for e in ENTRIES {
+            let wanted = format!("title: @tr(\"{}\");", e.section);
+            assert!(slint.contains(&wanted), "no card {}", e.section);
+        }
     }
 
     /// Every anchor is one ui/settings.slint knows.

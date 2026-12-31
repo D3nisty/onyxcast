@@ -5,7 +5,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, Toggle } from "widgets.slint";
+import { Button, Card, Icons, Toggle } from "widgets.slint";
 import { MultiLineField } from "properties.slint";
 import { Hint } from "acts.slint";
 import { ChecklistUi } from "shared.slint";
@@ -20,44 +20,53 @@ export struct ChecklistRow {
 }
 
 // A point the app found.
-component PointLine inherits HorizontalLayout {
+component PointLine inherits Rectangle {
     in property <ChecklistRow> point;
     callback fix();
     property <bool> done: root.point.state == "done";
     property <bool> problem: root.point.state == "problem";
 
-    spacing: Theme.space-sm;
-    VerticalLayout {
-        alignment: center;
-        Text {
-            text: root.done ? Icons.check : root.problem ? Icons.warning : Icons.info;
-            font-family: Theme.family-icon;
-            font-size: Theme.size-md;
-            color: root.done ? Theme.accent : root.problem ? Theme.live : Theme.fg-muted;
-            accessible-label: root.done ? @tr("Done") : root.problem ? @tr("Problem") : @tr("Hint");
+    border-radius: Theme.radius-md;
+    background: root.done ? transparent : (root.problem ? Theme.live : Theme.fg-muted).with-alpha(0.16);
+
+    HorizontalLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-xs;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: Theme.space-sm;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.done ? Icons.check : root.problem ? Icons.warning : Icons.info;
+                font-family: Theme.family-icon;
+                font-size: Theme.size-md;
+                color: root.done ? Theme.accent-text : root.problem ? Theme.live : Theme.fg-muted;
+                accessible-label: root.done ? @tr("Done") : root.problem ? @tr("Problem") : @tr("Hint");
+            }
         }
-    }
-    VerticalLayout {
-        horizontal-stretch: 1;
-        alignment: center;
-        Text {
-            min-width: 0px;
-            text: root.point.text;
-            color: root.done ? Theme.fg-muted : Theme.fg-primary;
-            font-size: Theme.size-md;
-            wrap: word-wrap;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                min-width: 0px;
+                text: root.point.text;
+                color: root.done ? Theme.fg-muted : Theme.fg-primary;
+                font-size: Theme.size-md;
+                wrap: word-wrap;
+            }
         }
-    }
-    VerticalLayout {
-        alignment: center;
-        // Keeps the line's height once its button is gone.
-        min-height: Theme.control-height;
-        if !root.done && root.point.fix != "": Button {
-            icon: root.point.fix == "unmute" ? Icons.volume : root.point.fix == "microphone" ? Icons.settings : root.point.fix == "title" ? Icons.edit : Icons.folder;
-            text: root.point.fix == "unmute" ? @tr("Unmute") : root.point.fix == "microphone" ? @tr("Choose the microphone…") : root.point.fix == "title" ? @tr("Change title and category…") : @tr("Show the missing files…");
-            tooltip: self.text;
-            clicked => {
-                root.fix();
+        VerticalLayout {
+            alignment: center;
+            // Keeps the line's height once its button is gone.
+            min-height: Theme.control-height;
+            if !root.done && root.point.fix != "": Button {
+                icon: root.point.fix == "unmute" ? Icons.volume : root.point.fix == "microphone" ? Icons.settings : root.point.fix == "title" ? Icons.edit : Icons.folder;
+                text: root.point.fix == "unmute" ? @tr("Unmute") : root.point.fix == "microphone" ? @tr("Choose the microphone…") : root.point.fix == "title" ? @tr("Change title and category…") : @tr("Show the missing files…");
+                tooltip: self.text;
+                clicked => {
+                    root.fix();
+                }
             }
         }
     }
@@ -81,7 +90,8 @@ export component ChecklistWindow inherits Window {
     callback confirmed();
     callback cancelled();
 
-    property <length> inner-width: 420px - 2 * Theme.space-md;
+    // Inside the card.
+    property <length> inner-width: 420px - 4 * Theme.space-md - 4px;
 
     title: @tr("Before you go live");
     // A fixed size, as every dialog of this kind; a long list scrolls.
@@ -123,50 +133,51 @@ export component ChecklistWindow inherits Window {
 
         body := VerticalLayout {
             padding: Theme.space-md;
-            spacing: Theme.space-md;
             alignment: start;
 
-            if root.named: Rectangle {
-                background: Theme.bg-panel;
-                border-radius: Theme.radius-md;
-                border-width: Theme.hairline;
-                border-color: Theme.border;
-                HorizontalLayout {
-                    padding: Theme.space-sm;
-                    spacing: Theme.space-sm;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: 2px;
-                        Text {
-                            min-width: 0px;
-                            text: root.stream-title != "" ? root.stream-title : @tr("No title");
-                            color: root.stream-title != "" ? Theme.fg-primary : Theme.fg-muted;
-                            font-size: Theme.size-md;
-                            font-weight: 600;
-                            wrap: word-wrap;
+            Card {
+                title: @tr("Before you go live");
+                if root.named: Rectangle {
+                    background: Theme.bg-app;
+                    border-radius: Theme.radius-md;
+                    border-width: Theme.hairline;
+                    border-color: Theme.border;
+                    HorizontalLayout {
+                        padding: Theme.space-sm;
+                        spacing: Theme.space-sm;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                min-width: 0px;
+                                text: root.stream-title != "" ? root.stream-title : @tr("No title");
+                                color: root.stream-title != "" ? Theme.fg-primary : Theme.fg-muted;
+                                font-size: Theme.size-md;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                min-width: 0px;
+                                text: root.stream-category != "" ? root.stream-category : @tr("No category");
+                                color: Theme.fg-muted;
+                                font-size: Theme.size-sm;
+                                overflow: elide;
+                            }
                         }
-                        Text {
-                            min-width: 0px;
-                            text: root.stream-category != "" ? root.stream-category : @tr("No category");
-                            color: Theme.fg-muted;
-                            font-size: Theme.size-sm;
-                            overflow: elide;
-                        }
-                    }
-                    if root.title-button: VerticalLayout {
-                        alignment: center;
-                        Button {
-                            icon: Icons.edit;
-                            text: @tr("Change title and category…");
-                            tooltip: self.text;
-                            flat: true;
-                            clicked => {
-                                root.edit-title();
+                        if root.title-button: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                icon: Icons.edit;
+                                text: @tr("Change title and category…");
+                                tooltip: self.text;
+                                flat: true;
+                                clicked => {
+                                    root.edit-title();
+                                }
                             }
                         }
                     }
-                }
             }
 
             scroll := ScrollView {
@@ -177,7 +188,7 @@ export component ChecklistWindow inherits Window {
                     width: root.inner-width;
                     // The scroll bar's strip, so it covers no buttons.
                     padding-right: 12px;
-                    spacing: Theme.space-sm;
+                    spacing: Theme.space-xs;
                     alignment: start;
                     for point[i] in root.points: PointLine {
                         point: point;
@@ -191,6 +202,7 @@ export component ChecklistWindow inherits Window {
                         text: line;
                     }
                 }
+            }
             }
 
             HorizontalLayout {
@@ -236,14 +248,11 @@ component Check inherits Toggle {
 }
 
 export component ChecklistSection inherits VerticalLayout {
+    // The card's explanations are open.
+    in property <bool> help;
+
     spacing: Theme.space-sm;
 
-    Text {
-        text: @tr("BEFORE YOU GO LIVE");
-        color: Theme.fg-muted;
-        font-size: Theme.size-sm;
-        font-weight: 600;
-    }
     Toggle {
         text: @tr("Look for mistakes before the stream starts");
         checked <=> ChecklistUi.on;
@@ -251,7 +260,7 @@ export component ChecklistSection inherits VerticalLayout {
             ChecklistUi.changed();
         }
     }
-    Hint {
+    if root.help: Hint {
         text: @tr("“Go Live” then asks first if it finds one of these, and starts at once if not. Hotkeys, the remote control and plugins always start at once.");
     }
     Check {
@@ -297,7 +306,7 @@ export component ChecklistSection inherits VerticalLayout {
             ChecklistUi.changed();
         }
     }
-    Hint {
+    if root.help: Hint {
         text: @tr("For example “Phone silent” or “Water”. They are shown every time, to tick off.");
     }
 }
