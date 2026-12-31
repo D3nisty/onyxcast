@@ -11,6 +11,10 @@ Mit libobs, der Technik hinter OBS Studio. Für Windows und macOS, kostenlos und
 
 [**Download**](https://github.com/D3nisty/onyxcast/releases) · [Funktionen](#funktionen) · [Erste Schritte](#erste-schritte) · [Hilfe](#gut-zu-wissen) · [Selbst bauen (Englisch)](docs/building.md)
 
+<img src="docs/images/onyxcast-de.png" width="900" alt="Onyxcast mit Vorschau, Szenen, Mixer, Aktivität und Chat">
+
+<sub>Das neue Aussehen, ab der nächsten Version dabei</sub>
+
 </div>
 
 > [!NOTE]

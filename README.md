@@ -11,6 +11,10 @@ Built on libobs, the engine of OBS Studio. For Windows and macOS, free and open 
 
 [**Download**](https://github.com/D3nisty/onyxcast/releases) · [Features](#features) · [First steps](#first-steps) · [Help](#good-to-know) · [Build it yourself](docs/building.md)
 
+<img src="docs/images/onyxcast-en.png" width="900" alt="Onyxcast with preview, scenes, mixer, activity and chat">
+
+<sub>The new look, part of the next version</sub>
+
 </div>
 
 > [!NOTE]
