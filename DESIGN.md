@@ -21,8 +21,8 @@ colors:
   live-text: "#E87287"
   rec: "#FF9D73"
   meter-green: "#5BD0CF"
-  meter-yellow: "#FFC94A"
-  meter-red: "#FF7C74"
+  meter-yellow: "#FF9A3C"
+  meter-red: "#FF4D61"
   meter-trough: "#432F70"
 typography:
   title:
@@ -174,7 +174,7 @@ The app picks the text on a plate: white, the window background or the main text
 - **Live Red** (`live`, #DC2743): the live lamp and the live scene card are filled with it. The button that ends the stream and a muted channel's button only have a frame in it. The app also uses it for errors, invalid fields and a spot where a panel does not fit. White text on it reads at 4.8:1.
 - **Light Red** (`live-text`): the live red as text or as a small icon, worked out from it in the same way as Light Violet.
 - **Recording Peach** (`rec`, #FF9D73): the recording lamp and button, reconnecting, and warnings that are not errors.
-- **Meter colours** (`meter-green` #5BD0CF, `meter-yellow` #FFC94A, `meter-red` #FF7C74): level meters, with changes at -20 dB and -9 dB. Yellow belongs to the meters.
+- **Meter colours** (`meter-green` #5BD0CF, `meter-yellow` #FF9A3C, `meter-red` #FF4D61): level meters, with changes at -20 dB and -9 dB. The token kept its old name, the colour is orange.
 
 ### Neutral
 - **Playmat** (`bg-app`, #1F1436): the window behind the cards, and the inside of text fields.
@@ -189,7 +189,7 @@ The app picks the text on a plate: white, the window background or the main text
 
 **The Red Means Live Rule.** On plates, buttons and lamps, red means live, ending the stream or muted. The lamp and the live scene card are the only solid red, so the state is louder than the button that ends it. Never use it as decoration, and never as the colour of a kind.
 
-**The No Yellow Accent Rule.** Yellow is only the warning part of a level meter.
+**The No Yellow Rule.** No yellow anywhere in the interface. The warning part of a level meter is orange.
 
 **The Tokens Only Rule.** Components read colours, fonts, sizes, spacing and corners from the `Theme` global. A hex value in a component breaks every other theme.
 
@@ -335,7 +335,7 @@ Like the light above a studio door.
 - **Don't** draw anything over the native preview.
 - **Don't** write a hex value into a component.
 - **Don't** use red for decoration or for a kind of panel.
-- **Don't** use yellow as an accent.
+- **Don't** use yellow.
 - **Don't** add a seventh plate colour for a single panel.
 - **Don't** move or resize panels outside edit mode.
 - **Don't** hide a mode behind holding a key.

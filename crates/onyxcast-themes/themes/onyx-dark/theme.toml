@@ -34,7 +34,7 @@ popup = "0 10 28 #00000099"
 [meter]
 style  = "segmented"
 green  = "#2FD58A"
-yellow = "#FFD34A"
+yellow = "#FF9A3C"
 red    = "#FF4A5C"
 trough = "#04070F"
 

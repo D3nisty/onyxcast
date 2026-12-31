@@ -47,8 +47,8 @@ popup = "0 10 24 #07031099"
 
 [meter]
 green  = "#5BD0CF"
-yellow = "#FFC94A"
-red    = "#FF7C74"
+yellow = "#FF9A3C"
+red    = "#FF4D61"
 trough = "#432F70"
 
 [preview]
