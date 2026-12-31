@@ -177,35 +177,26 @@ mod tests {
             // Watch is about other people's streams (§5.43).
             let streams = id != "watch";
             assert_eq!(layout.is_shown(PanelId::Preview), streams, "{id}");
-            assert_eq!(layout.is_open(PanelId::Controls), streams, "{id}");
+            // Streaming has it on the shelf's "Stream" (§5.2).
+            let controls = streams && id != "streaming";
+            assert_eq!(layout.is_open(PanelId::Controls), controls, "{id}");
             assert!(layout.floating.is_empty(), "{id}");
         }
         let streaming = Presets::built_in("streaming").unwrap();
-        // Every built-in panel but these, which are in the library only.
+        // What has to be in view all the time; the rest waits on the shelf.
         for panel in PanelId::ALL {
-            let open = !matches!(
+            let open = matches!(
                 panel,
-                PanelId::Transitions
-                    | PanelId::TwitchActions
-                    | PanelId::VerticalPreview
-                    | PanelId::Camera
-                    | PanelId::Multiview
-                    | PanelId::Guests
-                    | PanelId::Captions
-                    | PanelId::Highlights
-                    | PanelId::VideoRequests
-                    | PanelId::Soundboard
-                    | PanelId::Giveaway
-                    | PanelId::VTube
-                    | PanelId::GameOverlay
-                    | PanelId::Drawing
-                    | PanelId::Report
-                    | PanelId::WatchChannels
-                    | PanelId::WatchPlayer
-                    | PanelId::WatchChat
+                PanelId::Preview
+                    | PanelId::Scenes
+                    | PanelId::Mixer
+                    | PanelId::Activity
+                    | PanelId::Chat
             );
+            let open = open || streaming.shelf_panel() == Some(panel);
             assert_eq!(streaming.is_open(panel), open, "{panel:?}");
         }
+        assert_eq!(streaming.shelf_panel(), Some(PanelId::Sources));
     }
 
     /// QA F19: at the default window size every built-in preset gives each

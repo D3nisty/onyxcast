@@ -120,6 +120,7 @@ mod zoom;
 pub use backup::wants_restart;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -146,6 +147,10 @@ pub(crate) struct Shell {
     main: MainWindow,
     commands: CommandSender,
     scenes: Rc<VecModel<SceneRow>>,
+    /// The scenes' pictures on their cards, by id.
+    scene_pictures: RefCell<HashMap<i32, slint::Image>>,
+    /// The core sends them.
+    scene_pictures_wanted: Cell<bool>,
     /// The first few scenes, for mini mode's buttons.
     mini_scenes: Rc<VecModel<SceneRow>>,
     sources: Rc<VecModel<SourceRow>>,
@@ -309,6 +314,26 @@ pub(crate) fn set_studio_mode(shell: &Shell, on: bool) {
     docking::update_preview(shell);
 }
 
+/// The Scenes panel as a list of names, or as cards with pictures.
+fn set_scene_list(shell: &Shell, on: bool) {
+    shell.each_app(|app| app.set_scene_list(on));
+    if shell.settings.borrow().scene_list != on {
+        shell.settings.borrow_mut().scene_list = on;
+        shell.save_settings();
+    }
+    watch_scene_pictures(shell);
+}
+
+/// Tells the core whether the scenes' cards can be seen.
+pub(crate) fn watch_scene_pictures(shell: &Shell) {
+    let wanted = shell.engine_ready.get()
+        && !shell.settings.borrow().scene_list
+        && docking::panel_visible(shell, crate::dock::PanelId::Scenes);
+    if shell.scene_pictures_wanted.replace(wanted) != wanted {
+        shell.commands.send(Command::WatchScenePictures(wanted));
+    }
+}
+
 /// Shows or hides the safe-area guides over the preview (remembered for
 /// the next start).
 pub(crate) fn set_safe_areas(shell: &Shell, on: bool) {
@@ -439,6 +464,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         main,
         commands: core.sender(),
         scenes: Rc::new(VecModel::default()),
+        scene_pictures: RefCell::new(HashMap::new()),
+        scene_pictures_wanted: Cell::new(false),
         mini_scenes: Rc::new(VecModel::default()),
         sources: Rc::new(VecModel::default()),
         source_kinds: Rc::new(VecModel::from(add_source::rows())),
@@ -972,6 +999,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     app.set_current_scene(main.get_current_scene());
     app.set_studio_mode(main.get_studio_mode());
     app.set_safe_areas(main.get_safe_areas());
+    app.set_scene_list(main.get_scene_list());
     app.set_recording_view_used(main.get_recording_view_used());
     app.set_recording_view(main.get_recording_view());
     app.set_lock_preview(main.get_lock_preview());
@@ -1089,6 +1117,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
         move || commands.send(Command::StudioTransition)
     });
     app.on_set_studio_mode(|on| defer(move |shell| set_studio_mode(shell, on)));
+    app.on_set_scene_list(|on| defer(move |shell| set_scene_list(shell, on)));
     app.on_set_safe_areas(|on| defer(move |shell| set_safe_areas(shell, on)));
     app.on_set_recording_view({
         let commands = commands.clone();
@@ -1366,6 +1395,8 @@ fn apply(shell: &Shell, event: Event) {
             }
             let safe_areas = shell.settings.borrow().safe_areas;
             set_safe_areas(shell, safe_areas);
+            let list = shell.settings.borrow().scene_list;
+            set_scene_list(shell, list);
             let locked = shell.settings.borrow().lock_preview;
             set_lock_preview(shell, locked);
             multiview::start(shell);
@@ -1390,8 +1421,12 @@ fn apply(shell: &Shell, event: Event) {
                     name: s.name.into(),
                     multiview: s.multiview,
                     nestable: s.nestable,
+                    picture: (shell.scene_pictures.borrow().get(&(s.id as i32)))
+                        .cloned()
+                        .unwrap_or_default(),
                 })
                 .collect();
+            (shell.scene_pictures.borrow_mut()).retain(|id, _| rows.iter().any(|r| r.id == *id));
             shell
                 .mini_scenes
                 .set_vec(rows.iter().take(MINI_SCENES).cloned().collect::<Vec<_>>());
@@ -1404,6 +1439,23 @@ fn apply(shell: &Shell, event: Event) {
                 .map(|s| s.name.to_string());
             plugins::event(shell, HostEvent::Scenes { names, current });
             add_source::scenes_changed(shell);
+        }
+        Event::ScenePicture {
+            scene,
+            width,
+            height,
+            rgba,
+        } => {
+            let picture = slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
+                &rgba, width, height,
+            ));
+            let id = scene as i32;
+            (shell.scene_pictures.borrow_mut()).insert(id, picture.clone());
+            if let Some((i, mut row)) = (shell.scenes.iter().enumerate()).find(|(_, s)| s.id == id)
+            {
+                row.picture = picture;
+                shell.scenes.set_row_data(i, row);
+            }
         }
         Event::Sources(sources) => {
             let for_plugins = plugins::sources(&sources);

@@ -435,6 +435,7 @@ struct Engine<'a> {
     video_request: video::Video,
     soundboard: soundboard::Soundboard,
     drawn: drawing::Drawn,
+    scene_pictures: scene_pictures::ScenePictures,
     history: undo::History,
     /// Alerts and the goal bar; `None` if it could not be built. Dropped
     /// before `ctx`.
@@ -617,6 +618,7 @@ impl<'a> Engine<'a> {
             video_request: Default::default(),
             soundboard: Default::default(),
             drawn: Default::default(),
+            scene_pictures: Default::default(),
             history: Default::default(),
             overlay,
             alerts_leave: false,
@@ -1116,6 +1118,7 @@ impl<'a> Engine<'a> {
             C::StartBandwidthTest(test) => self.start_bandwidth_test(*test),
             C::CancelBandwidthTest => self.cancel_bandwidth_test(),
             C::CheckPc => self.emit(Event::Pc(self.pc_info())),
+            C::WatchScenePictures(wanted) => self.watch_scene_pictures(wanted),
             C::WatchStats(wanted) => {
                 self.stats_wanted = wanted;
                 if wanted {
@@ -1159,6 +1162,7 @@ impl<'a> Engine<'a> {
             .chain(self.groups_wait())
             .chain(self.alerts_wait())
             .chain(self.drawn.look_in())
+            .chain(self.scene_pictures.look_in())
             .min()
     }
 
@@ -1196,6 +1200,7 @@ impl<'a> Engine<'a> {
         self.poll_selective();
         self.poll_alerts();
         self.poll_drawing();
+        self.poll_scene_pictures();
         self.send_stats();
         self.send_selection();
         if self
@@ -1664,6 +1669,7 @@ impl<'a> Engine<'a> {
     }
 
     fn publish_scenes(&self) {
+        self.scene_pictures.changed();
         self.nestable.replace(self.nestable_scenes());
         let nestable = self.nestable.borrow();
         self.emit(Event::Scenes {
@@ -1882,6 +1888,7 @@ impl<'a> Engine<'a> {
 
     /// [`Event::Transforms`] for the current scene.
     fn publish_transforms(&self) {
+        self.scene_pictures.changed();
         self.emit_transforms();
         self.await_groups();
     }
@@ -3049,6 +3056,7 @@ mod remote;
 pub(crate) use remote::Call as RemoteCall;
 mod replay;
 mod rewards;
+mod scene_pictures;
 mod screenshot;
 mod second;
 mod selective;

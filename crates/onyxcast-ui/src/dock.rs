@@ -2920,6 +2920,50 @@ mod tests {
         Node::Tabs(Tabs::new(panels))
     }
 
+    /// A layout with many panels: the Streaming preset until the redesign of
+    /// December 2026.
+    const FULL: &str = r#"
+        schema = 1
+        name = "Streaming"
+
+        [root]
+        split = "row"
+        sizes = [0.8, 0.2]
+
+        [[root.children]]
+        split = "column"
+        sizes = [0.6, 0.4]
+
+        [[root.children.children]]
+        tabs = ["preview"]
+
+        [[root.children.children]]
+        split = "row"
+        sizes = [0.2, 0.22, 0.28, 0.3]
+
+        [[root.children.children.children]]
+        tabs = ["scenes"]
+
+        [[root.children.children.children]]
+        tabs = ["sources"]
+
+        [[root.children.children.children]]
+        tabs = ["mixer"]
+
+        [[root.children.children.children]]
+        tabs = ["controls", "stats"]
+
+        [[root.children]]
+        split = "column"
+        sizes = [0.62, 0.38]
+
+        [[root.children.children]]
+        tabs = ["chat", "activity"]
+
+        [[root.children.children]]
+        tabs = ["stream-info"]
+    "#;
+
     /// Preview on top, then Scenes | Sources | Controls.
     fn streaming() -> Layout {
         Layout {
@@ -4302,7 +4346,7 @@ mod tests {
     #[test]
     fn shown_panels_join_their_category_or_split_a_group() {
         let area = default_area();
-        let mut layout = crate::layouts::Presets::built_in("streaming").unwrap();
+        let mut layout = Layout::from_toml(FULL).unwrap();
         all_usable(&layout, area);
         let preview = layout.frame(area).groups[0].rect;
         let Some(Node::Split { children, .. }) = &layout.root else {
@@ -4551,7 +4595,7 @@ mod tests {
     #[test]
     fn the_shelf_leaves_the_layout_alone() {
         for arrange in [Arrange::Docked, Arrange::Grid] {
-            let mut layout = crate::layouts::Presets::built_in("streaming").unwrap();
+            let mut layout = Layout::from_toml(FULL).unwrap();
             let area = Rect::new(0.0, 0.0, DEFAULT_AREA.0, DEFAULT_AREA.1);
             layout.set_arrange(arrange, area);
             let before = layout.frame(area);
@@ -4598,7 +4642,7 @@ mod tests {
 
     #[test]
     fn from_the_shelf_into_the_layout() {
-        let mut layout = crate::layouts::Presets::built_in("streaming").unwrap();
+        let mut layout = Layout::from_toml(FULL).unwrap();
         layout.open_shelf(Purpose::Picture, Some(PanelId::Camera));
         layout.move_panel(PanelId::Camera, Target::Edge(Zone::Right));
         assert!(matches!(

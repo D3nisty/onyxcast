@@ -9,6 +9,8 @@ export struct SceneRow {
     multiview: bool,
     // It can be shown in the current scene.
     nestable: bool,
+    // How it looked when it last changed, for its card; empty until then.
+    picture: image,
 }
 
 // A quick transition button: its id and label ("Fade 300 ms").
@@ -280,6 +282,8 @@ export struct AudioRow {
     tracks: int,
     // Left out of the mixer (OBS's "Hide"); it keeps working.
     hidden: bool,
+    // Its place among those that aren't hidden.
+    place: int,
     // A mic's voice activation: -1 none (not a mic), 0 off, 1 automatic,
     // 2 manual. Its live levels are in `App.gate-levels`.
     gate-mode: int,
@@ -661,6 +665,9 @@ export global App {
     callback set-studio-mode(bool);
     // The safe-area guides over the preview.
     in property <bool> safe-areas;
+    // The Scenes panel lists names instead of showing cards.
+    in property <bool> scene-list;
+    callback set-scene-list(bool);
     callback set-safe-areas(bool);
     // The stream and the recording show different things, and the preview
     // shows the recording's picture.

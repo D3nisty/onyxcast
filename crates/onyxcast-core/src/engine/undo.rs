@@ -383,6 +383,7 @@ impl Engine<'_> {
             | C::MultiviewClick { .. }
             | C::ListAudioDevices
             | C::WatchStats(_)
+            | C::WatchScenePictures(_)
             | C::SelectSource(_)
             | C::ControlMedia { .. }
             | C::ShowFilters(_)
@@ -483,9 +484,18 @@ impl Engine<'_> {
             }
             Plan::Apart => self.run_apart(|engine| engine.handle(command)),
             Plan::Mouse(action) => self.run_mouse(action, command),
-            Plan::Record(record) => self.run_recorded(record, command),
-            Plan::Undo => self.go(true),
-            Plan::Redo => self.go(false),
+            Plan::Record(record) => {
+                self.run_recorded(record, command);
+                self.scene_pictures.changed();
+            }
+            Plan::Undo => {
+                self.go(true);
+                self.scene_pictures.changed();
+            }
+            Plan::Redo => {
+                self.go(false);
+                self.scene_pictures.changed();
+            }
         }
     }
 

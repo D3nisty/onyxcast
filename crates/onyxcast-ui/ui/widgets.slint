@@ -179,6 +179,9 @@ export component Button inherits Rectangle {
     in property <string> tone;
     // No fill until hovered: for quiet actions in headers and bars.
     in property <bool> flat;
+    // On a selected row that is a solid plate (`ListRow`): its glyph is
+    // drawn in the plate's ink.
+    in property <bool> on-plate;
     // Shown near the pointer after a moment of hovering, also while
     // disabled (e.g. why a button can't be used). Empty: none, unless the
     // label is cut short (a narrow panel): then the whole label.
@@ -224,6 +227,8 @@ export component Button inherits Rectangle {
         border-color: Theme.focus;
         background: root.filled
             ? (touch.pressed ? root.fill.darker(0.2) : touch.has-hover ? root.fill.brighter(0.12) : root.fill)
+            : root.on-plate && Theme.plates
+                ? Theme.fg-on-accent.with-alpha(touch.pressed ? 0.3 : touch.has-hover ? 0.2 : root.checked ? 0.14 : 0)
             : root.checked
                 ? Theme.accent.with-alpha(touch.has-hover ? 0.38 : 0.28)
                 : touch.pressed ? Theme.bg-app : touch.has-hover ? Theme.bg-raised.brighter(0.15) : root.flat ? transparent : Theme.bg-raised;
@@ -235,7 +240,7 @@ export component Button inherits Rectangle {
             if root.icon != "": Text {
                 text: root.icon;
                 font-family: Theme.family-icon;
-                color: root.filled ? root.on-fill : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
+                color: root.filled ? root.on-fill : root.on-plate && Theme.plates ? Theme.fg-on-accent.with-alpha(root.checked || touch.has-hover ? 1 : 0.7) : root.checked || touch.has-hover ? Theme.fg-primary : root.show-text ? Theme.fg-primary : Theme.fg-muted;
                 font-size: root.icon-size;
                 vertical-alignment: center;
                 accessible-role: none;
@@ -380,6 +385,9 @@ export component Toggle inherits Rectangle {
     in property <bool> enabled: true;
     // `checked` stays bound to its owner's value, which `toggled` changes.
     in property <bool> controlled;
+    // On a selected row that is a solid plate (`ListRow`).
+    in property <bool> on-plate;
+    property <bool> inverted: root.on-plate && Theme.plates;
     callback toggled();
 
     function click() {
@@ -417,12 +425,12 @@ export component Toggle inherits Rectangle {
                 height: self.width;
                 border-radius: Theme.radius-sm;
                 border-width: Theme.hairline;
-                border-color: root.checked ? Theme.accent : touch.has-hover ? Theme.fg-muted : Theme.border;
-                background: root.checked ? Theme.accent : Theme.bg-app;
+                border-color: root.inverted ? Theme.fg-on-accent : root.checked ? Theme.accent : touch.has-hover ? Theme.fg-muted : Theme.border;
+                background: root.inverted ? (root.checked ? Theme.fg-on-accent : transparent) : root.checked ? Theme.accent : Theme.bg-app;
                 Text {
                     text: root.checked ? Icons.check : "";
                     font-family: Theme.family-icon;
-                    color: Theme.fg-on-accent;
+                    color: root.inverted ? Theme.accent : Theme.fg-on-accent;
                     font-size: Theme.size-sm;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -679,7 +687,12 @@ export component ListRow inherits Rectangle {
     border-radius: Theme.radius-md;
     border-width: root.marked ? 1px : 0px;
     border-color: Theme.accent;
-    background: root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
+    // With name plates the selection is one, too: solid.
+    property <bool> solid: Theme.plates && root.selected;
+    // For what the row carries besides its text.
+    out property <color> ink: root.solid ? Theme.fg-on-accent : Theme.fg-primary;
+    out property <color> quiet-ink: root.solid ? Theme.fg-on-accent.with-alpha(0.75) : Theme.fg-muted;
+    background: root.solid ? Theme.accent : root.selected ? Theme.accent.with-alpha(touch.has-hover ? 0.34 : 0.26) : touch.has-hover ? Theme.bg-raised : transparent;
     accessible-role: list-item;
     accessible-label: root.text;
     accessible-item-selectable: root.selectable;
@@ -747,9 +760,9 @@ export component ListRow inherits Rectangle {
         }
         Text {
             text: root.text;
-            color: root.dimmed ? Theme.fg-muted : Theme.fg-primary;
+            color: root.dimmed ? root.quiet-ink : root.ink;
             font-size: Theme.size-md;
-            font-weight: root.selected ? 600 : 400;
+            font-weight: root.solid ? 700 : root.selected ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: root.text-first ? 0 : 1;

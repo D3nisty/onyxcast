@@ -1,41 +1,37 @@
 # Built-in layout preset (docs/concept.md §5.3). Your changes are saved to
 # %APPDATA%\Onyxcast\layouts\streaming.toml; "Reset layout" restores this.
+# What a stream needs in view all the time: picture, scenes, sound, chat and
+# events. Everything else opens from the rail on the shelf at the left.
 schema = 1
 name = "Streaming"
 
 [root]
 split = "row"
-sizes = [0.8, 0.2]
+sizes = [0.74, 0.26]
 
 [[root.children]]
 split = "column"
-sizes = [0.6, 0.4]
+sizes = [0.51, 0.25, 0.24]
 
 [[root.children.children]]
 tabs = ["preview"]
 
 [[root.children.children]]
-split = "row"
-sizes = [0.2, 0.22, 0.28, 0.3]
-
-[[root.children.children.children]]
 tabs = ["scenes"]
 
-[[root.children.children.children]]
-tabs = ["sources"]
-
-[[root.children.children.children]]
+[[root.children.children]]
 tabs = ["mixer"]
-
-[[root.children.children.children]]
-tabs = ["controls", "stats"]
 
 [[root.children]]
 split = "column"
-sizes = [0.62, 0.38]
+sizes = [0.3, 0.7]
 
 [[root.children.children]]
-tabs = ["chat", "activity"]
+tabs = ["activity"]
 
 [[root.children.children]]
-tabs = ["stream-info"]
+tabs = ["chat"]
+
+[shelf]
+task = "picture"
+tabs = ["sources"]

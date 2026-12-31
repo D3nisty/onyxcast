@@ -80,6 +80,10 @@ pub struct Settings {
     pub studio_mode: bool,
     /// The safe-area guides over the preview (`docs/concept.md` §3.3).
     pub safe_areas: bool,
+    /// The Scenes panel lists the names instead of showing cards with
+    /// pictures.
+    #[serde(default)]
+    pub scene_list: bool,
     /// Lock Preview: sources can be selected but not moved or resized in
     /// the preview (`docs/concept.md` §3.3).
     pub lock_preview: bool,
@@ -1309,6 +1313,7 @@ impl Default for Settings {
             meter_rate: DEFAULT_METER_RATE,
             studio_mode: false,
             safe_areas: false,
+            scene_list: false,
             lock_preview: false,
             twitch: TwitchSettings::default(),
             youtube: YouTubeSettings::default(),

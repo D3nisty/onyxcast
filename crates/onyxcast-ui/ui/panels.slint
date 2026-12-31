@@ -519,6 +519,252 @@ component TransitionRow inherits HorizontalLayout {
     }
 }
 
+// A scene as a card: its picture over its name. The shown one is a plate in
+// the picture panels' colour; the one the audience sees is red and lifted
+// out of the row.
+component SceneCard inherits Rectangle {
+    in property <SceneRow> scene;
+    in property <bool> selected;
+    // On air, or the program in studio mode.
+    in property <string> badge;
+    in property <bool> live;
+    callback clicked();
+    callback double-clicked();
+    callback context-menu(length, length);
+
+    property <color> tint: root.live ? Theme.live : Theme.kinds[1];
+    property <color> on-tint: root.live ? Theme.fg-on-live : Theme.on-kinds[1];
+    property <bool> plate: root.selected || root.live;
+
+    accessible-role: list-item;
+    accessible-label: root.badge != "" ? root.scene.name + ", " + root.badge : root.scene.name;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.double-clicked();
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    card := Rectangle {
+        y: root.live ? 0px : 3px;
+        height: parent.height - 3px;
+        border-radius: Theme.radius-md + 2px;
+        background: root.plate ? root.tint : touch.has-hover ? Theme.bg-raised.brighter(0.15) : Theme.bg-raised;
+
+        picture := Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - name.height - 2px;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-app;
+            clip: true;
+            if root.scene.picture.width > 0: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.scene.picture;
+                image-fit: cover;
+                accessible-role: none;
+            }
+            if root.scene.picture.width == 0: Text {
+                text: Icons.scenes;
+                font-family: Theme.family-icon;
+                font-size: min(24px, parent.height * 0.5);
+                color: Theme.fg-muted.with-alpha(0.6);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+        name := Text {
+            x: Theme.space-sm;
+            y: parent.height - self.height;
+            width: parent.width - 2 * Theme.space-sm;
+            height: Theme.size-md + 10px;
+            text: root.scene.name;
+            color: root.plate ? root.on-tint : Theme.fg-primary;
+            font-size: Theme.size-md;
+            font-weight: root.plate ? 700 : 600;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.badge != "": Rectangle {
+            x: 6px;
+            y: 6px;
+            width: badge-text.preferred-width + 10px;
+            height: Theme.size-sm + 6px;
+            border-radius: Theme.radius-sm;
+            background: root.tint;
+            badge-text := Text {
+                text: root.badge;
+                color: root.on-tint;
+                font-size: Theme.size-sm - 1px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+// The scenes as cards, as many beside each other as fit.
+component SceneCards inherits Rectangle {
+    in property <[SceneRow]> scenes;
+    in property <int> current-scene;
+    callback select(int);
+    callback rename(int);
+    callback menu(int, length, length);
+
+    property <length> gap: Theme.space-sm;
+    // The scroll bar's strip stays free.
+    property <length> room: max(1px, root.width - 12px);
+    // How wide a card is whose picture and name fit in a low panel: they shrink
+    // rather than being cut.
+    property <length> low-width: max(72px, (root.height - Theme.size-md - 15px) * 16 / 9 + 4px);
+    property <int> columns: max(1, floor((root.room + root.gap) / (min(124px, root.low-width) + root.gap)));
+    property <length> card-width: min(220px, (root.room - (root.columns - 1) * root.gap) / root.columns, root.low-width);
+    property <length> card-height: (root.card-width - 4px) * 9 / 16 + Theme.size-md + 15px;
+    property <length> step: root.card-height + root.gap;
+
+    property <int> shown: -1;
+    changed shown => {
+        // The current card's row, all of it.
+        if root.shown >= 0 {
+            root.show-row(floor(root.shown / root.columns) * root.step);
+        }
+    }
+    function show-row(top: length) {
+        scroll.content-y = clamp(scroll.content-y, scroll.visible-height - top - root.card-height, -top);
+        scroll.content-y = clamp(scroll.content-y, min(0px, scroll.visible-height - scroll.content-height), 0px);
+    }
+
+    scroll := ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-width: root.room;
+        content-height: ceil(root.scenes.length / root.columns) * root.step - root.gap;
+        for scene[i] in root.scenes: SceneCard {
+            property <bool> on-air: scene.id == App.live-scene;
+            x: mod(i, root.columns) * (root.card-width + root.gap);
+            y: floor(i / root.columns) * root.step;
+            width: root.card-width;
+            height: root.card-height;
+            scene: scene;
+            selected: scene.id == root.current-scene;
+            live: self.on-air && App.stream-state == "live";
+            badge: self.live ? @tr("LIVE") : self.on-air && App.studio-mode ? @tr("PROGRAM") : "";
+            init => {
+                if self.selected {
+                    root.shown = i;
+                }
+            }
+            changed selected => {
+                if self.selected {
+                    root.shown = i;
+                }
+            }
+            clicked => {
+                root.select(scene.id);
+            }
+            double-clicked => {
+                root.rename(scene.id);
+            }
+            context-menu(mx, my) => {
+                root.menu(scene.id, mx, my);
+            }
+        }
+    }
+}
+
+// The buttons below the scenes.
+component SceneButtons inherits HorizontalLayout {
+    in property <bool> engine-ready;
+    in property <int> current-scene;
+    in property <bool> removable;
+    callback add();
+    callback rename();
+    callback remove();
+
+    spacing: Theme.space-xs;
+    alignment: start;
+    Button {
+        text: @tr("Add");
+        icon: Icons.add;
+        enabled: root.engine-ready;
+        clicked => {
+            root.add();
+        }
+    }
+    Button {
+        text: @tr("Rename");
+        icon: Icons.rename;
+        enabled: root.engine-ready && root.current-scene >= 0;
+        clicked => {
+            root.rename();
+        }
+    }
+    Button {
+        text: @tr("Remove");
+        icon: Icons.remove;
+        enabled: root.engine-ready && root.removable;
+        clicked => {
+            root.remove();
+        }
+    }
+    Button {
+        text: App.scene-list ? @tr("Show the scenes as cards") : @tr("Show the scenes as a list");
+        tooltip: self.text;
+        icon: App.scene-list ? Icons.grid : Icons.menu;
+        clicked => {
+            App.set-scene-list(!App.scene-list);
+        }
+    }
+    Button {
+        text: @tr("Switch scenes automatically");
+        tooltip: @tr("Switch scenes automatically");
+        icon: Icons.switcher;
+        toggle: true;
+        checked: App.switcher-on;
+        enabled: root.engine-ready;
+        clicked => {
+            App.set-switcher(!App.switcher-on);
+        }
+    }
+    Button {
+        text: @tr("Rules for automatic scene switching");
+        tooltip: @tr("Rules for automatic scene switching");
+        icon: Icons.rules;
+        enabled: root.engine-ready;
+        clicked => {
+            App.show-switcher();
+        }
+    }
+    Button {
+        text: @tr("Overlay designs: finished scenes in one look");
+        tooltip: self.text;
+        icon: Icons.theme;
+        enabled: root.engine-ready;
+        clicked => {
+            App.show-overlays();
+        }
+    }
+}
+
 export component ScenesPanel inherits Panel {
     in property <[SceneRow]> scenes;
     in property <int> current-scene: -1;
@@ -539,6 +785,9 @@ export component ScenesPanel inherits Panel {
     }
     // The scene being renamed, or -1.
     property <int> renaming: -1;
+    property <bool> wide: root.width >= 580px;
+    // The transition gives up its row to the scenes; it has a panel of its own.
+    property <bool> low: root.height < 190px;
     property <string> rename-text;
 
     title: @tr("SCENES");
@@ -556,36 +805,58 @@ export component ScenesPanel inherits Panel {
         list.reveal-row(root.shown-row);
     }
 
-    list := ListFrame {
+    Rectangle {
         vertical-stretch: 1;
-        for scene[i] in root.scenes: ListRow {
-            init => {
-                if self.selected {
-                    root.shown-row = i;
+        min-height: 60px;
+        if !App.scene-list: SceneCards {
+            width: parent.width;
+            height: parent.height;
+            scenes: root.scenes;
+            current-scene: root.current-scene;
+            select(id) => {
+                root.select-scene(id);
+            }
+            rename(id) => {
+                root.start-rename(id);
+            }
+            menu(id, mx, my) => {
+                root.scene-menu(id, mx, my);
+            }
+        }
+        // Empty while the cards show.
+        list := ListFrame {
+            width: parent.width;
+            height: parent.height;
+            visible: App.scene-list;
+            for scene[i] in App.scene-list ? root.scenes : []: ListRow {
+                init => {
+                    if self.selected {
+                        root.shown-row = i;
+                    }
                 }
-            }
-            changed selected => {
-                if self.selected {
-                    root.shown-row = i;
+                changed selected => {
+                    if self.selected {
+                        root.shown-row = i;
+                    }
                 }
-            }
-            text: scene.name;
-            selected: scene.id == root.current-scene;
-            clicked => {
-                root.select-scene(scene.id);
-            }
-            double-clicked => {
-                root.start-rename(scene.id);
-            }
-            context-menu(mx, my) => {
-                root.scene-menu(scene.id, mx, my);
-            }
-            // The scene the audience sees right now (in studio mode, while the
-            // preview shows another).
-            if scene.id == App.live-scene && (App.stream-state == "live" || App.studio-mode): VerticalLayout {
-                alignment: center;
-                Chip {
-                    text: App.stream-state == "live" ? @tr("LIVE") : @tr("PROGRAM");
+                text: scene.name;
+                selected: scene.id == root.current-scene;
+                clicked => {
+                    root.select-scene(scene.id);
+                }
+                double-clicked => {
+                    root.start-rename(scene.id);
+                }
+                context-menu(mx, my) => {
+                    root.scene-menu(scene.id, mx, my);
+                }
+                // The scene the audience sees right now (in studio mode, while the
+                // preview shows another).
+                if scene.id == App.live-scene && (App.stream-state == "live" || App.studio-mode): VerticalLayout {
+                    alignment: center;
+                    Chip {
+                        text: App.stream-state == "live" ? @tr("LIVE") : @tr("PROGRAM");
+                    }
                 }
             }
         }
@@ -601,60 +872,34 @@ export component ScenesPanel inherits Panel {
         }
     }
     if root.renaming < 0: HorizontalLayout {
-        spacing: Theme.space-xs;
-        alignment: start;
-        Button {
-            text: @tr("Add");
-            icon: Icons.add;
-            enabled: root.engine-ready;
-            clicked => {
+        spacing: Theme.space-md;
+        SceneButtons {
+            engine-ready: root.engine-ready;
+            current-scene: root.current-scene;
+            removable: root.scenes.length > 1;
+            add => {
                 root.add-scene();
             }
-        }
-        Button {
-            text: @tr("Rename");
-            icon: Icons.rename;
-            enabled: root.engine-ready && root.current-scene >= 0;
-            clicked => {
+            rename => {
                 root.start-rename(root.current-scene);
             }
-        }
-        Button {
-            text: @tr("Remove");
-            icon: Icons.remove;
-            enabled: root.engine-ready && root.scenes.length > 1;
-            clicked => {
+            remove => {
                 root.remove-scene(root.current-scene);
             }
         }
-        Button {
-            text: @tr("Switch scenes automatically");
-            tooltip: @tr("Switch scenes automatically");
-            icon: Icons.switcher;
-            toggle: true;
-            checked: App.switcher-on;
-            enabled: root.engine-ready;
-            clicked => {
-                App.set-switcher(!App.switcher-on);
-            }
+        // A wide panel has room for the transition beside them.
+        if root.wide: Rectangle {
+            horizontal-stretch: 1;
         }
-        Button {
-            text: @tr("Rules for automatic scene switching");
-            tooltip: @tr("Rules for automatic scene switching");
-            icon: Icons.rules;
-            enabled: root.engine-ready;
-            clicked => {
-                App.show-switcher();
-            }
+        if root.wide: Text {
+            text: @tr("Transition");
+            color: Theme.fg-muted;
+            font-size: Theme.size-sm;
+            vertical-alignment: center;
         }
-        Button {
-            text: @tr("Overlay designs: finished scenes in one look");
-            tooltip: self.text;
-            icon: Icons.theme;
-            enabled: root.engine-ready;
-            clicked => {
-                App.show-overlays();
-            }
+        if root.wide: TransitionRow {
+            width: 260px;
+            engine-ready: root.engine-ready;
         }
     }
     if root.renaming < 0 && App.switcher-on: Text {
@@ -667,7 +912,7 @@ export component ScenesPanel inherits Panel {
     // The scene transition: its type, its length, and its settings.
     // Stretch 0: with the inline list open, the scene list gives up its
     // room first (QA F45).
-    if root.renaming < 0: VerticalLayout {
+    if root.renaming < 0 && !root.wide && !root.low: VerticalLayout {
         vertical-stretch: 0;
         spacing: 2px;
         Text {
@@ -1005,6 +1250,7 @@ export component SourcesPanel inherits Panel {
                     height: Theme.row-height - 4px;
                     width: self.height;
                     flat: true;
+                    on-plate: source.id == root.selected-source;
                     icon: source.shown-in == "stream" ? Icons.only-stream : Icons.only-recording;
                     text: source.shown-in == "stream" ? @tr("Only in the stream") : @tr("Only in the recording");
                     clicked => {
@@ -1026,6 +1272,7 @@ export component SourcesPanel inherits Panel {
             }
             Toggle {
                 hint: @tr("Visible");
+                on-plate: source.id == root.selected-source;
                 checked: source.visible;
                 toggled => {
                     root.set-source-visible(source.id, self.checked);
@@ -1038,6 +1285,7 @@ export component SourcesPanel inherits Panel {
                     height: Theme.row-height - 4px;
                     width: self.height;
                     flat: true;
+                    on-plate: source.id == root.selected-source;
                     toggle: true;
                     checked: source.vertical;
                     icon: Icons.vertical;
@@ -1054,6 +1302,7 @@ export component SourcesPanel inherits Panel {
                     height: Theme.row-height - 4px;
                     width: self.height;
                     flat: true;
+                    on-plate: source.id == root.selected-source;
                     toggle: true;
                     checked: source.locked;
                     icon: source.locked ? Icons.lock : Icons.unlock;
@@ -1435,6 +1684,8 @@ export component MixerPanel inherits Panel {
     // The loudness in detail: below the channels, or in their place in a
     // low panel, which has no room for both.
     property <bool> loud-open;
+    // Side by side in a wide panel, left to right.
+    property <int> columns: clamp(floor(root.width / 250px), 1, max(1, root.audio.length - root.hidden-count));
     property <bool> loud-alone: root.loud-open && App.loud-shown && root.height < 420px;
 
     title: @tr("MIXER");
@@ -1444,261 +1695,270 @@ export component MixerPanel inherits Panel {
         visible: !root.loud-alone;
         min-height: root.loud-alone ? 0px : 50px;
         max-height: root.loud-alone ? 0px : 100000px;
-        for channel[row] in root.audio: VerticalLayout {
-            if !channel.hidden: channel-box := Rectangle {
-                // A row (sensitivity, tracks) was just opened: once it is
-                // laid out, the list scrolls so the channel can be seen.
-                property <bool> reveal;
-                changed height => {
-                    if self.reveal {
-                        self.reveal = false;
-                        channels.reveal(self.absolute-position.y - channels.absolute-position.y, self.height);
-                    }
-                }
-                // Under the channel's controls: right-clicks between them.
-                TouchArea {
-                    pointer-event(event) => {
-                        if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
-                            root.channel-menu(channel.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                        }
-                    }
-                }
-                VerticalLayout {
-                    // The Tracks button shows the channel's tracks and its
-                    // sync offset below it.
-                    property <bool> show-tracks;
-                    // Not 0: the offset's field takes the cursor.
-                    property <int> sync-focus;
-                    property <int> sync-request: root.sync-request-count;
-                    changed sync-request => {
-                        if root.sync-request-id == channel.id {
-                            sync-focus = root.sync-request-count;
-                            channel-box.reveal = !show-tracks;
-                            show-tracks = true;
-                        }
-                    }
-                    // The mic button shows the input sensitivity row.
-                    property <bool> show-gate;
-                    padding: Theme.space-xs;
-                    spacing: Theme.space-xs;
-                    HorizontalLayout {
-                        spacing: Theme.space-sm;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: channel.name;
-                            color: channel.muted ? Theme.fg-muted : Theme.fg-primary;
-                            font-size: Theme.size-md;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        // Audio monitoring is on (the channel's menu turns
-                        // it off); a warning while it would echo.
-                        if channel.monitor: Rectangle {
-                            property <string> tip: channel.echo ? @tr("Not monitored: its sound would loop. Choose other devices in Settings → Audio.") : channel.muted ? @tr("Audio monitoring is on, but the channel is muted") : @tr("Audio monitoring is on: you hear it too");
-                            width: Theme.size-md + 4px;
-                            accessible-role: image;
-                            accessible-label: self.tip;
-                            Text {
-                                text: channel.echo ? Icons.warning : Icons.headphones;
-                                font-family: Theme.family-icon;
-                                font-size: Theme.size-md;
-                                color: channel.echo ? Theme.live : channel.muted ? Theme.fg-muted : Theme.accent;
-                                accessible-role: none;
+        HorizontalLayout {
+            spacing: Theme.space-md;
+            for column in root.columns: VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                alignment: start;
+                for channel[row] in root.audio: VerticalLayout {
+                    if !channel.hidden && mod(channel.place, root.columns) == column: channel-box := Rectangle {
+                        // A row (sensitivity, tracks) was just opened: once it is
+                        // laid out, the list scrolls so the channel can be seen.
+                        property <bool> reveal;
+                        changed height => {
+                            if self.reveal {
+                                self.reveal = false;
+                                channels.reveal(self.absolute-position.y - channels.absolute-position.y, self.height);
                             }
-                            Tooltip {
-                                Rectangle {
-                                    background: Theme.bg-raised;
-                                    border-radius: Theme.radius-sm;
-                                    border-width: Theme.hairline;
-                                    border-color: Theme.border;
-                                    VerticalLayout {
-                                        padding: Theme.space-xs + 2px;
-                                        Text {
-                                            text: tip;
-                                            color: Theme.fg-primary;
-                                            font-family: Theme.family-ui;
-                                            font-size: Theme.size-sm;
-                                            max-width: 280px;
-                                            wrap: word-wrap;
+                        }
+                        // Under the channel's controls: right-clicks between them.
+                        TouchArea {
+                            pointer-event(event) => {
+                                if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                                    root.channel-menu(channel.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            // The Tracks button shows the channel's tracks and its
+                            // sync offset below it.
+                            property <bool> show-tracks;
+                            // Not 0: the offset's field takes the cursor.
+                            property <int> sync-focus;
+                            property <int> sync-request: root.sync-request-count;
+                            changed sync-request => {
+                                if root.sync-request-id == channel.id {
+                                    sync-focus = root.sync-request-count;
+                                    channel-box.reveal = !show-tracks;
+                                    show-tracks = true;
+                                }
+                            }
+                            // The mic button shows the input sensitivity row.
+                            property <bool> show-gate;
+                            padding: Theme.space-xs;
+                            spacing: Theme.space-xs;
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: channel.name;
+                                    color: channel.muted ? Theme.fg-muted : Theme.fg-primary;
+                                    font-size: Theme.size-md;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                // Audio monitoring is on (the channel's menu turns
+                                // it off); a warning while it would echo.
+                                if channel.monitor: Rectangle {
+                                    property <string> tip: channel.echo ? @tr("Not monitored: its sound would loop. Choose other devices in Settings → Audio.") : channel.muted ? @tr("Audio monitoring is on, but the channel is muted") : @tr("Audio monitoring is on: you hear it too");
+                                    width: Theme.size-md + 4px;
+                                    accessible-role: image;
+                                    accessible-label: self.tip;
+                                    Text {
+                                        text: channel.echo ? Icons.warning : Icons.headphones;
+                                        font-family: Theme.family-icon;
+                                        font-size: Theme.size-md;
+                                        color: channel.echo ? Theme.live : channel.muted ? Theme.fg-muted : Theme.accent;
+                                        accessible-role: none;
+                                    }
+                                    Tooltip {
+                                        Rectangle {
+                                            background: Theme.bg-raised;
+                                            border-radius: Theme.radius-sm;
+                                            border-width: Theme.hairline;
+                                            border-color: Theme.border;
+                                            VerticalLayout {
+                                                padding: Theme.space-xs + 2px;
+                                                Text {
+                                                    text: tip;
+                                                    color: Theme.fg-primary;
+                                                    font-family: Theme.family-ui;
+                                                    font-size: Theme.size-sm;
+                                                    max-width: 280px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if channel.push-mode != 0: PushSign {
+                                    mode: channel.push-mode;
+                                    key: channel.push-key;
+                                    room: root.width >= 280px;
+                                }
+                                if channel.ducking == 1: DuckingSign {
+                                    by-db: channel.ducking-db;
+                                    room: root.width >= 280px;
+                                }
+                                if channel.sync != 0: SyncSign {
+                                    offset: channel.sync;
+                                    // Not at the cost of the channel's name.
+                                    room: root.width >= 280px;
+                                }
+                                Text {
+                                    text: channel.muted ? @tr("muted") : channel.fader-label;
+                                    color: channel.muted ? Theme.live : Theme.fg-muted;
+                                    font-family: Theme.family-mono;
+                                    font-size: Theme.size-sm;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if channel.has-meter: VerticalLayout {
+                                spacing: 2px;
+                                MeterBar {
+                                    level: root.levels[row * 4];
+                                    peak: root.levels[row * 4 + 2];
+                                    dimmed: channel.muted;
+                                }
+                                MeterBar {
+                                    level: root.levels[row * 4 + 1];
+                                    peak: root.levels[row * 4 + 3];
+                                    dimmed: channel.muted;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Slider {
+                                    label: @tr("{} volume", channel.name);
+                                    value: channel.fader;
+                                    changed(v) => {
+                                        root.set-fader(channel.id, v);
+                                    }
+                                }
+                                Button {
+                                    text: @tr("Mute {}", channel.name);
+                                    toggle: true;
+                                    icon: channel.muted ? Icons.muted : Icons.volume;
+                                    checked: channel.muted;
+                                    clicked => {
+                                        root.set-muted(channel.id, !channel.muted);
+                                    }
+                                }
+                                Button {
+                                    text: @tr("Filters for {}", channel.name);
+                                    icon: Icons.filter;
+                                    clicked => {
+                                        root.show-filters(channel.id);
+                                    }
+                                }
+                                Button {
+                                    text: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset of {}", channel.name) : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking of {}", channel.name) : @tr("Tracks, balance, sync offset and push-to-talk of {}", channel.name);
+                                    tooltip: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset") : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking") : @tr("Tracks, balance, sync offset and push-to-talk");
+                                    icon: Icons.tracks;
+                                    toggle: true;
+                                    checked: show-tracks;
+                                    clicked => {
+                                        channel-box.reveal = !show-tracks;
+                                        sync-focus = 0;
+                                        show-tracks = !show-tracks;
+                                    }
+                                }
+                                if channel.gate-mode >= 0: Button {
+                                    text: @tr("Input sensitivity and push-to-talk of {}", channel.name);
+                                    tooltip: @tr("Input sensitivity and push-to-talk");
+                                    icon: Icons.mic;
+                                    toggle: true;
+                                    // Whether the row is open (QA run 24c: lit while the
+                                    // gate was on, it no longer told).
+                                    checked: show-gate || channel.listening;
+                                    clicked => {
+                                        if show-gate || channel.listening {
+                                            // Closing the row stops "Hear yourself".
+                                            show-gate = false;
+                                            if channel.listening {
+                                                root.set-listen(channel.id, false);
+                                            }
+                                        } else {
+                                            channel-box.reveal = true;
+                                            show-gate = true;
                                         }
                                     }
                                 }
                             }
-                        }
-                        if channel.push-mode != 0: PushSign {
-                            mode: channel.push-mode;
-                            key: channel.push-key;
-                            room: root.width >= 280px;
-                        }
-                        if channel.ducking == 1: DuckingSign {
-                            by-db: channel.ducking-db;
-                            room: root.width >= 280px;
-                        }
-                        if channel.sync != 0: SyncSign {
-                            offset: channel.sync;
-                            // Not at the cost of the channel's name.
-                            room: root.width >= 280px;
-                        }
-                        Text {
-                            text: channel.muted ? @tr("muted") : channel.fader-label;
-                            color: channel.muted ? Theme.live : Theme.fg-muted;
-                            font-family: Theme.family-mono;
-                            font-size: Theme.size-sm;
-                            vertical-alignment: center;
-                        }
-                    }
-                    if channel.has-meter: VerticalLayout {
-                        spacing: 2px;
-                        MeterBar {
-                            level: root.levels[row * 4];
-                            peak: root.levels[row * 4 + 2];
-                            dimmed: channel.muted;
-                        }
-                        MeterBar {
-                            level: root.levels[row * 4 + 1];
-                            peak: root.levels[row * 4 + 3];
-                            dimmed: channel.muted;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space-sm;
-                        Slider {
-                            label: @tr("{} volume", channel.name);
-                            value: channel.fader;
-                            changed(v) => {
-                                root.set-fader(channel.id, v);
-                            }
-                        }
-                        Button {
-                            text: @tr("Mute {}", channel.name);
-                            toggle: true;
-                            icon: channel.muted ? Icons.muted : Icons.volume;
-                            checked: channel.muted;
-                            clicked => {
-                                root.set-muted(channel.id, !channel.muted);
-                            }
-                        }
-                        Button {
-                            text: @tr("Filters for {}", channel.name);
-                            icon: Icons.filter;
-                            clicked => {
-                                root.show-filters(channel.id);
-                            }
-                        }
-                        Button {
-                            text: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset of {}", channel.name) : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking of {}", channel.name) : @tr("Tracks, balance, sync offset and push-to-talk of {}", channel.name);
-                            tooltip: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset") : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking") : @tr("Tracks, balance, sync offset and push-to-talk");
-                            icon: Icons.tracks;
-                            toggle: true;
-                            checked: show-tracks;
-                            clicked => {
-                                channel-box.reveal = !show-tracks;
-                                sync-focus = 0;
-                                show-tracks = !show-tracks;
-                            }
-                        }
-                        if channel.gate-mode >= 0: Button {
-                            text: @tr("Input sensitivity and push-to-talk of {}", channel.name);
-                            tooltip: @tr("Input sensitivity and push-to-talk");
-                            icon: Icons.mic;
-                            toggle: true;
-                            // Whether the row is open (QA run 24c: lit while the
-                            // gate was on, it no longer told).
-                            checked: show-gate || channel.listening;
-                            clicked => {
-                                if show-gate || channel.listening {
-                                    // Closing the row stops "Hear yourself".
-                                    show-gate = false;
-                                    if channel.listening {
-                                        root.set-listen(channel.id, false);
-                                    }
-                                } else {
-                                    channel-box.reveal = true;
-                                    show-gate = true;
+                            // Open while listening too, so a mixer made anew (moved
+                            // to another dock) still shows how to stop.
+                            if (show-gate || channel.listening) && channel.gate-mode >= 0: GateRow {
+                                channel-name: channel.name;
+                                mode: channel.gate-mode;
+                                level: root.gate-levels[row * 3];
+                                threshold: root.gate-levels[row * 3 + 1];
+                                open: root.gate-levels[row * 3 + 2] > 0.5;
+                                listening: channel.listening;
+                                muted: channel.muted;
+                                changed(mode, position) => {
+                                    root.set-gate(channel.id, mode, position);
+                                }
+                                listen(on) => {
+                                    // Its hint makes the row taller (QA run 25).
+                                    channel-box.reveal = on;
+                                    root.set-listen(channel.id, on);
                                 }
                             }
-                        }
-                    }
-                    // Open while listening too, so a mixer made anew (moved
-                    // to another dock) still shows how to stop.
-                    if (show-gate || channel.listening) && channel.gate-mode >= 0: GateRow {
-                        channel-name: channel.name;
-                        mode: channel.gate-mode;
-                        level: root.gate-levels[row * 3];
-                        threshold: root.gate-levels[row * 3 + 1];
-                        open: root.gate-levels[row * 3 + 2] > 0.5;
-                        listening: channel.listening;
-                        muted: channel.muted;
-                        changed(mode, position) => {
-                            root.set-gate(channel.id, mode, position);
-                        }
-                        listen(on) => {
-                            // Its hint makes the row taller (QA run 25).
-                            channel-box.reveal = on;
-                            root.set-listen(channel.id, on);
-                        }
-                    }
-                    // With a mic's sensitivity, as in Discord; the others have
-                    // it below their tracks.
-                    if channel.gate-mode >= 0 ? (show-gate || channel.listening) : show-tracks: PushRow {
-                        channel-name: channel.name;
-                        mode: channel.push-mode;
-                        key: channel.push-key;
-                        delay: channel.push-delay;
-                        changed(mode) => {
-                            channel-box.reveal = true;
-                            root.set-push(channel.id, mode);
-                        }
-                        captured(mode, key, ctrl, alt, shift, meta) => {
-                            root.set-push-key(channel.id, mode, key, ctrl, alt, shift, meta);
-                        }
-                        cleared => {
-                            root.clear-push-key(channel.id);
-                        }
-                        delay-changed(text) => {
-                            root.set-push-delay(channel.id, text);
-                        }
-                    }
-                    // Like OBS's Advanced Audio Properties: the tracks it is mixed
-                    // into. Recordings write the profile's tracks, the stream one.
-                    if show-tracks: HorizontalLayout {
-                        spacing: Theme.space-xs;
-                        Text {
-                            text: @tr("Tracks");
-                            color: Theme.fg-muted;
-                            font-size: Theme.size-sm;
-                            vertical-alignment: center;
-                        }
-                        TrackButtons {
-                            label: @tr("Tracks of {}", channel.name);
-                            mask: channel.tracks;
-                            changed(mask) => {
-                                root.set-tracks(channel.id, mask);
+                            // With a mic's sensitivity, as in Discord; the others have
+                            // it below their tracks.
+                            if channel.gate-mode >= 0 ? (show-gate || channel.listening) : show-tracks: PushRow {
+                                channel-name: channel.name;
+                                mode: channel.push-mode;
+                                key: channel.push-key;
+                                delay: channel.push-delay;
+                                changed(mode) => {
+                                    channel-box.reveal = true;
+                                    root.set-push(channel.id, mode);
+                                }
+                                captured(mode, key, ctrl, alt, shift, meta) => {
+                                    root.set-push-key(channel.id, mode, key, ctrl, alt, shift, meta);
+                                }
+                                cleared => {
+                                    root.clear-push-key(channel.id);
+                                }
+                                delay-changed(text) => {
+                                    root.set-push-delay(channel.id, text);
+                                }
                             }
-                        }
-                    }
-                    if show-tracks: BalanceRow {
-                        channel-name: channel.name;
-                        balance: channel.balance;
-                        changed(balance) => {
-                            root.set-balance(channel.id, balance);
-                        }
-                    }
-                    if show-tracks && channel.ducking >= 0: DuckingRow {
-                        channel-name: channel.name;
-                        on: channel.ducking == 1;
-                        by-db: channel.ducking-db;
-                        changed(on, by-db) => {
-                            root.set-ducking(channel.id, on, by-db);
-                        }
-                    }
-                    if show-tracks: SyncRow {
-                        channel-name: channel.name;
-                        offset: channel.sync;
-                        unheard: channel.sync-unheard;
-                        focus-count: sync-focus;
-                        changed(text) => {
-                            root.set-sync(channel.id, text);
+                            // Like OBS's Advanced Audio Properties: the tracks it is mixed
+                            // into. Recordings write the profile's tracks, the stream one.
+                            if show-tracks: HorizontalLayout {
+                                spacing: Theme.space-xs;
+                                Text {
+                                    text: @tr("Tracks");
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.size-sm;
+                                    vertical-alignment: center;
+                                }
+                                TrackButtons {
+                                    label: @tr("Tracks of {}", channel.name);
+                                    mask: channel.tracks;
+                                    changed(mask) => {
+                                        root.set-tracks(channel.id, mask);
+                                    }
+                                }
+                            }
+                            if show-tracks: BalanceRow {
+                                channel-name: channel.name;
+                                balance: channel.balance;
+                                changed(balance) => {
+                                    root.set-balance(channel.id, balance);
+                                }
+                            }
+                            if show-tracks && channel.ducking >= 0: DuckingRow {
+                                channel-name: channel.name;
+                                on: channel.ducking == 1;
+                                by-db: channel.ducking-db;
+                                changed(on, by-db) => {
+                                    root.set-ducking(channel.id, on, by-db);
+                                }
+                            }
+                            if show-tracks: SyncRow {
+                                channel-name: channel.name;
+                                offset: channel.sync;
+                                unheard: channel.sync-unheard;
+                                focus-count: sync-focus;
+                                changed(text) => {
+                                    root.set-sync(channel.id, text);
+                                }
+                            }
                         }
                     }
                 }

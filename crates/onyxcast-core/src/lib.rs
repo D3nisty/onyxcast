@@ -699,6 +699,9 @@ pub enum Command {
     /// Whether the UI shows stats. Stats are also sent while streaming or
     /// recording; otherwise the core sleeps between commands.
     WatchStats(bool),
+    /// Whether to send [`Event::ScenePicture`]: one of every scene now, and
+    /// of the current one whenever it changed.
+    WatchScenePictures(bool),
     /// Saves the current scene collection and switches to `name`, creating
     /// it (one empty scene) if it has no file yet.
     SwitchCollection(String),
@@ -1513,6 +1516,14 @@ pub enum Event {
         /// In studio mode, the scene that is live; `None` outside it, where
         /// the current scene is live.
         program: Option<SceneId>,
+    },
+    /// A small picture of a scene, opaque and without padding (see
+    /// [`Command::WatchScenePictures`]).
+    ScenePicture {
+        scene: SceneId,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
     },
     /// The sources of all scenes, in the scenes' order, with the hotkeys
     /// that show and hide them; sent when something of that changes.

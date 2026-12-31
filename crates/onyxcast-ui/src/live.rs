@@ -176,6 +176,7 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
 pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
     crate::levels::set(&entries);
     let live = &shell.live;
+    let mut shown = 0..;
     let rows: Vec<AudioRow> = entries
         .iter()
         .map(|a| AudioRow {
@@ -187,6 +188,11 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
             has_meter: a.meter.is_some(),
             tracks: a.state.tracks.mask() as i32,
             hidden: a.state.hidden,
+            place: if a.state.hidden {
+                -1
+            } else {
+                shown.next().unwrap_or_default()
+            },
             gate_mode: match (&a.gate, a.state.gate.mode) {
                 (None, _) => -1,
                 (Some(_), GateMode::Off) => 0,
@@ -305,6 +311,7 @@ pub(crate) fn panels_changed(shell: &Shell) {
         live.stats_watched.set(watch);
         shell.commands.send(Command::WatchStats(watch));
     }
+    crate::watch_scene_pictures(shell);
     crate::services::update_animation(shell);
     crate::twitch_actions::panels_changed(shell);
     crate::watch::panels_changed(shell);
