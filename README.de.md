@@ -13,7 +13,7 @@ Mit libobs, der Technik hinter OBS Studio. Für Windows und macOS, kostenlos und
 
 <img src="docs/images/onyxcast-de.png" width="900" alt="Onyxcast mit Vorschau, Szenen, Mixer, Aktivität und Chat">
 
-<sub>Das neue Aussehen, ab der nächsten Version dabei</sub>
+<sub>Das Aussehen seit Beta 4</sub>
 
 </div>
 

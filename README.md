@@ -13,7 +13,7 @@ Built on libobs, the engine of OBS Studio. For Windows and macOS, free and open 
 
 <img src="docs/images/onyxcast-en.png" width="900" alt="Onyxcast with preview, scenes, mixer, activity and chat">
 
-<sub>The new look, part of the next version</sub>
+<sub>The look since beta 4</sub>
 
 </div>
 
