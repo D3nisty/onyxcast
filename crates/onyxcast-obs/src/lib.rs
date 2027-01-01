@@ -150,8 +150,8 @@ pub use image_transition::{
     IMAGE_TRANSITION, ImageTransitionTexts, PICTURE_EXTENSIONS, image_transition_settings,
 };
 pub use ingame::{
-    ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, GameOverlay, GameScreen,
-    game_has_screen, game_in_front, screen_of_window,
+    ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, Game, GameOverlay, GameProgram,
+    GameScreen, GameWatch, game_has_screen, screen_of_window,
 };
 pub use instance::{
     InstanceLock, ask_running_instance, bring_instance_forward, claim_instance, instance_name,

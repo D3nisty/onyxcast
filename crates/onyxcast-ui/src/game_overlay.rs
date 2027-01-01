@@ -18,8 +18,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    AudioId, Command, Frame, GameOverlay, GameOverlaySettings, GameScreen, HotkeyAction,
-    OverlayBoxes, Stats, StreamState, game_has_screen, game_in_front, screen_of_window,
+    AudioId, Command, Frame, Game, GameOverlay, GameOverlaySettings, GameProgram, GameScreen,
+    GameWatch, HotkeyAction, OverlayBoxes, Stats, StreamState, game_has_screen, screen_of_window,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Activity;
@@ -42,6 +42,8 @@ const LOOK: Duration = Duration::from_millis(250);
 const MOVES: Duration = Duration::from_millis(100);
 /// How long "Show it to me" shows it without a game.
 const PREVIEW: Duration = Duration::from_secs(8);
+/// A game in front as long as this is one that the user plays.
+const SETTLED: Duration = Duration::from_secs(4);
 /// How often it looks at the mouse while the user arranges the overlay.
 const FOLLOW: Duration = Duration::from_millis(8);
 /// What viewers did, to tell it from what they write.
@@ -61,6 +63,13 @@ pub(crate) struct State {
     boxes: Rc<VecModel<OverlayBoxRow>>,
     /// The screen they were laid out for.
     screen: Cell<Option<GameScreen>>,
+    /// The game whose own places the small screen shows, by its key;
+    /// `None`: those of all others.
+    chosen: RefCell<Option<String>>,
+    /// The game that was in front last.
+    seen: RefCell<Option<GameProgram>>,
+    /// `App.overlay-games`.
+    games: Rc<VecModel<SharedString>>,
     /// What there is to warn of.
     watch: Watch,
     /// The mics that the button on the plate has muted.
@@ -82,14 +91,23 @@ struct Samples {
     signs: Signs,
 }
 
+/// To be shown with made-up things on that screen.
+struct Preview {
+    screen: GameScreen,
+    samples: Samples,
+    /// The game whose places it has.
+    key: Option<String>,
+    until: Instant,
+}
+
 enum Tell {
     Look(GameOverlaySettings),
     /// How many watch, as it is written above the messages; empty: unknown.
     Viewers(String),
     /// What there is to warn of.
     Signs(Signs),
-    /// Shows these on that screen for a moment, game or not.
-    Preview(GameScreen, Samples),
+    /// Shows the overlay for a moment, game or not.
+    Preview(Preview),
     /// Lets the user move the parts with the mouse, or stops that.
     Arrange(Box<Start>),
     /// What the buttons on the plate show.
@@ -192,19 +210,127 @@ fn own_screen(shell: &Shell) -> Option<GameScreen> {
     crate::native_handle(shell.main.window()).and_then(screen_of_window)
 }
 
+/// When the main window is nowhere.
+const SOME_SCREEN: GameScreen = GameScreen {
+    x: 0,
+    y: 0,
+    width: 1920,
+    height: 1080,
+    scale: 1.0,
+};
+
+/// The games with places of their own, by name: their keys and names.
+fn own_games(settings: &GameOverlaySettings) -> Vec<(String, String)> {
+    let mut games: Vec<_> = (settings.games.iter())
+        .filter(|(_, game)| game.own)
+        .map(|(key, game)| (key.clone(), game.name.clone()))
+        .collect();
+    games.sort_by_key(|(_, name)| name.to_lowercase());
+    games
+}
+
+/// The game the small screen is for, as long as it has places of its own.
+fn chosen(shell: &Shell) -> Option<String> {
+    let settings = shell.settings.borrow();
+    let key = shell.game_overlay.chosen.borrow().clone();
+    key.filter(|key| settings.game_overlay.has_own(key))
+}
+
+/// Which games the panel lets the user choose, and the one that could get
+/// places of its own.
+fn show_games(shell: &Shell, settings: &GameOverlaySettings) {
+    use slint::Model;
+    let games = own_games(settings);
+    let key = chosen(shell);
+    let at = games
+        .iter()
+        .position(|(other, _)| Some(other) == key.as_ref());
+    let others = SharedString::from(tr!("All other games"));
+    let names: Vec<_> = std::iter::once(others)
+        .chain(games.iter().map(|(_, name)| name.into()))
+        .collect();
+    let model = &shell.game_overlay.games;
+    if !model.iter().eq(names.iter().cloned()) {
+        model.set_vec(names);
+    }
+    let seen = shell.game_overlay.seen.borrow();
+    let new = (seen.as_ref()).filter(|game| !settings.has_own(&game.key));
+    let new = new.map_or_else(SharedString::default, |game| game.name.as_str().into());
+    shell.each_app(|app| {
+        app.set_overlay_game(at.map_or(0, |at| at as i32 + 1));
+        app.set_overlay_new_game(new.clone());
+    });
+}
+
+/// The user chose which places the small screen shows.
+fn choose_game(shell: &Shell, at: i32) {
+    let games = own_games(&shell.settings.borrow().game_overlay);
+    let at = usize::try_from(at - 1).ok();
+    let key = at.and_then(|at| Some(games.get(at)?.0.clone()));
+    shell.game_overlay.chosen.replace(key);
+    show_boxes(shell);
+    preview(shell);
+}
+
+/// The game that was in front last gets places of its own, at first those of
+/// all others.
+fn add_game(shell: &Shell) {
+    let Some(game) = shell.game_overlay.seen.borrow().clone() else {
+        return;
+    };
+    let screen = shell.game_overlay.screen.get().unwrap_or(SOME_SCREEN);
+    let boxes = {
+        let settings = shell.settings.borrow().game_overlay.in_game(None);
+        arrange::boxes(&arrange::areas(&settings, &screen), &screen)
+    };
+    set_own(shell, &game, Some(boxes));
+    preview(shell);
+}
+
+/// `None`: from now on it is as everywhere else in that game.
+fn set_own(shell: &Shell, game: &GameProgram, boxes: Option<OverlayBoxes>) {
+    shell.game_overlay.seen.replace(Some(game.clone()));
+    (shell.game_overlay.chosen).replace(boxes.map(|_| game.key.clone()));
+    change(shell, true, |s| match boxes {
+        Some(boxes) => s.give_own(&game.key, &game.name, boxes),
+        None => s.drop_own(&game.key),
+    });
+}
+
+/// Asks, and forgets the places of the chosen game.
+fn remove_game(shell: &Shell) {
+    let Some(key) = chosen(shell) else {
+        return;
+    };
+    let name = {
+        let settings = shell.settings.borrow();
+        (settings.game_overlay.games.get(&key)).map_or_else(String::new, |g| g.name.clone())
+    };
+    crate::confirm::ask(
+        shell,
+        tr!("Remove this arrangement?"),
+        &tr!(
+            "In {0} the overlay will be where it is in all other games.",
+            name
+        ),
+        crate::confirm::Kind::Deletes(tr!("Remove")),
+        move |shell| {
+            change(shell, true, |s| {
+                s.games.remove(&key);
+            });
+        },
+    );
+}
+
 /// The panel's small screen: the parts on it.
 fn show_boxes(shell: &Shell) {
     use slint::Model;
     let settings = shell.settings.borrow().game_overlay.clone();
+    show_games(shell, &settings);
+    let settings = settings.in_game(chosen(shell).as_deref());
     let screen = own_screen(shell);
     shell.game_overlay.screen.set(screen);
-    let screen = screen.unwrap_or(GameScreen {
-        x: 0,
-        y: 0,
-        width: 1920,
-        height: 1080,
-        scale: 1.0,
-    });
+    let screen = screen.unwrap_or(SOME_SCREEN);
     let (width, height) = (screen.width.max(1) as f32, screen.height.max(1) as f32);
     let areas = arrange::areas(&settings, &screen);
     let model = &shell.game_overlay.boxes;
@@ -252,7 +378,8 @@ fn place_box(shell: &Shell, at: usize, (x, y, w, h): (f32, f32, f32, f32), done:
         w: px(w, screen.width),
         h: px(h, screen.height),
     };
-    let settings = shell.settings.borrow().game_overlay.clone();
+    let key = chosen(shell);
+    let settings = shell.settings.borrow().game_overlay.in_game(key.as_deref());
     let mut desk = Desk::new(&settings, screen);
     // Let go, it stays where it was drawn last.
     if !done {
@@ -279,20 +406,8 @@ fn place_box(shell: &Shell, at: usize, (x, y, w, h): (f32, f32, f32, f32), done:
         // Only clicked.
         return;
     }
-    put_boxes(shell, Some(boxes), done);
+    change(shell, done, |s| s.place(key.as_deref(), Some(boxes)));
     preview(shell);
-}
-
-/// `None` puts every part back where it was at first.
-fn put_boxes(shell: &Shell, boxes: Option<OverlayBoxes>, save: bool) {
-    change(shell, save, |s| {
-        if boxes.is_none() {
-            let first = GameOverlaySettings::default();
-            (s.across, s.down) = (first.across, first.down);
-            (s.width, s.height) = (first.width, first.height);
-        }
-        s.boxes = boxes;
-    });
 }
 
 /// The hotkey the panel names may be another one now.
@@ -358,6 +473,7 @@ pub(crate) fn toggle(shell: &Shell) {
 pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.set_overlay_sliders(ModelRc::from(shell.game_overlay.sliders.clone()));
     app.set_overlay_boxes(ModelRc::from(shell.game_overlay.boxes.clone()));
+    app.set_overlay_games(ModelRc::from(shell.game_overlay.games.clone()));
     fill(app, &shell.settings.borrow().game_overlay);
     // The window this is for may be on a screen of its own by now.
     defer(|shell| {
@@ -395,14 +511,23 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     });
     app.on_reset_overlay(|| {
         defer(|shell| {
-            put_boxes(shell, None, true);
+            let key = chosen(shell);
+            change(shell, true, |s| s.place(key.as_deref(), None));
             preview(shell);
         });
     });
+    app.on_choose_overlay_game(|at| defer(move |shell| choose_game(shell, at)));
+    app.on_add_overlay_game(|| defer(add_game));
+    app.on_remove_overlay_game(|| defer(remove_game));
     app.on_arrange_overlay(|| {
         defer(|shell| {
             if let Some(screen) = own_screen(shell) {
-                arrange_on(shell, screen);
+                let program = chosen(shell).and_then(|key| {
+                    let settings = shell.settings.borrow();
+                    let name = settings.game_overlay.games.get(&key)?.name.clone();
+                    Some(GameProgram { key, name })
+                });
+                arrange_on(shell, Game { screen, program });
             }
         });
     });
@@ -425,12 +550,19 @@ pub(crate) fn arrange_in_game(shell: &Shell) {
             "The overlay can't be above a game in exclusive fullscreen. Set the game to a borderless window."
         ));
     }
-    if let Some(screen) = look().or_else(|| own_screen(shell)) {
-        arrange_on(shell, screen);
+    let game = look(&mut GameWatch::default()).or_else(|| {
+        let screen = own_screen(shell)?;
+        Some(Game {
+            screen,
+            program: None,
+        })
+    });
+    if let Some(game) = game {
+        arrange_on(shell, game);
     }
 }
 
-fn arrange_on(shell: &Shell, screen: GameScreen) {
+fn arrange_on(shell: &Shell, Game { screen, program }: Game) {
     let settings = shell.settings.borrow().game_overlay.clone();
     if !Part::ALL.iter().any(|part| part.is_on(&settings)) {
         return shell.notice(tr!("Choose first what the overlay shows"));
@@ -448,6 +580,8 @@ fn arrange_on(shell: &Shell, screen: GameScreen) {
     };
     let what = Tell::Arrange(Box::new(Start {
         screen,
+        own: (program.as_ref()).is_some_and(|game| settings.has_own(&game.key)),
+        game: program,
         samples: samples(),
         colors: (colors[0], colors[1], colors[2]),
         quick: quick(shell),
@@ -456,16 +590,17 @@ fn arrange_on(shell: &Shell, screen: GameScreen) {
     tell_or_start(shell, what);
 }
 
-/// The thread says where the user put the parts.
-fn arranged(boxes: Option<OverlayBoxes>) {
+/// The user plays this one.
+fn playing(game: GameProgram) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(shell) = crate::current_shell() {
-            put_boxes(&shell, boxes, true);
+            shell.game_overlay.seen.replace(Some(game));
+            show_boxes(&shell);
         }
     });
 }
 
-/// A button on the plate was clicked.
+/// The user moved a part or clicked a button on the plate.
 fn asked(ask: Ask) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(shell) = crate::current_shell() {
@@ -475,8 +610,9 @@ fn asked(ask: Ask) {
 }
 
 fn answer(shell: &Shell, ask: Ask) {
-    log::info!("in-game overlay: {ask:?}");
     match ask {
+        Ask::Place(key, boxes) => change(shell, true, |s| s.place(key.as_deref(), boxes)),
+        Ask::Own(game, boxes) => set_own(shell, &game, boxes),
         Ask::Mic => toggle_mic(shell),
         Ask::Marker => crate::twitch_actions::marker(shell, ""),
         Ask::Clip => crate::twitch_actions::clip(shell),
@@ -686,7 +822,13 @@ fn samples() -> Samples {
 /// Shows it on the main window's screen for a moment, on or off.
 fn preview(shell: &Shell) {
     if let Some(screen) = own_screen(shell) {
-        tell_or_start(shell, Tell::Preview(screen, samples()));
+        let preview = Preview {
+            screen,
+            samples: samples(),
+            key: chosen(shell),
+            until: Instant::now() + PREVIEW,
+        };
+        tell_or_start(shell, Tell::Preview(preview));
     }
 }
 
@@ -707,7 +849,50 @@ struct Now {
     settings: GameOverlaySettings,
     viewers: String,
     signs: Signs,
-    preview: Option<(GameScreen, Samples, Instant)>,
+    preview: Option<Preview>,
+}
+
+/// Looks for a game, seldom, and tells the panel which one is played.
+#[derive(Default)]
+struct Lookout {
+    watch: GameWatch,
+    looked: Option<Instant>,
+    game: Option<Game>,
+    /// The one in front, since when, and whether the panel knows it.
+    front: Option<(String, Instant, bool)>,
+}
+
+impl Lookout {
+    fn look(&mut self) -> Option<&Game> {
+        let now = Instant::now();
+        if self.looked.is_none_or(|at| now - at >= LOOK) {
+            self.looked = Some(now);
+            self.game = look(&mut self.watch);
+            if let Some(game) = self.settled(now) {
+                playing(game);
+            }
+        }
+        self.game.as_ref()
+    }
+
+    /// The game in front once it has been there for a while: a tool that
+    /// covers the screen for a moment is none.
+    fn settled(&mut self, now: Instant) -> Option<GameProgram> {
+        let program = self.game.as_ref()?.program.as_ref()?;
+        match &mut self.front {
+            Some((key, since, known)) if *key == program.key => {
+                if *known || now - *since < SETTLED {
+                    return None;
+                }
+                *known = true;
+                Some(program.clone())
+            }
+            front => {
+                *front = Some((program.key.clone(), now, false));
+                None
+            }
+        }
+    }
 }
 
 /// A part's window, and what it shows now and where.
@@ -752,7 +937,7 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
         preview: None,
     };
     let mut arranging: Option<Arranging> = None;
-    let mut looked: Option<(Instant, Option<GameScreen>)> = None;
+    let mut lookout = Lookout::default();
     let mut sleep = Duration::ZERO;
     loop {
         // Everything that was said meanwhile, then a look at the screen.
@@ -772,16 +957,13 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
                         mode.plate.say(text, Instant::now());
                     }
                 }
-                Ok(Tell::Preview(screen, samples)) => {
-                    now.preview = Some((screen, samples, Instant::now() + PREVIEW));
-                }
+                Ok(Tell::Preview(preview)) => now.preview = Some(preview),
                 Ok(Tell::Arrange(start)) => {
                     now.preview = None;
                     arranging = match arranging.take() {
                         Some(mut mode) => {
-                            if mode.leave() {
-                                arranged(Some(mode.boxes()));
-                            }
+                            mode.leave();
+                            mode.asked().into_iter().for_each(asked);
                             None
                         }
                         None => begin(*start, &now.settings, &mut painter, &mut panes),
@@ -797,23 +979,11 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
         }
         if let Some(mode) = &mut arranging {
             let after = mode.follow();
-            for ask in mode.asked() {
-                asked(ask);
-            }
+            mode.asked().into_iter().for_each(asked);
             match after {
-                After::Done(moved) => {
-                    if moved {
-                        arranged(Some(mode.boxes()));
-                    }
-                    arranging = None;
-                }
+                After::Done => arranging = None,
                 After::Nothing => {}
-                After::Draw | After::Save | After::Reset => {
-                    draw_arranging(mode, &mut painter, &mut panes);
-                    if after != After::Draw {
-                        arranged((after == After::Save).then(|| mode.boxes()));
-                    }
-                }
+                After::Draw => draw_arranging(mode, &mut painter, &mut panes),
             }
             if let Some(mode) = &mut arranging {
                 mode.tend_plate(&mut painter);
@@ -821,21 +991,16 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
                 continue;
             }
         }
-        if (now.preview.as_ref()).is_some_and(|(.., until)| Instant::now() >= *until) {
+        if (now.preview.as_ref()).is_some_and(|preview| Instant::now() >= preview.until) {
             now.preview = None;
         }
         // Off, it is only here to be shown once.
         if now.preview.is_none() && !now.settings.on {
             return;
         }
-        let game = match looked {
-            _ if !now.settings.on => None,
-            Some((at, game)) if at.elapsed() < LOOK => game,
-            _ => {
-                let game = look();
-                looked = Some((Instant::now(), game));
-                game
-            }
+        let game = match now.settings.on {
+            true => lookout.look(),
+            false => None,
         };
         let moving = show(&mut panes, &mut painter, &now, feeds, game, started);
         sleep = if moving { MOVES } else { LOOK };
@@ -876,14 +1041,15 @@ fn draw_arranging(mode: &Arranging, painter: &mut Painter, panes: &mut [Pane]) {
 }
 
 /// The game in front.
-fn look() -> Option<GameScreen> {
+fn look(watch: &mut GameWatch) -> Option<Game> {
     // Tests without a game: the variable names a file with the screen of a
-    // made-up one (x, y, width, height and scale); an empty one has none.
+    // made-up one (x, y, width, height and scale) and, if it is to be known,
+    // its name; an empty one has none.
     #[cfg(debug_assertions)]
     if let Some(file) = std::env::var_os("ONYXCAST_GAME_FILE") {
         return made_up(&std::fs::read_to_string(file).unwrap_or_default());
     }
-    game_in_front()
+    watch.look()
 }
 
 /// Whether a test says which game there is.
@@ -892,15 +1058,21 @@ fn is_made_up() -> bool {
 }
 
 #[cfg(debug_assertions)]
-fn made_up(text: &str) -> Option<GameScreen> {
+fn made_up(text: &str) -> Option<Game> {
     let mut parts = text.split_whitespace();
-    Some(GameScreen {
+    let screen = GameScreen {
         x: parts.next()?.parse().ok()?,
         y: parts.next()?.parse().ok()?,
         width: parts.next()?.parse().ok()?,
         height: parts.next()?.parse().ok()?,
         scale: parts.next()?.parse().ok()?,
-    })
+    };
+    let name = parts.collect::<Vec<_>>().join(" ");
+    let program = (!name.is_empty()).then(|| GameProgram {
+        key: format!("{}.exe", name.to_lowercase()),
+        name,
+    });
+    Some(Game { screen, program })
 }
 
 /// Brings the windows up to date. Returns whether something moves.
@@ -909,19 +1081,21 @@ fn show(
     painter: &mut Painter,
     now: &Now,
     feeds: &Feeds,
-    game: Option<GameScreen>,
+    game: Option<&Game>,
     started: Instant,
 ) -> bool {
-    let (screen, chat, events, viewers, signs) = match (&now.preview, game) {
-        (Some((screen, samples, _)), game) => (
-            game.unwrap_or(*screen),
-            samples.chat.clone(),
-            samples.events.clone(),
-            &samples.viewers,
-            &samples.signs,
+    let (screen, key, chat, events, viewers, signs) = match (&now.preview, game) {
+        (Some(preview), game) => (
+            game.map_or(preview.screen, |game| game.screen),
+            preview.key.as_deref(),
+            preview.samples.chat.clone(),
+            preview.samples.events.clone(),
+            &preview.samples.viewers,
+            &preview.samples.signs,
         ),
         (None, Some(game)) => (
-            game,
+            game.screen,
+            game.program.as_ref().map(|program| &*program.key),
             feeds.chat.snapshot().1,
             feeds.events.snapshot().1,
             &now.viewers,
@@ -934,7 +1108,7 @@ fn show(
             return false;
         }
     };
-    let areas = arrange::areas(&now.settings, &screen);
+    let areas = arrange::areas(&now.settings.in_game(key), &screen);
     let time = signs.live_line();
     let mut moves = false;
     let (parts, guides) = panes.split_at_mut(Part::ALL.len());
@@ -1022,6 +1196,45 @@ mod tests {
         settings.text = 900;
         assert_eq!(Dial::Text.row(&settings).value, 1.0);
         assert_eq!(style_of(&settings, &SCREEN, CHAT, Part::Chat).font_px, 40.0);
+    }
+
+    #[test]
+    fn which_game_is_played() {
+        let game = |name: &str| made_up(&format!("0 0 1920 1080 1 {name}"));
+        assert_eq!(made_up("0 0 1920 1080 1").unwrap().program, None);
+        assert_eq!(
+            game("Ember Keep").unwrap().program.unwrap().name,
+            "Ember Keep"
+        );
+        let mut lookout = Lookout::default();
+        let first = Instant::now();
+        let mut seen = |secs, game| {
+            lookout.game = game;
+            let found = lookout.settled(first + Duration::from_secs(secs));
+            found.map(|game| game.key)
+        };
+        assert_eq!(seen(0, game("Ember Keep")), None);
+        assert_eq!(seen(3, game("Ember Keep")), None);
+        // The desktop in between is no other game.
+        assert_eq!(seen(4, None), None);
+        assert_eq!(seen(5, game("Ember Keep")), Some("ember keep.exe".into()));
+        assert_eq!(seen(60, game("Ember Keep")), None, "told once");
+        assert_eq!(seen(61, game("Snip")), None);
+        assert_eq!(seen(62, game("Ember Keep")), None);
+        assert_eq!(seen(66, game("Ember Keep")), Some("ember keep.exe".into()));
+    }
+
+    #[test]
+    fn games_by_name() {
+        let mut settings = GameOverlaySettings::default();
+        for (key, name) in [("b.exe", "zeta"), ("c.exe", "Alpha"), ("a.exe", "Mid")] {
+            settings.give_own(key, name, OverlayBoxes::default());
+        }
+        settings.drop_own("a.exe");
+        let names: Vec<_> = (own_games(&settings).into_iter())
+            .map(|(_, name)| name)
+            .collect();
+        assert_eq!(names, ["Alpha", "zeta"]);
     }
 
     #[test]

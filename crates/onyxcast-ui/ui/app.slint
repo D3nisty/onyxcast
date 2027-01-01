@@ -1210,6 +1210,16 @@ export global App {
     callback place-overlay-box(int, float, float, float, float, bool);
     // Every part back where it was at first.
     callback reset-overlay();
+    // Whose places these are: first all other games, then those with their
+    // own.
+    in property <[string]> overlay-games;
+    in property <int> overlay-game;
+    callback choose-overlay-game(int);
+    // The one played last, if it has none of its own; then add gives it some,
+    // and remove takes those of the chosen one away.
+    in property <string> overlay-new-game;
+    callback add-overlay-game();
+    callback remove-overlay-game();
     // Moves them on the screen itself; the hotkey for it, empty if none.
     callback arrange-overlay();
     in property <string> overlay-hotkey;

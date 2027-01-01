@@ -358,6 +358,22 @@ pub struct GameOverlaySettings {
     /// Where its parts are, once the user has moved one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boxes: Option<OverlayBoxes>,
+    /// Games where they are elsewhere, by `GameProgram::key`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub games: BTreeMap<String, OverlayGame>,
+}
+
+/// A game in which the parts of the overlay have places of their own
+/// (`[game_overlay.games."game.exe"]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayGame {
+    pub name: String,
+    /// Switched off, its places are only kept for later.
+    pub own: bool,
+    /// `None`: where they are at first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boxes: Option<OverlayBoxes>,
 }
 
 /// Where the parts of the in-game overlay are
@@ -421,6 +437,7 @@ impl Default for GameOverlaySettings {
             background: 60,
             hide_after: 30,
             boxes: None,
+            games: BTreeMap::new(),
         }
     }
 }
@@ -428,6 +445,62 @@ impl Default for GameOverlaySettings {
 impl GameOverlaySettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// What counts in the game with that key, or where there is none: the
+    /// parts may have places of their own in it.
+    pub fn in_game(&self, key: Option<&str>) -> Self {
+        let mut here = Self {
+            games: BTreeMap::new(),
+            ..self.clone()
+        };
+        if let Some(game) = key.and_then(|key| self.games.get(key)).filter(|g| g.own) {
+            here.put(game.boxes);
+        }
+        here
+    }
+
+    pub fn has_own(&self, key: &str) -> bool {
+        self.games.get(key).is_some_and(|game| game.own)
+    }
+
+    /// Puts the parts there, in one game or everywhere else. `None`: where
+    /// they were at first.
+    pub fn place(&mut self, key: Option<&str>, boxes: Option<OverlayBoxes>) {
+        match key {
+            None => self.put(boxes),
+            Some(key) => {
+                if let Some(game) = self.games.get_mut(key) {
+                    game.boxes = boxes;
+                }
+            }
+        }
+    }
+
+    fn put(&mut self, boxes: Option<OverlayBoxes>) {
+        if boxes.is_none() {
+            let first = Self::default();
+            (self.across, self.down) = (first.across, first.down);
+            (self.width, self.height) = (first.width, first.height);
+        }
+        self.boxes = boxes;
+    }
+
+    /// Gives a game places of its own: those it had once, or `boxes`.
+    pub fn give_own(&mut self, key: &str, name: &str, boxes: OverlayBoxes) {
+        let game = (self.games.entry(key.to_owned())).or_insert_with(|| OverlayGame {
+            boxes: Some(boxes),
+            ..OverlayGame::default()
+        });
+        game.name = name.to_owned();
+        game.own = true;
+    }
+
+    /// From now on it is as everywhere else there; its places are kept.
+    pub fn drop_own(&mut self, key: &str) {
+        if let Some(game) = self.games.get_mut(key) {
+            game.own = false;
+        }
     }
 }
 
@@ -1554,6 +1627,54 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_has_its_own_places() {
+        let places = |across| OverlayBoxes {
+            chat: OverlayBox {
+                across,
+                ..OverlayBox::default()
+            },
+            ..OverlayBoxes::default()
+        };
+        let mut settings = GameOverlaySettings {
+            text: 20,
+            ..GameOverlaySettings::default()
+        };
+        settings.place(None, Some(places(1000)));
+        settings.give_own("one/game.exe", "One", places(1000));
+        settings.place(Some("one/game.exe"), Some(places(9000)));
+        let across = |s: &GameOverlaySettings, key| s.in_game(key).boxes.map(|b| b.chat.across);
+        assert_eq!(across(&settings, None), Some(1000));
+        assert_eq!(across(&settings, Some("one/game.exe")), Some(9000));
+        // Another game, and one there is nothing about: as everywhere.
+        assert_eq!(across(&settings, Some("two.exe")), Some(1000));
+        settings.place(Some("two.exe"), Some(places(5000)));
+        assert!(!settings.has_own("two.exe"));
+        // The rest is the same in every game.
+        assert_eq!(settings.in_game(Some("one/game.exe")).text, 20);
+
+        // Written and read, with a name that needs quotes.
+        let text = toml::to_string(&settings).unwrap();
+        assert!(text.contains(r#"[games."one/game.exe"]"#), "{text}");
+        assert_eq!(
+            toml::from_str::<GameOverlaySettings>(&text).unwrap(),
+            settings
+        );
+        // A file from before has none.
+        let old: GameOverlaySettings = toml::from_str("on = true").unwrap();
+        assert!(old.games.is_empty());
+
+        // Off and on again, its places are still there.
+        settings.drop_own("one/game.exe");
+        assert_eq!(across(&settings, Some("one/game.exe")), Some(1000));
+        settings.give_own("one/game.exe", "One", places(1000));
+        assert_eq!(across(&settings, Some("one/game.exe")), Some(9000));
+        // Where they were at first, in this game only.
+        settings.place(Some("one/game.exe"), None);
+        assert_eq!(across(&settings, Some("one/game.exe")), None);
+        assert_eq!(across(&settings, None), Some(1000));
+    }
     use crate::Tracks;
 
     /// Cameras come back as they were saved, and files without any stay so.

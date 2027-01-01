@@ -14,8 +14,31 @@ pub struct GameScreen {
     pub scale: f32,
 }
 
-pub fn game_in_front() -> Option<GameScreen> {
-    None
+/// The game in front.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Game {
+    pub screen: GameScreen,
+    /// `None` if it can't be told.
+    pub program: Option<GameProgram>,
+}
+
+/// Which game it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameProgram {
+    /// The same whenever it runs: its program's name in small letters, never
+    /// the whole path, as that may have the user's name in it.
+    pub key: String,
+    /// What to call it: its window's title.
+    pub name: String,
+}
+
+#[derive(Debug, Default)]
+pub struct GameWatch(());
+
+impl GameWatch {
+    pub fn look(&mut self) -> Option<Game> {
+        None
+    }
 }
 
 pub fn game_has_screen() -> bool {

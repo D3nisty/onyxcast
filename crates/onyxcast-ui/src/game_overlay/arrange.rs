@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use onyxcast_core::{
-    ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, Frame, GameOverlaySettings, GameScreen,
-    OverlayBox, OverlayBoxes, SceneId,
+    ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, Frame, GameOverlaySettings,
+    GameProgram, GameScreen, OverlayBox, OverlayBoxes, SceneId,
 };
 use onyxcast_i18n::tr;
 
@@ -619,6 +619,9 @@ impl Desk {
 /// What the mode needs to begin.
 pub(super) struct Start {
     pub screen: GameScreen,
+    /// The game it is for, and whether it is arranged on its own.
+    pub game: Option<GameProgram>,
+    pub own: bool,
     pub samples: Samples,
     pub colors: Colors,
     pub quick: Quick,
@@ -626,9 +629,28 @@ pub(super) struct Start {
     pub to_front: bool,
 }
 
-/// What a button on the plate asks the app for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl Start {
+    /// The game whose own places are arranged; `None`: those of all others.
+    fn key(&self) -> Option<&str> {
+        let game = self.game.as_ref().filter(|_| self.own);
+        game.map(|game| &*game.key)
+    }
+
+    /// For the button on the plate.
+    fn named(&self) -> Option<(String, bool)> {
+        (self.game.as_ref()).map(|game| (game.name.clone(), self.own))
+    }
+}
+
+/// What the app is to do for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Ask {
+    /// To save where the parts are: in one game or everywhere else. `None`:
+    /// where they were at first.
+    Place(Option<String>, Option<OverlayBoxes>),
+    /// A game gets places of its own, these unless it had some once, or it is
+    /// as everywhere else there again.
+    Own(GameProgram, Option<OverlayBoxes>),
     Mic,
     Marker,
     Clip,
@@ -642,12 +664,8 @@ pub(super) enum Ask {
 pub(super) enum After {
     Nothing,
     Draw,
-    /// Something is where it should stay.
-    Save,
-    /// Put everything back, as it was before anybody moved it.
-    Reset,
-    /// Over; with whether something has moved since the last `Save`.
-    Done(bool),
+    /// The mode is over.
+    Done,
 }
 
 /// The mode itself, while it is on.
@@ -656,8 +674,9 @@ pub(super) struct Arranging {
     pub desk: Desk,
     start: Start,
     pub plate: Plate,
-    /// What the user clicked since the last time.
+    /// Since the last time.
     asked: Vec<Ask>,
+    /// With what the user did so far.
     settings: GameOverlaySettings,
 }
 
@@ -669,8 +688,9 @@ impl Arranging {
     ) -> Result<Self, String> {
         let screen = start.screen;
         let size = (screen.width, screen.height);
-        let desk = Desk::new(settings, screen);
+        let desk = Desk::new(&settings.in_game(start.key()), screen);
         let mut plate = Plate::new(start.quick.clone(), desk.snap);
+        plate.set_own(start.named());
         let mut picture = plate.draw(&screen, start.colors, painter);
         if plate.step_aside(&desk) {
             picture = plate.draw(&screen, start.colors, painter);
@@ -704,6 +724,8 @@ impl Arranging {
     /// Follows the mouse and the keyboard.
     pub(super) fn follow(&mut self) -> After {
         let mut after = After::Nothing;
+        // Whether something is where it should stay.
+        let mut moved = false;
         for input in self.window.inputs() {
             let before = (self.desk.areas, self.desk.chosen);
             match input {
@@ -711,24 +733,24 @@ impl Arranging {
                     if self.desk.down((x, y)) {
                         // A part, above everything else.
                     } else if let Some(press) = self.plate.pressed((x, y)) {
-                        if press == Press::Done {
-                            return After::Done(after == After::Save);
+                        match press {
+                            Press::Done => return self.end(moved),
+                            Press::Reset => {
+                                self.keep(None);
+                                self.lay_out();
+                            }
+                            Press::Own => {
+                                if moved {
+                                    self.keep(Some(self.boxes()));
+                                }
+                                self.change_own();
+                            }
+                            press => {
+                                self.press(press);
+                                continue;
+                            }
                         }
-                        if press == Press::Reset {
-                            let first = GameOverlaySettings::default();
-                            let at_first = GameOverlaySettings {
-                                across: first.across,
-                                down: first.down,
-                                width: first.width,
-                                height: first.height,
-                                boxes: None,
-                                snap: self.desk.snap,
-                                ..self.settings.clone()
-                            };
-                            self.desk = Desk::new(&at_first, self.start.screen);
-                            return After::Reset;
-                        }
-                        self.press(press);
+                        (moved, after) = (false, After::Draw);
                     }
                 }
                 ArrangeInput::Moved(x, y) => {
@@ -738,9 +760,7 @@ impl Arranging {
                     }
                 }
                 ArrangeInput::Up => {
-                    if self.desk.up() {
-                        after = After::Save;
-                    }
+                    moved |= self.desk.up();
                 }
                 ArrangeInput::Key(key, shift) => {
                     let step = if shift { 20 } else { 2 };
@@ -750,19 +770,52 @@ impl Arranging {
                         ArrangeKey::Up => self.desk.nudge(0, -step),
                         ArrangeKey::Down => self.desk.nudge(0, step),
                         ArrangeKey::Next => self.desk.next(),
-                        ArrangeKey::Done => return self.end(after),
+                        ArrangeKey::Done => return self.end(moved),
                     }
-                    if before.0 != self.desk.areas {
-                        after = After::Save;
-                    }
+                    moved |= before.0 != self.desk.areas;
                 }
-                ArrangeInput::Left => return self.end(after),
+                ArrangeInput::Left => return self.end(moved),
             }
-            if after == After::Nothing && before != (self.desk.areas, self.desk.chosen) {
+            if before != (self.desk.areas, self.desk.chosen) {
                 after = After::Draw;
             }
         }
+        if moved {
+            self.keep(Some(self.boxes()));
+            // The line it had snapped to goes.
+            after = After::Draw;
+        }
         after
+    }
+
+    /// Saves where the parts are.
+    fn keep(&mut self, boxes: Option<OverlayBoxes>) {
+        let key = self.start.key().map(str::to_owned);
+        self.settings.place(key.as_deref(), boxes);
+        self.asked.push(Ask::Place(key, boxes));
+    }
+
+    /// Everything where the settings say.
+    fn lay_out(&mut self) {
+        let settings = self.settings.in_game(self.start.key());
+        self.desk = Desk::new(&settings, self.start.screen);
+    }
+
+    /// The game gets an arrangement of its own or the one of all others.
+    fn change_own(&mut self) {
+        let boxes = self.boxes();
+        let Some(game) = self.start.game.clone() else {
+            return;
+        };
+        self.start.own = !self.start.own;
+        if self.start.own {
+            self.settings.give_own(&game.key, &game.name, boxes);
+        } else {
+            self.settings.drop_own(&game.key);
+        }
+        (self.asked).push(Ask::Own(game, self.start.own.then_some(boxes)));
+        self.plate.set_own(self.start.named());
+        self.lay_out();
     }
 
     fn press(&mut self, press: Press) {
@@ -773,30 +826,32 @@ impl Arranging {
             Press::Scene(id) => Ask::Scene(id),
             Press::Snap => {
                 self.desk.snap = !self.desk.snap;
+                self.settings.snap = self.desk.snap;
                 self.plate.set_snap(self.desk.snap);
                 Ask::Snap(self.desk.snap)
             }
             Press::Page(page) => return self.plate.set_page(page),
-            Press::Done | Press::Reset => return,
+            Press::Done | Press::Reset | Press::Own => return,
         });
     }
 
-    /// What the user clicked since the last time.
+    /// What there is to do for the app since the last time.
     pub(super) fn asked(&mut self) -> Vec<Ask> {
         std::mem::take(&mut self.asked)
     }
 
     /// What is held is let go where it is.
-    fn end(&mut self, after: After) -> After {
-        After::Done(self.desk.up() || after == After::Save)
+    fn end(&mut self, moved: bool) -> After {
+        if self.desk.up() || moved {
+            self.keep(Some(self.boxes()));
+        }
+        After::Done
     }
 
-    /// The hotkey ends it. Returns whether something has moved since the last
-    /// `After::Save`.
-    pub(super) fn leave(&mut self) -> bool {
-        match self.follow() {
-            After::Done(moved) => moved,
-            after => self.end(after) == After::Done(true),
+    /// The hotkey ends it.
+    pub(super) fn leave(&mut self) {
+        if self.follow() != After::Done {
+            self.end(false);
         }
     }
 
@@ -863,7 +918,7 @@ impl Arranging {
         ]
     }
 
-    pub(super) fn boxes(&self) -> OverlayBoxes {
+    fn boxes(&self) -> OverlayBoxes {
         boxes(&self.desk.areas, &self.start.screen)
     }
 }

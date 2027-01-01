@@ -41,6 +41,8 @@ pub(super) enum Press {
     Done,
     Reset,
     Snap,
+    /// An arrangement only for the game in front, or the one for all.
+    Own,
 }
 
 /// The theme's: the plate, its accent and what is written on that.
@@ -54,6 +56,8 @@ pub(super) struct Plate {
     buttons: Vec<(Area, Press)>,
     quick: Quick,
     snap: bool,
+    /// The game, and whether it is arranged on its own.
+    own: Option<(String, bool)>,
     /// The scenes that show; `None`: those with the one that is live.
     page: Option<usize>,
     /// What a button brought, and until when it is there.
@@ -84,6 +88,7 @@ impl Plate {
             buttons: Vec::new(),
             quick,
             snap,
+            own: None,
             page: None,
             said: None,
             stale: true,
@@ -99,6 +104,11 @@ impl Plate {
 
     pub(super) fn set_snap(&mut self, snap: bool) {
         self.snap = snap;
+        self.stale = true;
+    }
+
+    pub(super) fn set_own(&mut self, own: Option<(String, bool)>) {
+        self.own = own;
         self.stale = true;
     }
 
@@ -167,9 +177,10 @@ impl Plate {
         let arrows = painter.button_width(BACK, px) + painter.button_width(ON, px);
         let pages = pages(&widths, DESK_GAP * px, arrows, limit);
         let rows = self.rows(&pages);
-        let hint = match &self.said {
-            Some((text, _)) => text.clone(),
-            None => {
+        let hint = match (&self.said, &self.own) {
+            (Some((text, _)), _) => text.clone(),
+            (None, Some((game, true))) => tr!("Drag the boxes where you want them in {0}", game),
+            _ => {
                 tr!("Drag the boxes where you want them, and their edges to change the size").into()
             }
         };
@@ -210,6 +221,11 @@ impl Plate {
         }
         rows.push(quick);
         rows.push(self.scenes(pages));
+        rows.push(match &self.own {
+            Some((_, true)) => vec![(Press::Own, tr!("Own arrangement: on").into(), Look::Main)],
+            Some((_, false)) => vec![(Press::Own, tr!("Own arrangement: off").into(), Look::Plain)],
+            None => Vec::new(),
+        });
         rows.retain(|row| !row.is_empty());
         let snapping = if self.snap {
             (Press::Snap, tr!("Snapping: on").into(), Look::Main)
@@ -352,6 +368,14 @@ mod tests {
             );
         }
         assert_eq!(plate.pressed((5, 5)), None);
+        // With a game it says whether that is arranged on its own.
+        plate.set_own(Some(("Ember Keep".into(), false)));
+        plate.draw(&SCREEN, COLORS, &mut painter);
+        assert_eq!(presses(&plate)[5], Press::Own);
+        let off = plate.buttons[5].0;
+        plate.set_own(Some(("Ember Keep".into(), true)));
+        plate.draw(&SCREEN, COLORS, &mut painter);
+        assert_ne!(plate.buttons[5].0, off);
         // Without a mic, a login and a second scene only the end is left.
         let mut plate = Plate::new(
             Quick {

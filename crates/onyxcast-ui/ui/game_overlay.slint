@@ -203,6 +203,17 @@ export component GameOverlayPanel inherits Panel {
             Heading {
                 text: @tr("Place and size");
             }
+            if App.overlay-games.length > 1: Choice {
+                label: @tr("The game this is for");
+                options: App.overlay-games;
+                current: App.overlay-game;
+                chosen(i) => {
+                    App.choose-overlay-game(i);
+                }
+                opened(top, height) => {
+                    scroll.reveal(top, height);
+                }
+            }
             Hint {
                 text: @tr("This is your screen. Drag the boxes where you want them, and their corner to make them bigger or smaller.");
             }
@@ -256,6 +267,25 @@ export component GameOverlayPanel inherits Panel {
                 clicked => {
                     App.reset-overlay();
                 }
+            }
+            if App.overlay-game > 0: Button {
+                text: @tr("Remove This Arrangement");
+                icon: Icons.remove;
+                show-text: true;
+                clicked => {
+                    App.remove-overlay-game();
+                }
+            }
+            if App.overlay-new-game != "": Button {
+                text: @tr("Own Arrangement for {}", App.overlay-new-game);
+                icon: Icons.add;
+                show-text: true;
+                clicked => {
+                    App.add-overlay-game();
+                }
+            }
+            if App.overlay-new-game == "" && App.overlay-games.length <= 1: Hint {
+                text: @tr("A game can have an arrangement of its own. Switch it on with the button above the game while you arrange the overlay there, or here once you have played it.");
             }
             Button {
                 text: App.overlay-hotkey == "" ? @tr("Set a Hotkey for Arranging") : @tr("Hotkey for arranging: {}", App.overlay-hotkey);

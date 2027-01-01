@@ -115,7 +115,7 @@ fn is_app_window(window: HWND) -> bool {
 }
 
 /// The title of another process' window.
-fn title_of(window: HWND) -> String {
+pub(crate) fn title_of(window: HWND) -> String {
     let mut text = [0u16; 512];
     // SAFETY: the buffer is writable and its size is passed.
     let len = unsafe { GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32) };
@@ -124,6 +124,12 @@ fn title_of(window: HWND) -> String {
 
 /// The file name of a process' program; empty if it can't be told.
 fn program_of(process: u32) -> String {
+    let path = path_of(process);
+    path.rsplit('\\').next().unwrap_or_default().to_owned()
+}
+
+/// Where a process' program is; empty if it can't be told.
+pub(crate) fn path_of(process: u32) -> String {
     let mut path = [0u16; 1024];
     let mut len = path.len() as u32;
     // SAFETY: plain calls; the buffer is writable, its size is passed, and
@@ -140,8 +146,7 @@ fn program_of(process: u32) -> String {
     if !told {
         return String::new();
     }
-    let path = String::from_utf16_lossy(&path[..len as usize]);
-    path.rsplit('\\').next().unwrap_or_default().to_owned()
+    String::from_utf16_lossy(&path[..len as usize])
 }
 
 #[cfg(test)]

@@ -42,7 +42,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::display::NativeWindow;
+use crate::front::{path_of, title_of};
 use crate::window::utf16z;
+
+/// The longest name of a game, in letters.
+const NAME_MAX: usize = 40;
 
 /// The screen a game fills, in physical pixels of the desktop.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,9 +59,79 @@ pub struct GameScreen {
     pub scale: f32,
 }
 
-/// The screen of the borderless game in front. `None`: the window in front
-/// is a normal one or this app's, or a game has the screen to itself.
-pub fn game_in_front() -> Option<GameScreen> {
+/// The game in front.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Game {
+    pub screen: GameScreen,
+    /// `None` if Windows doesn't tell.
+    pub program: Option<GameProgram>,
+}
+
+/// Which game it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameProgram {
+    /// The same whenever it runs: its program's name in small letters, never
+    /// the whole path, as that may have the user's name in it.
+    pub key: String,
+    /// What to call it: its window's title.
+    pub name: String,
+}
+
+/// Looks for a game in front again and again; remembers its program, so a
+/// process is only asked when another window comes to the front.
+#[derive(Debug, Default)]
+pub struct GameWatch {
+    /// The window and process asked last.
+    known: (isize, u32),
+    key: String,
+}
+
+impl GameWatch {
+    /// The borderless game in front. `None`: the window in front is a normal
+    /// one or this app's, or a game has the screen to itself.
+    pub fn look(&mut self) -> Option<Game> {
+        let (screen, window, process) = in_front()?;
+        if self.known != (window as isize, process) {
+            self.known = (window as isize, process);
+            self.key = program_key(&path_of(process));
+        }
+        let program = (!self.key.is_empty()).then(|| GameProgram {
+            key: self.key.clone(),
+            name: game_name(&title_of(window), &self.key),
+        });
+        Some(Game { screen, program })
+    }
+}
+
+/// A program's name to remember it by. Many games of one engine have the same
+/// (`Game\Client\Binaries\Win64\Client-Win64-Shipping.exe`): those get their
+/// folder's name too.
+fn program_key(path: &str) -> String {
+    let parts: Vec<&str> = path.split('\\').collect();
+    let Some((program, folders)) = parts.split_last() else {
+        return String::new();
+    };
+    let key = match folders {
+        [.., root, _, binaries, _] if binaries.eq_ignore_ascii_case("binaries") => {
+            format!("{root}/{program}")
+        }
+        _ => (*program).to_owned(),
+    };
+    key.to_lowercase()
+}
+
+/// The title, or the program's name if it has none.
+fn game_name(title: &str, key: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() {
+        let program = key.rsplit('/').next().unwrap_or(key);
+        return program.strip_suffix(".exe").unwrap_or(program).to_owned();
+    }
+    title.chars().take(NAME_MAX).collect()
+}
+
+/// The screen a borderless game fills, its window and its process.
+fn in_front() -> Option<(GameScreen, HWND, u32)> {
     // SAFETY: plain queries; a handle that is null or gone makes them fail,
     // and every buffer has the size passed.
     unsafe {
@@ -78,14 +152,15 @@ pub fn game_in_front() -> Option<GameScreen> {
         if GetWindowRect(window, &mut covers) == 0 {
             return None;
         }
-        let (screen, scale) = screen_of(window)?;
-        fills(&covers, &screen).then_some(GameScreen {
-            x: screen.left,
-            y: screen.top,
-            width: (screen.right - screen.left) as u32,
-            height: (screen.bottom - screen.top) as u32,
+        let (bounds, scale) = screen_of(window)?;
+        let screen = GameScreen {
+            x: bounds.left,
+            y: bounds.top,
+            width: (bounds.right - bounds.left) as u32,
+            height: (bounds.bottom - bounds.top) as u32,
             scale,
-        })
+        };
+        fills(&covers, &bounds).then_some((screen, window, process))
     }
 }
 
@@ -553,6 +628,22 @@ mod tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW};
 
     use super::*;
+
+    #[test]
+    fn which_game_it_is() {
+        let key = program_key(r"D:\Games\Ember\Ember.exe");
+        assert_eq!(key, "ember.exe");
+        // Two of the same engine are two games.
+        let one = program_key(r"D:\Games\One\Client\Binaries\Win64\Client-Win64-Shipping.exe");
+        let two = program_key(r"D:\Games\Two\Client\Binaries\Win64\Client-Win64-Shipping.exe");
+        assert_eq!(one, "one/client-win64-shipping.exe");
+        assert_ne!(one, two);
+        assert_eq!(program_key(""), "");
+        assert_eq!(game_name("  Ember Keep  ", &key), "Ember Keep");
+        assert_eq!(game_name(" ", &key), "ember");
+        assert_eq!(game_name("", &one), "client-win64-shipping");
+        assert_eq!(game_name(&"ü".repeat(200), &key).chars().count(), NAME_MAX);
+    }
 
     #[test]
     fn colours_for_windows() {

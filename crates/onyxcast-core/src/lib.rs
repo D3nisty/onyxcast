@@ -153,8 +153,8 @@ pub use onyxcast_obs::{
 };
 pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{
-    ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, GameOverlay, GameScreen,
-    game_has_screen, game_in_front, screen_of_window,
+    ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, Game, GameOverlay, GameProgram,
+    GameScreen, GameWatch, game_has_screen, screen_of_window,
 };
 pub use onyxcast_obs::{Blending, Deinterlacing, Interlacing, ItemLook, Scaling};
 pub use onyxcast_obs::{
@@ -188,10 +188,10 @@ pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GameOverlaySettings,
     GameSettings, GoalKind, GoalSettings, HotkeyAction, HotkeyGroup, HotkeySettings,
-    LibraryCategory, OverlayBox, OverlayBoxes, OverlayPosition, ProjectorKind, ProjectorSettings,
-    ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TraySettings, TwitchSettings,
-    UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, VTubeStudioSettings, WatchSettings, WatchedChannel,
-    WindowSettings, app_dir, default_device,
+    LibraryCategory, OverlayBox, OverlayBoxes, OverlayGame, OverlayPosition, ProjectorKind,
+    ProjectorSettings, ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TraySettings,
+    TwitchSettings, UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, VTubeStudioSettings, WatchSettings,
+    WatchedChannel, WindowSettings, app_dir, default_device,
 };
 pub use soundboard::{BoardSound, SoundboardSettings};
 pub use sources::{
