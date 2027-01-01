@@ -296,20 +296,57 @@ pub(crate) fn line_height(font_px: f32) -> f32 {
     2.0 * pad + (font_px * 1.5).round()
 }
 
-/// The text on the plate of `Painter::draw_desk` at 100 %, and how many times
-/// as tall the plate is.
-const DESK_TEXT: f32 = 15.0;
-const DESK_TALL: f32 = 5.6;
+/// The text on the plate of `Painter::draw_desk` at 100 %, and how large the
+/// rest is in such text sizes: around the lines, between them (also between
+/// two buttons) and how tall a line of text or of buttons is.
+pub(crate) const DESK_TEXT: f32 = 15.0;
+const DESK_PAD: f32 = 0.7;
+pub(crate) const DESK_GAP: f32 = 0.6;
+const DESK_WORDS: f32 = 1.5;
+const DESK_BUTTON: f32 = 2.1;
+/// The longest text on a button; longer names of scenes are cut.
+const DESK_LONGEST: f32 = 14.0;
+
+/// A line on that plate.
+pub(crate) enum DeskLine {
+    Text(String),
+    Buttons(Vec<(String, Look)>),
+}
+
+/// How a button there looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    Plain,
+    /// The main one, or one that is on.
+    Main,
+    /// On, and worth a warning.
+    Bad,
+    /// Not possible now.
+    Dim,
+}
 
 /// x, y, width and height in a picture.
-type Place = (f32, f32, f32, f32);
+pub(crate) type Place = (f32, f32, f32, f32);
 
-/// Where that plate begins on a screen that tall, from its top (0) to its
-/// bottom (1).
-pub(crate) fn desk_top(place: f32, height: u32, scale: f32) -> f32 {
-    let px = DESK_TEXT * scale;
-    let edge = px * 1.5;
-    edge + place * (height as f32 - 2.0 * edge - px * DESK_TALL).max(0.0)
+/// Where a plate of that size begins on the screen, from the left (0) to the
+/// right (1) and from the top to the bottom.
+pub(crate) fn desk_at(
+    (across, down): (f32, f32),
+    (width, height): (u32, u32),
+    scale: f32,
+    (wide, tall): (f32, f32),
+) -> (f32, f32) {
+    let edge = DESK_TEXT * scale * 1.5;
+    let at = |place: f32, room: u32, size: f32| {
+        let free = room as f32 - size;
+        // One that nearly fills the screen stays in the middle.
+        if free < 2.0 * edge {
+            free / 2.0
+        } else {
+            edge + place * (free - 2.0 * edge)
+        }
+    };
+    (at(across, width, wide), at(down, height, tall))
 }
 
 /// A part of the in-game overlay while the user arranges it.
@@ -462,46 +499,84 @@ impl Painter {
         canvas.into_frame()
     }
 
-    /// The darkened screen behind the boxes, with what to do and some
-    /// buttons, each with whether it stands out: the picture, where the
-    /// plate is and where each button is (x, y, width, height).
-    pub(crate) fn draw_desk<const N: usize>(
+    /// How wide a button on the plate is.
+    pub(crate) fn button_width(&mut self, text: &str, px: f32) -> f32 {
+        let text = self.glyphs.fit(text, true, px, DESK_LONGEST * px);
+        self.text_width(&text, true, px) + 2.0 * px
+    }
+
+    /// The darkened screen behind the boxes, with a plate of text and
+    /// buttons: the picture, where the plate is and where each button is.
+    pub(crate) fn draw_desk(
         &mut self,
         (width, height): (u32, u32),
         scale: f32,
-        (hint, buttons): (&str, [(&str, bool); N]),
-        place: f32,
+        lines: &[DeskLine],
+        place: (f32, f32),
         (plate, accent, ink): ([u8; 3], [u8; 3], [u8; 3]),
-    ) -> (Frame, Place, [Place; N]) {
+    ) -> (Frame, Place, Vec<Place>) {
         let px = DESK_TEXT * scale;
+        let (screen, gap) = (width as f32, DESK_GAP * px);
         let mut canvas = Canvas::new(width, height, [0, 0, 0, 120]);
-        let hint = (self.glyphs).fit(hint, false, px, width as f32 - 4.0 * px);
-        let hint_wide = self.text_width(&hint, false, px);
-        let widths = buttons.map(|(b, _)| self.text_width(b, true, px) + 2.0 * px);
-        let row = widths.iter().sum::<f32>() + px * 0.6 * N.saturating_sub(1) as f32;
-        let (wide, tall) = (hint_wide.max(row) + 2.0 * px, px * DESK_TALL);
-        let top = desk_top(place, height, scale);
-        let bar = ((width as f32 - wide) / 2.0, top, wide, tall);
-        canvas.rounded(bar, px * 0.7, plate, 0.95);
-        let white = [255; 3];
-        let line = ((width as f32 - hint_wide) / 2.0, top + px * 0.7, px * 1.5);
-        self.draw_text(&mut canvas, &hint, false, px, line, white, 1.0, false);
-        let mut x = (width as f32 - row) / 2.0;
-        let mut places = [bar; N];
-        for (i, (text, strong)) in buttons.into_iter().enumerate() {
-            let place = (x, top + px * 2.8, widths[i], px * 2.1);
-            let (fill, color) = if strong {
-                (accent, ink)
-            } else {
-                ([70, 58, 100], white)
+        let (mut wide, mut tall) = (0.0f32, 2.0 * DESK_PAD * px);
+        for (i, line) in lines.iter().enumerate() {
+            let (w, h) = match line {
+                DeskLine::Text(text) => {
+                    let text = self.glyphs.fit(text, false, px, screen - 4.0 * px);
+                    (self.text_width(&text, false, px), DESK_WORDS)
+                }
+                DeskLine::Buttons(row) => (self.row_width(row, px), DESK_BUTTON),
             };
-            canvas.rounded(place, px * 0.5, fill, 1.0);
-            let line = (x + px, place.1, place.3);
-            self.draw_text(&mut canvas, text, true, px, line, color, 1.0, false);
-            places[i] = place;
-            x += widths[i] + px * 0.6;
+            wide = wide.max(w);
+            tall += h * px + if i > 0 { gap } else { 0.0 };
         }
-        (canvas.into_frame(), bar, places)
+        let wide = wide + 2.0 * px;
+        let (left, top) = desk_at(place, (width, height), scale, (wide, tall));
+        let whole = (left, top, wide, tall);
+        let middle = left + wide / 2.0;
+        canvas.rounded(whole, px * 0.7, plate, 0.95);
+        let white = [255; 3];
+        let (mut y, mut places) = (top + DESK_PAD * px, Vec::new());
+        for line in lines {
+            match line {
+                DeskLine::Text(text) => {
+                    let text = self.glyphs.fit(text, false, px, screen - 4.0 * px);
+                    let x = middle - self.text_width(&text, false, px) / 2.0;
+                    let at = (x, y, DESK_WORDS * px);
+                    self.draw_text(&mut canvas, &text, false, px, at, white, 1.0, false);
+                    y += DESK_WORDS * px + gap;
+                }
+                DeskLine::Buttons(row) => {
+                    let mut x = middle - self.row_width(row, px) / 2.0;
+                    for (text, look) in row {
+                        let wide = self.button_width(text, px);
+                        let (fill, color) = match look {
+                            Look::Main => (accent, ink),
+                            Look::Plain => ([70, 58, 100], white),
+                            Look::Bad => ([190, 40, 64], white),
+                            Look::Dim => ([44, 37, 62], [150, 142, 170]),
+                        };
+                        let button = (x, y, wide, DESK_BUTTON * px);
+                        canvas.rounded(button, px * 0.5, fill, 1.0);
+                        let text = self.glyphs.fit(text, true, px, DESK_LONGEST * px);
+                        let at = (x + px, y, button.3);
+                        self.draw_text(&mut canvas, &text, true, px, at, color, 1.0, false);
+                        places.push(button);
+                        x += wide + gap;
+                    }
+                    y += DESK_BUTTON * px + gap;
+                }
+            }
+        }
+        (canvas.into_frame(), whole, places)
+    }
+
+    fn row_width(&mut self, row: &[(String, Look)], px: f32) -> f32 {
+        let gaps = DESK_GAP * px * row.len().saturating_sub(1) as f32;
+        row.iter()
+            .map(|(text, _)| self.button_width(text, px))
+            .sum::<f32>()
+            + gaps
     }
 
     /// Lays the newest messages out that fit into `free` pixels, at least

@@ -5,12 +5,13 @@ use std::time::Instant;
 
 use onyxcast_core::{
     ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, Frame, GameOverlaySettings, GameScreen,
-    OverlayBox, OverlayBoxes,
+    OverlayBox, OverlayBoxes, SceneId,
 };
 use onyxcast_i18n::tr;
 
+use super::plate::{Colors, Plate, Press, Quick};
 use super::{EVENT_COLOR, Parts, Samples, style_of};
-use crate::chat_overlay::{Painter, Sample, desk_top, line_height};
+use crate::chat_overlay::{Painter, Place, Sample, line_height};
 
 /// The distance to the screen's edge, at 100 %.
 const MARGIN: f32 = 12.0;
@@ -109,7 +110,7 @@ impl Part {
 }
 
 /// In physical pixels from the screen's top left corner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Area {
     pub x: i32,
     pub y: i32,
@@ -118,12 +119,22 @@ pub(super) struct Area {
 }
 
 impl Area {
-    fn holds(self, (x, y): (i32, i32), edge: i32) -> bool {
+    /// In whole pixels.
+    pub(super) fn of((x, y, w, h): Place) -> Self {
+        Self {
+            x: x as i32,
+            y: y as i32,
+            w: w as i32,
+            h: h as i32,
+        }
+    }
+
+    pub(super) fn holds(self, (x, y): (i32, i32), edge: i32) -> bool {
         (self.x - edge..self.x + self.w + edge).contains(&x)
             && (self.y - edge..self.y + self.h + edge).contains(&y)
     }
 
-    fn meets(self, other: Self) -> bool {
+    pub(super) fn meets(self, other: Self) -> bool {
         self.x < other.x + other.w
             && other.x < self.x + self.w
             && self.y < other.y + other.h
@@ -365,6 +376,22 @@ impl Desk {
         }
     }
 
+    pub(super) fn screen(&self) -> GameScreen {
+        self.screen
+    }
+
+    /// How much of it is below the parts, in pixels.
+    pub(super) fn covers(&self, what: Area) -> i64 {
+        let along = |a: i32, size: i32, b: i32, other: i32| {
+            i64::from(((a + size).min(b + other) - a.max(b)).max(0))
+        };
+        (self.areas.iter().zip(self.on).filter(|(_, on)| *on))
+            .map(|(area, _)| {
+                along(area.x, area.w, what.x, what.w) * along(area.y, area.h, what.y, what.h)
+            })
+            .sum()
+    }
+
     /// What a part can snap to, across and down: the edges and the middle of
     /// the screen, the same edges of the others, and beside them.
     fn lines(&self, at: usize, reach: i32) -> [Lines; 2] {
@@ -593,11 +620,21 @@ impl Desk {
 pub(super) struct Start {
     pub screen: GameScreen,
     pub samples: Samples,
-    /// The theme's: the plate behind the buttons, its accent and what is
-    /// written on that.
-    pub colors: ([u8; 3], [u8; 3], [u8; 3]),
+    pub colors: Colors,
+    pub quick: Quick,
     /// Not in tests: nothing of ours may come to the front there.
     pub to_front: bool,
+}
+
+/// What a button on the plate asks the app for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ask {
+    Mic,
+    Marker,
+    Clip,
+    Scene(SceneId),
+    /// Whether the parts snap.
+    Snap(bool),
 }
 
 /// What is to be done after a look at the mouse.
@@ -613,83 +650,14 @@ pub(super) enum After {
     Done(bool),
 }
 
-/// The plate with the buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Bar {
-    /// Which of `Bar::PLACES`.
-    place: usize,
-    whole: Area,
-    done: Area,
-    reset: Area,
-    snap: Area,
-}
-
-impl Bar {
-    /// From the top of the screen (0) to the bottom (1).
-    const PLACES: [f32; 3] = [0.0, 1.0, 0.5];
-
-    fn draw(place: usize, snap: bool, start: &Start, painter: &mut Painter) -> (Frame, Self) {
-        let screen = start.screen;
-        let hint = tr!("Drag the boxes where you want them, and their edges to change the size");
-        let snapping = if snap {
-            tr!("Snapping: on")
-        } else {
-            tr!("Snapping: off")
-        };
-        let buttons = [
-            (tr!("Done (Esc)"), true),
-            (tr!("Put Everything Back"), false),
-            (snapping, snap),
-        ];
-        let (picture, whole, areas) = painter.draw_desk(
-            (screen.width, screen.height),
-            screen.scale,
-            (hint, buttons),
-            Self::PLACES[place],
-            start.colors,
-        );
-        let area = |(x, y, w, h)| Area {
-            x: x as i32,
-            y: y as i32,
-            w: w as i32,
-            h: h as i32,
-        };
-        let [done, reset, snap] = areas.map(area);
-        let bar = Self {
-            place,
-            whole: area(whole),
-            done,
-            reset,
-            snap,
-        };
-        (picture, bar)
-    }
-
-    /// The parts are above the plate: it goes where none of them covers it,
-    /// and stays where it is if there is no such place.
-    fn free_place(&self, desk: &Desk) -> usize {
-        let free = |place: usize| {
-            let top = desk_top(Self::PLACES[place], desk.screen.height, desk.screen.scale);
-            let bar = Area {
-                y: top as i32,
-                ..self.whole
-            };
-            (desk.areas.iter().zip(desk.on)).all(|(area, on)| !on || !area.meets(bar))
-        };
-        (std::iter::once(self.place).chain(0..Self::PLACES.len()))
-            .find(|&place| free(place))
-            .unwrap_or(self.place)
-    }
-}
-
 /// The mode itself, while it is on.
 pub(super) struct Arranging {
     window: ArrangeWindow,
     pub desk: Desk,
     start: Start,
-    bar: Bar,
-    /// What the button says.
-    snapped: bool,
+    pub plate: Plate,
+    /// What the user clicked since the last time.
+    asked: Vec<Ask>,
     settings: GameOverlaySettings,
 }
 
@@ -702,49 +670,35 @@ impl Arranging {
         let screen = start.screen;
         let size = (screen.width, screen.height);
         let desk = Desk::new(settings, screen);
-        let (mut picture, mut bar) = Bar::draw(0, desk.snap, &start, painter);
-        let place = bar.free_place(&desk);
-        if place != bar.place {
-            (picture, bar) = Bar::draw(place, desk.snap, &start, painter);
+        let mut plate = Plate::new(start.quick.clone(), desk.snap);
+        let mut picture = plate.draw(&screen, start.colors, painter);
+        if plate.step_aside(&desk) {
+            picture = plate.draw(&screen, start.colors, painter);
         }
         let at = (screen.x, screen.y);
         let window = ArrangeWindow::open(&picture.rgba, size, at, start.to_front)?;
         Ok(Self {
             window,
-            snapped: desk.snap,
             desk,
             start,
-            bar,
+            plate,
+            asked: Vec::new(),
             settings: settings.clone(),
         })
     }
 
-    /// Moves the plate with the buttons out of the way of the parts.
-    pub(super) fn clear_bar(&mut self, painter: &mut Painter) {
-        let place = self.bar.free_place(&self.desk);
-        if self.desk.held.is_none() && place != self.bar.place {
-            self.put_bar(place, painter);
+    /// Brings the plate up to date, and out of the way of the parts.
+    pub(super) fn tend_plate(&mut self, painter: &mut Painter) {
+        if self.desk.held.is_none() {
+            self.plate.step_aside(&self.desk);
         }
-    }
-
-    /// Whether the parts snap, if its button was clicked since the last look.
-    pub(super) fn snap_changed(&mut self, painter: &mut Painter) -> Option<bool> {
-        let on = self.desk.snap;
-        if on == self.snapped {
-            return None;
+        if !self.plate.is_stale(Instant::now()) {
+            return;
         }
-        self.snapped = on;
-        self.put_bar(self.bar.place, painter);
-        Some(on)
-    }
-
-    fn put_bar(&mut self, place: usize, painter: &mut Painter) {
         let screen = self.start.screen;
-        let (picture, bar) = Bar::draw(place, self.desk.snap, &self.start, painter);
+        let picture = self.plate.draw(&screen, self.start.colors, painter);
         let size = (screen.width, screen.height);
-        if (self.window).show(&picture.rgba, size, (screen.x, screen.y)) {
-            self.bar = bar;
-        }
+        (self.window).show(&picture.rgba, size, (screen.x, screen.y));
     }
 
     /// Follows the mouse and the keyboard.
@@ -754,11 +708,13 @@ impl Arranging {
             let before = (self.desk.areas, self.desk.chosen);
             match input {
                 ArrangeInput::Down(x, y) => {
-                    if !self.desk.down((x, y)) {
-                        if self.bar.done.holds((x, y), 0) {
+                    if self.desk.down((x, y)) {
+                        // A part, above everything else.
+                    } else if let Some(press) = self.plate.pressed((x, y)) {
+                        if press == Press::Done {
                             return After::Done(after == After::Save);
                         }
-                        if self.bar.reset.holds((x, y), 0) {
+                        if press == Press::Reset {
                             let first = GameOverlaySettings::default();
                             let at_first = GameOverlaySettings {
                                 across: first.across,
@@ -772,9 +728,7 @@ impl Arranging {
                             self.desk = Desk::new(&at_first, self.start.screen);
                             return After::Reset;
                         }
-                        if self.bar.snap.holds((x, y), 0) {
-                            self.desk.snap = !self.desk.snap;
-                        }
+                        self.press(press);
                     }
                 }
                 ArrangeInput::Moved(x, y) => {
@@ -811,6 +765,27 @@ impl Arranging {
         after
     }
 
+    fn press(&mut self, press: Press) {
+        self.asked.push(match press {
+            Press::Mic => Ask::Mic,
+            Press::Marker => Ask::Marker,
+            Press::Clip => Ask::Clip,
+            Press::Scene(id) => Ask::Scene(id),
+            Press::Snap => {
+                self.desk.snap = !self.desk.snap;
+                self.plate.set_snap(self.desk.snap);
+                Ask::Snap(self.desk.snap)
+            }
+            Press::Page(page) => return self.plate.set_page(page),
+            Press::Done | Press::Reset => return,
+        });
+    }
+
+    /// What the user clicked since the last time.
+    pub(super) fn asked(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asked)
+    }
+
     /// What is held is let go where it is.
     fn end(&mut self, after: After) -> After {
         After::Done(self.desk.up() || after == After::Save)
@@ -828,12 +803,7 @@ impl Arranging {
     fn cursor(&self, point: (i32, i32)) -> ArrangeCursor {
         match self.desk.under(point) {
             Some((_, grip)) => grip.cursor(),
-            None if [self.bar.done, self.bar.reset, self.bar.snap]
-                .iter()
-                .any(|button| button.holds(point, 0)) =>
-            {
-                ArrangeCursor::Hand
-            }
+            None if self.plate.pressed(point).is_some() => ArrangeCursor::Hand,
             None => ArrangeCursor::Arrow,
         }
     }
@@ -1074,55 +1044,6 @@ mod tests {
         // What isn't shown can't be taken hold of.
         let hidden = (was[1].x + 50, was[1].y + was[1].h - 20);
         assert!(!desk.down(hidden));
-    }
-
-    #[test]
-    fn the_buttons_stay_free() {
-        let mut desk = desk();
-        // At the top in the middle, where the plate is.
-        desk.on = [true, true, true, false, false, false];
-        let button = Area {
-            x: 0,
-            y: 0,
-            w: 0,
-            h: 0,
-        };
-        let mut bar = Bar {
-            place: 0,
-            whole: Area {
-                x: 700,
-                y: 22,
-                w: 520,
-                h: 84,
-            },
-            done: button,
-            reset: button,
-            snap: button,
-        };
-        assert_eq!(bar.free_place(&desk), 0);
-        let put = |desk: &mut Desk, at: usize, y| {
-            desk.areas[at] = Area {
-                x: 800,
-                y,
-                w: 300,
-                h: 200,
-            };
-        };
-        put(&mut desk, 0, 12);
-        assert_eq!(bar.free_place(&desk), 1, "down at the bottom");
-        put(&mut desk, 1, 868);
-        assert_eq!(bar.free_place(&desk), 2);
-        // Everything taken: it doesn't jump about.
-        put(&mut desk, 2, 440);
-        assert_eq!(bar.free_place(&desk), 0);
-        // Away from there it has no reason to come back.
-        bar.place = 1;
-        desk.areas[1].x = 12;
-        assert_eq!(bar.free_place(&desk), 1);
-        // What isn't shown covers nothing.
-        desk.on[0] = false;
-        bar.place = 0;
-        assert_eq!(bar.free_place(&desk), 0);
     }
 
     /// The chat and the events alone, at known places.

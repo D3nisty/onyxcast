@@ -669,6 +669,7 @@ fn refresh(shell: &Shell, force: bool) {
 /// Shows the state, if the panel shows.
 fn render(shell: &Shell) {
     update_timer(shell);
+    crate::game_overlay::quick_changed(shell);
     let state = &shell.services.actions;
     if !panel_shown(shell, PanelId::TwitchActions) {
         return;
@@ -690,6 +691,14 @@ fn render(shell: &Shell) {
             app.set_twitch_panel(panel.clone());
         }
     });
+}
+
+/// Whether a marker can be set and a clip be made now; `None` without a login.
+pub(crate) fn ready(shell: &Shell) -> Option<(bool, bool)> {
+    let data = shell.services.actions.data.borrow();
+    data.access.as_ref()?;
+    let can = |action| data.barred(action).is_none();
+    Some((can(TwitchAction::Marker), can(TwitchAction::Clip)))
 }
 
 /// Runs the countdowns only while the panel shows and something counts.

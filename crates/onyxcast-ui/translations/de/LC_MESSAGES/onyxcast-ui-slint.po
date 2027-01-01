@@ -1921,7 +1921,7 @@ msgstr "Anwendungsaudioaufnahme"
 #: crates/onyxcast-core/src/sources.rs:156
 #: crates/onyxcast-ui/src/chat_overlay.rs:109
 #: crates/onyxcast-ui/src/dock.rs:499
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:55
+#: crates/onyxcast-ui/src/game_overlay/arrange.rs:56
 #: crates/onyxcast-ui/src/overlays.rs:591
 #: crates/onyxcast-ui/ui/browser_dock.slint:61
 msgid "Chat"
@@ -2578,7 +2578,7 @@ msgid "Anonymous"
 msgstr "Anonym"
 
 #: crates/onyxcast-services/src/lib.rs:367
-#: crates/onyxcast-ui/src/game_overlay.rs:595
+#: crates/onyxcast-ui/src/game_overlay.rs:680
 #: crates/onyxcast-ui/src/names.rs:143
 msgid "{0} followed"
 msgstr "{0} folgt jetzt"
@@ -5200,7 +5200,7 @@ msgstr "Zeile ausblenden nach"
 
 #: crates/onyxcast-ui/src/caption_source.rs:65
 #: crates/onyxcast-ui/src/chat_overlay.rs:131
-#: crates/onyxcast-ui/src/game_overlay.rs:106
+#: crates/onyxcast-ui/src/game_overlay.rs:114
 #: crates/onyxcast-ui/src/look.rs:147
 #: crates/onyxcast-ui/ui/alerts.slint:501
 #: crates/onyxcast-ui/ui/alerts.slint:503
@@ -5428,7 +5428,7 @@ msgid "no title"
 msgstr "kein Titel"
 
 #: crates/onyxcast-ui/src/chat_bot.rs:99
-#: crates/onyxcast-ui/src/twitch_actions.rs:1440
+#: crates/onyxcast-ui/src/twitch_actions.rs:1449
 msgid "no category"
 msgstr "keine Kategorie"
 
@@ -5473,7 +5473,7 @@ msgid "Delete “{0}”?"
 msgstr "„{0}“ löschen?"
 
 #: crates/onyxcast-ui/src/chat_bot.rs:489
-#: crates/onyxcast-ui/src/game_overlay.rs:588
+#: crates/onyxcast-ui/src/game_overlay.rs:673
 msgid "Viewer"
 msgstr "Zuschauer"
 
@@ -6376,7 +6376,7 @@ msgid "Stats"
 msgstr "Statistiken"
 
 #: crates/onyxcast-ui/src/dock.rs:500
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:56
+#: crates/onyxcast-ui/src/game_overlay/arrange.rs:57
 msgid "Activity"
 msgstr "Aktivität"
 
@@ -6536,12 +6536,12 @@ msgid "Not a drop spot · release to cancel"
 msgstr "Kein Ablageort · Loslassen bricht ab"
 
 #: crates/onyxcast-ui/src/drawing.rs:39
-#: crates/onyxcast-ui/src/game_overlay.rs:150
+#: crates/onyxcast-ui/src/game_overlay.rs:158
 msgid "Never"
 msgstr "Nie"
 
 #: crates/onyxcast-ui/src/drawing.rs:40
-#: crates/onyxcast-ui/src/game_overlay.rs:151
+#: crates/onyxcast-ui/src/game_overlay.rs:159
 #: crates/onyxcast-ui/src/moderation.rs:251
 msgid "{n} second"
 msgid_plural "{n} seconds"
@@ -6584,46 +6584,63 @@ msgstr "Zuletzt genutzte Emotes sind hier nicht verfügbar"
 msgid "Quality {0}"
 msgstr "Qualität {0}"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:57
+#: crates/onyxcast-ui/src/game_overlay/arrange.rs:58
 #: crates/onyxcast-ui/ui/report.slint:230
 msgid "Viewers"
 msgstr "Zuschauer"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:58
+#: crates/onyxcast-ui/src/game_overlay/arrange.rs:59
 msgid "Muted mic"
 msgstr "Mikro stumm"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:59
+#: crates/onyxcast-ui/src/game_overlay/arrange.rs:60
 msgid "Stream trouble"
 msgstr "Stream-Probleme"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:60
+#: crates/onyxcast-ui/src/game_overlay/arrange.rs:61
 msgid "Live time"
 msgstr "Live-Zeit"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:633
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:161
 msgid "Drag the boxes where you want them, and their edges to change the size"
 msgstr "Zieh die Kästen an ihren Platz und an den Kanten größer oder kleiner"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:635
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:188
+msgid "Mic: muted"
+msgstr "Mikro: stumm"
+
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:190
+msgid "Mic: on"
+msgstr "Mikro: an"
+
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:196
+msgid "Set marker"
+msgstr "Marker setzen"
+
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:197
+#: crates/onyxcast-ui/ui/twitch.slint:203
+msgid "Create clip"
+msgstr "Clip erstellen"
+
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:203
 msgid "Snapping: on"
 msgstr "Einrasten: an"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:637
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:205
 msgid "Snapping: off"
 msgstr "Einrasten: aus"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:640
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:208
 msgid "Done (Esc)"
 msgstr "Fertig (Esc)"
 
-#: crates/onyxcast-ui/src/game_overlay/arrange.rs:641
+#: crates/onyxcast-ui/src/game_overlay/plate.rs:209
 #: crates/onyxcast-ui/ui/game_overlay.slint:253
 msgid "Put Everything Back"
 msgstr "Alles zurücksetzen"
 
 #: crates/onyxcast-ui/src/game_overlay/signs.rs:48
-#: crates/onyxcast-ui/src/game_overlay/signs.rs:201
+#: crates/onyxcast-ui/src/game_overlay/signs.rs:207
 msgid "Connection lost, reconnecting…"
 msgstr "Verbindung weg, neuer Versuch …"
 
@@ -6643,56 +6660,56 @@ msgstr "Dein Stream ist beendet"
 msgid "{0}: the stream has ended"
 msgstr "{0}: Der Stream ist beendet"
 
-#: crates/onyxcast-ui/src/game_overlay/signs.rs:203
+#: crates/onyxcast-ui/src/game_overlay/signs.rs:209
 msgid "{0}: connection lost, reconnecting…"
 msgstr "{0}: Verbindung weg, neuer Versuch …"
 
-#: crates/onyxcast-ui/src/game_overlay/signs.rs:205
+#: crates/onyxcast-ui/src/game_overlay/signs.rs:211
 msgid "Your upload is too slow for the stream"
 msgstr "Dein Upload ist zu langsam für den Stream"
 
-#: crates/onyxcast-ui/src/game_overlay/signs.rs:207
+#: crates/onyxcast-ui/src/game_overlay/signs.rs:213
 msgid "Your PC is too busy, pictures are missing"
 msgstr "Dein PC ist überlastet, es fehlen Bilder"
 
-#: crates/onyxcast-ui/src/game_overlay.rs:107
+#: crates/onyxcast-ui/src/game_overlay.rs:115
 msgid "Dark background"
 msgstr "Dunkler Hintergrund"
 
-#: crates/onyxcast-ui/src/game_overlay.rs:152
+#: crates/onyxcast-ui/src/game_overlay.rs:160
 #: crates/onyxcast-ui/src/moderation.rs:266
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} Minute"
 msgstr[1] "{n} Minuten"
 
-#: crates/onyxcast-ui/src/game_overlay.rs:416
+#: crates/onyxcast-ui/src/game_overlay.rs:424
 msgid "The overlay can't be above a game in exclusive fullscreen. Set the game to a borderless window."
 msgstr "Über einem Spiel im exklusiven Vollbild geht das Overlay nicht. Stell das Spiel auf „Fenster ohne Rand“."
 
-#: crates/onyxcast-ui/src/game_overlay.rs:428
+#: crates/onyxcast-ui/src/game_overlay.rs:436
 msgid "Choose first what the overlay shows"
 msgstr "Wähle erst aus, was das Overlay zeigt"
 
-#: crates/onyxcast-ui/src/game_overlay.rs:515
-#: crates/onyxcast-ui/src/game_overlay.rs:596
-#: crates/onyxcast-ui/src/twitch_actions.rs:1404
-#: crates/onyxcast-ui/src/twitch_actions.rs:1422
-#: crates/onyxcast-ui/src/twitch_actions.rs:1438
+#: crates/onyxcast-ui/src/game_overlay.rs:599
+#: crates/onyxcast-ui/src/game_overlay.rs:681
+#: crates/onyxcast-ui/src/twitch_actions.rs:1413
+#: crates/onyxcast-ui/src/twitch_actions.rs:1431
+#: crates/onyxcast-ui/src/twitch_actions.rs:1447
 msgid "{n} viewer"
 msgid_plural "{n} viewers"
 msgstr[0] "{n} Zuschauer"
 msgstr[1] "{n} Zuschauer"
 
-#: crates/onyxcast-ui/src/game_overlay.rs:590
+#: crates/onyxcast-ui/src/game_overlay.rs:675
 msgid "Hello! Good luck in this game"
 msgstr "Hallo! Viel Glück in der Runde"
 
-#: crates/onyxcast-ui/src/game_overlay.rs:591
+#: crates/onyxcast-ui/src/game_overlay.rs:676
 msgid "Another viewer"
 msgstr "Noch ein Zuschauer"
 
-#: crates/onyxcast-ui/src/game_overlay.rs:591
+#: crates/onyxcast-ui/src/game_overlay.rs:676
 msgid "That was close!"
 msgstr "Das war knapp!"
 
@@ -9763,109 +9780,109 @@ msgstr "beendet"
 msgid "cancelled, points refunded"
 msgstr "abgebrochen, Punkte erstattet"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:913
+#: crates/onyxcast-ui/src/twitch_actions.rs:922
 msgid "Stream marker set at {0}"
 msgstr "Stream-Markierung bei {0} gesetzt"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:916
+#: crates/onyxcast-ui/src/twitch_actions.rs:925
 msgid "Clip ready: {0}"
 msgstr "Clip fertig: {0}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:925
+#: crates/onyxcast-ui/src/twitch_actions.rs:934
 msgid "A {0} s ad is running"
 msgstr "Eine Werbung von {0} s läuft"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:935
+#: crates/onyxcast-ui/src/twitch_actions.rs:944
 msgid "The raid to {0} starts soon"
 msgstr "Der Raid zu {0} startet gleich"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:939
+#: crates/onyxcast-ui/src/twitch_actions.rs:948
 msgid "Shoutout given to {0}"
 msgstr "Shoutout für {0} gegeben"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:941
+#: crates/onyxcast-ui/src/twitch_actions.rs:950
 msgid "The next ad comes 5 minutes later"
 msgstr "Die nächste Werbung kommt 5 Minuten später"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:944
+#: crates/onyxcast-ui/src/twitch_actions.rs:953
 msgid "Raid cancelled"
 msgstr "Raid abgebrochen"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1005
+#: crates/onyxcast-ui/src/twitch_actions.rs:1014
 msgid "No automatic shoutout to {0}: {1}"
 msgstr "Kein automatischer Shoutout für {0}: {1}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1060
+#: crates/onyxcast-ui/src/twitch_actions.rs:1069
 msgid "No channel has raided you since Twitch connected"
 msgstr "Seit Twitch verbunden ist, hat dich kein Kanal geraidet"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1136
+#: crates/onyxcast-ui/src/twitch_actions.rs:1145
 msgid "Run an Ad"
 msgstr "Werbung starten"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1137
+#: crates/onyxcast-ui/src/twitch_actions.rs:1146
 msgid "Run an ad of {0} seconds now? Your viewers see it at once."
 msgstr "Jetzt {0} Sekunden Werbung starten? Deine Zuschauer sehen sie sofort."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1141
+#: crates/onyxcast-ui/src/twitch_actions.rs:1150
 msgid "Run ad"
 msgstr "Werbung starten"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1162
+#: crates/onyxcast-ui/src/twitch_actions.rs:1171
 msgid "End Poll"
 msgstr "Umfrage beenden"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1163
+#: crates/onyxcast-ui/src/twitch_actions.rs:1172
 msgid "End the poll “{0}” now? Its votes so far are the result."
 msgstr "Die Umfrage „{0}“ jetzt beenden? Die bisherigen Stimmen sind das Ergebnis."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1167
+#: crates/onyxcast-ui/src/twitch_actions.rs:1176
 msgid "End poll"
 msgstr "Umfrage beenden"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1184
+#: crates/onyxcast-ui/src/twitch_actions.rs:1193
 msgid "Cancel Prediction"
 msgstr "Vorhersage abbrechen"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1185
+#: crates/onyxcast-ui/src/twitch_actions.rs:1194
 msgid "Cancel the prediction “{0}”? Viewers get their channel points back."
 msgstr "Die Vorhersage „{0}“ abbrechen? Die Zuschauer bekommen ihre Kanalpunkte zurück."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1189
+#: crates/onyxcast-ui/src/twitch_actions.rs:1198
 msgid "Cancel prediction"
 msgstr "Vorhersage abbrechen"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1444
+#: crates/onyxcast-ui/src/twitch_actions.rs:1453
 msgid "Live: {0} · {1}"
 msgstr "Live: {0} · {1}"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1446
+#: crates/onyxcast-ui/src/twitch_actions.rs:1455
 msgid "Not live now"
 msgstr "Gerade nicht live"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1525
+#: crates/onyxcast-ui/src/twitch_actions.rs:1534
 msgid "Clear Raid History"
 msgstr "Raid-Verlauf leeren"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1526
+#: crates/onyxcast-ui/src/twitch_actions.rs:1535
 msgid "Forget every channel you raided so far? This can't be undone."
 msgstr "Alle Kanäle vergessen, die du bisher geraidet hast? Das lässt sich nicht rückgängig machen."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1527
+#: crates/onyxcast-ui/src/twitch_actions.rs:1536
 #: crates/onyxcast-ui/ui/twitch.slint:796
 msgid "Clear history"
 msgstr "Verlauf leeren"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1554
+#: crates/onyxcast-ui/src/twitch_actions.rs:1563
 #: crates/onyxcast-ui/ui/twitch.slint:637
 msgid "Raid a Channel"
 msgstr "Kanal raiden"
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1555
+#: crates/onyxcast-ui/src/twitch_actions.rs:1564
 msgid "Raid {0}? Your viewers are sent there in {1} seconds; until then you can cancel it."
 msgstr "{0} raiden? Deine Zuschauer werden in {1} Sekunden dorthin geschickt; bis dahin kannst du abbrechen."
 
-#: crates/onyxcast-ui/src/twitch_actions.rs:1560
+#: crates/onyxcast-ui/src/twitch_actions.rs:1569
 #: crates/onyxcast-ui/src/vtube.rs:45
 msgid "Raid"
 msgstr "Raiden"
@@ -12063,8 +12080,8 @@ msgid "Hotkey for arranging: {}"
 msgstr "Tastenkürzel: {}"
 
 #: crates/onyxcast-ui/ui/game_overlay.slint:269
-msgid "With the hotkey you arrange it in the middle of a game: the mouse moves the boxes until you press the hotkey or Esc, then the game has it back."
-msgstr "Mit dem Tastenkürzel ordnest du es mitten im Spiel an: Die Maus verschiebt die Kästen, bis du es noch einmal oder Esc drückst. Danach hat das Spiel sie zurück."
+msgid "With the hotkey you arrange it in the middle of a game: the mouse moves the boxes until you press the hotkey or Esc, then the game has it back. There are also buttons for your mic, markers, clips and scenes."
+msgstr "Mit dem Tastenkürzel ordnest du es mitten im Spiel an: Die Maus verschiebt die Kästen, bis du das Tastenkürzel oder Esc drückst, dann gehört sie wieder dem Spiel. Dort gibt es auch Knöpfe für Mikro, Marker, Clips und Szenen."
 
 #: crates/onyxcast-ui/ui/game_overlay.slint:273
 msgid "Look"
@@ -14950,10 +14967,6 @@ msgstr "Beschreibung der Markierung (optional)"
 #: crates/onyxcast-ui/ui/twitch.slint:191
 msgid "Set stream marker"
 msgstr "Stream-Markierung setzen"
-
-#: crates/onyxcast-ui/ui/twitch.slint:203
-msgid "Create clip"
-msgstr "Clip erstellen"
 
 #: crates/onyxcast-ui/ui/twitch.slint:211
 msgid "Raid a channel…"

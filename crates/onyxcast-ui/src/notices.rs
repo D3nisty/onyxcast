@@ -75,6 +75,7 @@ pub(crate) struct Notices {
 /// it, until its [`lifetime`] is over; an empty text clears it.
 pub(crate) fn show(shell: &Shell, text: &str) {
     shell.each_app(|app| app.set_notice(text.into()));
+    crate::game_overlay::noticed(shell, text);
     let timer = &shell.notices.timer;
     if text.is_empty() {
         timer.stop();

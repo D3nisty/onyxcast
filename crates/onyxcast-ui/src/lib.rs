@@ -1439,6 +1439,7 @@ fn apply(shell: &Shell, event: Event) {
                 .map(|s| s.name.to_string());
             plugins::event(shell, HostEvent::Scenes { names, current });
             add_source::scenes_changed(shell);
+            game_overlay::quick_changed(shell);
         }
         Event::ScenePicture {
             scene,

@@ -8,6 +8,7 @@
 //! part, so that each can be anywhere on the screen (`arrange`).
 
 mod arrange;
+mod plate;
 mod signs;
 
 use std::cell::{Cell, RefCell};
@@ -17,8 +18,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    Frame, GameOverlay, GameOverlaySettings, GameScreen, HotkeyAction, OverlayBoxes, Stats,
-    StreamState, game_has_screen, game_in_front, screen_of_window,
+    AudioId, Command, Frame, GameOverlay, GameOverlaySettings, GameScreen, HotkeyAction,
+    OverlayBoxes, Stats, StreamState, game_has_screen, game_in_front, screen_of_window,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Activity;
@@ -27,7 +28,8 @@ use slint::{ModelRc, SharedString, VecModel};
 use crate::chat_overlay::{ChatFeed, OverlayMessage, Painter, Piece, Style};
 use crate::{App, OverlayBoxRow, OverlaySlider, Shell, defer};
 
-use arrange::{After, Area, Arranging, Desk, Part, Start};
+use arrange::{After, Area, Arranging, Ask, Desk, Part, Start};
+use plate::Quick;
 use signs::{Signs, Watch};
 
 /// Something for each of [`Part::ALL`].
@@ -61,6 +63,8 @@ pub(crate) struct State {
     screen: Cell<Option<GameScreen>>,
     /// What there is to warn of.
     watch: Watch,
+    /// The mics that the button on the plate has muted.
+    muted: RefCell<Vec<AudioId>>,
 }
 
 #[derive(Default, Clone)]
@@ -88,6 +92,10 @@ enum Tell {
     Preview(GameScreen, Samples),
     /// Lets the user move the parts with the mouse, or stops that.
     Arrange(Box<Start>),
+    /// What the buttons on the plate show.
+    Quick(Quick),
+    /// A notice of the main window, for the plate.
+    Said(String),
 }
 
 // --- What there is to adjust ---------------------------------------------------------
@@ -442,6 +450,7 @@ fn arrange_on(shell: &Shell, screen: GameScreen) {
         screen,
         samples: samples(),
         colors: (colors[0], colors[1], colors[2]),
+        quick: quick(shell),
         to_front: !is_made_up(),
     }));
     tell_or_start(shell, what);
@@ -456,13 +465,88 @@ fn arranged(boxes: Option<OverlayBoxes>) {
     });
 }
 
-/// The button on the plate.
-fn snapping(on: bool) {
+/// A button on the plate was clicked.
+fn asked(ask: Ask) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(shell) = crate::current_shell() {
-            change(&shell, true, |s| s.snap = on);
+            answer(&shell, ask);
         }
     });
+}
+
+fn answer(shell: &Shell, ask: Ask) {
+    log::info!("in-game overlay: {ask:?}");
+    match ask {
+        Ask::Mic => toggle_mic(shell),
+        Ask::Marker => crate::twitch_actions::marker(shell, ""),
+        Ask::Clip => crate::twitch_actions::clip(shell),
+        Ask::Scene(id) => {
+            shell.commands.send(Command::SelectScene(id));
+            // In the game there is no preview to look at first.
+            if shell.settings.borrow().studio_mode {
+                shell.commands.send(Command::StudioTransition);
+            }
+        }
+        Ask::Snap(on) => change(shell, true, |s| s.snap = on),
+    }
+}
+
+/// Mutes every mic that is on, or unmutes those again.
+fn toggle_mic(shell: &Shell) {
+    let mics = signs::mics(&shell.live.audio_info.borrow());
+    let (mute, ids) = mics_to_change(&mics, &shell.game_overlay.muted.borrow());
+    for &id in &ids {
+        shell.commands.send(Command::SetAudioMuted(id, mute));
+    }
+    if mute {
+        shell.game_overlay.muted.replace(ids);
+    }
+}
+
+/// Whether to mute, and which. One that somebody muted long ago stays so.
+fn mics_to_change(mics: &[(AudioId, bool)], before: &[AudioId]) -> (bool, Vec<AudioId>) {
+    let on: Vec<_> = (mics.iter().filter(|(_, muted)| !muted))
+        .map(|(id, _)| *id)
+        .collect();
+    if !on.is_empty() {
+        return (true, on);
+    }
+    let mut again: Vec<_> = (mics.iter().map(|(id, _)| *id))
+        .filter(|id| before.contains(id))
+        .collect();
+    if again.is_empty() {
+        again.extend(mics.first().map(|(id, _)| *id));
+    }
+    (false, again)
+}
+
+/// What the buttons on the plate show now.
+fn quick(shell: &Shell) -> Quick {
+    use slint::{ComponentHandle, Model};
+    let mics = signs::mics(&shell.live.audio_info.borrow());
+    let app = shell.main.global::<App>();
+    let id = |id: i32| u64::try_from(id).ok();
+    Quick {
+        mic: (!mics.is_empty()).then(|| mics.iter().all(|(_, muted)| *muted)),
+        twitch: crate::twitch_actions::ready(shell),
+        scenes: (shell.scenes.iter())
+            .filter_map(|s| Some((id(s.id)?, s.name.to_string())))
+            .collect(),
+        // Outside of studio mode there is only the current one.
+        scene: id(app.get_program_scene()).or_else(|| id(app.get_current_scene())),
+    }
+}
+
+/// The scenes, the mic or what Twitch allows has changed.
+pub(crate) fn quick_changed(shell: &Shell) {
+    if shell.game_overlay.thread.borrow().is_some() {
+        tell(shell, Tell::Quick(quick(shell)));
+    }
+}
+
+/// The main window's status line says something: in a game nobody sees that.
+pub(crate) fn noticed(shell: &Shell, text: &str) {
+    tell(shell, Tell::Said(text.into()));
 }
 
 // --- What comes in -------------------------------------------------------------------
@@ -525,6 +609,7 @@ pub(crate) fn signs_changed(shell: &Shell) {
             shell,
             Tell::Signs(signs::now(shell, &shell.game_overlay.watch)),
         );
+        quick_changed(shell);
     }
 }
 
@@ -677,6 +762,16 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
                 Ok(Tell::Look(settings)) => now.settings = settings,
                 Ok(Tell::Viewers(viewers)) => now.viewers = viewers,
                 Ok(Tell::Signs(signs)) => now.signs = signs,
+                Ok(Tell::Quick(quick)) => {
+                    if let Some(mode) = &mut arranging {
+                        mode.plate.set_quick(quick);
+                    }
+                }
+                Ok(Tell::Said(text)) => {
+                    if let Some(mode) = &mut arranging {
+                        mode.plate.say(text, Instant::now());
+                    }
+                }
                 Ok(Tell::Preview(screen, samples)) => {
                     now.preview = Some((screen, samples, Instant::now() + PREVIEW));
                 }
@@ -702,8 +797,8 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
         }
         if let Some(mode) = &mut arranging {
             let after = mode.follow();
-            if let Some(on) = mode.snap_changed(&mut painter) {
-                snapping(on);
+            for ask in mode.asked() {
+                asked(ask);
             }
             match after {
                 After::Done(moved) => {
@@ -715,13 +810,13 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
                 After::Nothing => {}
                 After::Draw | After::Save | After::Reset => {
                     draw_arranging(mode, &mut painter, &mut panes);
-                    mode.clear_bar(&mut painter);
                     if after != After::Draw {
                         arranged((after == After::Save).then(|| mode.boxes()));
                     }
                 }
             }
-            if arranging.is_some() {
+            if let Some(mode) = &mut arranging {
+                mode.tend_plate(&mut painter);
                 sleep = FOLLOW;
                 continue;
             }
@@ -927,6 +1022,20 @@ mod tests {
         settings.text = 900;
         assert_eq!(Dial::Text.row(&settings).value, 1.0);
         assert_eq!(style_of(&settings, &SCREEN, CHAT, Part::Chat).font_px, 40.0);
+    }
+
+    #[test]
+    fn the_mic_button() {
+        // The second one was muted before and stays so.
+        let mics = [(1, false), (2, true), (3, false)];
+        assert_eq!(mics_to_change(&mics, &[]), (true, vec![1, 3]));
+        let all = [(1, true), (2, true), (3, true)];
+        assert_eq!(mics_to_change(&all, &[1, 3]), (false, vec![1, 3]));
+        // Muted elsewhere: only the first, as nobody wants a mic open that
+        // isn't meant to be.
+        assert_eq!(mics_to_change(&all, &[]), (false, vec![1]));
+        assert_eq!(mics_to_change(&all, &[9]), (false, vec![1]));
+        assert_eq!(mics_to_change(&[], &[]), (false, vec![]));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use onyxcast_core::{AudioInfo, OutputStats, Stats, StreamState};
+use onyxcast_core::{AudioId, AudioInfo, OutputStats, Stats, StreamState};
 use onyxcast_i18n::tr;
 
 use crate::Shell;
@@ -158,20 +158,26 @@ fn missing(list: &VecDeque<(Instant, (u64, u64))>) -> f64 {
     (last.1 - first.1) as f64 / all as f64
 }
 
-/// Muted by hand: nobody hears the streamer. Push-to-talk mutes all the time
-/// and isn't meant.
-fn mic_is_muted(audio: &[AudioInfo]) -> bool {
+/// The mics that count, each with whether it is muted by hand: those of the
+/// settings. Without one the scene's: among them may be a console's sound,
+/// so they don't if there is one. Those hidden in the mixer never do.
+pub(super) fn mics(audio: &[AudioInfo]) -> Vec<(AudioId, bool)> {
     let mics = audio.iter().filter(|a| a.is_mic && !a.state.hidden);
-    all_muted(mics.map(|a| (a.channel.is_some(), a.state.muted)))
+    that_count(mics.map(|a| (a.channel.is_some(), (a.id, a.state.muted))))
 }
 
-/// Every mic of the settings is muted. Without one the scene's count: among
-/// them may be a console's or a mixer's sound, so they don't if there is one.
-/// Each with whether it is from the settings and whether it is muted.
-fn all_muted(mics: impl Iterator<Item = (bool, bool)>) -> bool {
+/// Each with whether it is from the settings.
+fn that_count<T>(mics: impl Iterator<Item = (bool, T)>) -> Vec<T> {
     let (own, scene): (Vec<_>, Vec<_>) = mics.partition(|(own, _)| *own);
     let count = if own.is_empty() { scene } else { own };
-    !count.is_empty() && count.iter().all(|(_, muted)| *muted)
+    count.into_iter().map(|(_, mic)| mic).collect()
+}
+
+/// Nobody hears the streamer. Push-to-talk mutes all the time and isn't
+/// meant.
+fn mic_is_muted(audio: &[AudioInfo]) -> bool {
+    let mics = mics(audio);
+    !mics.is_empty() && mics.iter().all(|(_, muted)| *muted)
 }
 
 /// What there is to say now.
@@ -240,14 +246,11 @@ mod tests {
 
     #[test]
     fn which_mic_counts() {
-        let muted = |mics: &[(bool, bool)]| all_muted(mics.iter().copied());
-        assert!(!muted(&[]));
-        assert!(muted(&[(true, true)]));
+        let count = |mics: &[(bool, u8)]| that_count(mics.iter().copied());
+        assert!(count(&[]).is_empty());
         // The console's sound in the scene is no mic that is on.
-        assert!(muted(&[(true, true), (false, false)]));
-        assert!(!muted(&[(true, true), (true, false)]));
-        assert!(muted(&[(false, true)]));
-        assert!(!muted(&[(false, true), (false, false)]));
+        assert_eq!(count(&[(true, 1), (false, 2), (true, 3)]), [1, 3]);
+        assert_eq!(count(&[(false, 2), (false, 4)]), [2, 4]);
     }
 
     #[test]
