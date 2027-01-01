@@ -13,6 +13,7 @@ As of 2026-12-31, version 0.2.0-beta.4. [`concept.md`](concept.md) says how each
 - **Stream report** (§5.59): a panel with viewers, chat, dropped frames and loudness of the latest 50 streams, in numbers, words and two charts.
 - **VTube Studio's hotkeys** (§5.60): a panel with the hotkeys of the loaded model; channel points, moments in League of Legends, followers, subs, bits, tips, raids and scenes that go live can press them.
 - **In-game overlay** (§5.61, Windows only): chat, events and viewers in a window above a borderless game, which mouse clicks pass through. Off at first.
+- **Arranging the in-game overlay** (§5.61): chat, activity and viewers are parts of their own, moved and sized with the mouse above the game after a hotkey, or on a small screen in the panel.
 - **Theme fonts** (§4.2): a theme can bring its own font files in its folder `fonts`; the theme editor offers them, and a copy of the theme gets them too.
 - **Drawing on the stream's picture** (§5.62): with the mouse or a pen in the preview, above every scene: pen, line, arrow, rectangle, ellipse and an eraser. Strokes can disappear by themselves.
 - **Checklist before going live** (§5.64): "Go Live" asks first if the microphone is muted, the title is missing or the same as last time, the live scene is empty and the like, and shows the user's own points.
@@ -56,7 +57,7 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 - [ ] The stream report after a real stream: do viewers and chat match what Twitch says?
 - [ ] Twitch Enhanced Broadcasting: Twitch may refuse a client it doesn't know (§5.31)
 - [ ] League of Legends: match history and automation (§5.40, §5.41)
-- [ ] The in-game overlay above a real game: does it show, does it cost frames, does the game keep the mouse?
+- [ ] The in-game overlay above a real game: does it show, does it cost frames, does the game keep the mouse? After arranging it with the hotkey: is the game in front again, and has it the mouse back?
 - [ ] A real SRT and WHIP server, and a delayed stream (§5.5)
 
 **Elsewhere**

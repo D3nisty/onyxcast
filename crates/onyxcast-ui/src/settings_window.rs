@@ -596,6 +596,8 @@ pub(crate) enum Scroll {
     ItemHotkey(ItemId),
     /// With just the hotkey of this sound of the soundboard.
     SoundHotkey(u32),
+    /// With just the hotkey of this action.
+    ActionHotkey(HotkeyAction),
     /// The General tab's NEW VERSIONS section.
     Updates,
     /// The Stream tab's BEFORE YOU GO LIVE section.
@@ -617,7 +619,7 @@ fn scroll(window: &SettingsWindow, to: Scroll) {
         }
         Scroll::Vertical => window.invoke_show_option(Tab::Video.index(), "vertical".into()),
         Scroll::Captions => window.invoke_show_option(Tab::Captions.index(), "captions".into()),
-        Scroll::ItemHotkey(_) | Scroll::SoundHotkey(_) => {
+        Scroll::ItemHotkey(_) | Scroll::SoundHotkey(_) | Scroll::ActionHotkey(_) => {
             window.invoke_show_option(Tab::Hotkeys.index(), "hotkey".into());
         }
         Scroll::Updates => window.invoke_show_option(Tab::General.index(), "updates".into()),
@@ -667,6 +669,7 @@ pub(crate) fn open_at(shell: &Shell, to: Scroll) {
                 crate::hotkeys::pick_item(shell, window, item);
             }
             Scroll::SoundHotkey(id) => crate::hotkeys::pick_sound(shell, window, id),
+            Scroll::ActionHotkey(action) => crate::hotkeys::pick_action(shell, window, action),
             _ => {}
         }
         scroll(window, to);
@@ -1838,6 +1841,7 @@ pub(crate) fn run_hotkey(shell: &Shell, action: HotkeyAction) {
         HotkeyAction::SkipVideo => crate::video_requests::skip(shell),
         HotkeyAction::StopSounds => crate::soundboard::stop(shell),
         HotkeyAction::GameOverlay => crate::game_overlay::toggle(shell),
+        HotkeyAction::ArrangeOverlay => crate::game_overlay::arrange_in_game(shell),
         HotkeyAction::Drawing => crate::drawing::toggle(shell),
         HotkeyAction::ClearDrawing => crate::drawing::clear(shell),
         HotkeyAction::TimerToggle => crate::widgets::timers(shell, Timers::toggle),

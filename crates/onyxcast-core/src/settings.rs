@@ -336,17 +336,55 @@ pub struct GameOverlaySettings {
     pub chat: bool,
     pub events: bool,
     pub viewers: bool,
-    /// Its place on the screen in percent, from the left and from the top.
+    /// The chat's place on the screen in percent, from the left and from the
+    /// top, and its size, as long as there are no `boxes`.
     pub across: u32,
     pub down: u32,
     pub width: u32,
-    /// At most; it is only as tall as its messages.
     pub height: u32,
     pub text: u32,
     /// How dark the background is, in percent.
     pub background: u32,
     /// Seconds; 0 keeps messages.
     pub hide_after: u32,
+    /// Where its parts are, once the user has moved one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boxes: Option<OverlayBoxes>,
+}
+
+/// Where the parts of the in-game overlay are
+/// (`[game_overlay.boxes.chat]` and so on).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayBoxes {
+    pub chat: OverlayBox,
+    pub events: OverlayBox,
+    /// Only as tall as its line.
+    pub viewers: OverlayBox,
+}
+
+/// A part of the in-game overlay: how much of the room that is left on the
+/// screen lies to the left of it and above it, in hundredths of a percent,
+/// so that it fits every screen; and its size for a screen at 100 %.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayBox {
+    pub across: u32,
+    pub down: u32,
+    pub width: u32,
+    /// At most; it is only as tall as what it shows.
+    pub height: u32,
+}
+
+impl Default for OverlayBox {
+    fn default() -> Self {
+        Self {
+            across: 0,
+            down: 4000,
+            width: 360,
+            height: 320,
+        }
+    }
 }
 
 impl Default for GameOverlaySettings {
@@ -363,6 +401,7 @@ impl Default for GameOverlaySettings {
             text: 16,
             background: 60,
             hide_after: 30,
+            boxes: None,
         }
     }
 }
@@ -991,6 +1030,7 @@ pub struct HotkeySettings {
     pub skip_video: Option<String>,
     pub stop_sounds: Option<String>,
     pub game_overlay: Option<String>,
+    pub arrange_overlay: Option<String>,
     pub drawing: Option<String>,
     pub clear_drawing: Option<String>,
     /// In studio mode, a scene hotkey sends the scene live at once instead
@@ -1057,6 +1097,8 @@ pub enum HotkeyAction {
     StopSounds,
     /// Shows or hides the in-game overlay.
     GameOverlay,
+    /// Moves the in-game overlay's parts above the game, or stops.
+    ArrangeOverlay,
     /// The mouse draws on the stream's picture, or stops.
     Drawing,
     /// Takes everything drawn away.
@@ -1095,7 +1137,7 @@ impl HotkeyGroup {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::ToggleStream,
         Self::ToggleRecording,
         Self::ToggleRecordingPause,
@@ -1134,6 +1176,7 @@ impl HotkeyAction {
         Self::SkipVideo,
         Self::StopSounds,
         Self::GameOverlay,
+        Self::ArrangeOverlay,
         Self::Drawing,
         Self::ClearDrawing,
     ];
@@ -1180,6 +1223,7 @@ impl HotkeyAction {
             Self::SkipVideo => tr!("End the video viewers asked for"),
             Self::StopSounds => tr!("Stop all sounds of the soundboard"),
             Self::GameOverlay => tr!("Turn the in-game overlay on/off"),
+            Self::ArrangeOverlay => tr!("Arrange the in-game overlay, or finish"),
             Self::Drawing => tr!("Drawing on the stream's picture on/off"),
             Self::ClearDrawing => tr!("Clear the drawing"),
         }
@@ -1229,6 +1273,7 @@ impl HotkeyAction {
             Self::SkipVideo => "skip_video",
             Self::StopSounds => "stop_sounds",
             Self::GameOverlay => "game_overlay",
+            Self::ArrangeOverlay => "arrange_overlay",
             Self::Drawing => "drawing",
             Self::ClearDrawing => "clear_drawing",
         }
@@ -1288,6 +1333,7 @@ impl HotkeySettings {
             HotkeyAction::SkipVideo => &self.skip_video,
             HotkeyAction::StopSounds => &self.stop_sounds,
             HotkeyAction::GameOverlay => &self.game_overlay,
+            HotkeyAction::ArrangeOverlay => &self.arrange_overlay,
             HotkeyAction::Drawing => &self.drawing,
             HotkeyAction::ClearDrawing => &self.clear_drawing,
         }
@@ -1328,6 +1374,7 @@ impl HotkeySettings {
             HotkeyAction::SkipVideo => &mut self.skip_video,
             HotkeyAction::StopSounds => &mut self.stop_sounds,
             HotkeyAction::GameOverlay => &mut self.game_overlay,
+            HotkeyAction::ArrangeOverlay => &mut self.arrange_overlay,
             HotkeyAction::Drawing => &mut self.drawing,
             HotkeyAction::ClearDrawing => &mut self.clear_drawing,
         }

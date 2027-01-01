@@ -72,8 +72,8 @@ pub(crate) struct State {
 /// The app's actions there are on this system.
 fn actions() -> impl Iterator<Item = HotkeyAction> {
     HotkeyAction::ALL.into_iter().filter(|a| {
-        use HotkeyAction::{GameOverlay, ToggleVirtualCamera};
-        !(crate::MAC && matches!(a, ToggleVirtualCamera | GameOverlay))
+        use HotkeyAction::{ArrangeOverlay, GameOverlay, ToggleVirtualCamera};
+        !(crate::MAC && matches!(a, ToggleVirtualCamera | GameOverlay | ArrangeOverlay))
     })
 }
 
@@ -176,6 +176,7 @@ pub(crate) fn register(shell: &Shell) -> Vec<String> {
         }
     }
     *shell.hotkey_state.registered.borrow_mut() = bound;
+    crate::game_overlay::hotkeys_changed(shell);
     problems
 }
 
@@ -589,8 +590,16 @@ pub(crate) fn pick_item(shell: &Shell, w: &SettingsWindow, item: ItemId) -> bool
 
 /// The same for a sound of the soundboard.
 pub(crate) fn pick_sound(shell: &Shell, w: &SettingsWindow, id: u32) {
-    let sound = Binding::Sound(id);
-    let index = (shell.hotkey_state.rows.borrow().iter()).position(|b| *b == sound);
+    pick_binding(shell, w, &Binding::Sound(id));
+}
+
+/// The same for something the app does.
+pub(crate) fn pick_action(shell: &Shell, w: &SettingsWindow, action: HotkeyAction) {
+    pick_binding(shell, w, &Binding::Action(action));
+}
+
+fn pick_binding(shell: &Shell, w: &SettingsWindow, binding: &Binding) {
+    let index = (shell.hotkey_state.rows.borrow().iter()).position(|b| b == binding);
     if let Some(index) = index {
         pick(shell, w, index);
     }

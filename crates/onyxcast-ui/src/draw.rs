@@ -554,6 +554,24 @@ impl Canvas {
         }
     }
 
+    /// The frame of the rounded rectangle `rect`, `thick` pixels to the
+    /// inside.
+    pub(crate) fn outline(
+        &mut self,
+        rect: (f32, f32, f32, f32),
+        r: f32,
+        thick: f32,
+        color: [u8; 3],
+    ) {
+        let color = color.map(f32::from);
+        for py in 0..self.height as i32 {
+            for px in 0..self.width as i32 {
+                let d = rounded_distance((px as f32 + 0.5, py as f32 + 0.5), rect, r);
+                self.blend(px, py, color, cover(d) - cover(d + thick));
+            }
+        }
+    }
+
     /// A soft glow around the rounded rectangle `rect`: `spread` pixels
     /// wide, strongest at the edge.
     pub(crate) fn glow(

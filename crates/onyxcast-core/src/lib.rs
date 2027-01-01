@@ -152,6 +152,10 @@ pub use onyxcast_obs::{
     window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{AppWindow, open_windows};
+pub use onyxcast_obs::{
+    ArrangeCursor, ArrangeInput, ArrangeKey, ArrangeWindow, GameOverlay, GameScreen,
+    game_has_screen, game_in_front, screen_of_window,
+};
 pub use onyxcast_obs::{Blending, Deinterlacing, Interlacing, ItemLook, Scaling};
 pub use onyxcast_obs::{
     BoundsKind, Crop, Frame, FrameSink, FrameSource, FrameSourceType, ItemBox, ItemTurn,
@@ -160,7 +164,6 @@ pub use onyxcast_obs::{
 };
 pub use onyxcast_obs::{CutError, cut_video, move_to_recycle_bin};
 pub use onyxcast_obs::{Design, Scenery};
-pub use onyxcast_obs::{GameOverlay, GameScreen, game_in_front, screen_of_window};
 pub use onyxcast_obs::{IMAGE_TRANSITION, PICTURE_EXTENSIONS};
 pub use onyxcast_obs::{KeyEvent, Modifiers, MouseButton};
 pub use onyxcast_obs::{MediaState, PLAYLIST_SOURCE};
@@ -185,9 +188,9 @@ pub use settings::{
     AUDIO_DEFAULT, AUDIO_DISABLED, AlertSettings, AlertSound, AudioSettings, BrowserDockSettings,
     CHAT_TEXT_MAX, CHAT_TEXT_MIN, DEFAULT_DOCK_ZOOM, DEFAULT_METER_RATE, GameOverlaySettings,
     GameSettings, GoalKind, GoalSettings, HotkeyAction, HotkeyGroup, HotkeySettings,
-    LibraryCategory, OverlayPosition, ProjectorKind, ProjectorSettings, ProjectorTarget,
-    RemoteSettings, SETTINGS_SCHEMA, Settings, TraySettings, TwitchSettings, UI_SCALE_MAX,
-    UI_SCALE_MIN, UpdateSettings, VTubeStudioSettings, WatchSettings, WatchedChannel,
+    LibraryCategory, OverlayBox, OverlayBoxes, OverlayPosition, ProjectorKind, ProjectorSettings,
+    ProjectorTarget, RemoteSettings, SETTINGS_SCHEMA, Settings, TraySettings, TwitchSettings,
+    UI_SCALE_MAX, UI_SCALE_MIN, UpdateSettings, VTubeStudioSettings, WatchSettings, WatchedChannel,
     WindowSettings, app_dir, default_device,
 };
 pub use soundboard::{BoardSound, SoundboardSettings};

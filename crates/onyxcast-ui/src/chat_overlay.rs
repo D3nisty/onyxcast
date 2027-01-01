@@ -290,6 +290,40 @@ impl Room {
     }
 }
 
+/// How tall a line alone is, with the room around it.
+pub(crate) fn line_height(font_px: f32) -> f32 {
+    let pad = (font_px * 0.4).round();
+    2.0 * pad + (font_px * 1.5).round()
+}
+
+/// The text on the plate of `Painter::draw_desk` at 100 %, and how many times
+/// as tall the plate is.
+const DESK_TEXT: f32 = 15.0;
+const DESK_TALL: f32 = 5.6;
+
+/// Where that plate begins on a screen that tall, from its top (0) to its
+/// bottom (1).
+pub(crate) fn desk_top(place: f32, height: u32, scale: f32) -> f32 {
+    let px = DESK_TEXT * scale;
+    let edge = px * 1.5;
+    edge + place * (height as f32 - 2.0 * edge - px * DESK_TALL).max(0.0)
+}
+
+/// A part of the in-game overlay while the user arranges it.
+pub(crate) struct Sample<'a> {
+    /// On a plate in the corner.
+    pub name: Option<&'a str>,
+    pub heading: Option<&'a str>,
+    pub messages: &'a [Arc<OverlayMessage>],
+    /// How much of the free room is above the messages, 0 to 1.
+    pub rest: f32,
+    /// The frame, and what is written on it.
+    pub accent: [u8; 3],
+    pub ink: [u8; 3],
+    /// The one the arrow keys move.
+    pub chosen: bool,
+}
+
 /// Something placed on a line: a run of text or a picture.
 enum Atom {
     Text {
@@ -381,6 +415,90 @@ impl Painter {
         let top = height as f32 - room.pad - room.height(&placed);
         let animated = self.paint(&mut canvas, style, &placed, top, now, started);
         (Some(canvas.into_frame()), moving || animated)
+    }
+
+    /// A box in its whole size, with a frame.
+    pub(crate) fn draw_sample(&mut self, style: &Style, sample: &Sample, now: Instant) -> Frame {
+        let room = Room::of(style);
+        let px = style.font_px;
+        let (width, height) = (style.width as f32, style.height as f32);
+        let mut canvas = Canvas::new(style.width, style.height, [0; 4]);
+        let all = (0.0, 0.0, width, height);
+        let [r, g, b, a] = rgba(style.background);
+        // Never so see-through that one doesn't find it.
+        let alpha = (f32::from(a) / 255.0).max(0.4);
+        canvas.rounded(all, px * 0.5, [r, g, b], alpha);
+        if let Some(heading) = sample.heading {
+            let text = self.glyphs.fit(heading, true, px, width - 2.0 * room.pad);
+            let [r, g, b, _] = rgba(style.text);
+            let line = (room.pad, room.pad, room.line);
+            self.draw_text(&mut canvas, &text, true, px, line, [r, g, b], 1.0, true);
+        }
+        let name_px = px * 0.85;
+        let plate = name_px * 1.7;
+        // The messages begin below the name, as far as there is room.
+        let free = height - 2.0 * room.pad;
+        let head = match sample.name {
+            Some(_) => plate.min((free - room.line).max(0.0)),
+            None => 0.0,
+        };
+        let free = free - head;
+        let (placed, _) = self.place(style, sample.messages, now, free);
+        let top = room.pad + head + (free - room.height(&placed)).max(0.0) * sample.rest;
+        self.paint(&mut canvas, style, &placed, top, now, now);
+        let thick = (px * if sample.chosen { 0.22 } else { 0.12 }).max(1.0);
+        canvas.outline(all, px * 0.5, thick, sample.accent);
+        if let Some(name) = sample.name {
+            let px = name_px;
+            let text = self.glyphs.fit(name, true, px, (width - px * 1.2).max(0.0));
+            let wide = self.text_width(&text, true, px) + px * 1.2;
+            canvas.rounded((0.0, 0.0, wide, plate), px * 0.5, sample.accent, 1.0);
+            let line = (px * 0.6, 0.0, plate);
+            self.draw_text(&mut canvas, &text, true, px, line, sample.ink, 1.0, false);
+        }
+        canvas.into_frame()
+    }
+
+    /// The darkened screen behind the boxes, with what to do and two
+    /// buttons: the picture, and where each button is (x, y, width, height).
+    pub(crate) fn draw_desk(
+        &mut self,
+        (width, height): (u32, u32),
+        scale: f32,
+        (hint, buttons): (&str, [&str; 2]),
+        place: f32,
+        (plate, accent, ink): ([u8; 3], [u8; 3], [u8; 3]),
+    ) -> (Frame, [(f32, f32, f32, f32); 3]) {
+        let px = DESK_TEXT * scale;
+        let mut canvas = Canvas::new(width, height, [0, 0, 0, 120]);
+        let hint = (self.glyphs).fit(hint, false, px, width as f32 - 4.0 * px);
+        let hint_wide = self.text_width(&hint, false, px);
+        let widths = buttons.map(|b| self.text_width(b, true, px) + 2.0 * px);
+        let row = widths[0] + px * 0.6 + widths[1];
+        let (wide, tall) = (hint_wide.max(row) + 2.0 * px, px * DESK_TALL);
+        let top = desk_top(place, height, scale);
+        let bar = ((width as f32 - wide) / 2.0, top, wide, tall);
+        canvas.rounded(bar, px * 0.7, plate, 0.95);
+        let white = [255; 3];
+        let line = ((width as f32 - hint_wide) / 2.0, top + px * 0.7, px * 1.5);
+        self.draw_text(&mut canvas, &hint, false, px, line, white, 1.0, false);
+        let mut x = (width as f32 - row) / 2.0;
+        let mut places = [bar; 3];
+        for (i, text) in buttons.into_iter().enumerate() {
+            let place = (x, top + px * 2.8, widths[i], px * 2.1);
+            // The first is the main one.
+            let (fill, color) = if i == 0 {
+                (accent, ink)
+            } else {
+                ([70, 58, 100], white)
+            };
+            canvas.rounded(place, px * 0.5, fill, 1.0);
+            let line = (x + px, place.1, place.3);
+            self.draw_text(&mut canvas, text, true, px, line, color, 1.0, false);
+            places[i + 1] = place;
+            x += widths[i] + px * 0.6;
+        }
+        (canvas.into_frame(), places)
     }
 
     /// Lays the newest messages out that fit into `free` pixels, at least

@@ -106,6 +106,19 @@ export struct OverlaySlider {
     text: string,
 }
 
+// A part of the in-game overlay on the small screen in its panel: where it
+// is, each from 0 to 1.
+export struct OverlayBoxRow {
+    name: string,
+    shown: bool,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    // Whether its height can be changed.
+    tall: bool,
+}
+
 // A button of the soundboard (docs/concept.md §5.54).
 export struct SoundRow {
     id: int,
@@ -1181,6 +1194,17 @@ export global App {
     callback set-overlay-slider(int, float, bool);
     callback set-overlay-hide(int);
     callback preview-overlay();
+    in property <[OverlayBoxRow]> overlay-boxes;
+    // The screen's width divided by its height.
+    in property <float> overlay-aspect: 1.7778;
+    // The place in overlay-boxes, x, y, w and h, and whether that's the last.
+    callback place-overlay-box(int, float, float, float, float, bool);
+    // Every part back where it was at first.
+    callback reset-overlay();
+    // Moves them on the screen itself; the hotkey for it, empty if none.
+    callback arrange-overlay();
+    in property <string> overlay-hotkey;
+    callback edit-overlay-hotkey();
     // Drawing on the stream's picture (src/drawing.rs): whether the mouse
     // draws, and how many strokes there are.
     in property <bool> drawing-on;

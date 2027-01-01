@@ -235,12 +235,19 @@ pub(crate) fn hides(shell: &Shell, host: Host) -> bool {
     }
 }
 
-/// Learns when the main or the mini window is minimised or comes back: both
-/// resize it.
+/// Learns when the main or the mini window is minimised or comes back (both
+/// resize it), and when it may have come to another screen.
 pub(crate) fn watch(window: &slint::Window) {
     window.on_winit_window_event(|_, event| {
-        if let WindowEvent::Resized(_) = event {
-            defer(resized);
+        match event {
+            WindowEvent::Resized(_) => defer(|shell| {
+                resized(shell);
+                crate::game_overlay::window_moved(shell);
+            }),
+            WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                defer(crate::game_overlay::window_moved);
+            }
+            _ => {}
         }
         EventResult::Propagate
     });

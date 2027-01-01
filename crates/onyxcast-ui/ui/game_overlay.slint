@@ -3,10 +3,94 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Panel, Slider, Toggle } from "widgets.slint";
+import { Button, Icons, Panel, Slider, Toggle } from "widgets.slint";
 import { Choice } from "properties.slint";
 import { Heading, Hint, Label } from "acts.slint";
-import { App } from "app.slint";
+import { App, OverlayBoxRow } from "app.slint";
+
+// A part of the overlay on the small screen: dragged to move it, at its
+// corner to change its size.
+component OverlayBox inherits Rectangle {
+    in property <OverlayBoxRow> box;
+    in property <length> room-width;
+    in property <length> room-height;
+    callback place(float, float, float, float, bool);
+
+    // Where it was taken hold of.
+    property <length> held-x;
+    property <length> held-y;
+
+    visible: root.box.shown;
+    x: root.box.x * root.room-width;
+    y: root.box.y * root.room-height;
+    width: max(14px, root.box.w * root.room-width);
+    // A single line is too thin to take hold of.
+    height: max(12px, root.box.h * root.room-height);
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: Theme.accent-text;
+    background: Theme.accent.with-alpha(hold.has-hover || corner.has-hover || hold.pressed || corner.pressed ? 0.75 : 0.45);
+    accessible-role: groupbox;
+    accessible-label: root.box.name;
+
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        text: root.box.name;
+        color: Theme.fg-primary;
+        font-size: min(Theme.size-sm, parent.height * 0.8);
+    }
+    hold := TouchArea {
+        enabled: root.box.shown;
+        mouse-cursor: move;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                root.held-x = self.mouse-x;
+                root.held-y = self.mouse-y;
+            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                root.place(root.box.x, root.box.y, root.box.w, root.box.h, true);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.place((root.x + self.mouse-x - root.held-x) / root.room-width, (root.y + self.mouse-y - root.held-y) / root.room-height, root.box.w, root.box.h, false);
+            }
+        }
+    }
+    corner := TouchArea {
+        enabled: root.box.shown;
+        x: parent.width - self.width;
+        y: parent.height - self.height;
+        width: min(12px, parent.width / 2);
+        height: min(12px, parent.height);
+        mouse-cursor: root.box.tall ? MouseCursor.nwse-resize : MouseCursor.ew-resize;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                root.held-x = self.width - self.mouse-x;
+                root.held-y = self.height - self.mouse-y;
+            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                root.place(root.box.x, root.box.y, root.box.w, root.box.h, true);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.place(root.box.x, root.box.y, (self.x + self.mouse-x + root.held-x) / root.room-width, root.box.tall ? (self.y + self.mouse-y + root.held-y) / root.room-height : root.box.h, false);
+            }
+        }
+        Rectangle {
+            x: parent.width - self.width - 2px;
+            y: parent.height - self.height - 2px;
+            width: 5px;
+            height: 5px;
+            border-radius: 1px;
+            background: Theme.fg-primary;
+        }
+    }
+}
 
 export component GameOverlayPanel inherits Panel {
     title: @tr("IN-GAME OVERLAY");
@@ -92,7 +176,57 @@ export component GameOverlayPanel inherits Panel {
             }
 
             Heading {
-                text: @tr("Place and look");
+                text: @tr("Place and size");
+            }
+            Hint {
+                text: @tr("This is your screen. Drag the boxes where you want them, and their corner to make them bigger or smaller.");
+            }
+            map := Rectangle {
+                height: self.width / max(0.3, App.overlay-aspect);
+                background: Theme.bg-app;
+                border-radius: Theme.radius-sm;
+                border-width: Theme.hairline;
+                border-color: Theme.border;
+                clip: true;
+                for box[i] in App.overlay-boxes: OverlayBox {
+                    box: box;
+                    room-width: map.width;
+                    room-height: map.height;
+                    place(x, y, w, h, done) => {
+                        App.place-overlay-box(i, x, y, w, h, done);
+                    }
+                }
+            }
+            Button {
+                text: @tr("Arrange on the Screen");
+                icon: Icons.edit;
+                show-text: true;
+                clicked => {
+                    App.arrange-overlay();
+                }
+            }
+            Button {
+                text: @tr("Put Everything Back");
+                icon: Icons.undo;
+                show-text: true;
+                clicked => {
+                    App.reset-overlay();
+                }
+            }
+            Button {
+                text: App.overlay-hotkey == "" ? @tr("Set a Hotkey for Arranging") : @tr("Hotkey for arranging: {}", App.overlay-hotkey);
+                icon: Icons.keyboard;
+                show-text: true;
+                clicked => {
+                    App.edit-overlay-hotkey();
+                }
+            }
+            Hint {
+                text: @tr("With the hotkey you arrange it in the middle of a game: the mouse moves the boxes until you press the hotkey or Esc, then the game has it back.");
+            }
+
+            Heading {
+                text: @tr("Look");
             }
             for row[i] in App.overlay-sliders: VerticalLayout {
                 spacing: 2px;

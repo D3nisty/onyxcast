@@ -18,6 +18,10 @@ pub fn game_in_front() -> Option<GameScreen> {
     None
 }
 
+pub fn game_has_screen() -> bool {
+    false
+}
+
 pub fn screen_of_window(_window: NativeWindow) -> Option<GameScreen> {
     None
 }
@@ -33,6 +37,8 @@ impl GameOverlay {
         false
     }
 
+    pub fn raise(&mut self) {}
+
     pub fn hide(&mut self) {}
 
     pub fn is_shown(&self) -> bool {
@@ -40,4 +46,66 @@ impl GameOverlay {
     }
 
     pub fn pump(&self) {}
+}
+
+/// What the user does in an [`ArrangeWindow`]; points are physical pixels
+/// from its top left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrangeInput {
+    Down(i32, i32),
+    Moved(i32, i32),
+    Up,
+    /// The key, and whether Shift is held.
+    Key(ArrangeKey, bool),
+    /// Another window came to the front, or it was closed.
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrangeKey {
+    Left,
+    Right,
+    Up,
+    Down,
+    /// To the next one.
+    Next,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrangeCursor {
+    Arrow,
+    Hand,
+    Move,
+    /// The edges left and right.
+    Across,
+    /// Above and below.
+    Down,
+    /// The corners top left and bottom right.
+    Falling,
+    /// The other two.
+    Rising,
+}
+
+pub struct ArrangeWindow(());
+
+impl ArrangeWindow {
+    pub fn open(
+        _rgba: &[u8],
+        _size: (u32, u32),
+        _at: (i32, i32),
+        _to_front: bool,
+    ) -> Result<Self, String> {
+        Err("not on macOS".into())
+    }
+
+    pub fn show(&self, _rgba: &[u8], _size: (u32, u32), _at: (i32, i32)) -> bool {
+        false
+    }
+
+    pub fn inputs(&self) -> Vec<ArrangeInput> {
+        Vec::new()
+    }
+
+    pub fn set_cursor(&self, _cursor: ArrangeCursor) {}
 }
