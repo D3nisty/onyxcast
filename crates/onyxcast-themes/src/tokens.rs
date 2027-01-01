@@ -401,7 +401,9 @@ tokens! {
 
 impl Tokens {
     /// The colours of the kinds of panels: stream, picture, sound,
-    /// community, extras, watching.
+    /// community, extras, watching. They are also the names of the tabs
+    /// beside a name plate, so a colour that can't be read on the panels (an
+    /// own light theme without kinds of its own) moves towards `fg.primary`.
     pub fn kinds(&self) -> [Color; 6] {
         [
             self.kind_stream,
@@ -411,6 +413,18 @@ impl Tokens {
             self.kind_extras,
             self.kind_watching,
         ]
+        .map(|kind| self.readable_on(kind, &[self.bg_panel]))
+    }
+
+    /// How much of its kind's colour a card's frame shows, the rest is
+    /// `bg.panel`: all of it in a theme whose own borders are as strong as
+    /// text (High Contrast), where a quiet frame would be lost.
+    pub fn frame_share(&self) -> f32 {
+        if self.border.contrast(self.bg_panel) >= 7.0 {
+            1.0
+        } else {
+            0.36
+        }
     }
 
     /// The accent for text and glyphs: moved towards `fg.primary` just as far
@@ -425,13 +439,13 @@ impl Tokens {
     }
 
     fn readable(&self, colour: Color) -> Color {
+        self.readable_on(colour, &[self.bg_app, self.bg_panel, self.bg_raised])
+    }
+
+    fn readable_on(&self, colour: Color, backgrounds: &[Color]) -> Color {
         (0..=20u8)
             .map(|step| colour.mix(self.fg_primary, f32::from(step) / 20.0))
-            .find(|c| {
-                [self.bg_app, self.bg_panel, self.bg_raised]
-                    .iter()
-                    .all(|bg| c.contrast(*bg) >= 4.5)
-            })
+            .find(|c| backgrounds.iter().all(|bg| c.contrast(*bg) >= 4.5))
             .unwrap_or(self.fg_primary)
     }
 

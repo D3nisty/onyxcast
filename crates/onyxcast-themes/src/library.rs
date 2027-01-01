@@ -507,17 +507,64 @@ mod tests {
         let library = Library::built_in();
         for info in library.themes() {
             let t = library.resolve(&info.id).tokens;
-            for fill in t.kinds() {
+            assert!(t.panel_plates, "{} has no name plates", info.id);
+            let high = info.id == "high-contrast";
+            let min = if high { 7.0 } else { 4.5 };
+            for (i, fill) in t.kinds().into_iter().enumerate() {
                 // On the plate, and the names of the other tabs beside it.
                 let on = t.text_on(fill).contrast(fill);
                 let beside = fill.contrast(t.bg_panel);
-                assert!(on >= 4.5, "{}: {fill} plate is {on:.2}:1", info.id);
+                assert!(on >= min, "{}: {fill} plate is {on:.2}:1", info.id);
                 assert!(
-                    !t.panel_plates || beside >= 4.5,
+                    beside >= min,
                     "{}: {fill} on bg.panel is {beside:.2}:1",
                     info.id
                 );
+                // Each kind has its own colour, and none is the live red.
+                assert!(!t.kinds()[..i].contains(&fill), "{}: {fill}", info.id);
+                assert_ne!(fill, t.live, "{}", info.id);
             }
+            assert_eq!(t.frame_share() == 1.0, high, "{}", info.id);
+        }
+    }
+
+    /// The owner doesn't want yellow anywhere in the interface.
+    #[test]
+    fn no_built_in_theme_is_yellow() {
+        let library = Library::built_in();
+        for info in library.themes() {
+            let t = library.resolve(&info.id).tokens;
+            let single = [
+                t.accent,
+                t.focus,
+                t.live,
+                t.rec,
+                t.border,
+                t.meter_green,
+                t.meter_yellow,
+                t.meter_red,
+                t.preview_safe_areas,
+            ];
+            for c in single.into_iter().chain(t.kinds()) {
+                let [r, g, b] = [c.r, c.g, c.b].map(i32::from);
+                // Red and green close together, with much less blue.
+                let yellow = r.min(g) - b > 60 && (r - g).abs() < 70;
+                assert!(!yellow, "{}: {c} is yellow", info.id);
+            }
+        }
+    }
+
+    #[test]
+    fn kinds_stay_readable_in_an_own_light_theme() {
+        // Written before there were kinds: it only sets the basic colours.
+        let library = library_with(&[(
+            "mine",
+            "[theme]\nid = \"mine\"\nschema = 1\n[color]\nscheme = \"light\"\nbg.app = \"#F3F3F5\"\nbg.panel = \"#FFFFFF\"\nbg.raised = \"#E6E6EA\"\nfg.primary = \"#1A1A1E\"\n",
+        )]);
+        let t = library.resolve("mine").tokens;
+        for fill in t.kinds() {
+            assert!(fill.contrast(t.bg_panel) >= 4.5, "{fill}");
+            assert!(t.text_on(fill).contrast(fill) >= 4.5, "{fill}");
         }
     }
 

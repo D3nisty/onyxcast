@@ -1,5 +1,6 @@
 # The root theme. It sets every token; every other theme inherits from it,
 # directly or through its parents, so it only lists what it changes.
+# The cards of Onyx Cards on plain graphite, with a blue accent.
 [theme]
 id     = "base-dark"
 name   = "Base Dark"
@@ -7,35 +8,39 @@ schema = 1
 
 [color]
 scheme       = "dark"          # dark | light; standard widgets follow it
-bg.app       = "#141416"
-bg.panel     = "#1C1C1F"
-bg.raised    = "#2A2A2E"
-fg.primary   = "#EDEDEF"
-fg.muted     = "#A6A6AD"
+bg.app       = "#1D1D21"       # the table the cards lie on
+bg.panel     = "#121215"       # the cards
+bg.raised    = "#303037"
+fg.primary   = "#F2F2F5"
+fg.muted     = "#ABABB5"
 fg.on_accent = "#FFFFFF"       # text on accent surfaces
 accent       = "#2F6FDB"
-live         = "#E5484D"       # streaming
-rec          = "#F08A3C"       # recording
-border       = "#333338"
+live         = "#DC2F45"       # streaming
+rec          = "#FF9D73"       # recording
+border       = "#41414B"
 focus        = "{color.accent}"
 
-[color.kind]   # one colour for each kind of panel, shown with panel.plates
-stream    = "{color.accent}"
-picture   = "{color.accent}"
-sound     = "{color.accent}"
-community = "{color.accent}"
-extras    = "{color.accent}"
-watching  = "{color.accent}"
+# One colour for each kind of panel: its name plate and frame. The hues are
+# the same in every built-in theme (violet is picture, teal is sound, ...), so
+# a panel is found the same way in all of them; only the shades follow the
+# theme. Red is only for being live, and nothing is yellow.
+[color.kind]
+stream    = "#E3E3EB"
+picture   = "#AE8FF6"
+sound     = "#62CDBE"
+community = "#E28BD3"
+extras    = "#F2A0A8"
+watching  = "#7FB0F5"
 
 [panel]
-plates = false   # a coloured name plate instead of a line under the tab
+plates = true    # a coloured name plate; false: a line under the tab
 
 [type]
-family.ui   = "Segoe UI"
+family.ui   = "Sofia Sans Semi Condensed"   # comes with Onyxcast
 family.mono = "Cascadia Mono"
-size.sm     = 12
-size.md     = 13
-size.lg     = 16
+size.sm     = 13
+size.md     = 15
+size.lg     = 19
 
 [space]   # 4-px scale
 xs = 4
@@ -44,20 +49,20 @@ md = 12
 lg = 16
 
 [radius]
-sm = 4
-md = 6
-lg = 10
+sm = 6
+md = 9
+lg = 12
 
 [shadow]
-popup = "0 8 24 #00000080"     # x y blur colour
+popup = "0 10 24 #00000099"     # x y blur colour
 
 [meter]
 style     = "segmented"        # segmented | smooth
-green     = "#3DDC84"
-yellow    = "#FFD23F"
-red       = "#FF3B4E"
+green     = "#62CDBE"
+yellow    = "#FF9A3C"          # the loud part; the built-in themes use orange
+red       = "#FF4D61"
 peak_hold = true
-trough    = "#0A0A0C"          # the empty part of a meter; must stand out from bg.panel
+trough    = "#41414B"          # the empty part of a meter; must stand out from bg.panel
 
 [preview]
 frame      = "{color.border}"

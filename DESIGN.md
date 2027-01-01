@@ -141,6 +141,8 @@ The app usually sits on a second monitor beside a bright game, in a dim room, fo
 
 This file describes the default theme, Onyx Cards. Users can switch themes, change every colour, font and size, and arrange the panels as they like. The hex values here are the values of that one theme. Components never contain them; they read tokens.
 
+The other built-in themes follow the same pattern with their own ground: Base Dark is graphite with a blue accent, Onyx Night is midnight blue, Base Light has white cards on pale lilac and deep plates with white text, and High Contrast is black with bright plates and full-colour frames. The six kinds keep their hue in every theme (violet is always picture, teal is always sound); only the shade changes.
+
 **Key Characteristics:**
 - Dark purple ground, near-black purple cards, six bright plate colours.
 - One plate colour for each task, the same on the rail, the shelf, the panels and the settings.
@@ -250,7 +252,7 @@ Depth comes from tone: Card Ground is darker than the playmat, Raised Purple is 
 - **Medium corners** (9px): buttons, chips, list rows, rail buttons.
 - **Small corners** (6px): text fields, tick boxes, tooltips, small badges.
 - **The name plate** lies flush in the card's top left corner. That corner follows the card, the opposite one at the bottom right is medium, and the other two are square.
-- **Card frames** are 2px wide, in the plate's colour mixed with Card Ground (36% colour).
+- **Card frames** are 2px wide, in the plate's colour mixed with Card Ground (36% colour). In a theme with strong borders of its own (High Contrast) they show the full colour.
 - **Hairlines** (1px) are for dividers and fields. They have a token of their own, which keeps them visible when the interface is scaled down.
 
 Icons are the system's own line icons (Segoe Fluent Icons), always from the shared `Icons` list. They sit in one tone and are never drawn by hand.
@@ -279,7 +281,7 @@ The signature of the system.
 - In edit mode the frames get stronger, tabs get a close button, and the header gets a button to float the group.
 - The preview's toolbar stands beside its plate, in the same row, so the picture gets the height.
 - Actions for the whole panel, such as clearing the activity list, are icon buttons at the right end of the plate's row.
-- A theme can switch plates off (`panel.plates = false`). Then all kinds share the accent and the shown tab has a line under it. Every component has to look right both ways.
+- All built-in themes have plates. An own theme can switch them off (`panel.plates = false`); then the shown tab has a line under it. Every component has to look right both ways.
 
 ### Task rail and shelf chips
 - **Rail button:** an icon in its kind's colour over its name. Open, the whole button becomes a plate. Up to 58px high; in a low window only the icon stays.

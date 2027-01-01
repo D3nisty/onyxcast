@@ -184,6 +184,17 @@ rec           = "#FF8A3D"     # recording
 border        = "#2A2E37"
 focus         = "{color.accent}"   # token reference
 
+[color.kind]                  # the name plate and frame of each kind of panel
+stream    = "#E5DBFC"
+picture   = "#A486FD"
+sound     = "#5BD0CF"
+community = "#EC86E4"
+extras    = "#FA9BAC"
+watching  = "#86AEF7"
+
+[panel]
+plates = true                 # false: a line under the tab instead
+
 [type]
 family.ui     = "Segoe UI"
 family.mono   = "Cascadia Mono"
@@ -208,7 +219,7 @@ popup = "0 8 24 #00000080"    # x y blur colour
 [meter]
 style      = "segmented"   # segmented | smooth
 green      = "#3DDC84"
-yellow     = "#FFD23F"
+yellow     = "#FF9A3C"     # the loud part; orange in the built-in themes
 red        = "#FF3B4E"
 peak_hold  = true
 trough     = "#0A0A0C"     # the empty part of a meter, on bg.panel
@@ -233,8 +244,8 @@ Value types: colours are `#RRGGBB` or `#RRGGBBAA`. Sizes are numbers of logical 
   - **Same names:** an installed family wins over a theme's file, for a theme's would take its place in every theme, the icon font included. Two themes with the same font share it; if they bring different versions of the same style, the first folder's is used.
   - **The families are there for every theme** and in the theme editor's lists. A theme that names a font from another theme's folder loses it when that theme is deleted; a copy made with Duplicate has the files itself.
   - Only for the app's own text: sources on the stream (§5.18) and libobs' text use installed fonts.
-- **Built-in themes:** `base-dark` (the root), `base-light`, `high-contrast`, plus `onyx-dark` (shown as Onyx Night), midnight blue with colour only where something is on, and `onyx-cards` (Onyx Cards), the default. Settings of schema 1 that name the old default, `onyx-dark`, are moved to the new one once; who picks Onyx Night after that keeps it. A test checks contrast for `fg.primary` and `fg.muted` on all three backgrounds and for `fg.on_accent` on `accent`. High contrast must meet WCAG AAA (7:1) and the others AA (4.5:1). Onyx Night's accent is cobalt `#3B67E6`. (The earlier violet `#7050F5` replaced the first draft's `#7C5CFF`, because white text on `#7C5CFF` reaches only 4.35:1.)
-- **Onyx Cards** (`onyx-cards`), the look of the redesign of December 2026: panels as trading cards on a dark purple playmat. `color.kind` has one colour per purpose of a panel (stream, picture, sound, community, extras, watching; `PanelId::purpose` in `dock.rs`), and `panel.plates = true` shows a panel's name as a solid plate of that colour in the card's top-left corner, with a frame of the same colour. The text on a plate is white, the window's background or the main text colour, whichever reads best (`Tokens::text_on`; a test asks for 4.5:1 on every plate). Red stays for what is live. In `base-dark` plates are off and all six colours are the accent, so the other themes look as before.
+- **Built-in themes:** `base-dark` (the root), `base-light`, `high-contrast`, plus `onyx-dark` (shown as Onyx Night), midnight blue, and `onyx-cards` (Onyx Cards), the default. All five show panels as cards (next point) and share its font, sizes and corners (since 2027-01-01). Settings of schema 1 that name the old default, `onyx-dark`, are moved to the new one once; who picks Onyx Night after that keeps it. A test checks contrast for `fg.primary` and `fg.muted` on all three backgrounds and for `fg.on_accent` on `accent`. High contrast must meet WCAG AAA (7:1) and the others AA (4.5:1). Onyx Night's accent is cobalt `#3B67E6`. (The earlier violet `#7050F5` replaced the first draft's `#7C5CFF`, because white text on `#7C5CFF` reaches only 4.35:1.)
+- **Onyx Cards** (`onyx-cards`), the look of the redesign of December 2026: panels as trading cards on a dark purple playmat. `color.kind` has one colour per purpose of a panel (stream, picture, sound, community, extras, watching; `PanelId::purpose` in `dock.rs`), and `panel.plates = true` shows a panel's name as a solid plate of that colour in the card's top-left corner, with a frame of the same colour. The text on a plate is white, the window's background or the main text colour, whichever reads best (`Tokens::text_on`; a test asks for 4.5:1 on every plate). Red stays for what is live. The other built-in themes do the same on their own ground: graphite (Base Dark), midnight blue (Onyx Night), white cards on pale lilac with deep plates (Base Light), black with bright plates (High Contrast). A kind keeps its hue in all of them, only the shade differs, so panels are found the same way after a change of theme; tests check that the plates and the tab names beside them can be read (7:1 in High Contrast) and that nothing is yellow. A frame shows 36 % of its plate's colour, or all of it in a theme whose own border is as strong as text (`Tokens::frame_share`, High Contrast). An own theme that builds on a built-in one and doesn't set `panel.plates` gets the plates as well; `plates = false` turns them off. `Tokens::kinds` moves a colour that can't be read on the theme's panels towards the main text colour.
   - Its font is **Sofia Sans Semi Condensed** (OFL, `crates/onyxcast-ui/assets/fonts`, licence in every package), compiled in and there for every theme. Slint can't switch on a font's equal-width digits, so `tools/tabular-digits.mjs` made them the normal ones in our copy: times and numbers don't jump.
 - **User themes can't replace built-in ones:** a user theme with a built-in id is ignored with an error. Copy the theme and give it a new id instead.
 - **Choosing a theme:** Settings → Appearance shows every theme as a small picture of the window in its colours (`ThemeTile`; an own theme’s picture follows each edit); the Theme button in the Controls panel switches to the next one. The choice is saved in `settings.toml` (`theme = "<id>"`). A missing theme falls back to the default.

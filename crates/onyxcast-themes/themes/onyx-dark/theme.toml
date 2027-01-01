@@ -1,6 +1,6 @@
-# Onyx Night, the default until Onyx Cards. Midnight blue and calm; colour
-# appears only where something is on (live, recording, the selection). The id stays
-# "onyx-dark" so saved settings and user themes that extend it keep working.
+# Onyx Night, the default until Onyx Cards: the same cards on midnight blue.
+# The id stays "onyx-dark" so saved settings and user themes that extend it
+# keep working.
 [theme]
 id      = "onyx-dark"
 name    = "Onyx Night"
@@ -8,35 +8,29 @@ extends = "base-dark"
 schema  = 1
 
 [color]
-bg.app     = "#0A1020"
-bg.panel   = "#111A2E"
-bg.raised  = "#1A2640"
-fg.primary = "#EDF1FA"
-fg.muted   = "#93A0BE"
-accent     = "#3B67E6"   # cobalt; white text on it meets WCAG AA
-live       = "#FF4A5C"
-rec        = "#FFA53D"
-border     = "#22304E"
+bg.app       = "#14203C"
+bg.panel     = "#0B1326"
+bg.raised    = "#21325A"
+fg.primary   = "#EDF1FA"
+fg.muted     = "#A3B1D3"
+accent       = "#3B67E6"   # cobalt; white text on it meets WCAG AA
+live         = "#DC2743"
+rec          = "#FF9D73"
+border       = "#304474"
 
-[type]
-size.sm = 12
-size.md = 13
-size.lg = 17
-
-[radius]
-sm = 6
-md = 8
-lg = 12
+[color.kind]
+stream    = "#DCE6FD"
+picture   = "#AC8CFB"
+sound     = "#4FCBD0"
+community = "#E58AE0"
+extras    = "#F99FAD"
+watching  = "#6FA9FF"
 
 [shadow]
-popup = "0 10 28 #00000099"
+popup = "0 10 24 #02060F99"
 
 [meter]
-style  = "segmented"
-green  = "#2FD58A"
+green  = "#4FCBD0"
 yellow = "#FF9A3C"
-red    = "#FF4A5C"
-trough = "#04070F"
-
-[preview]
-background = "#0D1528"
+red    = "#FF4D61"
+trough = "#304474"

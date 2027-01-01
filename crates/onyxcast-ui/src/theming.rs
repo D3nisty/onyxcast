@@ -237,6 +237,7 @@ pub(crate) fn fill(g: &Theme<'_>, t: &Tokens) {
     g.set_border(color(t.border));
     g.set_focus(color(t.focus));
     g.set_plates(t.panel_plates);
+    g.set_frame_share(t.frame_share());
     g.set_kinds(slint::ModelRc::from(t.kinds().map(color)));
     g.set_on_kinds(slint::ModelRc::from(
         t.kinds().map(|fill| color(t.text_on(fill))),

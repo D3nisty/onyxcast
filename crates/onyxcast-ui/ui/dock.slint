@@ -214,7 +214,7 @@ export component DockGroup inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: Theme.plates ? 2px : Theme.hairline;
     // In edit mode every group shows it can be moved.
-    border-color: Theme.plates ? root.tint.mix(Theme.bg-panel, App.editing ? 0.75 : 0.36) : App.editing ? Theme.accent.with-alpha(0.55) : Theme.border;
+    border-color: Theme.plates ? root.tint.mix(Theme.bg-panel, App.editing ? max(0.75, Theme.frame-share) : Theme.frame-share) : App.editing ? Theme.accent.with-alpha(0.55) : Theme.border;
     clip: true;
 
     VerticalLayout {

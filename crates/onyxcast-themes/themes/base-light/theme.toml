@@ -1,3 +1,5 @@
+# White cards on a pale lilac table. The plates are deep shades of the same
+# hues as in the dark themes, with white text.
 [theme]
 id      = "base-light"
 name    = "Base Light"
@@ -5,19 +7,30 @@ extends = "base-dark"
 schema  = 1
 
 [color]
-scheme     = "light"
-bg.app     = "#F3F3F5"
-bg.panel   = "#FFFFFF"
-bg.raised  = "#E6E6EA"
-fg.primary = "#1A1A1E"
-fg.muted   = "#5C5C66"
-accent     = "#2F6FDB"
-live       = "#D92D3A"
-rec        = "#C25A12"
-border     = "#D0D0D6"
+scheme       = "light"
+bg.app       = "#E7E3F0"
+bg.panel     = "#FFFFFF"
+bg.raised    = "#EFECF6"
+fg.primary   = "#1E1730"
+fg.muted     = "#5A5270"
+accent       = "#6B41D8"
+live         = "#D3203C"
+rec          = "#B4500F"
+border       = "#CBC3DC"
+
+[color.kind]
+stream    = "#4A3E68"
+picture   = "#6B41D8"
+sound     = "#096E6D"
+community = "#A2298F"
+extras    = "#99465A"
+watching  = "#2559B8"
 
 [shadow]
-popup = "0 8 24 #00000033"
+popup = "0 10 24 #2A1B4A33"
 
 [meter]
-trough = "#E4E4E9"   # the empty part of a meter, on the white panels
+green  = "#0E8583"
+yellow = "#E07A12"
+red    = "#D3203C"
+trough = "#DDD7EA"   # the empty part of a meter, on the white panels

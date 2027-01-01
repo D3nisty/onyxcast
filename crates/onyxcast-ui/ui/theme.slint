@@ -31,6 +31,8 @@ export global Theme {
     // stream, picture, sound, community, extras, watching. With `plates`,
     // panels have a name plate and a frame in them.
     in property <bool> plates;
+    // How much of that colour the frame shows; the rest is `bg-panel`.
+    in property <float> frame-share: 0.36;
     in property <[color]> kinds: [#7050F5, #7050F5, #7050F5, #7050F5, #7050F5, #7050F5];
     in property <[color]> on-kinds: [#FFFFFF, #FFFFFF, #FFFFFF, #FFFFFF, #FFFFFF, #FFFFFF];
 

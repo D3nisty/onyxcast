@@ -1,4 +1,5 @@
-# Text meets WCAG AAA (7:1) on every background; a test checks it.
+# Text, name plates and the names beside them meet WCAG AAA (7:1); a test
+# checks it. The border is white, so the cards' frames show in full colour.
 [theme]
 id      = "high-contrast"
 name    = "High Contrast"
@@ -12,16 +13,27 @@ bg.raised    = "#1A1A1A"
 fg.primary   = "#FFFFFF"
 fg.muted     = "#E0E0E0"
 fg.on_accent = "#000000"
-accent       = "#FFD400"
+accent       = "#CDA8FF"
 live         = "#FF6B6B"
 rec          = "#FFA040"
 border       = "#FFFFFF"
 
+[color.kind]
+stream    = "#FFFFFF"
+picture   = "#CDA8FF"
+sound     = "#5CF0EC"
+community = "#FF9DF3"
+extras    = "#FFC2A8"
+watching  = "#8FC4FF"
+
 [meter]
+green  = "#5CF0EC"
+yellow = "#FFA040"
+red    = "#FF6B6B"
 # The empty part of a meter: grey, at least 3:1 against the black panels
 # (a test checks it), so a silent or muted meter still shows its trough.
 trough = "#6E6E6E"
 
 [preview]
 background = "#000000"
-safe_areas = "#FFD400"        # opaque guides
+safe_areas = "#5CF0EC"        # opaque guides

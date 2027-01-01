@@ -1259,7 +1259,7 @@ export component Card inherits VerticalLayout {
         background: root.shown ? Theme.bg-panel : transparent;
         border-radius: Theme.radius-lg;
         border-width: !root.shown ? 0px : Theme.plates ? 2px : Theme.hairline;
-        border-color: Theme.plates ? root.tint.mix(Theme.bg-panel, 0.36) : Theme.border;
+        border-color: Theme.plates ? root.tint.mix(Theme.bg-panel, Theme.frame-share) : Theme.border;
 
         VerticalLayout {
             padding: root.shown ? 2px : 0px;
