@@ -215,8 +215,9 @@ pub use window::{
     NativeView, PreviewWindow, activate_if_app_in_front, activate_instead, bring_to_front,
     client_origin, cursor_position, enforce_min_size, foreground_window, is_foreground,
     is_minimized, is_on_a_monitor, is_visible, make_popup, monitor_scale, monitors,
-    own_foreground_window, restored_rect, set_dark_title_bar, set_owner, set_window_enabled,
-    show_again, started_without_activation, window_at, window_placement, work_area, z_depth,
+    own_foreground_window, restored_rect, set_backdrop, set_dark_title_bar, set_owner,
+    set_window_enabled, show_again, started_without_activation, window_at, window_placement,
+    work_area, z_depth,
 };
 pub use window_facts::{ForegroundWindow, Monitor, WindowPlacement};
 

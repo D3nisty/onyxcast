@@ -1278,7 +1278,8 @@ pub(crate) fn apply_theme(shell: &Shell, resolved: Resolved) {
     shell.each_window(|w| style_window(w, &resolved.tokens));
     let name = resolved.info.name.as_str();
     shell.each_app(|app| app.set_theme_name(name.into()));
-    let bg = resolved.tokens.preview_background;
+    let (app, bg) = (resolved.tokens.bg_app, resolved.tokens.preview_background);
+    onyxcast_core::set_backdrop([app.r, app.g, app.b], [bg.r, bg.g, bg.b]);
     shell
         .commands
         .send(Command::SetPreviewBackground([bg.r, bg.g, bg.b]));

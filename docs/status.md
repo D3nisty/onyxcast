@@ -90,7 +90,7 @@ After that, what comes next is up to the owner.
 
 Small things known:
 
-- [ ] Showing an empty scene flashes what was last painted under the preview (its "Starting libobs…") for one frame; white if the app was started in a light theme
-- [ ] A window that opens at its remembered, larger size (seen with Properties) can show a white patch in its lower right corner for a moment, until it is painted again
+- [x] Showing an empty scene flashed what was last painted under the preview (its "Starting libobs…") for one frame. Whatever a hidden preview uncovers is now filled with the theme's colour first
+- [x] A window that is shown again or grows was see-through for one frame where nothing was painted yet, e.g. a white patch in Properties. It is filled with the theme's colour first
 - [ ] Whether the setup assistant opens by itself on a fresh install was never tried
 - [ ] The windows of the installer were never looked at, only the silent way was tried

@@ -147,7 +147,7 @@ pub use onyxcast_obs::{
     delete_secret, drawable_font_families, enforce_min_size, font_families, foreground_window,
     is_foreground, is_minimized, is_on_a_monitor, is_process_running, is_visible, load_secret,
     local_clock, local_time, make_popup, monitor_scale, monitors, own_foreground_window,
-    restored_rect, set_dark_title_bar, set_owner, set_window_enabled, show_again,
+    restored_rect, set_backdrop, set_dark_title_bar, set_owner, set_window_enabled, show_again,
     started_without_activation, store_secret, user_ui_language, utc_offset_minutes, window_at,
     window_placement, work_area, z_depth,
 };

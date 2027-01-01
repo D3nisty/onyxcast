@@ -403,6 +403,10 @@ impl NativeView {
     }
 }
 
+/// Nothing to do on a Mac: it shows no part of a window that has not been
+/// drawn.
+pub fn set_backdrop(_window: [u8; 3], _view: [u8; 3]) {}
+
 /// Draws `window`'s title bar dark or light, so it matches the theme.
 pub fn set_dark_title_bar(window: NativeWindow, dark: bool) {
     let Some(window) = ns_window(window) else {

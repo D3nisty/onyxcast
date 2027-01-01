@@ -22,23 +22,25 @@ use std::io;
 use std::rc::Rc;
 use std::sync::Once;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW,
-    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, DCX_CACHE, DCX_CLIPCHILDREN,
+    DIB_RGB_COLORS, DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetDCEx,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW,
+    MapWindowPoints, MonitorFromPoint, ReleaseDC, SRCCOPY, StretchDIBits,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_HWNDPREV,
-    GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GWLP_WNDPROC, GetAncestor, GetCursorPos, GetWindow,
-    GetWindowLongPtrW, GetWindowPlacement, HTTRANSPARENT, IsIconic, IsWindow, IsWindowVisible,
-    MONITORINFOF_PRIMARY, RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOW, SW_SHOWNA,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetParent,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE,
-    WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
-    WS_EX_TOOLWINDOW, WindowFromPoint,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_PARENT, GA_ROOT,
+    GW_HWNDPREV, GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GWLP_WNDPROC, GetAncestor, GetClientRect,
+    GetCursorPos, GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HTTRANSPARENT,
+    IsIconic, IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY, RegisterClassExW, SIZE_MINIMIZED,
+    SW_HIDE, SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WA_INACTIVE, WINDOWPLACEMENT, WINDOWPOS, WM_ACTIVATE, WM_ERASEBKGND, WM_NCDESTROY,
+    WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW, WindowFromPoint,
 };
 
 use crate::NativeWindow;
@@ -334,11 +336,119 @@ pub(crate) fn place(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
     }
 }
 
+/// The colours that stand in for what a window has not drawn yet.
+#[derive(Clone, Copy)]
+struct Backdrop {
+    window: [u8; 3],
+    view: [u8; 3],
+}
+
+thread_local! {
+    static BACKDROP: std::cell::Cell<Option<Backdrop>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets the colours (red, green, blue) for places that Windows uncovers
+/// before the UI toolkit has drawn them: `window` for a window that is
+/// shown or grows, `view` for what was under a hidden [`PreviewWindow`] or
+/// [`NativeView`]. Without them, a new place is see-through until the next
+/// frame, and an uncovered one shows what was last drawn there.
+pub fn set_backdrop(window: [u8; 3], view: [u8; 3]) {
+    BACKDROP.set(Some(Backdrop { window, view }));
+}
+
+/// Fills `areas` of `hwnd`'s client area with `rgb`, fully opaque. Over
+/// its child windows only if `under_children`: what is under them then
+/// shows when they go.
+fn fill(hwnd: HWND, areas: &[RECT], [r, g, b]: [u8; 3], under_children: bool) {
+    let pixel = u32::from_be_bytes([0xff, r, g, b]);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: 1,
+            biHeight: 1,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let clip = if under_children { 0 } else { DCX_CLIPCHILDREN };
+    // SAFETY: `hwnd` is a window of this thread (an invalid one gives no
+    // device context). `info` describes the one pixel, and both live for
+    // the calls. A plain brush would leave the opacity at 0, and winit's
+    // windows are see-through there.
+    unsafe {
+        let dc = GetDCEx(hwnd, std::ptr::null_mut(), DCX_CACHE | clip);
+        if dc.is_null() {
+            return;
+        }
+        for area in areas {
+            StretchDIBits(
+                dc,
+                area.left,
+                area.top,
+                area.right - area.left,
+                area.bottom - area.top,
+                0,
+                0,
+                1,
+                1,
+                (&raw const pixel).cast(),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
+        }
+        ReleaseDC(hwnd, dc);
+    }
+}
+
+/// Fills the place of the visible child window `hwnd` in its parent, which
+/// is about to come into sight.
+fn fill_under(hwnd: HWND) {
+    let Some(backdrop) = BACKDROP.get() else {
+        return;
+    };
+    let mut area = RECT::default();
+    // SAFETY: plain calls on our own window; `area` lives for them and is
+    // the two points that MapWindowPoints is told about.
+    let parent = unsafe {
+        if IsWindowVisible(hwnd) == 0 || GetWindowRect(hwnd, &mut area) == 0 {
+            return;
+        }
+        let parent = GetAncestor(hwnd, GA_PARENT);
+        MapWindowPoints(std::ptr::null_mut(), parent, (&raw mut area).cast(), 2);
+        parent
+    };
+    fill(parent, &[area], backdrop.view, true);
+}
+
+/// What a client area gains by going from size `old` to `new`: a strip at
+/// the right, and one at the bottom.
+fn gained(old: (i32, i32), new: (i32, i32)) -> impl Iterator<Item = RECT> {
+    let strip = |left, top, right, bottom| RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    [
+        strip(old.0, 0, new.0, new.1),
+        strip(0, old.1, old.0.min(new.0), new.1),
+    ]
+    .into_iter()
+    .filter(|r| r.right > r.left && r.bottom > r.top)
+}
+
 /// Shows or hides `hwnd` (one of our child windows, or null) without
 /// activating it.
 fn show(hwnd: HWND, visible: bool) {
     if hwnd.is_null() {
         return;
+    }
+    if !visible {
+        fill_under(hwnd);
     }
     // SAFETY: the window is live and owned by this thread.
     unsafe { ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
@@ -794,9 +904,13 @@ fn popup_proc_addr() -> isize {
 }
 
 /// A window whose procedure we wrap to keep it at least its minimum size.
+/// Also fills what the window gains when it is shown or grows, see
+/// [`set_backdrop`].
 struct MinSizeHook {
     hwnd: HWND,
     original: WNDPROC,
+    /// The size of the client area, as last seen.
+    client: (i32, i32),
 }
 
 thread_local! {
@@ -828,8 +942,36 @@ pub fn enforce_min_size(window: NativeWindow) {
             hooks.push(MinSizeHook {
                 hwnd,
                 original: std::mem::transmute::<isize, WNDPROC>(original),
+                client: client_size(hwnd),
             });
         });
+    }
+}
+
+/// The size of a window's client area; nothing for an invalid window.
+fn client_size(hwnd: HWND) -> (i32, i32) {
+    let mut area = RECT::default();
+    // SAFETY: a plain query; `area` lives for the call.
+    unsafe { GetClientRect(hwnd, &mut area) };
+    (area.right, area.bottom)
+}
+
+/// Fills what the window gained by the change `pos`, before the toolkit
+/// draws it.
+fn fill_gained(hwnd: HWND, pos: &WINDOWPOS) {
+    let shown = pos.flags & SWP_SHOWWINDOW != 0;
+    let new = client_size(hwnd);
+    let old = MIN_SIZE_HOOKS.with_borrow_mut(|hooks| {
+        let hook = hooks.iter_mut().find(|h| h.hwnd == hwnd)?;
+        Some(std::mem::replace(&mut hook.client, new))
+    });
+    let (Some(old), Some(backdrop)) = (old, BACKDROP.get()) else {
+        return;
+    };
+    let areas: Vec<RECT> = gained(if shown { (0, 0) } else { old }, new).collect();
+    // SAFETY: a plain query.
+    if !areas.is_empty() && unsafe { IsWindowVisible(hwnd) } != 0 {
+        fill(hwnd, &areas, backdrop.window, false);
     }
 }
 
@@ -846,7 +988,8 @@ unsafe extern "system" fn min_size_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IsZoomed, MINMAXINFO, SendMessageW, WINDOWPOS, WM_GETMINMAXINFO, WM_WINDOWPOSCHANGING,
+        IsZoomed, MINMAXINFO, SendMessageW, WM_GETMINMAXINFO, WM_WINDOWPOSCHANGED,
+        WM_WINDOWPOSCHANGING,
     };
     let mut original: WNDPROC = None;
     MIN_SIZE_HOOKS.with_borrow_mut(|hooks| {
@@ -859,7 +1002,12 @@ unsafe extern "system" fn min_size_proc(
         }
     });
     // SAFETY: plain queries on our own window.
-    let normal = unsafe { IsIconic(hwnd) == 0 && IsZoomed(hwnd) == 0 };
+    let (iconic, zoomed) = unsafe { (IsIconic(hwnd) != 0, IsZoomed(hwnd) != 0) };
+    let normal = !iconic && !zoomed;
+    if msg == WM_WINDOWPOSCHANGED && lparam != 0 && !iconic {
+        // SAFETY: for this message, lparam points to a WINDOWPOS.
+        fill_gained(hwnd, unsafe { &*(lparam as *const WINDOWPOS) });
+    }
     if msg == WM_WINDOWPOSCHANGING && lparam != 0 && normal {
         // SAFETY: for this message, lparam points to a WINDOWPOS that the
         // sender lets us change.
@@ -1242,6 +1390,29 @@ pub fn own_foreground_window() -> Option<NativeWindow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn strips(old: (i32, i32), new: (i32, i32)) -> Vec<(i32, i32, i32, i32)> {
+        gained(old, new)
+            .map(|r| (r.left, r.top, r.right, r.bottom))
+            .collect()
+    }
+
+    #[test]
+    fn a_grown_window_gains_two_strips() {
+        assert_eq!(
+            strips((100, 50), (120, 80)),
+            [(100, 0, 120, 80), (0, 50, 100, 80)]
+        );
+        assert_eq!(strips((100, 50), (120, 40)), [(100, 0, 120, 40)]);
+        assert_eq!(strips((100, 50), (90, 80)), [(0, 50, 90, 80)]);
+    }
+
+    #[test]
+    fn a_shown_window_gains_everything_and_a_smaller_one_nothing() {
+        assert_eq!(strips((0, 0), (120, 80)), [(0, 0, 120, 80)]);
+        assert!(strips((100, 50), (100, 50)).is_empty());
+        assert!(strips((100, 50), (90, 40)).is_empty());
+    }
 
     #[test]
     fn no_depth_without_a_window() {
