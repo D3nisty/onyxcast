@@ -185,6 +185,37 @@ export component GameOverlayPanel inherits Panel {
                     App.set-overlay-flag("live", !App.overlay-live);
                 }
             }
+            Toggle {
+                text: @tr("The song that plays");
+                checked: App.overlay-song;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("song", !App.overlay-song);
+                }
+            }
+            if App.overlay-song: Choice {
+                label: @tr("Player");
+                options: App.overlay-players;
+                current: App.overlay-player;
+                chosen(i) => {
+                    App.choose-overlay-player(i);
+                }
+                opened(top, height) => {
+                    App.list-overlay-players();
+                    scroll.reveal(top, height);
+                }
+            }
+            Toggle {
+                text: @tr("How far my goal is");
+                checked: App.overlay-goal;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("goal", !App.overlay-goal);
+                }
+            }
+            if App.overlay-goal && App.overlay-no-goal: Hint {
+                text: @tr("You have no goal yet. Set one in the settings, under Goal bar.");
+            }
             Label {
                 text: @tr("Messages go after");
             }
@@ -302,6 +333,17 @@ export component GameOverlayPanel inherits Panel {
             Heading {
                 text: @tr("Look");
             }
+            if App.overlay-looks.length > 2: Choice {
+                label: @tr("Which part");
+                options: App.overlay-looks;
+                current: App.overlay-look;
+                chosen(i) => {
+                    App.choose-overlay-look(i);
+                }
+                opened(top, height) => {
+                    scroll.reveal(top, height);
+                }
+            }
             for row[i] in App.overlay-sliders: VerticalLayout {
                 spacing: 2px;
                 HorizontalLayout {
@@ -325,6 +367,15 @@ export component GameOverlayPanel inherits Panel {
                     released => {
                         App.set-overlay-slider(i, row.value, true);
                     }
+                }
+            }
+
+            if App.overlay-look-own: Button {
+                text: @tr("Like All Parts");
+                icon: Icons.undo;
+                show-text: true;
+                clicked => {
+                    App.reset-overlay-look();
                 }
             }
 

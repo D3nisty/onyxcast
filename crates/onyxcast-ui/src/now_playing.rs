@@ -73,6 +73,13 @@ impl Track {
         }
     }
 
+    /// "Artist – Title".
+    fn line(&self) -> String {
+        let parts = [self.artist.trim(), self.title.trim()];
+        let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join(" – ")
+    }
+
     fn is_from(&self, app: &str) -> bool {
         self.app.eq_ignore_ascii_case(app)
     }
@@ -147,9 +154,31 @@ fn watch() -> &'static Arc<Watch> {
 pub(crate) fn song() -> Option<String> {
     let (_, tracks) = watch().get();
     let track = tracks.iter().find(|track| track.playing)?;
-    let parts = [track.artist.trim(), track.title.trim()];
-    let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
-    (!parts.is_empty()).then(|| parts.join(" – "))
+    Some(track.line()).filter(|line| !line.is_empty())
+}
+
+/// What plays, for the in-game overlay.
+#[derive(Default)]
+pub(crate) struct Listener(Pick);
+
+impl Listener {
+    /// The song in the player `app`, empty for any; empty if there is none.
+    pub(crate) fn line(&mut self, app: &str) -> String {
+        self.line_of(&watch().get().1, app, Instant::now())
+    }
+
+    fn line_of(&mut self, tracks: &[Track], app: &str, now: Instant) -> String {
+        let track = self.0.next(tracks, app, true, now);
+        // One that was paused stays no longer than its player is waited for.
+        let over = (self.0.quiet).is_some_and(|since| now.saturating_duration_since(since) >= HOLD);
+        (track.filter(|_| !over)).map_or_else(String::new, |track| track.line())
+    }
+}
+
+/// The players to choose from, by app id and name, with the chosen one.
+pub(crate) fn players(chosen: &str) -> Vec<(String, String)> {
+    remember_player(chosen);
+    player_choices()
 }
 
 // --- Which player -----------------------------------------------------------------
@@ -1138,6 +1167,31 @@ mod tests {
             duration: Duration::from_secs(149),
             at: Instant::now(),
         }
+    }
+
+    #[test]
+    fn a_line_for_the_overlay() {
+        let start = Instant::now();
+        let mut listener = Listener::default();
+        let mut line = |tracks: &[Track], app: &str, secs| {
+            listener.line_of(tracks, app, start + Duration::from_secs(secs))
+        };
+        let song = "Sweezy – Falling In Love";
+        assert_eq!(line(&[], "", 0), "");
+        assert_eq!(line(&[track(false)], "", 1), "", "paused already");
+        assert_eq!(line(&[track(true)], "", 2), song);
+        // Paused, it stays for a moment.
+        assert_eq!(line(&[track(false)], "", 10), song);
+        assert_eq!(line(&[track(false)], "", 12), song);
+        assert_eq!(line(&[track(false)], "", 14), "");
+        assert_eq!(line(&[track(true)], "", 15), song);
+        // Only the chosen player counts.
+        assert_eq!(line(&[track(true)], "Opera", 16), "");
+        let video = Track {
+            artist: String::new(),
+            ..from("Opera", true)
+        };
+        assert_eq!(line(&[track(true), video], "opera", 17), "Falling In Love");
     }
 
     #[test]

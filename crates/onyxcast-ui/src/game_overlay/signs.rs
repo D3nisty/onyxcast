@@ -1,5 +1,5 @@
 //! What the in-game overlay warns of (`docs/concept.md` §5.61): a muted mic
-//! and trouble with the stream; and how long the stream runs.
+//! and trouble with the stream; how long the stream runs, and the goal.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -27,6 +27,8 @@ pub(super) struct Signs {
     /// What is said instead until then, as long as there is no trouble.
     pub ended: Option<(String, Instant)>,
     pub live: Option<Instant>,
+    /// What the goal says, and how far it is, 0 to 1.
+    pub goal: Option<(String, f32)>,
 }
 
 impl Signs {
@@ -48,6 +50,7 @@ impl Signs {
             trouble: tr!("Connection lost, reconnecting…").into(),
             ended: None,
             live: Instant::now().checked_sub(Duration::from_secs(5025)),
+            goal: Some((format!("{}: 37 / 50", tr!("Goal")), 0.74)),
         }
     }
 }
@@ -198,7 +201,14 @@ pub(super) fn now(shell: &Shell, watch: &Watch) -> Signs {
         trouble,
         ended: watch.ended.borrow().clone(),
         live: watch.since.get(),
+        goal: goal(shell),
     }
+}
+
+/// `None` without one.
+pub(super) fn goal(shell: &Shell) -> Option<(String, f32)> {
+    let goal = crate::alerts::goal_view(&shell.settings.borrow().goal)?;
+    Some((goal.label, goal.fraction))
 }
 
 fn trouble(stream: &StreamState, on_air: bool, lost: &[String], frames: &Frames) -> String {

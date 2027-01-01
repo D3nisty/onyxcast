@@ -1186,6 +1186,15 @@ export global App {
     in property <bool> overlay-mic;
     in property <bool> overlay-trouble;
     in property <bool> overlay-live;
+    in property <bool> overlay-song;
+    // Whose song: any player's, or the chosen one's. They come and go.
+    in property <[string]> overlay-players;
+    in property <int> overlay-player;
+    callback list-overlay-players();
+    callback choose-overlay-player(int);
+    in property <bool> overlay-goal;
+    // There is none to show.
+    in property <bool> overlay-no-goal;
     // Parts that are moved snap to the screen and to each other.
     in property <bool> overlay-snap;
     // Where the one that is moved has snapped to, from 0 to 1; negative:
@@ -1196,8 +1205,16 @@ export global App {
     in property <[string]> overlay-hides;
     in property <int> overlay-hide;
     in property <[OverlaySlider]> overlay-sliders;
+    // The part they are for: first all, then those that are shown; and
+    // whether that one looks different from the others.
+    in property <[string]> overlay-looks;
+    in property <int> overlay-look;
+    callback choose-overlay-look(int);
+    in property <bool> overlay-look-own;
+    callback reset-overlay-look();
     callback toggle-overlay();
-    // "chat", "events", "viewers", "mic", "trouble", "live" or "snap".
+    // "chat", "events", "viewers", "mic", "trouble", "live", "song", "goal" or
+    // "snap".
     callback set-overlay-flag(string, bool);
     // The place in overlay-sliders, the value, and whether that's the last.
     callback set-overlay-slider(int, float, bool);

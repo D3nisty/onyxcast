@@ -10,8 +10,8 @@ use onyxcast_core::{
 use onyxcast_i18n::tr;
 
 use super::plate::{Colors, Plate, Press, Quick};
-use super::{EVENT_COLOR, Parts, Samples, style_of};
-use crate::chat_overlay::{Painter, Place, Sample, line_height};
+use super::{Dial, EVENT_COLOR, Parts, Samples, style_of};
+use crate::chat_overlay::{Heading, Painter, Place, Sample, line_height};
 
 /// The distance to the screen's edge, at 100 %.
 const MARGIN: f32 = 12.0;
@@ -39,6 +39,8 @@ pub(super) enum Part {
     Mic,
     Trouble,
     Live,
+    Song,
+    Goal,
 }
 
 impl Part {
@@ -49,7 +51,23 @@ impl Part {
         Self::Mic,
         Self::Trouble,
         Self::Live,
+        Self::Song,
+        Self::Goal,
     ];
+
+    /// What the settings and the panel call it.
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Events => "events",
+            Self::Viewers => "viewers",
+            Self::Mic => "mic",
+            Self::Trouble => "trouble",
+            Self::Live => "live",
+            Self::Song => "song",
+            Self::Goal => "goal",
+        }
+    }
 
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -59,6 +77,8 @@ impl Part {
             Self::Mic => tr!("Muted mic"),
             Self::Trouble => tr!("Stream trouble"),
             Self::Live => tr!("Live time"),
+            Self::Song => tr!("Song"),
+            Self::Goal => tr!("Goal"),
         }
     }
 
@@ -70,6 +90,8 @@ impl Part {
             Self::Mic => settings.mic,
             Self::Trouble => settings.trouble,
             Self::Live => settings.live,
+            Self::Song => settings.song,
+            Self::Goal => settings.goal,
         }
     }
 
@@ -97,6 +119,8 @@ impl Part {
             Self::Mic => to.mic = from.mic,
             Self::Trouble => to.trouble = from.trouble,
             Self::Live => to.live = from.live,
+            Self::Song => to.song = from.song,
+            Self::Goal => to.goal = from.goal,
         }
     }
 
@@ -104,7 +128,7 @@ impl Part {
     fn smallest(self) -> (f32, f32) {
         match self {
             Self::Chat | Self::Events => (120.0, 50.0),
-            Self::Viewers | Self::Mic | Self::Trouble | Self::Live => (70.0, 1.0),
+            _ => (70.0, 1.0),
         }
     }
 }
@@ -192,22 +216,22 @@ fn box_of(area: Area, screen: &GameScreen) -> OverlayBox {
     }
 }
 
-/// A line is as tall as it is, whatever was saved.
-fn line_of(settings: &GameOverlaySettings) -> u32 {
-    line_height(settings.text.clamp(10, 40) as f32) as u32
+/// A line is as tall as its text, whatever was saved.
+fn line_of(settings: &GameOverlaySettings, part: Part) -> u32 {
+    line_height(Dial::Text.of(settings, Some(part)) as f32) as u32
 }
 
 /// Where the parts are, in the order of [`Part::ALL`].
 pub(super) fn areas(settings: &GameOverlaySettings, screen: &GameScreen) -> Parts<Area> {
-    let line = |at: OverlayBox| {
-        let height = line_of(settings);
+    let line = |part: Part, at: OverlayBox| {
+        let height = line_of(settings, part);
         area_of(OverlayBox { height, ..at }, screen)
     };
     let [chat, events, viewers] = match settings.boxes {
         Some(boxes) => [
             area_of(boxes.chat, screen),
             area_of(boxes.events, screen),
-            line(boxes.viewers),
+            line(Part::Viewers, boxes.viewers),
         ],
         None => at_first(settings, screen),
     };
@@ -215,22 +239,26 @@ pub(super) fn areas(settings: &GameOverlaySettings, screen: &GameScreen) -> Part
     // on the left, in the middle and on the right, below what is there.
     let gap = (GAP * screen.scale) as i32;
     let last = screen.height as i32 - (MARGIN * screen.scale) as i32;
-    let mut all = [chat, events, viewers, chat, chat, chat];
+    let mut all = [chat; Part::ALL.len()];
+    (all[1], all[2]) = (events, viewers);
     let boxes = settings.boxes.unwrap_or_default();
     let others = [
         (boxes.mic, 0, 200),
         (boxes.trouble, 5000, 400),
         (boxes.live, 10_000, 170),
+        (boxes.song, 10_000, 320),
+        (boxes.goal, 10_000, 260),
     ];
     for (i, (moved, across, width)) in others.into_iter().enumerate() {
+        let part = Part::ALL[3 + i];
         let free = OverlayBox {
             across,
             down: 0,
             // Larger text needs more room.
-            width: width * settings.text.clamp(16, 40) / 16,
+            width: width * Dial::Text.of(settings, Some(part)).max(16) / 16,
             height: 0,
         };
-        let mut area = line(moved.unwrap_or(free));
+        let mut area = line(part, moved.unwrap_or(free));
         if moved.is_none() {
             let (taken, top) = (&all[..3 + i], area.y);
             while let Some(other) = taken.iter().find(|other| area.meets(**other)) {
@@ -257,7 +285,8 @@ fn at_first(settings: &GameOverlaySettings, screen: &GameScreen) -> [Area; 3] {
     let (across, down) = (settings.across, settings.down);
     let chat = area_of(place(across, down, settings.height.clamp(80, 900)), screen);
     let mut events = area_of(place(across, 0, EVENTS_HEIGHT), screen);
-    let mut viewers = area_of(place(across, 0, line_of(settings)), screen);
+    let line = line_of(settings, Part::Viewers);
+    let mut viewers = area_of(place(across, 0, line), screen);
     let (gap, margin) = ((GAP * screen.scale) as i32, (MARGIN * screen.scale) as i32);
     let (first, last) = (margin, screen.height as i32 - margin);
     viewers.y = chat.y - gap - viewers.h;
@@ -274,7 +303,8 @@ fn at_first(settings: &GameOverlaySettings, screen: &GameScreen) -> [Area; 3] {
 }
 
 pub(super) fn boxes(areas: &Parts<Area>, screen: &GameScreen) -> OverlayBoxes {
-    let [chat, events, viewers, mic, trouble, live] = areas.map(|area| box_of(area, screen));
+    let [chat, events, viewers, mic, trouble, live, song, goal] =
+        areas.map(|area| box_of(area, screen));
     OverlayBoxes {
         chat,
         events,
@@ -282,6 +312,8 @@ pub(super) fn boxes(areas: &Parts<Area>, screen: &GameScreen) -> OverlayBoxes {
         mic: Some(mic),
         trouble: Some(trouble),
         live: Some(live),
+        song: Some(song),
+        goal: Some(goal),
     }
 }
 
@@ -875,6 +907,7 @@ impl Arranging {
         let samples = &self.start.samples;
         let (_, accent, ink) = self.start.colors;
         let time = samples.signs.live_line();
+        let mut bar = None;
         let (heading, messages): (_, &[_]) = match part {
             Part::Chat => (None, &samples.chat),
             Part::Events => (None, &samples.events),
@@ -882,10 +915,16 @@ impl Arranging {
             Part::Mic => (Some(&*samples.signs.mic), &[]),
             Part::Trouble => (Some(&*samples.signs.trouble), &[]),
             Part::Live => (Some(&*time), &[]),
+            Part::Song => (Some(&*samples.song), &[]),
+            Part::Goal => {
+                let goal = samples.signs.goal.as_ref();
+                bar = goal.map(|(_, full)| *full);
+                (goal.map(|(text, _)| &**text), &[])
+            }
         };
         let sample = Sample {
             name: (!part.is_line()).then(|| part.name()),
-            heading,
+            heading: heading.map(|text| Heading { text, bar }),
             messages,
             rest: rest(area, screen),
             accent,
@@ -1086,7 +1125,7 @@ mod tests {
     #[test]
     fn with_the_keyboard() {
         let mut desk = desk();
-        desk.on = [true, false, true, false, false, false];
+        desk.on = [true, false, true, false, false, false, false, false];
         let was = desk.areas;
         desk.nudge(20, 0);
         assert_eq!(desk.areas[0].x, was[0].x + 20);
@@ -1104,7 +1143,7 @@ mod tests {
     /// The chat and the events alone, at known places.
     fn two() -> Desk {
         let mut desk = desk();
-        desk.on = [true, true, false, false, false, false];
+        desk.on = [true, true, false, false, false, false, false, false];
         desk.areas[0] = Area {
             x: 100,
             y: 200,
@@ -1218,6 +1257,9 @@ mod tests {
         assert_eq!(all[4].y, 12);
         assert!((all[4].x + all[4].w / 2 - 960).abs() <= 1, "{:?}", all[4]);
         assert_eq!(all[5].x + all[5].w, 1920 - 12);
+        for (i, area) in all.iter().enumerate().skip(3) {
+            assert!(!all[..i].iter().any(|b| area.meets(*b)), "{all:?}");
+        }
         // Moved, it stays, even above another.
         let mut moved = boxes(&all, &SCREEN);
         moved.mic = Some(corner);
@@ -1228,6 +1270,11 @@ mod tests {
         settings.boxes = None;
         settings.text = 32;
         assert_eq!(areas(&settings, &SCREEN)[3].w, 400);
+        // One part alone: its line is taller, and only that.
+        settings.text = 16;
+        Dial::Text.set(&mut settings, Some(Part::Mic), 32);
+        let large = areas(&settings, &SCREEN);
+        assert_eq!((large[3].w, large[3].h, large[2].h), (400, 74, 36));
     }
 
     #[test]

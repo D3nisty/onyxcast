@@ -501,6 +501,7 @@ pub(crate) fn update_goal(shell: &Shell) {
     };
     shell.commands.send(seen);
     shell.commands.send(Command::SetGoal(view));
+    crate::game_overlay::goal_changed(shell);
 }
 
 pub(crate) fn goal_view(goal: &GoalSettings) -> Option<GoalView> {

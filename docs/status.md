@@ -14,6 +14,7 @@ As of 2026-12-31, version 0.2.0-beta.4. [`concept.md`](concept.md) says how each
 - **VTube Studio's hotkeys** (§5.60): a panel with the hotkeys of the loaded model; channel points, moments in League of Legends, followers, subs, bits, tips, raids and scenes that go live can press them.
 - **In-game overlay** (§5.61, Windows only): chat, events and viewers in a window above a borderless game, which mouse clicks pass through. Off at first.
 - **Arranging the in-game overlay** (§5.61): chat, activity and viewers are parts of their own, moved and sized with the mouse above the game after a hotkey, or on a small screen in the panel. They snap to the screen and to each other, with a line that shows to what.
+- **Song and goal in the in-game overlay** (§5.61), and a text size and background for each part alone.
 - **An arrangement per game** (§5.61): a game can have places and sizes of its own for the overlay's parts.
 - **Quick buttons in the in-game overlay** (§5.61): mic, marker, clip and scenes while it is arranged.
 - **Warnings in the in-game overlay** (§5.61): the mic is muted, the stream lost its connection or pictures, and, if wanted, how long it runs.

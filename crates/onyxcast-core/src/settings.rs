@@ -342,6 +342,13 @@ pub struct GameOverlaySettings {
     pub trouble: bool,
     /// How long the stream runs.
     pub live: bool,
+    /// The song that plays, in the player with this app id or, if that is
+    /// empty, in any.
+    pub song: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub song_player: String,
+    /// How far `[goal]` is.
+    pub goal: bool,
     /// Parts that are moved snap to the screen and to each other.
     pub snap: bool,
     /// The chat's place on the screen in percent, from the left and from the
@@ -355,12 +362,26 @@ pub struct GameOverlaySettings {
     pub background: u32,
     /// Seconds; 0 keeps messages.
     pub hide_after: u32,
+    /// Parts that look different, by name ("chat").
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<String, OverlayLook>,
     /// Where its parts are, once the user has moved one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boxes: Option<OverlayBoxes>,
     /// Games where they are elsewhere, by `GameProgram::key`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub games: BTreeMap<String, OverlayGame>,
+}
+
+/// What is different for one part of the overlay
+/// (`[game_overlay.looks.chat]`); `None`: as for all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayLook {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<u32>,
 }
 
 /// A game in which the parts of the overlay have places of their own
@@ -392,6 +413,10 @@ pub struct OverlayBoxes {
     pub trouble: Option<OverlayBox>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live: Option<OverlayBox>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub song: Option<OverlayBox>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<OverlayBox>,
 }
 
 /// A part of the in-game overlay: how much of the room that is left on the
@@ -428,6 +453,9 @@ impl Default for GameOverlaySettings {
             mic: true,
             trouble: true,
             live: false,
+            song: false,
+            song_player: String::new(),
+            goal: false,
             snap: true,
             across: 0,
             down: 40,
@@ -438,6 +466,7 @@ impl Default for GameOverlaySettings {
             hide_after: 30,
             boxes: None,
             games: BTreeMap::new(),
+            looks: BTreeMap::new(),
         }
     }
 }
@@ -1642,6 +1671,11 @@ mod tests {
             ..GameOverlaySettings::default()
         };
         settings.place(None, Some(places(1000)));
+        let large = OverlayLook {
+            text: Some(30),
+            background: None,
+        };
+        settings.looks.insert("chat".into(), large);
         settings.give_own("one/game.exe", "One", places(1000));
         settings.place(Some("one/game.exe"), Some(places(9000)));
         let across = |s: &GameOverlaySettings, key| s.in_game(key).boxes.map(|b| b.chat.across);
@@ -1652,7 +1686,8 @@ mod tests {
         settings.place(Some("two.exe"), Some(places(5000)));
         assert!(!settings.has_own("two.exe"));
         // The rest is the same in every game.
-        assert_eq!(settings.in_game(Some("one/game.exe")).text, 20);
+        let there = settings.in_game(Some("one/game.exe"));
+        assert_eq!((there.text, there.looks), (20, settings.looks.clone()));
 
         // Written and read, with a name that needs quotes.
         let text = toml::to_string(&settings).unwrap();

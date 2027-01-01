@@ -25,7 +25,8 @@ use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Activity;
 use slint::{ModelRc, SharedString, VecModel};
 
-use crate::chat_overlay::{ChatFeed, OverlayMessage, Painter, Piece, Style};
+use crate::chat_overlay::{ChatFeed, Heading, OverlayMessage, Painter, Piece, Style};
+use crate::now_playing::Listener;
 use crate::{App, OverlayBoxRow, OverlaySlider, Shell, defer};
 
 use arrange::{After, Area, Arranging, Ask, Desk, Part, Start};
@@ -33,7 +34,7 @@ use plate::Quick;
 use signs::{Signs, Watch};
 
 /// Something for each of [`Part::ALL`].
-type Parts<T> = [T; 6];
+type Parts<T> = [T; 8];
 
 /// How often the thread looks for a game and for something new.
 const LOOK: Duration = Duration::from_millis(250);
@@ -59,6 +60,14 @@ pub(crate) struct State {
     thread: RefCell<Option<Sender<Tell>>>,
     /// `App.overlay-sliders`.
     sliders: Rc<VecModel<OverlaySlider>>,
+    /// The part the sliders are for; `None`: all that have no look of their
+    /// own.
+    look: Cell<Option<Part>>,
+    /// `App.overlay-looks`.
+    looks: Rc<VecModel<SharedString>>,
+    /// `App.overlay-players`, and their app ids.
+    players: Rc<VecModel<SharedString>>,
+    player_ids: RefCell<Vec<String>>,
     /// `App.overlay-boxes`.
     boxes: Rc<VecModel<OverlayBoxRow>>,
     /// The screen they were laid out for.
@@ -88,6 +97,7 @@ struct Samples {
     chat: Vec<Arc<OverlayMessage>>,
     events: Vec<Arc<OverlayMessage>>,
     viewers: String,
+    song: String,
     signs: Signs,
 }
 
@@ -141,10 +151,34 @@ impl Dial {
         }
     }
 
-    fn slot(self, settings: &mut GameOverlaySettings) -> &mut u32 {
+    /// For that part, or for all that have no look of their own.
+    fn of(self, settings: &GameOverlaySettings, part: Option<Part>) -> u32 {
+        let look = part.and_then(|part| settings.looks.get(part.key()));
+        let own = look.and_then(|look| match self {
+            Self::Text => look.text,
+            Self::Background => look.background,
+        });
+        let value = own.unwrap_or(match self {
+            Self::Text => settings.text,
+            Self::Background => settings.background,
+        });
+        // The file may say anything.
+        let (min, max) = self.range();
+        value.clamp(min, max)
+    }
+
+    fn set(self, settings: &mut GameOverlaySettings, part: Option<Part>, value: u32) {
+        let Some(part) = part else {
+            match self {
+                Self::Text => settings.text = value,
+                Self::Background => settings.background = value,
+            }
+            return;
+        };
+        let look = settings.looks.entry(part.key().to_owned()).or_default();
         match self {
-            Self::Text => &mut settings.text,
-            Self::Background => &mut settings.background,
+            Self::Text => look.text = Some(value),
+            Self::Background => look.background = Some(value),
         }
     }
 
@@ -153,9 +187,9 @@ impl Dial {
         (min as f32 + value.clamp(0.0, 1.0) * (max - min) as f32).round() as u32
     }
 
-    fn row(self, settings: &GameOverlaySettings) -> OverlaySlider {
+    fn row(self, settings: &GameOverlaySettings, part: Option<Part>) -> OverlaySlider {
         let (min, max) = self.range();
-        let value = (*self.slot(&mut settings.clone())).clamp(min, max);
+        let value = self.of(settings, part);
         let unit = match self {
             Self::Text => "px",
             Self::Background => "%",
@@ -193,15 +227,98 @@ fn fill(app: &App, settings: &GameOverlaySettings) {
     app.set_overlay_mic(settings.mic);
     app.set_overlay_trouble(settings.trouble);
     app.set_overlay_live(settings.live);
+    app.set_overlay_song(settings.song);
+    app.set_overlay_goal(settings.goal);
     app.set_overlay_snap(settings.snap);
     app.set_overlay_hides(ModelRc::new(VecModel::from(hide_choices().to_vec())));
     app.set_overlay_hide(hide_place(settings.hide_after));
 }
 
-fn show_sliders(shell: &Shell) {
+/// The parts that are shown: the others need no look.
+fn parts_on(settings: &GameOverlaySettings) -> Vec<Part> {
+    let all = Part::ALL.into_iter();
+    all.filter(|part| part.is_on(settings)).collect()
+}
+
+/// The part the sliders are for, as long as it is shown.
+fn looked_at(shell: &Shell, settings: &GameOverlaySettings) -> Option<Part> {
+    (shell.game_overlay.look.get()).filter(|part| part.is_on(settings))
+}
+
+/// Brings a list up to date; an open one stays open.
+fn fill_list(model: &VecModel<SharedString>, names: Vec<SharedString>) {
+    use slint::Model;
+    if !model.iter().eq(names.iter().cloned()) {
+        model.set_vec(names);
+    }
+}
+
+/// The sliders, and which part they are for.
+fn show_look(shell: &Shell, settings: &GameOverlaySettings) {
+    use slint::Model;
+    let state = &shell.game_overlay;
+    let part = looked_at(shell, settings);
+    for (i, dial) in Dial::ALL.into_iter().enumerate() {
+        let row = dial.row(settings, part);
+        match state.sliders.row_data(i) {
+            None => state.sliders.push(row),
+            Some(old) if old != row => state.sliders.set_row_data(i, row),
+            Some(_) => {}
+        }
+    }
+    let parts = parts_on(settings);
+    let names = std::iter::once(tr!("All parts")).chain(parts.iter().map(|part| part.name()));
+    fill_list(&state.looks, names.map(SharedString::from).collect());
+    let at = parts.iter().position(|other| Some(*other) == part);
+    let own = part.is_some_and(|part| settings.looks.contains_key(part.key()));
+    shell.each_app(|app| {
+        app.set_overlay_look(at.map_or(0, |at| at as i32 + 1));
+        app.set_overlay_look_own(own);
+    });
+}
+
+fn choose_look(shell: &Shell, at: i32) {
     let settings = shell.settings.borrow().game_overlay.clone();
-    let rows = Dial::ALL.map(|dial| dial.row(&settings));
-    shell.game_overlay.sliders.set_vec(rows.to_vec());
+    let at = usize::try_from(at - 1).ok();
+    let part = at.and_then(|at| parts_on(&settings).get(at).copied());
+    shell.game_overlay.look.set(part);
+    show_look(shell, &settings);
+}
+
+/// The chosen part looks as all others again.
+fn reset_look(shell: &Shell) {
+    let settings = shell.settings.borrow().game_overlay.clone();
+    if let Some(part) = looked_at(shell, &settings) {
+        change(shell, true, |s| {
+            s.looks.remove(part.key());
+        });
+        preview(shell);
+    }
+}
+
+/// The players whose song can be shown. More come while the list is there.
+fn show_players(shell: &Shell, settings: &GameOverlaySettings) {
+    if !settings.song {
+        return;
+    }
+    let players = crate::now_playing::players(&settings.song_player);
+    let at = (players.iter()).position(|(id, _)| id.eq_ignore_ascii_case(&settings.song_player));
+    let (ids, names): (_, Vec<_>) = (players.into_iter())
+        .map(|(id, name)| (id, SharedString::from(name)))
+        .unzip();
+    fill_list(&shell.game_overlay.players, names);
+    shell.game_overlay.player_ids.replace(ids);
+    shell.each_app(|app| app.set_overlay_player(at.map_or(0, |at| at as i32)));
+}
+
+fn choose_player(shell: &Shell, at: i32) {
+    let ids = shell.game_overlay.player_ids.borrow().clone();
+    let id = usize::try_from(at)
+        .ok()
+        .and_then(|at| ids.into_iter().nth(at));
+    if let Some(id) = id {
+        change(shell, true, |s| s.song_player = id);
+    }
 }
 
 /// The screen the main window is on, to arrange the overlay for.
@@ -239,7 +356,6 @@ fn chosen(shell: &Shell) -> Option<String> {
 /// Which games the panel lets the user choose, and the one that could get
 /// places of its own.
 fn show_games(shell: &Shell, settings: &GameOverlaySettings) {
-    use slint::Model;
     let games = own_games(settings);
     let key = chosen(shell);
     let at = games
@@ -249,10 +365,7 @@ fn show_games(shell: &Shell, settings: &GameOverlaySettings) {
     let names: Vec<_> = std::iter::once(others)
         .chain(games.iter().map(|(_, name)| name.into()))
         .collect();
-    let model = &shell.game_overlay.games;
-    if !model.iter().eq(names.iter().cloned()) {
-        model.set_vec(names);
-    }
+    fill_list(&shell.game_overlay.games, names);
     let seen = shell.game_overlay.seen.borrow();
     let new = (seen.as_ref()).filter(|game| !settings.has_own(&game.key));
     let new = new.map_or_else(SharedString::default, |game| game.name.as_str().into());
@@ -327,6 +440,10 @@ fn show_boxes(shell: &Shell) {
     use slint::Model;
     let settings = shell.settings.borrow().game_overlay.clone();
     show_games(shell, &settings);
+    show_look(shell, &settings);
+    show_players(shell, &settings);
+    let no_goal = signs::goal(shell).is_none();
+    shell.each_app(|app| app.set_overlay_no_goal(no_goal));
     let settings = settings.in_game(chosen(shell).as_deref());
     let screen = own_screen(shell);
     shell.game_overlay.screen.set(screen);
@@ -421,7 +538,6 @@ pub(crate) fn hotkeys_changed(shell: &Shell) {
 }
 
 pub(crate) fn refresh_texts(shell: &Shell) {
-    show_sliders(shell);
     show_boxes(shell);
     hotkeys_changed(shell);
     let settings = shell.settings.borrow().game_overlay.clone();
@@ -446,16 +562,23 @@ fn change(shell: &Shell, save: bool, set: impl FnOnce(&mut GameOverlaySettings))
 }
 
 fn set_dial(shell: &Shell, place: i32, value: f32, done: bool) {
-    use slint::Model;
     let found = usize::try_from(place).ok();
-    let Some((at, &dial)) = found.and_then(|i| Some((i, Dial::ALL.get(i)?))) else {
+    let Some(&dial) = found.and_then(|i| Dial::ALL.get(i)) else {
         return;
     };
-    change(shell, done, |s| *dial.slot(s) = dial.of_slider(value));
-    let row = dial.row(&shell.settings.borrow().game_overlay);
-    let sliders = &shell.game_overlay.sliders;
-    if sliders.row_data(at).is_some_and(|old| old != row) {
-        sliders.set_row_data(at, row);
+    let value = dial.of_slider(value);
+    let (part, now) = {
+        let settings = &shell.settings.borrow().game_overlay;
+        let part = looked_at(shell, settings);
+        (part, dial.of(settings, part))
+    };
+    // A click that changes nothing gives a part no look of its own.
+    if value != now || done {
+        change(shell, done, |s| {
+            if value != now {
+                dial.set(s, part, value);
+            }
+        });
     }
     // To see what one does.
     preview(shell);
@@ -472,6 +595,8 @@ pub(crate) fn toggle(shell: &Shell) {
 
 pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.set_overlay_sliders(ModelRc::from(shell.game_overlay.sliders.clone()));
+    app.set_overlay_looks(ModelRc::from(shell.game_overlay.looks.clone()));
+    app.set_overlay_players(ModelRc::from(shell.game_overlay.players.clone()));
     app.set_overlay_boxes(ModelRc::from(shell.game_overlay.boxes.clone()));
     app.set_overlay_games(ModelRc::from(shell.game_overlay.games.clone()));
     fill(app, &shell.settings.borrow().game_overlay);
@@ -490,12 +615,23 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
                 "mic" => s.mic = on,
                 "trouble" => s.trouble = on,
                 "live" => s.live = on,
+                "song" => s.song = on,
+                "goal" => s.goal = on,
                 _ => s.snap = on,
             });
         });
     });
     app.on_set_overlay_slider(|at, value, done| {
         defer(move |shell| set_dial(shell, at, value, done));
+    });
+    app.on_choose_overlay_look(|at| defer(move |shell| choose_look(shell, at)));
+    app.on_reset_overlay_look(|| defer(reset_look));
+    app.on_choose_overlay_player(|at| defer(move |shell| choose_player(shell, at)));
+    app.on_list_overlay_players(|| {
+        defer(|shell| {
+            let settings = shell.settings.borrow().game_overlay.clone();
+            show_players(shell, &settings);
+        });
     });
     app.on_set_overlay_hide(|at| {
         let secs = usize::try_from(at).ok().and_then(|i| HIDE_AFTER.get(i));
@@ -737,6 +873,12 @@ fn viewers_line(shell: &Shell) -> String {
     }
 }
 
+/// The goal is another one, or nearer.
+pub(crate) fn goal_changed(shell: &Shell) {
+    show_boxes(shell);
+    signs_changed(shell);
+}
+
 /// Something the overlay may warn of has changed: the mic, the stream or
 /// whether something is recorded.
 pub(crate) fn signs_changed(shell: &Shell) {
@@ -815,6 +957,7 @@ fn samples() -> Samples {
         chat: chat.map(Arc::new).into(),
         events: vec![Arc::new(event(tr!("{0} followed", viewer)))],
         viewers: trn!("{n} viewer", "{n} viewers", 42),
+        song: tr!("Artist – Song").into(),
         signs: Signs::samples(),
     }
 }
@@ -848,6 +991,7 @@ fn tell_or_start(shell: &Shell, what: Tell) {
 struct Now {
     settings: GameOverlaySettings,
     viewers: String,
+    song: String,
     signs: Signs,
     preview: Option<Preview>,
 }
@@ -933,9 +1077,11 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
     let mut now = Now {
         settings: GameOverlaySettings::default(),
         viewers: String::new(),
+        song: String::new(),
         signs: Signs::default(),
         preview: None,
     };
+    let mut listener = Listener::default();
     let mut arranging: Option<Arranging> = None;
     let mut lookout = Lookout::default();
     let mut sleep = Duration::ZERO;
@@ -1001,6 +1147,10 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
         let game = match now.settings.on {
             true => lookout.look(),
             false => None,
+        };
+        now.song = match game {
+            Some(_) if now.settings.song => listener.line(&now.settings.song_player),
+            _ => String::new(),
         };
         let moving = show(&mut panes, &mut painter, &now, feeds, game, started);
         sleep = if moving { MOVES } else { LOOK };
@@ -1084,13 +1234,14 @@ fn show(
     game: Option<&Game>,
     started: Instant,
 ) -> bool {
-    let (screen, key, chat, events, viewers, signs) = match (&now.preview, game) {
+    let (screen, key, chat, events, viewers, song, signs) = match (&now.preview, game) {
         (Some(preview), game) => (
             game.map_or(preview.screen, |game| game.screen),
             preview.key.as_deref(),
             preview.samples.chat.clone(),
             preview.samples.events.clone(),
             &preview.samples.viewers,
+            &preview.samples.song,
             &preview.samples.signs,
         ),
         (None, Some(game)) => (
@@ -1099,6 +1250,7 @@ fn show(
             feeds.chat.snapshot().1,
             feeds.events.snapshot().1,
             &now.viewers,
+            &now.song,
             &now.signs,
         ),
         (None, None) => {
@@ -1121,6 +1273,7 @@ fn show(
             continue;
         }
         let style = style_of(&now.settings, &screen, area, part);
+        let mut bar = None;
         let (line, messages) = match part {
             Part::Chat => ("", &*chat),
             Part::Events => ("", &*events),
@@ -1128,8 +1281,14 @@ fn show(
             Part::Mic => (&*signs.mic, &[][..]),
             Part::Trouble => (signs.trouble(Instant::now()), &[][..]),
             Part::Live => (&*time, &[][..]),
+            Part::Song => (&**song, &[][..]),
+            Part::Goal => {
+                let goal = signs.goal.as_ref();
+                bar = goal.map(|(_, full)| *full);
+                (goal.map_or("", |(text, _)| text), &[][..])
+            }
         };
-        let heading = (!line.is_empty()).then_some(line);
+        let heading = (!line.is_empty()).then_some(Heading { text: line, bar });
         let (frame, moving) =
             painter.draw_fitting(&style, heading, messages, Instant::now(), started);
         moves |= moving;
@@ -1145,16 +1304,16 @@ fn show(
 }
 
 fn style_of(settings: &GameOverlaySettings, screen: &GameScreen, area: Area, part: Part) -> Style {
-    let (min, max) = Dial::Text.range();
+    let background = Dial::Background.of(settings, Some(part));
     Style {
         width: area.w.max(1) as u32,
         height: area.h.max(1) as u32,
-        font_px: settings.text.clamp(min, max) as f32 * screen.scale,
+        font_px: Dial::Text.of(settings, Some(part)) as f32 * screen.scale,
         hide_after: settings.hide_after as f32,
         badges: true,
         shadow: true,
         text: part.color(),
-        background: (settings.background.min(100) * 255 / 100) << 24,
+        background: (background * 255 / 100) << 24,
     }
 }
 
@@ -1183,19 +1342,64 @@ mod tests {
             let (min, max) = dial.range();
             assert_eq!((dial.of_slider(0.0), dial.of_slider(1.0)), (min, max));
             // What a slider shows gives the same value again.
-            let row = dial.row(&settings);
+            let row = dial.row(&settings, None);
             assert_eq!(
                 dial.of_slider(row.value),
-                *dial.slot(&mut settings),
+                dial.of(&settings, None),
                 "{dial:?}"
             );
         }
         assert_eq!(Dial::Background.of_slider(0.5), 50);
-        assert_eq!(Dial::Text.row(&settings).text, "16 px");
+        assert_eq!(Dial::Text.row(&settings, None).text, "16 px");
         // Out of range, as written by hand.
         settings.text = 900;
-        assert_eq!(Dial::Text.row(&settings).value, 1.0);
+        assert_eq!(Dial::Text.row(&settings, None).value, 1.0);
         assert_eq!(style_of(&settings, &SCREEN, CHAT, Part::Chat).font_px, 40.0);
+    }
+
+    #[test]
+    fn a_part_has_its_own_look() {
+        let mut settings = GameOverlaySettings::default();
+        Dial::Text.set(&mut settings, Some(Part::Chat), 24);
+        let look = |settings: &GameOverlaySettings, part| {
+            let style = style_of(settings, &SCREEN, CHAT, part);
+            (style.font_px, style.background >> 24)
+        };
+        assert_eq!(look(&settings, Part::Chat), (24.0, 153));
+        assert_eq!(look(&settings, Part::Viewers), (16.0, 153));
+        // What it has no value of its own for goes with all the others.
+        Dial::Background.set(&mut settings, None, 100);
+        Dial::Text.set(&mut settings, None, 12);
+        assert_eq!(look(&settings, Part::Chat), (24.0, 255));
+        assert_eq!(look(&settings, Part::Viewers), (12.0, 255));
+        settings.looks.remove("chat");
+        assert_eq!(look(&settings, Part::Chat), (12.0, 255));
+    }
+
+    #[test]
+    fn a_line_with_a_bar() {
+        let settings = GameOverlaySettings {
+            background: 0,
+            ..GameOverlaySettings::default()
+        };
+        let area = Area { h: 36, ..CHAT };
+        let style = style_of(&settings, &SCREEN, area, Part::Goal);
+        let mut painter = Painter::default();
+        let now = Instant::now();
+        let mut strong = |full| {
+            let heading = Heading {
+                text: "Goal: 5 / 10",
+                bar: Some(full),
+            };
+            let frame = (painter.draw_fitting(&style, Some(heading), &[], now, now).0).unwrap();
+            assert_eq!(frame.height, 36);
+            let row = &frame.rgba[33 * 360 * 4..34 * 360 * 4];
+            row.chunks(4).filter(|px| px[3] > 200).count()
+        };
+        assert_eq!(strong(0.0), 0);
+        let half = strong(0.5);
+        assert!((165..=180).contains(&half), "{half}");
+        assert!(strong(2.0) > 340);
     }
 
     #[test]
@@ -1274,11 +1478,15 @@ mod tests {
         let one = Arc::new(written("Ada".into(), "hello".into()));
         let small = draw(None, std::slice::from_ref(&one)).unwrap();
         assert_eq!(small.width, 360);
-        let more = draw(Some("12 viewers"), &[one.clone(), one.clone()]).unwrap();
+        let line = Heading {
+            text: "12 viewers",
+            bar: None,
+        };
+        let more = draw(Some(line), &[one.clone(), one.clone()]).unwrap();
         assert!(small.height < more.height && more.height <= 320);
         // The oldest go when there is no more room.
         let many = vec![one; 80];
-        assert!(draw(Some("12 viewers"), &many).unwrap().height <= 320);
+        assert!(draw(Some(line), &many).unwrap().height <= 320);
         // Rounded corners; the background is see-through.
         assert_eq!(small.rgba[3], 0);
         let middle = (small.width as usize / 2) * 4 + 3;

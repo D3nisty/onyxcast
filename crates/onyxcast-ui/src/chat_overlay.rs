@@ -349,11 +349,22 @@ pub(crate) fn desk_at(
     (at(across, width, wide), at(down, height, tall))
 }
 
+/// A line that stays.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Heading<'a> {
+    pub text: &'a str,
+    /// How full the bar below it is, 0 to 1.
+    pub bar: Option<f32>,
+}
+
+/// What is there already on that bar.
+const BAR: [u8; 3] = [167, 139, 250];
+
 /// A part of the in-game overlay while the user arranges it.
 pub(crate) struct Sample<'a> {
     /// On a plate in the corner.
     pub name: Option<&'a str>,
-    pub heading: Option<&'a str>,
+    pub heading: Option<Heading<'a>>,
     pub messages: &'a [Arc<OverlayMessage>],
     /// How much of the free room is above the messages, 0 to 1.
     pub rest: f32,
@@ -421,7 +432,7 @@ impl Painter {
     pub(crate) fn draw_fitting(
         &mut self,
         style: &Style,
-        heading: Option<&str>,
+        heading: Option<Heading<'_>>,
         messages: &[Arc<OverlayMessage>],
         now: Instant,
         started: Instant,
@@ -444,17 +455,31 @@ impl Painter {
         let alpha = f32::from(a) / 255.0 * strength;
         canvas.rounded(all, style.font_px * 0.5, [r, g, b], alpha);
         if let Some(heading) = heading {
-            let px = style.font_px;
-            let text = (self.glyphs).fit(heading, true, px, style.width as f32 - 2.0 * room.pad);
-            let [r, g, b, _] = rgba(style.text);
-            let line = (room.pad, room.pad, room.line);
-            let color = [r, g, b];
-            self.draw_text(&mut canvas, &text, true, px, line, color, 1.0, style.shadow);
+            self.draw_heading(&mut canvas, style, heading);
         }
         // From the bottom: of a message that is too tall, the end shows.
         let top = height as f32 - room.pad - room.height(&placed);
         let animated = self.paint(&mut canvas, style, &placed, top, now, started);
         (Some(canvas.into_frame()), moving || animated)
+    }
+
+    fn draw_heading(&mut self, canvas: &mut Canvas, style: &Style, heading: Heading<'_>) {
+        let (room, px) = (Room::of(style), style.font_px);
+        let wide = style.width as f32 - 2.0 * room.pad;
+        let text = self.glyphs.fit(heading.text, true, px, wide);
+        let [r, g, b, _] = rgba(style.text);
+        let line = (room.pad, room.pad, room.line);
+        self.draw_text(canvas, &text, true, px, line, [r, g, b], 1.0, style.shadow);
+        if let Some(full) = heading.bar {
+            let thick = (px * 0.18).max(2.0);
+            let y = room.pad * 1.5 + room.line - thick / 2.0;
+            canvas.rounded((room.pad, y, wide, thick), thick / 2.0, [255; 3], 0.25);
+            let there = wide * full.clamp(0.0, 1.0);
+            if there > 0.0 {
+                let there = there.max(thick);
+                canvas.rounded((room.pad, y, there, thick), thick / 2.0, BAR, 1.0);
+            }
+        }
     }
 
     /// A box in its whole size, with a frame.
@@ -469,10 +494,7 @@ impl Painter {
         let alpha = (f32::from(a) / 255.0).max(0.4);
         canvas.rounded(all, px * 0.5, [r, g, b], alpha);
         if let Some(heading) = sample.heading {
-            let text = self.glyphs.fit(heading, true, px, width - 2.0 * room.pad);
-            let [r, g, b, _] = rgba(style.text);
-            let line = (room.pad, room.pad, room.line);
-            self.draw_text(&mut canvas, &text, true, px, line, [r, g, b], 1.0, true);
+            self.draw_heading(&mut canvas, style, heading);
         }
         let name_px = px * 0.85;
         let plate = name_px * 1.7;
