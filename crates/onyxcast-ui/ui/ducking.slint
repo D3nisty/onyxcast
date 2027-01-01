@@ -2,7 +2,7 @@
 // the row that sets it, and the sign in the channel's header while it is on.
 
 import { Theme } from "theme.slint";
-import { Icons, Slider, Toggle } from "widgets.slint";
+import { Icons, Slider, Toggle, TipText } from "widgets.slint";
 
 // Shown while a channel makes room for the voice: a speech bubble, and by
 // how much beside it where there is `room`.
@@ -33,22 +33,8 @@ export component DuckingSign inherits Rectangle {
         }
     }
     Tooltip {
-        Rectangle {
-            background: Theme.bg-raised;
-            border-radius: Theme.radius-sm;
-            border-width: Theme.hairline;
-            border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.space-xs + 2px;
-                Text {
-                    text: root.tip;
-                    color: Theme.fg-primary;
-                    font-family: Theme.family-ui;
-                    font-size: Theme.size-sm;
-                    max-width: 280px;
-                    wrap: word-wrap;
-                }
-            }
+        TipText {
+            text: root.tip;
         }
     }
 }

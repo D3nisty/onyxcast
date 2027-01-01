@@ -2,7 +2,7 @@
 // and the sign in the channel's header while it is on), and its balance.
 
 import { Theme } from "theme.slint";
-import { Button, HotkeyField, Icons, Slider } from "widgets.slint";
+import { Button, HotkeyField, Icons, Slider, TipText } from "widgets.slint";
 import { SyncedField } from "properties.slint";
 
 // Shown while a key decides if a channel is heard: a keyboard, and the key
@@ -39,22 +39,8 @@ export component PushSign inherits Rectangle {
         }
     }
     Tooltip {
-        Rectangle {
-            background: Theme.bg-raised;
-            border-radius: Theme.radius-sm;
-            border-width: Theme.hairline;
-            border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.space-xs + 2px;
-                Text {
-                    text: root.tip;
-                    color: Theme.fg-primary;
-                    font-family: Theme.family-ui;
-                    font-size: Theme.size-sm;
-                    max-width: 280px;
-                    wrap: word-wrap;
-                }
-            }
+        TipText {
+            text: root.tip;
         }
     }
 }

@@ -138,6 +138,7 @@ fn look(name: &str, t: &Tokens) -> ThemeLook {
         accent: slint_color(t.accent),
         border: slint_color(t.border),
         plates: t.panel_plates,
+        frame_share: t.frame_share(),
         first: slint_color(t.kind_picture),
         second: slint_color(t.kind_sound),
         third: slint_color(t.kind_community),

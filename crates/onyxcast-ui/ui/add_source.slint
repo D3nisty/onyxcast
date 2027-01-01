@@ -372,7 +372,7 @@ component Showcase inherits Rectangle {
                 width: parent.height * 0.22;
                 height: self.width;
                 border-radius: self.width / 2;
-                background: #F9E79F;
+                background: #FFF3EC;
             }
             Path {
                 width: parent.width;
@@ -429,7 +429,7 @@ component Showcase inherits Rectangle {
             clip: true;
             for picture[i] in [
                 { sky: #5DADE2, hills: #1E8449 },
-                { sky: #F5B041, hills: #7B241C },
+                { sky: #E8825A, hills: #7B241C },
                 { sky: #5B4B8A, hills: #1B2631 },
                 { sky: #5DADE2, hills: #1E8449 },
             ]: Rectangle {
@@ -649,7 +649,7 @@ component Showcase inherits Rectangle {
             { name: "Mika", ink: #FF7F50, words: 0.6 },
             { name: "Jo", ink: #3DDC84, words: 0.4 },
             { name: "Sam", ink: #5DADE2, words: 0.7 },
-            { name: "Lou", ink: #F4D03F, words: 0.5 },
+            { name: "Lou", ink: #C792FF, words: 0.5 },
         ]: HorizontalLayout {
             property <float> shown: clamp(root.t * 5 - i, 0, 1);
             x: root.w * 0.12;
@@ -1063,7 +1063,7 @@ component Showcase inherits Rectangle {
         // It turns and comes to a stop at the pointer.
         property <length> across: min(root.w, root.h) * 0.78;
         property <float> eased: 1 - pow(1 - clamp(root.t * 1.3, 0, 1), 3);
-        for piece[i] in [#e5484d, #f2994a, #e0b020, #46a758, #3e63dd, #8e4ec6]: Path {
+        for piece[i] in [#e5484d, #f2994a, #e05299, #46a758, #3e63dd, #8e4ec6]: Path {
             x: (root.w - parent.across) / 2;
             y: (root.h - parent.across) / 2;
             width: parent.across;
@@ -1160,7 +1160,7 @@ component Showcase inherits Rectangle {
             background: white.with-alpha(0.12);
         }
         for ball[i] in [
-            { c: #ff4d6d, x: 0.06, y: 0 }, { c: #9146ff, x: 0.38, y: 0 }, { c: #ffc833, x: 0.7, y: 0 },
+            { c: #ff4d6d, x: 0.06, y: 0 }, { c: #9146ff, x: 0.38, y: 0 }, { c: #ff8a3d, x: 0.7, y: 0 },
             { c: #3e8bff, x: 0.22, y: 0.85 }, { c: #ff4d6d, x: 0.54, y: 0.85 }, { c: #9146ff, x: 0.38, y: 1.7 },
         ]: Rectangle {
             property <float> fell: clamp(root.t * 7 - i, 0, 1);

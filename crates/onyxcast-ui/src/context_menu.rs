@@ -88,8 +88,9 @@ pub(crate) mod icon {
     pub(super) const SCREENSHOT: &str = "\u{E722}";
     /// "Headphone": hearing a channel yourself.
     pub(super) const HEADPHONES: &str = "\u{E7F6}";
-    /// "Stopwatch", for a channel's sync offset.
-    pub(super) const SYNC: &str = "\u{E916}";
+    /// "Music info", for a channel's tracks and sync offset.
+    pub(super) const TRACKS: &str = "\u{E8D6}";
+    pub(super) const MIC: &str = "\u{E720}";
     /// A filled circle, as the record button.
     pub(super) const RECORD: &str = "\u{E7C8}";
     /// "Movies", what only the recording has.
@@ -148,8 +149,10 @@ pub(crate) enum Action {
     Mute(AudioId, bool),
     /// Audio monitoring: the streamer hears the channel too.
     Monitor(AudioId, bool),
-    /// Opens the row that sets its sync offset.
+    /// Opens or closes its rows with the tracks, balance and sync offset.
     AudioSync(AudioId),
+    /// The same for a mic's input sensitivity and push-to-talk.
+    AudioGate(AudioId),
     AudioFilters(AudioId),
     AudioProperties(AudioId),
     // OBS's editing extras (`docs/concept.md` §5.1).
@@ -832,8 +835,15 @@ pub(crate) fn scene_menu(id: SceneId, index: usize, count: usize, multiview: boo
 }
 
 /// A mixer channel's menu; `hidden` channels are left out of the mixer.
-pub(crate) fn audio_menu(id: AudioId, muted: bool, monitored: bool, hidden: usize) -> Vec<Entry> {
-    vec![
+/// `gate`: it has an input sensitivity (a mic).
+pub(crate) fn audio_menu(
+    id: AudioId,
+    muted: bool,
+    monitored: bool,
+    gate: bool,
+    hidden: usize,
+) -> Vec<Entry> {
+    let mut entries = vec![
         Entry::new(tr!("Mute"), icon::VOLUME, Action::Mute(id, !muted)).checked(muted),
         Entry::new(
             tr!("Audio monitoring"),
@@ -841,8 +851,12 @@ pub(crate) fn audio_menu(id: AudioId, muted: bool, monitored: bool, hidden: usiz
             Action::Monitor(id, !monitored),
         )
         .checked(monitored),
-        Entry::new(tr!("Sync offset…"), icon::SYNC, Action::AudioSync(id)),
         Entry::separator(),
+        Entry::new(
+            tr!("Tracks, balance and sync offset"),
+            icon::TRACKS,
+            Action::AudioSync(id),
+        ),
         Entry::new(tr!("Filters"), icon::FILTER, Action::AudioFilters(id)),
         Entry::new(
             tr!("Properties"),
@@ -852,7 +866,12 @@ pub(crate) fn audio_menu(id: AudioId, muted: bool, monitored: bool, hidden: usiz
         Entry::separator(),
         Entry::new(tr!("Hide"), icon::HIDE, Action::HideAudio(id)),
         Entry::new(&unhide_label(hidden), icon::VIEW, Action::UnhideAllAudio).enabled(hidden > 0),
-    ]
+    ];
+    if gate {
+        let sensitivity = tr!("Input sensitivity and push-to-talk");
+        entries.insert(4, Entry::new(sensitivity, icon::MIC, Action::AudioGate(id)));
+    }
+    entries
 }
 
 /// "Unhide all", with how many there are.
@@ -1525,8 +1544,9 @@ fn entries_for(shell: &Shell, subject: Subject) -> Option<Vec<Entry>> {
             )
         }
         Subject::Audio(id) => {
-            let state = shell.live.audio_entry(id)?.state;
-            audio_menu(id, state.muted, state.monitor, hidden_audio(shell))
+            let entry = shell.live.audio_entry(id)?;
+            let (state, gate) = (entry.state, entry.gate.is_some());
+            audio_menu(id, state.muted, state.monitor, gate, hidden_audio(shell))
         }
         Subject::Projector(id) => {
             let (placement, on_top) = shell.projectors.state(id)?;
@@ -2206,6 +2226,7 @@ fn run(shell: &Shell, action: Action) {
         Action::Mute(id, on) => send(Command::SetAudioMuted(id, on)),
         Action::Monitor(id, on) => send(Command::SetAudioMonitor(id, on)),
         Action::AudioSync(id) => crate::sync_offset::ask(shell, id),
+        Action::AudioGate(id) => crate::sync_offset::ask_gate(shell, id),
         Action::AudioFilters(id) => crate::filters::open(shell, FilterOwner::Audio(id)),
         Action::AudioProperties(id) => audio_properties(shell, id),
         Action::DuplicateScene(id) => send(Command::DuplicateScene(id)),
@@ -2879,14 +2900,14 @@ mod tests {
 
     #[test]
     fn audio_menu_entries() {
-        let entries = audio_menu(4, true, false, 0);
+        let entries = audio_menu(4, true, false, false, 0);
         assert_eq!(
             labels(&entries),
             [
                 "Mute",
                 "Audio monitoring",
-                "Sync offset…",
                 "",
+                "Tracks, balance and sync offset",
                 "Filters",
                 "Properties",
                 "",
@@ -2897,24 +2918,29 @@ mod tests {
         assert_eq!(entries[0].checked, Some(true));
         assert_eq!(entries[0].action, Some(Action::Mute(4, false)));
         assert_eq!(
-            audio_menu(4, false, false, 0)[0].action,
+            audio_menu(4, false, false, false, 0)[0].action,
             Some(Action::Mute(4, true))
         );
         // Monitoring switches the other way, and is checked while on.
         for on in [false, true] {
-            let entries = audio_menu(4, false, on, 0);
+            let entries = audio_menu(4, false, on, false, 0);
             let monitor = find(&entries, "Audio monitoring");
             assert_eq!(monitor.checked, Some(on));
             assert_eq!(monitor.action, Some(Action::Monitor(4, !on)));
         }
         assert_eq!(
-            find(&entries, "Sync offset…").action,
+            find(&entries, "Tracks, balance and sync offset").action,
             Some(Action::AudioSync(4))
         );
+        // A mic has one more.
+        let mic = audio_menu(4, false, false, true, 0);
+        assert_eq!(mic.len(), entries.len() + 1);
+        assert_eq!(mic[4].label, "Input sensitivity and push-to-talk");
+        assert_eq!(mic[4].action, Some(Action::AudioGate(4)));
         assert_eq!(find(&entries, "Hide").action, Some(Action::HideAudio(4)));
         // Nothing hidden: nothing to bring back.
         assert!(!find(&entries, "Unhide all").enabled);
-        let entries = audio_menu(4, false, false, 2);
+        let entries = audio_menu(4, false, false, false, 2);
         let unhide = find(&entries, "Unhide all (2)");
         assert!(unhide.enabled);
         assert_eq!(unhide.action, Some(Action::UnhideAllAudio));

@@ -200,9 +200,10 @@ component GridEditBox inherits Rectangle {
     border-color: !root.ok ? Theme.live : root.swapping ? Theme.rec : root.held || body.has-hover ? Theme.accent : Theme.accent.with-alpha(0.6);
     // See-through, so the panels underneath show how it will look.
     background: !root.ok ? Theme.live.with-alpha(0.3) : root.swapping ? Theme.rec.with-alpha(0.3) : root.held ? Theme.accent.with-alpha(0.3) : body.has-hover ? Theme.bg-raised.with-alpha(0.75) : Theme.bg-app.with-alpha(0.55);
-    drop-shadow-blur: root.held ? 24px : 0px;
-    drop-shadow-offset-y: root.held ? 8px : 0px;
-    drop-shadow-color: #00000099;
+    drop-shadow-blur: root.held ? Theme.shadow-popup-blur : 0px;
+    drop-shadow-offset-x: root.held ? Theme.shadow-popup-x : 0px;
+    drop-shadow-offset-y: root.held ? Theme.shadow-popup-y : 0px;
+    drop-shadow-color: Theme.shadow-popup-color;
     accessible-role: none;
 
     function begin(x: length, y: length, moving: bool, left: bool, right: bool, top: bool, bottom: bool) {
@@ -435,9 +436,10 @@ component DragGhost inherits Rectangle {
     border-radius: Theme.radius-md;
     border-width: Theme.hairline;
     border-color: root.hot ? Theme.accent : Theme.border;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 8px;
-    drop-shadow-color: #00000099;
+    drop-shadow-blur: Theme.shadow-popup-blur;
+    drop-shadow-offset-x: Theme.shadow-popup-x;
+    drop-shadow-offset-y: Theme.shadow-popup-y;
+    drop-shadow-color: Theme.shadow-popup-color;
     ghost := VerticalLayout {
         padding: Theme.space-sm;
         padding-left: Theme.space-md;
@@ -565,9 +567,10 @@ export component MainWindow inherits Window {
     // Its edge was dragged (edit mode).
     callback shelf-resized(length);
     // The window's logical size changed: Rust refits the UI zoom (zoom.rs).
-    // The window is under 1100 logical pixels wide (zoom.rs): the edit
-    // bar shows its buttons as icons only.
+    // The window is under 1100 logical pixels wide (zoom.rs): Record and Go
+    // live show icons only. Under 1300 the edit bar's buttons do.
     in property <bool> narrow;
+    in property <bool> snug;
     callback size-changed();
     changed width => {
         root.size-changed();
@@ -787,7 +790,7 @@ export component MainWindow inherits Window {
                     if App.editing: edit-bar := Rectangle {
                         // From Rust (zoom.rs), not the layout: the bar's width
                         // comes from its buttons.
-                        property <bool> tight: root.narrow;
+                        property <bool> tight: root.snug;
                         horizontal-stretch: 1;
                         min-width: 0px;
                         clip: true;
@@ -1177,9 +1180,10 @@ export component MainWindow inherits Window {
                             background: root.float-hot ? Theme.accent : Theme.bg-raised;
                             border-width: Theme.hairline;
                             border-color: root.float-hot ? Theme.accent : Theme.border;
-                            drop-shadow-blur: 18px;
-                            drop-shadow-offset-y: 6px;
-                            drop-shadow-color: #00000080;
+                            drop-shadow-blur: Theme.shadow-popup-blur;
+                            drop-shadow-offset-x: Theme.shadow-popup-x;
+                            drop-shadow-offset-y: Theme.shadow-popup-y;
+                            drop-shadow-color: Theme.shadow-popup-color;
                             HorizontalLayout {
                                 alignment: center;
                                 spacing: Theme.space-sm;

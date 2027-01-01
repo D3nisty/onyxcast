@@ -2604,7 +2604,7 @@ fn tab_drop(group: &GroupFrame, anchor: PanelId, x: f32) -> Drop {
     let mut index = group.tabs.tabs.len();
     // Tabs are dragged in edit mode only: closable, with the float button,
     // except in a grid box (which has its own controls).
-    let widths = strip_widths(&group.tabs.tabs, r.width, group.cells.is_none());
+    let widths = strip_widths(&group.tabs, r.width, group.cells.is_none());
     for (i, &width) in widths.iter().enumerate() {
         if x < left + width / 2.0 {
             index = i;
@@ -2626,59 +2626,60 @@ const TAB_INSET: f32 = 5.0;
 const TAB_SPACING: f32 = 2.0;
 
 /// A tab's padding (ui/dock.slint `DockTab`): left and right.
-const TAB_PADDING: f32 = 8.0 + 2.0;
-/// The close button and the spacing before it, in edit mode.
-const TAB_CLOSE: f32 = 21.0 + 2.0;
+const TAB_PADDING: f32 = 8.0 + 8.0;
+/// The close button and the spacing before it, in edit mode, and what it
+/// takes of the padding.
+const TAB_CLOSE: f32 = 21.0 + 2.0 - 6.0;
 /// What a crowded tab keeps of its title: about a letter and the ellipsis.
 const TAB_MIN_TITLE: f32 = 13.0;
+/// A tab's glyph and the spacing after it.
+const TAB_ICON: f32 = 20.0 + 2.0;
+/// A tab that shows only its glyph.
+const TAB_BARE: f32 = 8.0 + 20.0 + 4.0;
 /// The float (or dock) button at the strip's end in edit mode, and the
 /// spacing before it.
 const TAB_FLOAT: f32 = 24.0 + TAB_SPACING;
 
-/// About how wide a tab is drawn when there is room (ui/dock.slint): the
-/// title, padding and, if `closable`, the close button.
+/// About how wide a tab with its title, but without its glyph, is drawn
+/// (ui/dock.slint): the title, padding and, if `closable`, the close button.
 fn tab_width(panel: PanelId, closable: bool) -> f32 {
     let close = if closable { TAB_CLOSE } else { 0.0 };
     panel.title().chars().count() as f32 * 7.3 + TAB_PADDING + close
 }
 
 /// About how wide each tab of a `group_width` wide group is drawn, in edit
-/// mode (`closable`: with close buttons and the float button). As Slint's
-/// layout does it (QA F44): every tab at its natural width while they fit;
-/// else each gives up the same amount, none below its title's minimum, so
-/// every close button and the float button stay inside the group. Close
-/// enough to place the insertion line.
-fn strip_widths(tabs: &[PanelId], group_width: f32, closable: bool) -> Vec<f32> {
-    let natural: Vec<f32> = tabs.iter().map(|&t| tab_width(t, closable)).collect();
-    let close = if closable { TAB_CLOSE } else { 0.0 };
-    let min = TAB_PADDING + TAB_MIN_TITLE + close;
-    let gaps = TAB_SPACING * tabs.len() as f32 + if closable { TAB_FLOAT } else { 0.0 };
+/// mode (`closable`: with close buttons and the float button). As
+/// ui/dock.slint does it (`DockGroup.crowd`): every tab with its glyph and
+/// title while they fit; else the glyph only on the shown tab; else the
+/// others show just their glyph and the shown one gives up some of its
+/// title (QA F44). Close enough to place the insertion line.
+fn strip_widths(group: &Tabs, group_width: f32, closable: bool) -> Vec<f32> {
+    let gaps = TAB_SPACING * group.tabs.len() as f32 + if closable { TAB_FLOAT } else { 0.0 };
     let room = group_width - 2.0 * TAB_INSET - gaps;
-    shrink_evenly(&natural, min, room)
-}
-
-/// `sizes` made to fit `room`: each that can still give some up gives the
-/// same amount, none below `min` (or its own size, if smaller). They may
-/// still not fit when all are at their minimum.
-fn shrink_evenly(sizes: &[f32], min: f32, room: f32) -> Vec<f32> {
-    let floor = |size: f32| size.min(min);
-    let mut out = sizes.to_vec();
-    loop {
-        let excess = out.iter().sum::<f32>() - room;
-        let shrinkable: Vec<usize> = (0..out.len())
-            .filter(|&i| out[i] > floor(sizes[i]) + 0.01)
-            .collect();
-        if excess <= 0.01 || shrinkable.is_empty() {
-            return out;
-        }
-        let most = (shrinkable.iter())
-            .map(|&i| out[i] - floor(sizes[i]))
-            .fold(f32::INFINITY, f32::min);
-        let cut = (excess / shrinkable.len() as f32).min(most);
-        for i in shrinkable {
-            out[i] -= cut;
-        }
+    let with = |width: &dyn Fn(bool, f32) -> f32| -> Vec<f32> {
+        (group.tabs.iter().enumerate())
+            .map(|(i, &tab)| width(i == group.active, tab_width(tab, closable)))
+            .collect()
+    };
+    let fits = |widths: &[f32]| widths.iter().sum::<f32>() <= room;
+    let all = with(&|_, full| full + TAB_ICON);
+    if fits(&all) {
+        return all;
     }
+    let titles = with(&|active, full| full + if active { TAB_ICON } else { 0.0 });
+    if fits(&titles) {
+        return titles;
+    }
+    let close = if closable { TAB_CLOSE } else { 0.0 };
+    let least = TAB_PADDING + TAB_ICON + TAB_MIN_TITLE + close;
+    let others = TAB_BARE * group.tabs.len().saturating_sub(1) as f32;
+    with(&|active, full| {
+        if active {
+            (full + TAB_ICON).min((room - others).max(least))
+        } else {
+            TAB_BARE
+        }
+    })
 }
 
 impl Frame {
@@ -3966,48 +3967,43 @@ mod tests {
     }
 
     #[test]
-    fn crowded_tabs_shrink_evenly_and_keep_their_buttons() {
-        // Room for all: natural widths.
-        assert_eq!(shrink_evenly(&[50.0, 80.0], 30.0, 200.0), vec![50.0, 80.0]);
-        // 30 too many: each gives up 15.
-        assert_eq!(shrink_evenly(&[50.0, 80.0], 30.0, 100.0), vec![35.0, 65.0]);
-        // The short one stops at the minimum; the long one gives up the rest.
-        assert_eq!(shrink_evenly(&[50.0, 80.0], 40.0, 90.0), vec![40.0, 50.0]);
-        // A tab narrower than the minimum keeps its own width.
-        assert_eq!(shrink_evenly(&[20.0, 80.0], 40.0, 70.0), vec![20.0, 50.0]);
-        // No room at all: everything at its minimum, no further.
-        assert_eq!(shrink_evenly(&[50.0, 80.0], 40.0, 10.0), vec![40.0, 40.0]);
+    fn crowded_tabs_show_their_glyph_and_keep_the_buttons() {
+        let group = |active| Tabs {
+            tabs: vec![Transitions, StreamInfo, Activity, Controls],
+            active,
+        };
+        let titles: f32 = (group(0).tabs.iter()).map(|&t| tab_width(t, true)).sum();
+        let gaps = TAB_SPACING * 4.0 + TAB_FLOAT + 2.0 * TAB_INSET;
 
-        // QA F44: four tabs in edit mode in a 245 px column. Their natural
-        // widths don't fit, the shrunk ones and the float button do.
-        let tabs = [Transitions, StreamInfo, Activity, Controls];
-        let natural: f32 = tabs.iter().map(|&t| tab_width(t, true)).sum();
-        let gaps = TAB_SPACING * tabs.len() as f32 + TAB_FLOAT + 2.0 * TAB_INSET;
-        assert!(natural + gaps > 245.0, "{natural}");
-        let widths = strip_widths(&tabs, 245.0, true);
-        let used: f32 = widths.iter().sum::<f32>() + gaps;
-        assert!((used - 245.0).abs() < 0.1, "{widths:?}");
-        let min = TAB_PADDING + TAB_MIN_TITLE + TAB_CLOSE;
-        assert!(widths.iter().all(|&w| w >= min - 0.01), "{widths:?}");
-        // Each tab above the minimum gave up the same amount.
-        let cuts: Vec<f32> = (tabs.iter().zip(&widths))
-            .filter(|&(_, &w)| w > min + 0.01)
-            .map(|(&t, &w)| tab_width(t, true) - w)
-            .collect();
-        assert!(
-            cuts.windows(2).all(|c| (c[0] - c[1]).abs() < 0.01),
-            "{cuts:?}"
-        );
-        // At the minimum group width a crowded strip can't fit, but no tab
-        // goes below its minimum.
-        let widths = strip_widths(&tabs, MIN_GROUP, true);
-        assert!(widths.iter().all(|&w| (w - min).abs() < 0.01), "{widths:?}");
-        // Outside edit mode or in a grid box: no close or float buttons.
+        // Room for all: glyph and title.
+        let widths = strip_widths(&group(1), titles + 4.0 * TAB_ICON + gaps, true);
+        assert_eq!(widths[0], tab_width(Transitions, true) + TAB_ICON);
+        assert_eq!(widths[1], tab_width(StreamInfo, true) + TAB_ICON);
+        // A little less: only the shown tab keeps its glyph.
+        let widths = strip_widths(&group(1), titles + TAB_ICON + gaps, true);
+        assert_eq!(widths[0], tab_width(Transitions, true));
+        assert_eq!(widths[1], tab_width(StreamInfo, true) + TAB_ICON);
+
+        // QA F44: in edit mode in a 245 px column they don't fit, so the
+        // others show their glyph, and the float button stays inside.
+        assert!(titles + gaps > 245.0, "{titles}");
+        for active in 0..4 {
+            let widths = strip_widths(&group(active), 245.0, true);
+            let used: f32 = widths.iter().sum::<f32>() + gaps;
+            assert!(used < 245.1, "{widths:?}");
+            for (i, width) in widths.iter().enumerate() {
+                assert_eq!(*width == TAB_BARE, i != active, "{widths:?}");
+            }
+        }
+        // At the minimum group width it can't fit, but the shown tab keeps
+        // a letter of its title and its close button.
+        let widths = strip_widths(&group(0), MIN_GROUP, true);
+        assert!(widths[0] >= TAB_PADDING + TAB_ICON + TAB_MIN_TITLE + TAB_CLOSE - 0.01);
+        // In a grid box: no close or float buttons.
         assert_eq!(
-            strip_widths(&[Scenes], 400.0, false),
-            vec![tab_width(Scenes, false)]
+            strip_widths(&Tabs::new([Scenes]), 400.0, false),
+            vec![tab_width(Scenes, false) + TAB_ICON]
         );
-        assert!(tab_width(Scenes, true) - tab_width(Scenes, false) == TAB_CLOSE);
     }
 
     #[test]

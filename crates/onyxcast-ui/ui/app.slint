@@ -1347,6 +1347,7 @@ export global App {
     // A channel's sync offset asked for from its context menu, likewise.
     in property <int> sync-request-id: -1;
     in property <int> sync-request-count;
+    in property <int> gate-request-count;
     // Names by id, for renaming.
     callback scene-name(int) -> string;
     callback source-name(int) -> string;

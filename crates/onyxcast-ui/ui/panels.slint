@@ -4,7 +4,7 @@
 
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Chip, GateRow, Icons, Os, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, Toggle, TrackButtons } from "widgets.slint";
+import { Button, Chip, GateRow, Icons, Os, ListFrame, ListRow, MeterBar, Panel, Slider, TextField, TipText, Toggle, TrackButtons } from "widgets.slint";
 import { Choice, SyncedField } from "properties.slint";
 import { PreviewArea } from "preview_area.slint";
 import { HistoryButton } from "undo.slint";
@@ -711,76 +711,92 @@ component SceneCards inherits Rectangle {
     }
 }
 
-// The buttons below the scenes.
+// The buttons below the scenes: one row, as the Sources panel has it. Too
+// narrow for all, it shows a page of them and "More", which turns to the
+// next page (and from the last back to the first).
 component SceneButtons inherits HorizontalLayout {
     in property <bool> engine-ready;
     in property <int> current-scene;
     in property <bool> removable;
+    // The width there is for them.
+    in property <length> room;
     callback add();
     callback rename();
     callback remove();
 
+    // 0 Add, 1 Rename, 2 Remove, 3 cards or list, 4 automatic switching,
+    // 5 its rules, 6 overlay designs.
+    property <int> count: 7;
+    property <int> slots: max(2, floor((root.room + Theme.space-xs) / (Theme.control-height + Theme.space-xs)));
+    property <bool> roomy: root.count <= root.slots;
+    property <int> per-page: root.roomy ? root.count : root.slots - 1;
+    property <int> pages: root.roomy ? 1 : ceil(root.count / root.per-page);
+    property <int> page;
+    property <int> shown-page: min(root.page, root.pages - 1);
+    // The last page is as full as the others, so "More" stays in its place.
+    property <int> first: min(root.shown-page * root.per-page, root.count - root.per-page);
+
+    pure function action-text(a: int) -> string {
+        if a == 0 { return @tr("Add"); }
+        if a == 1 { return @tr("Rename"); }
+        if a == 2 { return @tr("Remove"); }
+        if a == 3 { return App.scene-list ? @tr("Show the scenes as cards") : @tr("Show the scenes as a list"); }
+        if a == 4 { return @tr("Switch scenes automatically"); }
+        if a == 5 { return @tr("Rules for automatic scene switching"); }
+        @tr("Overlay designs: finished scenes in one look")
+    }
+    pure function action-icon(a: int) -> string {
+        if a == 0 { return Icons.add; }
+        if a == 1 { return Icons.rename; }
+        if a == 2 { return Icons.remove; }
+        if a == 3 { return App.scene-list ? Icons.grid : Icons.menu; }
+        if a == 4 { return Icons.switcher; }
+        if a == 5 { return Icons.rules; }
+        Icons.theme
+    }
+    pure function action-enabled(a: int) -> bool {
+        if a == 1 { return root.engine-ready && root.current-scene >= 0; }
+        if a == 2 { return root.engine-ready && root.removable; }
+        a == 3 || root.engine-ready
+    }
+    function run(a: int) {
+        if a == 0 {
+            root.add();
+        } else if a == 1 {
+            root.rename();
+        } else if a == 2 {
+            root.remove();
+        } else if a == 3 {
+            App.set-scene-list(!App.scene-list);
+        } else if a == 4 {
+            App.set-switcher(!App.switcher-on);
+        } else if a == 5 {
+            App.show-switcher();
+        } else {
+            App.show-overlays();
+        }
+    }
+
     spacing: Theme.space-xs;
     alignment: start;
-    Button {
-        text: @tr("Add");
-        icon: Icons.add;
-        enabled: root.engine-ready;
+    for i in min(root.per-page, root.count - root.first): Button {
+        property <int> action: root.first + i;
+        text: root.action-text(self.action);
+        icon: root.action-icon(self.action);
+        toggle: self.action == 4;
+        checked: self.action == 4 && App.switcher-on;
+        enabled: root.action-enabled(self.action);
         clicked => {
-            root.add();
+            root.run(self.action);
         }
     }
-    Button {
-        text: @tr("Rename");
-        icon: Icons.rename;
-        enabled: root.engine-ready && root.current-scene >= 0;
+    if !root.roomy: Button {
+        property <bool> last: root.shown-page >= root.pages - 1;
+        text: self.last ? @tr("Back to the first actions") : @tr("More actions");
+        icon: Icons.more;
+        checked: root.shown-page > 0;
         clicked => {
-            root.rename();
-        }
-    }
-    Button {
-        text: @tr("Remove");
-        icon: Icons.remove;
-        enabled: root.engine-ready && root.removable;
-        clicked => {
-            root.remove();
-        }
-    }
-    Button {
-        text: App.scene-list ? @tr("Show the scenes as cards") : @tr("Show the scenes as a list");
-        tooltip: self.text;
-        icon: App.scene-list ? Icons.grid : Icons.menu;
-        clicked => {
-            App.set-scene-list(!App.scene-list);
-        }
-    }
-    Button {
-        text: @tr("Switch scenes automatically");
-        tooltip: @tr("Switch scenes automatically");
-        icon: Icons.switcher;
-        toggle: true;
-        checked: App.switcher-on;
-        enabled: root.engine-ready;
-        clicked => {
-            App.set-switcher(!App.switcher-on);
-        }
-    }
-    Button {
-        text: @tr("Rules for automatic scene switching");
-        tooltip: @tr("Rules for automatic scene switching");
-        icon: Icons.rules;
-        enabled: root.engine-ready;
-        clicked => {
-            App.show-switcher();
-        }
-    }
-    Button {
-        text: @tr("Overlay designs: finished scenes in one look");
-        tooltip: self.text;
-        icon: Icons.theme;
-        enabled: root.engine-ready;
-        clicked => {
-            App.show-overlays();
+            root.page = self.last ? 0 : root.shown-page + 1;
         }
     }
 }
@@ -897,6 +913,7 @@ export component ScenesPanel inherits Panel {
             engine-ready: root.engine-ready;
             current-scene: root.current-scene;
             removable: root.scenes.length > 1;
+            room: root.width - 2 * Theme.space-sm;
             add => {
                 root.add-scene();
             }
@@ -1143,7 +1160,8 @@ export component SourcesPanel inherits Panel {
     property <int> pages: root.roomy ? 1 : ceil(root.actions.length / root.per-page);
     property <int> page;
     property <int> shown-page: min(root.page, root.pages - 1);
-    property <int> first: root.shown-page * root.per-page;
+    // The last page is as full as the others, so "More" stays in its place.
+    property <int> first: min(root.shown-page * root.per-page, root.actions.length - root.per-page);
     changed selected-source => {
         root.page = 0;
     }
@@ -1692,9 +1710,11 @@ export component MixerPanel inherits Panel {
     callback set-push-delay(int, string);
     callback set-ducking(int, bool, int);
     // The sync offset asked for elsewhere (the context menu): the channel's
-    // row opens when the count changes.
+    // row opens (or closes) when the count changes.
     in property <int> sync-request-id: -1;
     in property <int> sync-request-count;
+    // The same for its input sensitivity.
+    in property <int> gate-request-count;
     // A right-click on a channel, at x, y in logical pixels of the window.
     callback channel-menu(int, length, length);
     // Hidden channels (OBS's "Hide") stay in `audio`, so rows keep their
@@ -1710,6 +1730,9 @@ export component MixerPanel inherits Panel {
     // Too low for a whole channel: each gets one line and one meter, and the
     // loudness gives them its room.
     property <bool> low: root.height < 110px;
+    // Too narrow for a channel's buttons beside its slider: they are in its
+    // menu instead, and a button opens that.
+    property <bool> tight: root.columns == 1 && (root.width - 40px) * (root.low ? 0.7 : 1) < 60px + 4 * (Theme.control-height + 4px);
     property <bool> loud-alone: root.loud-open && App.loud-shown && root.height < 420px;
 
     title: @tr("MIXER");
@@ -1754,13 +1777,32 @@ export component MixerPanel inherits Panel {
                             property <int> sync-request: root.sync-request-count;
                             changed sync-request => {
                                 if root.sync-request-id == channel.id {
-                                    sync-focus = root.sync-request-count;
+                                    sync-focus = show-tracks ? 0 : root.sync-request-count;
                                     channel-box.reveal = !show-tracks;
-                                    show-tracks = true;
+                                    show-tracks = !show-tracks;
                                 }
                             }
                             // The mic button shows the input sensitivity row.
                             property <bool> show-gate;
+                            // The menu's entry does the same.
+                            property <int> gate-request: root.gate-request-count;
+                            changed gate-request => {
+                                if root.sync-request-id == channel.id && channel.gate-mode >= 0 {
+                                    toggle-gate();
+                                }
+                            }
+                            function toggle-gate() {
+                                if show-gate || channel.listening {
+                                    // Closing the row stops "Hear yourself".
+                                    show-gate = false;
+                                    if channel.listening {
+                                        root.set-listen(channel.id, false);
+                                    }
+                                } else {
+                                    channel-box.reveal = true;
+                                    show-gate = true;
+                                }
+                            }
                             padding: root.low ? 2px : Theme.space-xs;
                             spacing: root.low ? 2px : Theme.space-xs;
                             if !root.low: HorizontalLayout {
@@ -1788,22 +1830,8 @@ export component MixerPanel inherits Panel {
                                         accessible-role: none;
                                     }
                                     Tooltip {
-                                        Rectangle {
-                                            background: Theme.bg-raised;
-                                            border-radius: Theme.radius-sm;
-                                            border-width: Theme.hairline;
-                                            border-color: Theme.border;
-                                            VerticalLayout {
-                                                padding: Theme.space-xs + 2px;
-                                                Text {
-                                                    text: tip;
-                                                    color: Theme.fg-primary;
-                                                    font-family: Theme.family-ui;
-                                                    font-size: Theme.size-sm;
-                                                    max-width: 280px;
-                                                    wrap: word-wrap;
-                                                }
-                                            }
+                                        TipText {
+                                            text: tip;
                                         }
                                     }
                                 }
@@ -1871,14 +1899,22 @@ export component MixerPanel inherits Panel {
                                         root.set-muted(channel.id, !channel.muted);
                                     }
                                 }
-                                Button {
+                                if root.tight: Button {
+                                    text: @tr("More for {}", channel.name);
+                                    icon: Icons.more;
+                                    checked: show-tracks || show-gate || channel.listening;
+                                    clicked => {
+                                        root.channel-menu(channel.id, self.absolute-position.x, self.absolute-position.y + self.height);
+                                    }
+                                }
+                                if !root.tight: Button {
                                     text: @tr("Filters for {}", channel.name);
                                     icon: Icons.filter;
                                     clicked => {
                                         root.show-filters(channel.id);
                                     }
                                 }
-                                Button {
+                                if !root.tight: Button {
                                     text: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset of {}", channel.name) : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking of {}", channel.name) : @tr("Tracks, balance, sync offset and push-to-talk of {}", channel.name);
                                     tooltip: channel.gate-mode >= 0 ? @tr("Tracks, balance and sync offset") : channel.ducking >= 0 ? @tr("Tracks, balance, sync offset, push-to-talk and ducking") : @tr("Tracks, balance, sync offset and push-to-talk");
                                     icon: Icons.tracks;
@@ -1890,7 +1926,7 @@ export component MixerPanel inherits Panel {
                                         show-tracks = !show-tracks;
                                     }
                                 }
-                                if channel.gate-mode >= 0: Button {
+                                if !root.tight && channel.gate-mode >= 0: Button {
                                     text: @tr("Input sensitivity and push-to-talk of {}", channel.name);
                                     tooltip: @tr("Input sensitivity and push-to-talk");
                                     icon: Icons.mic;
@@ -1899,16 +1935,7 @@ export component MixerPanel inherits Panel {
                                     // gate was on, it no longer told).
                                     checked: show-gate || channel.listening;
                                     clicked => {
-                                        if show-gate || channel.listening {
-                                            // Closing the row stops "Hear yourself".
-                                            show-gate = false;
-                                            if channel.listening {
-                                                root.set-listen(channel.id, false);
-                                            }
-                                        } else {
-                                            channel-box.reveal = true;
-                                            show-gate = true;
-                                        }
+                                        toggle-gate();
                                     }
                                 }
                             }
@@ -2786,6 +2813,7 @@ export component PanelContent inherits Rectangle {
         }
         sync-request-id: App.sync-request-id;
         sync-request-count: App.sync-request-count;
+            gate-request-count: App.gate-request-count;
         channel-menu(id, mx, my) => {
             App.audio-menu(id, mx, my);
         }

@@ -26,8 +26,10 @@ use crate::MainWindow;
 const DESIGN: (f32, f32) = (1280.0, 820.0);
 /// The main window's smallest logical size (ui/main.slint).
 const SMALLEST: (f32, f32) = (640.0, 420.0);
-/// Narrower than this (logical pixels), the edit bar shows icons only.
+/// Narrower than this (logical pixels), Record and Go live show icons only.
 const NARROW: f32 = 1100.0;
+/// The same for the edit bar, whose buttons need more room beside them.
+const SNUG: f32 = 1300.0;
 /// The smallest zoom: below it text gets hard to read, so panels clip instead.
 const MIN_ZOOM: f32 = 0.6;
 
@@ -237,7 +239,9 @@ fn fit(main: &MainWindow, state: &Cell<Zoom>, need: Option<(f32, f32)>) {
     if (target - zoom.applied).abs() > 1e-3 {
         theme.set_hairline(hairline(target));
     }
-    main.set_narrow((size.width as f32) / target < NARROW);
+    let width = (size.width as f32) / target;
+    main.set_narrow(width < NARROW);
+    main.set_snug(width < SNUG);
     zoom.applied = target;
     state.set(zoom);
 }

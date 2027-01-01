@@ -326,8 +326,10 @@ component PanelRow inherits Rectangle {
             border-radius: Theme.radius-md;
             border-width: Theme.hairline;
             border-color: Theme.border;
-            drop-shadow-blur: 16px;
-            drop-shadow-color: #00000080;
+            drop-shadow-blur: Theme.shadow-popup-blur;
+            drop-shadow-offset-x: Theme.shadow-popup-x;
+            drop-shadow-offset-y: Theme.shadow-popup-y;
+            drop-shadow-color: Theme.shadow-popup-color;
             VerticalLayout {
                 padding: Theme.space-xs;
                 // Each entry reports first and closes the menu after:
@@ -556,9 +558,10 @@ export component Sidebar inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: Theme.hairline;
     border-color: Theme.accent.with-alpha(0.5);
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: #000000a0;
+    drop-shadow-blur: Theme.shadow-popup-blur;
+    drop-shadow-offset-x: Theme.shadow-popup-x;
+    drop-shadow-offset-y: Theme.shadow-popup-y;
+    drop-shadow-color: Theme.shadow-popup-color;
     clip: true;
 
     // Folded, it is gone: the top bar's Panel library button opens it again.

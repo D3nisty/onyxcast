@@ -3,7 +3,7 @@
 // channel's header while there is one, and the row that sets it.
 
 import { Theme } from "theme.slint";
-import { Button, Icons } from "widgets.slint";
+import { Button, Icons, TipText } from "widgets.slint";
 import { SyncedField } from "properties.slint";
 
 // Shown while a channel has an offset: a stopwatch, and the time beside it
@@ -36,22 +36,8 @@ export component SyncSign inherits Rectangle {
         }
     }
     Tooltip {
-        Rectangle {
-            background: Theme.bg-raised;
-            border-radius: Theme.radius-sm;
-            border-width: Theme.hairline;
-            border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.space-xs + 2px;
-                Text {
-                    text: root.tip;
-                    color: Theme.fg-primary;
-                    font-family: Theme.family-ui;
-                    font-size: Theme.size-sm;
-                    max-width: 280px;
-                    wrap: word-wrap;
-                }
-            }
+        TipText {
+            text: root.tip;
         }
     }
 }

@@ -5,7 +5,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Icons, Panel, Slider, TextField, Toggle } from "widgets.slint";
+import { Button, Icons, Panel, Slider, TextField, Toggle, TipText } from "widgets.slint";
 import { Heading, Hint, Label, Problem } from "acts.slint";
 import { App, SoundRow } from "app.slint";
 
@@ -95,22 +95,8 @@ component Pad inherits Rectangle {
     }
     // The whole name, where the button cuts it short.
     if label.preferred-width > label.width + 0.5px: Tooltip {
-        Rectangle {
-            background: Theme.bg-raised;
-            border-radius: Theme.radius-sm;
-            border-width: Theme.hairline;
-            border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.space-xs + 2px;
-                Text {
-                    text: root.item.name;
-                    color: Theme.fg-primary;
-                    font-family: Theme.family-ui;
-                    font-size: Theme.size-sm;
-                    max-width: 280px;
-                    wrap: word-wrap;
-                }
-            }
+        TipText {
+            text: root.item.name;
         }
     }
 }

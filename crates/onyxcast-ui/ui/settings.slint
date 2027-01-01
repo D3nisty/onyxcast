@@ -81,6 +81,8 @@ export struct ThemeLook {
     border: color,
     // The plates' colours of three panels, or their text colour without.
     plates: bool,
+    // How much of a plate's colour its panel's frame shows.
+    frame-share: float,
     first: color,
     second: color,
     third: color,
@@ -250,7 +252,7 @@ component LookPanel inherits Rectangle {
     background: root.look.panel;
     border-radius: min(5px, root.look.corner / 2);
     border-width: max(1px, Theme.hairline);
-    border-color: root.look.plates ? root.tint.mix(root.look.panel, 0.45) : root.look.border;
+    border-color: root.look.plates ? root.tint.mix(root.look.panel, max(0.45, root.look.frame-share)) : root.look.border;
     Rectangle {
         x: root.look.plates ? 0px : 5px;
         y: root.look.plates ? 0px : 5px;

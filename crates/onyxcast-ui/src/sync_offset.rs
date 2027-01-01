@@ -54,17 +54,30 @@ pub(crate) fn bind(app: &App) {
     });
 }
 
-/// Opens the channel's row in the mixer with the cursor in the field (its
-/// context menu's entry).
+/// Opens the channel's row in the mixer with the cursor in the field, or
+/// closes it (its context menu's entry).
 pub(crate) fn ask(shell: &Shell, id: AudioId) {
     let Ok(id) = i32::try_from(id) else { return };
-    let count = shell.main.global::<App>().get_sync_request_count();
-    // Never 0, which stands for "not asked".
-    let count = count.checked_add(1).unwrap_or(1);
+    let count = next(shell.main.global::<App>().get_sync_request_count());
     shell.each_app(|app| {
         app.set_sync_request_id(id);
         app.set_sync_request_count(count);
     });
+}
+
+/// The same for a mic's input sensitivity and push-to-talk.
+pub(crate) fn ask_gate(shell: &Shell, id: AudioId) {
+    let Ok(id) = i32::try_from(id) else { return };
+    let count = next(shell.main.global::<App>().get_gate_request_count());
+    shell.each_app(|app| {
+        app.set_sync_request_id(id);
+        app.set_gate_request_count(count);
+    });
+}
+
+/// The next request's number: never 0, which stands for "not asked".
+fn next(count: i32) -> i32 {
+    count.checked_add(1).unwrap_or(1)
 }
 
 #[cfg(test)]

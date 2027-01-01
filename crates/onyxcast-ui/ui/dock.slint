@@ -3,7 +3,7 @@
 // (src/dock.rs); these only draw and report what the user does.
 
 import { Theme } from "theme.slint";
-import { Button, Icons } from "widgets.slint";
+import { Button, Icons, TipText } from "widgets.slint";
 import { App, PanelKind, PanelRef, TabItem } from "app.slint";
 import { PanelContent } from "panels.slint";
 import { PanelIcons } from "sidebar.slint";
@@ -40,6 +40,11 @@ component HeaderButton inherits Rectangle {
         vertical-alignment: center;
         accessible-role: none;
     }
+    Tooltip {
+        TipText {
+            text: root.label;
+        }
+    }
 }
 
 // One tab. Pressing it shows its panel. In edit mode dragging it moves the
@@ -55,6 +60,8 @@ component DockTab inherits Rectangle {
     in property <color> on-tint;
     in property <string> icon;
     in property <bool> first;
+    // How crowded the strip is (`DockGroup.crowd`).
+    in property <int> crowd;
     callback activate();
     callback close();
     // x, y: the pointer in window coordinates.
@@ -66,6 +73,9 @@ component DockTab inherits Rectangle {
 
     height: Theme.row-height;
     property <bool> plate: Theme.plates && root.active;
+    // Its glyph alone. The shown tab keeps its title.
+    property <bool> bare: root.crowd == 2 && !root.active;
+    property <bool> with-icon: root.crowd != 1 || root.active;
     property <color> text-color: root.plate ? root.on-tint : Theme.plates ? root.tint : root.active ? Theme.fg-primary : Theme.fg-muted;
 
     border-top-left-radius: !root.plate ? Theme.radius-sm : root.first ? Theme.radius-lg - 2px : 0px;
@@ -110,28 +120,28 @@ component DockTab inherits Rectangle {
         }
     }
 
-    // Its natural width, but in a crowded strip every tab gives up the same
-    // amount of its title (which elides), never its close button, so each
-    // tab and the group's float button stay reachable (QA F44). dock.rs
-    // (`strip_widths`) follows this to place the drop line between tabs.
+    // Its natural width. In a crowded strip the others show only their
+    // glyph (a click shows the tab, with its title and close button) and the
+    // shown one gives up some of its title, so each tab and the group's
+    // float button stay reachable (QA F44). dock.rs (`strip_widths`) follows
+    // this to place the drop line between tabs.
     horizontal-stretch: 0;
 
     HorizontalLayout {
         padding-left: Theme.space-sm;
         // Room at the plate's end; the close button brings its own.
-        padding-right: root.plate && !root.closable ? Theme.space-md : 2px;
+        padding-right: root.bare ? Theme.space-xs : root.closable ? 2px : root.plate ? Theme.space-md : Theme.space-sm;
         spacing: 2px;
-        // Not in edit mode, where dock.rs reckons with the title alone.
-        if root.plate && !App.editing: Text {
+        if root.with-icon: Text {
             width: Theme.size-md + 7px;
             text: root.icon;
             font-family: Theme.family-icon;
-            color: root.on-tint;
+            color: root.text-color;
             font-size: Theme.size-md;
             vertical-alignment: center;
             accessible-role: none;
         }
-        Text {
+        if !root.bare: Text {
             // About a letter and the ellipsis stay.
             min-width: Theme.size-md;
             horizontal-stretch: 1;
@@ -143,9 +153,8 @@ component DockTab inherits Rectangle {
             overflow: elide;
             accessible-role: none;
         }
-        close := Rectangle {
-            visible: root.closable;
-            width: root.closable ? Theme.size-md + 8px : 0px;
+        if root.closable && !root.bare: close := Rectangle {
+            width: Theme.size-md + 8px;
             height: self.width;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.radius-sm;
@@ -158,7 +167,6 @@ component DockTab inherits Rectangle {
                 root.close();
             }
             close-touch := TouchArea {
-                enabled: root.closable;
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
                     root.close();
@@ -183,6 +191,11 @@ component DockTab inherits Rectangle {
         height: 2px;
         border-radius: 1px;
         background: root.active && !Theme.plates ? Theme.accent : transparent;
+    }
+    if root.bare || root.preferred-width > root.width + 0.5px: Tooltip {
+        TipText {
+            text: root.text;
+        }
     }
 }
 
@@ -210,6 +223,31 @@ export component DockGroup inherits Rectangle {
     // Not while arranging: the header has other buttons then.
     property <bool> merged: Theme.plates && !App.editing && !root.boxed && root.tabs.length == 1 && root.active-panel.kind == PanelKind.preview && root.width >= 480px;
 
+    // How crowded the strip is: 0, every tab has room for its glyph and
+    // title; 1, for the titles; 2, only the shown tab's. dock.rs (`strip_widths`)
+    // reckons the same way.
+    property <bool> closable: App.editing && !root.boxed;
+    property <length> glyph: Theme.size-md + 9px;
+    property <length> tail: root.closable || (!App.editing && root.active-panel.kind == PanelKind.browser) ? Theme.row-height - 2px
+        : !App.editing && root.active-panel.kind == PanelKind.activity && App.activity.length > 0 ? Theme.control-height + 2px : 0px;
+    property <length> needed: titles.preferred-width + root.tail + root.glyph
+        + root.tabs.length * (Theme.space-sm + 2px + (root.closable ? Theme.size-md + 14px : Theme.space-sm)) + (root.closable ? 0px : Theme.space-md - Theme.space-sm);
+    property <length> strip: root.width - 2 * root.frame - Theme.space-xs - (Theme.plates ? 0px : Theme.space-xs);
+    property <int> crowd: root.needed + (root.tabs.length - 1) * root.glyph <= root.strip ? 0 : root.needed <= root.strip ? 1 : 2;
+
+    // How wide the titles are, to tell.
+    titles := HorizontalLayout {
+        width: 0px;
+        height: 0px;
+        visible: false;
+        for tab[i] in root.tabs: Text {
+            text: tab.title;
+            font-size: Theme.size-md;
+            font-weight: i == root.active ? 700 : 500;
+            accessible-role: none;
+        }
+    }
+
     background: Theme.bg-panel;
     border-radius: Theme.radius-lg;
     border-width: Theme.plates ? 2px : Theme.hairline;
@@ -233,7 +271,8 @@ export component DockGroup inherits Rectangle {
                 icon: PanelIcons.of(tab.panel.kind);
                 first: i == 0;
                 active: i == root.active;
-                closable: App.editing && !root.boxed;
+                closable: root.closable;
+                crowd: root.crowd;
                 activate => {
                     root.activate(i);
                 }
@@ -261,7 +300,6 @@ export component DockGroup inherits Rectangle {
                     icon: Icons.remove;
                     icon-size: Theme.size-sm + 1px;
                     text: @tr("Clear");
-                    tooltip: self.text;
                     clicked => {
                         App.clear-activity();
                     }
@@ -279,7 +317,7 @@ export component DockGroup inherits Rectangle {
                     }
                 }
             }
-            if App.editing && !root.boxed: VerticalLayout {
+            if root.closable: VerticalLayout {
                 alignment: center;
                 // It floats (or docks) the whole group: named after the
                 // group when it has more than one tab (QA N20).

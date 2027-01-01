@@ -157,6 +157,27 @@ export global Icons {
     out property <string> rules: "\u{E9D5}";
 }
 
+// What a tooltip shows: some text in a small box.
+export component TipText inherits Rectangle {
+    in property <string> text;
+
+    background: Theme.bg-raised;
+    border-radius: Theme.radius-sm;
+    border-width: Theme.hairline;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: Theme.space-xs + 2px;
+        Text {
+            text: root.text;
+            color: Theme.fg-primary;
+            font-family: Theme.family-ui;
+            font-size: Theme.size-sm;
+            max-width: 280px;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component Button inherits Rectangle {
     in property <string> text;
     // The whole label when `text` is a short form (a narrow panel):
@@ -186,8 +207,8 @@ export component Button inherits Rectangle {
     // drawn in the plate's ink.
     in property <bool> on-plate;
     // Shown near the pointer after a moment of hovering, also while
-    // disabled (e.g. why a button can't be used). Empty: none, unless the
-    // label is cut short (a narrow panel): then the whole label.
+    // disabled (e.g. why a button can't be used). Empty: the label where it
+    // can't be read, as a glyph alone or cut short (a narrow panel).
     in property <string> tooltip;
     // The glyph's size, for a button that should stand out a little.
     in property <length> icon-size: Theme.size-md + 1px;
@@ -199,9 +220,11 @@ export component Button inherits Rectangle {
     callback clicked();
 
     property <bool> icon-only: root.icon != "" && !root.show-text;
+    // What stays free beside a label that is cut short.
+    property <length> edge: root.icon-only ? 0px : 6px;
     // The label doesn't fit and shows elided (QA F52).
     property <bool> elided: !root.icon-only && root.text != "" && content.preferred-width > root.width + 0.5px;
-    property <string> tip: root.tooltip != "" ? root.tooltip : root.elided ? (root.full-text != "" ? root.full-text : root.text) : "";
+    property <string> tip: root.tooltip != "" ? root.tooltip : root.icon-only || root.elided ? (root.full-text != "" ? root.full-text : root.text) : "";
     property <color> fill: root.tone == "live" ? Theme.live : root.tone == "rec" ? Theme.rec : root.primary ? Theme.accent : transparent;
     property <color> on-fill: root.tone == "live" ? Theme.fg-on-live : root.tone == "rec" ? Theme.fg-on-rec : Theme.fg-on-accent;
     property <bool> outlined: root.outline && root.tone != "" && !touch.has-hover && !touch.pressed;
@@ -209,8 +232,8 @@ export component Button inherits Rectangle {
 
     height: Theme.control-height;
     // Icon buttons give up some width before a row runs out of room.
-    min-width: root.icon-only ? Theme.control-height - 6px : content.min-width + 2 * Theme.space-md;
-    preferred-width: root.icon-only ? Theme.control-height : content.preferred-width + 2 * Theme.space-md;
+    min-width: root.icon-only ? Theme.control-height - 6px : content.min-width + 2 * (Theme.space-md - root.edge);
+    preferred-width: root.icon-only ? Theme.control-height : content.preferred-width + 2 * (Theme.space-md - root.edge);
     accessible-role: button;
     accessible-label: root.full-text != "" ? root.full-text : root.text;
     accessible-enabled: root.enabled;
@@ -242,6 +265,8 @@ export component Button inherits Rectangle {
 
         content := HorizontalLayout {
             alignment: center;
+            padding-left: root.edge;
+            padding-right: root.edge;
             spacing: Theme.space-xs + 2px;
             if root.icon != "": Text {
                 text: root.icon;
@@ -290,22 +315,8 @@ export component Button inherits Rectangle {
     }
 
     if root.tip != "": Tooltip {
-        Rectangle {
-            background: Theme.bg-raised;
-            border-radius: Theme.radius-sm;
-            border-width: Theme.hairline;
-            border-color: Theme.border;
-            VerticalLayout {
-                padding: Theme.space-xs + 2px;
-                Text {
-                    text: root.tip;
-                    color: Theme.fg-primary;
-                    font-family: Theme.family-ui;
-                    font-size: Theme.size-sm;
-                    max-width: 280px;
-                    wrap: word-wrap;
-                }
-            }
+        TipText {
+            text: root.tip;
         }
     }
 }
