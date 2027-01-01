@@ -75,7 +75,7 @@ fn hex(color: Rgb) -> String {
 }
 
 /// Something is being streamed or recorded.
-fn on_air(shell: &Shell) -> bool {
+pub(crate) fn on_air(shell: &Shell) -> bool {
     *shell.live.stream.borrow() != StreamState::Idle || shell.main.global::<App>().get_recording()
 }
 

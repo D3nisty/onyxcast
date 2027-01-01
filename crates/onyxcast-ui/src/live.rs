@@ -163,12 +163,14 @@ pub(crate) fn stream_changed(shell: &Shell, state: StreamState) {
     }
     crate::loudness::stream_changed(shell, &state);
     crate::report_panel::stream_changed(shell, &state);
+    crate::game_overlay::stream_changed(shell, &state);
     *live.stream.borrow_mut() = state;
     crate::platforms::stream_changed(shell);
     crate::viewers::update(shell);
     crate::chat_bot::update(shell);
     crate::tray::update(shell);
     crate::overlay_window::air_changed(shell);
+    crate::game_overlay::signs_changed(shell);
 }
 
 // --- Mixer ------------------------------------------------------------------------
@@ -233,6 +235,7 @@ pub(crate) fn mixer_changed(shell: &Shell, entries: Vec<AudioInfo>) {
     *live.audio_info.borrow_mut() = entries;
     crate::docking::update_mini_audio(shell);
     crate::captions::channels_changed(shell);
+    crate::game_overlay::signs_changed(shell);
     panels_changed(shell);
 }
 
@@ -473,6 +476,7 @@ fn update_gate(live: &Live, i: usize, gate: &onyxcast_core::GateLevels, mode: Ga
 
 pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
     crate::report_panel::tick(shell, stats);
+    crate::game_overlay::stats_changed(shell, stats);
     let live = &shell.live;
     let now = Instant::now();
     let stream_kbps = stats

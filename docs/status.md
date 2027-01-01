@@ -13,7 +13,8 @@ As of 2026-12-31, version 0.2.0-beta.4. [`concept.md`](concept.md) says how each
 - **Stream report** (§5.59): a panel with viewers, chat, dropped frames and loudness of the latest 50 streams, in numbers, words and two charts.
 - **VTube Studio's hotkeys** (§5.60): a panel with the hotkeys of the loaded model; channel points, moments in League of Legends, followers, subs, bits, tips, raids and scenes that go live can press them.
 - **In-game overlay** (§5.61, Windows only): chat, events and viewers in a window above a borderless game, which mouse clicks pass through. Off at first.
-- **Arranging the in-game overlay** (§5.61): chat, activity and viewers are parts of their own, moved and sized with the mouse above the game after a hotkey, or on a small screen in the panel.
+- **Arranging the in-game overlay** (§5.61): chat, activity and viewers are parts of their own, moved and sized with the mouse above the game after a hotkey, or on a small screen in the panel. They snap to the screen and to each other, with a line that shows to what.
+- **Warnings in the in-game overlay** (§5.61): the mic is muted, the stream lost its connection or pictures, and, if wanted, how long it runs.
 - **Theme fonts** (§4.2): a theme can bring its own font files in its folder `fonts`; the theme editor offers them, and a copy of the theme gets them too.
 - **Drawing on the stream's picture** (§5.62): with the mouse or a pen in the preview, above every scene: pen, line, arrow, rectangle, ellipse and an eraser. Strokes can disappear by themselves.
 - **Checklist before going live** (§5.64): "Go Live" asks first if the microphone is muted, the title is missing or the same as last time, the live scene is empty and the like, and shows the user's own points.

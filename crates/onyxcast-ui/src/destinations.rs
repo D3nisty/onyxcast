@@ -40,8 +40,23 @@ struct Traffic {
 pub(crate) fn changed(shell: &Shell, infos: Vec<DestinationInfo>) {
     let own = &shell.live.destinations;
     (own.traffic.borrow_mut()).retain(|id, _| infos.iter().any(|d| d.id == *id && runs(&d.state)));
-    *own.infos.borrow_mut() = infos;
+    let before = own.infos.replace(infos);
+    for d in &*own.infos.borrow() {
+        let failed = |d: &DestinationInfo| matches!(d.state, DestinationState::Failed(_));
+        if failed(d) && !before.iter().any(|b| b.id == d.id && failed(b)) {
+            crate::game_overlay::destination_ended(shell, &d.name);
+        }
+    }
     show(own);
+    crate::game_overlay::signs_changed(shell);
+}
+
+/// The names of those that lost their connection and try again.
+pub(crate) fn reconnecting(shell: &Shell) -> Vec<String> {
+    (shell.live.destinations.infos.borrow().iter())
+        .filter(|d| d.state == DestinationState::Reconnecting)
+        .map(|d| d.name.clone())
+        .collect()
 }
 
 /// The core's counters, once a second. Returns the status line's text for

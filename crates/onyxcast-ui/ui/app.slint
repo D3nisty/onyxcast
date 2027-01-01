@@ -1183,12 +1183,21 @@ export global App {
     in property <bool> overlay-chat;
     in property <bool> overlay-events;
     in property <bool> overlay-viewers;
+    in property <bool> overlay-mic;
+    in property <bool> overlay-trouble;
+    in property <bool> overlay-live;
+    // Parts that are moved snap to the screen and to each other.
+    in property <bool> overlay-snap;
+    // Where the one that is moved has snapped to, from 0 to 1; negative:
+    // nowhere.
+    in property <float> overlay-guide-x: -1;
+    in property <float> overlay-guide-y: -1;
     // After how long messages go, and the chosen one.
     in property <[string]> overlay-hides;
     in property <int> overlay-hide;
     in property <[OverlaySlider]> overlay-sliders;
     callback toggle-overlay();
-    // "chat", "events" or "viewers".
+    // "chat", "events", "viewers", "mic", "trouble", "live" or "snap".
     callback set-overlay-flag(string, bool);
     // The place in overlay-sliders, the value, and whether that's the last.
     callback set-overlay-slider(int, float, bool);

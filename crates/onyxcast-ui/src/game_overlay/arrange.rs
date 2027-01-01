@@ -9,7 +9,7 @@ use onyxcast_core::{
 };
 use onyxcast_i18n::tr;
 
-use super::{Parts, Samples, style_of};
+use super::{EVENT_COLOR, Parts, Samples, style_of};
 use crate::chat_overlay::{Painter, Sample, desk_top, line_height};
 
 /// The distance to the screen's edge, at 100 %.
@@ -20,6 +20,10 @@ const GAP: f32 = 8.0;
 const EVENTS_HEIGHT: u32 = 160;
 /// How far from an edge it can be taken hold of.
 const EDGE: f32 = 9.0;
+/// From how far a part that is moved snaps to the screen and the others.
+const REACH: f32 = 8.0;
+/// How wide the line is that shows to what.
+const GUIDE: f32 = 2.0;
 /// `OverlayBox` counts in hundredths of a percent.
 const WHOLE: f32 = 10_000.0;
 /// Written into the file by hand it could be anything.
@@ -31,16 +35,29 @@ pub(super) enum Part {
     Chat,
     Events,
     Viewers,
+    Mic,
+    Trouble,
+    Live,
 }
 
 impl Part {
-    pub(super) const ALL: [Self; 3] = [Self::Chat, Self::Events, Self::Viewers];
+    pub(super) const ALL: Parts<Self> = [
+        Self::Chat,
+        Self::Events,
+        Self::Viewers,
+        Self::Mic,
+        Self::Trouble,
+        Self::Live,
+    ];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Chat => tr!("Chat"),
             Self::Events => tr!("Activity"),
             Self::Viewers => tr!("Viewers"),
+            Self::Mic => tr!("Muted mic"),
+            Self::Trouble => tr!("Stream trouble"),
+            Self::Live => tr!("Live time"),
         }
     }
 
@@ -49,6 +66,36 @@ impl Part {
             Self::Chat => settings.chat,
             Self::Events => settings.events,
             Self::Viewers => settings.viewers,
+            Self::Mic => settings.mic,
+            Self::Trouble => settings.trouble,
+            Self::Live => settings.live,
+        }
+    }
+
+    /// One line, whose height can't be changed.
+    pub(super) fn is_line(self) -> bool {
+        !matches!(self, Self::Chat | Self::Events)
+    }
+
+    /// What its line is written in, as `Style::text` has it.
+    pub(super) fn color(self) -> u32 {
+        let [r, g, b] = match self {
+            Self::Mic => [255, 128, 128],
+            Self::Trouble => EVENT_COLOR,
+            _ => [255; 3],
+        };
+        u32::from_le_bytes([r, g, b, 255])
+    }
+
+    /// Its place from another set of them.
+    pub(super) fn take(self, to: &mut OverlayBoxes, from: &OverlayBoxes) {
+        match self {
+            Self::Chat => to.chat = from.chat,
+            Self::Events => to.events = from.events,
+            Self::Viewers => to.viewers = from.viewers,
+            Self::Mic => to.mic = from.mic,
+            Self::Trouble => to.trouble = from.trouble,
+            Self::Live => to.live = from.live,
         }
     }
 
@@ -56,7 +103,7 @@ impl Part {
     fn smallest(self) -> (f32, f32) {
         match self {
             Self::Chat | Self::Events => (120.0, 50.0),
-            Self::Viewers => (70.0, 1.0),
+            Self::Viewers | Self::Mic | Self::Trouble | Self::Live => (70.0, 1.0),
         }
     }
 }
@@ -134,22 +181,62 @@ fn box_of(area: Area, screen: &GameScreen) -> OverlayBox {
     }
 }
 
-/// The viewers' part is as tall as its line, whatever was saved.
+/// A line is as tall as it is, whatever was saved.
 fn line_of(settings: &GameOverlaySettings) -> u32 {
     line_height(settings.text.clamp(10, 40) as f32) as u32
 }
 
-/// Where the parts are, in the order of [`Part::ALL`]. As long as the user
-/// hasn't moved one, the viewers are above the chat and the events below,
-/// or both on its other side if the screen ends there.
+/// Where the parts are, in the order of [`Part::ALL`].
 pub(super) fn areas(settings: &GameOverlaySettings, screen: &GameScreen) -> Parts<Area> {
-    if let Some(boxes) = settings.boxes {
-        let viewers = OverlayBox {
-            height: line_of(settings),
-            ..boxes.viewers
+    let line = |at: OverlayBox| {
+        let height = line_of(settings);
+        area_of(OverlayBox { height, ..at }, screen)
+    };
+    let [chat, events, viewers] = match settings.boxes {
+        Some(boxes) => [
+            area_of(boxes.chat, screen),
+            area_of(boxes.events, screen),
+            line(boxes.viewers),
+        ],
+        None => at_first(settings, screen),
+    };
+    // The others are at the top of the screen until the user moves them:
+    // on the left, in the middle and on the right, below what is there.
+    let gap = (GAP * screen.scale) as i32;
+    let last = screen.height as i32 - (MARGIN * screen.scale) as i32;
+    let mut all = [chat, events, viewers, chat, chat, chat];
+    let boxes = settings.boxes.unwrap_or_default();
+    let others = [
+        (boxes.mic, 0, 200),
+        (boxes.trouble, 5000, 400),
+        (boxes.live, 10_000, 170),
+    ];
+    for (i, (moved, across, width)) in others.into_iter().enumerate() {
+        let free = OverlayBox {
+            across,
+            down: 0,
+            // Larger text needs more room.
+            width: width * settings.text.clamp(16, 40) / 16,
+            height: 0,
         };
-        return [boxes.chat, boxes.events, viewers].map(|b| area_of(b, screen));
+        let mut area = line(moved.unwrap_or(free));
+        if moved.is_none() {
+            let (taken, top) = (&all[..3 + i], area.y);
+            while let Some(other) = taken.iter().find(|other| area.meets(**other)) {
+                area.y = other.y + other.h + gap;
+            }
+            if area.y + area.h > last {
+                area.y = top;
+            }
+        }
+        all[3 + i] = area;
     }
+    all
+}
+
+/// As long as the user hasn't moved one, the viewers are above the chat and
+/// the events below, or both on its other side if the screen ends there.
+fn at_first(settings: &GameOverlaySettings, screen: &GameScreen) -> [Area; 3] {
     let place = |across: u32, down: u32, height: u32| OverlayBox {
         across: across.min(100) * 100,
         down: down.min(100) * 100,
@@ -176,11 +263,14 @@ pub(super) fn areas(settings: &GameOverlaySettings, screen: &GameScreen) -> Part
 }
 
 pub(super) fn boxes(areas: &Parts<Area>, screen: &GameScreen) -> OverlayBoxes {
-    let [chat, events, viewers] = areas.map(|area| box_of(area, screen));
+    let [chat, events, viewers, mic, trouble, live] = areas.map(|area| box_of(area, screen));
     OverlayBoxes {
         chat,
         events,
         viewers,
+        mic: Some(mic),
+        trouble: Some(trouble),
+        live: Some(live),
     }
 }
 
@@ -206,6 +296,40 @@ impl Grip {
     }
 }
 
+/// Where something may snap to in one direction.
+struct Lines {
+    /// For where it begins and for where it ends.
+    first: Vec<i32>,
+    last: Vec<i32>,
+    middle: i32,
+    reach: i32,
+}
+
+impl Lines {
+    /// Something that is moved: where it begins then, and the line its edge
+    /// or its middle is on. `least` and `most` are where it can begin.
+    fn whole(&self, at: i32, size: i32, (least, most): (i32, i32)) -> (i32, Option<i32>) {
+        let first = self.first.iter().map(|&line| (line, line));
+        let last = self.last.iter().map(|&line| (line - size, line));
+        let middle = std::iter::once((self.middle - size / 2, self.middle));
+        let all = first.chain(last).chain(middle);
+        self.nearest(at, all.filter(|(to, _)| (least..=most).contains(to)))
+    }
+
+    /// An edge that is pulled.
+    fn edge(&self, at: i32, lines: &[i32], (least, most): (i32, i32)) -> (i32, Option<i32>) {
+        let all = lines.iter().copied().chain([self.middle]);
+        let all = all.filter(|to| (least..=most).contains(to));
+        self.nearest(at, all.map(|to| (to, to)))
+    }
+
+    fn nearest(&self, at: i32, all: impl Iterator<Item = (i32, i32)>) -> (i32, Option<i32>) {
+        (all.filter(|(to, _)| (to - at).abs() <= self.reach))
+            .min_by_key(|(to, _)| (to - at).abs())
+            .map_or((at, None), |(to, line)| (to, Some(line)))
+    }
+}
+
 struct Held {
     at: usize,
     grip: Grip,
@@ -221,6 +345,10 @@ pub(super) struct Desk {
     /// The one the arrow keys move.
     chosen: usize,
     held: Option<Held>,
+    /// Whether what is moved with the mouse snaps.
+    snap: bool,
+    /// What it has snapped to: how far from the left and from the top.
+    pub guides: (Option<i32>, Option<i32>),
 }
 
 impl Desk {
@@ -232,6 +360,70 @@ impl Desk {
             on,
             chosen: on.iter().position(|on| *on).unwrap_or(0),
             held: None,
+            snap: settings.snap,
+            guides: (None, None),
+        }
+    }
+
+    /// What a part can snap to, across and down: the edges and the middle of
+    /// the screen, the same edges of the others, and beside them.
+    fn lines(&self, at: usize, reach: i32) -> [Lines; 2] {
+        let (_, (left, top, right, bottom)) = self.limits(at);
+        let gap = (GAP * self.screen.scale) as i32;
+        let reach = if self.snap { reach } else { -1 };
+        let [mut across, mut down] = [
+            (left, right, self.screen.width),
+            (top, bottom, self.screen.height),
+        ]
+        .map(|(first, last, whole)| Lines {
+            first: vec![first],
+            last: vec![last],
+            middle: whole as i32 / 2,
+            reach,
+        });
+        for (i, other) in self.areas.iter().enumerate() {
+            if i == at || !self.on[i] {
+                continue;
+            }
+            across.first.extend([other.x, other.x + other.w + gap]);
+            across.last.extend([other.x + other.w, other.x - gap]);
+            down.first.extend([other.y, other.y + other.h + gap]);
+            down.last.extend([other.y + other.h, other.y - gap]);
+        }
+        [across, down]
+    }
+
+    /// Moves a part there, or to what is near.
+    fn place(&mut self, at: usize, to: Area, reach: i32) {
+        self.put(at, to);
+        let [across, down] = self.lines(at, reach);
+        let (_, (left, top, right, bottom)) = self.limits(at);
+        let area = self.areas[at];
+        let (x, line_x) = across.whole(area.x, area.w, (left, right - area.w));
+        let (y, line_y) = down.whole(area.y, area.h, (top, bottom - area.h));
+        self.put(at, Area { x, y, ..area });
+        self.guides = (line_x, line_y);
+    }
+
+    /// The panel's small screen: a part is there now, or its right and lower
+    /// edge.
+    pub(super) fn drag(&mut self, at: usize, to: Area, reach: i32) {
+        let was = self.areas[at];
+        if (to.x, to.y) != (was.x, was.y) {
+            let to = Area {
+                w: was.w,
+                h: was.h,
+                ..to
+            };
+            return self.place(at, to, reach);
+        }
+        if (to.w, to.h) != (was.w, was.h) {
+            let grip = Grip {
+                right: true,
+                bottom: !Part::ALL[at].is_line(),
+                ..Grip::default()
+            };
+            self.pull(at, grip, was, (to.w - was.w, to.h - was.h), reach);
         }
     }
 
@@ -254,7 +446,7 @@ impl Desk {
     pub(super) fn put(&mut self, at: usize, to: Area) {
         let ((least_w, least_h), (left, top, right, bottom)) = self.limits(at);
         let w = within(to.w, least_w, right - left);
-        let h = if Part::ALL[at] == Part::Viewers {
+        let h = if Part::ALL[at].is_line() {
             self.areas[at].h
         } else {
             within(to.h, least_h, bottom - top)
@@ -280,7 +472,7 @@ impl Desk {
             right: point.0 >= area.x + area.w - edge,
             ..Grip::default()
         };
-        if Part::ALL[found] != Part::Viewers {
+        if !Part::ALL[found].is_line() {
             grip.top = point.1 < area.y + edge;
             grip.bottom = point.1 >= area.y + area.h - edge;
         }
@@ -312,52 +504,67 @@ impl Desk {
             return;
         };
         let (dx, dy) = (x - from.0, y - from.1);
-        if grip == Grip::default() {
+        let reach = (REACH * self.screen.scale) as i32;
+        if (dx, dy) == (0, 0) {
+            // A click alone moves nothing.
+            self.areas[at] = was;
+            self.guides = (None, None);
+        } else if grip == Grip::default() {
             let to = Area {
                 x: was.x + dx,
                 y: was.y + dy,
                 ..was
             };
-            return self.put(at, to);
+            self.place(at, to, reach);
+        } else {
+            self.pull(at, grip, was, (dx, dy), reach);
         }
+    }
+
+    /// Moves the edges that are held, from where the part was.
+    fn pull(&mut self, at: usize, grip: Grip, was: Area, (dx, dy): (i32, i32), reach: i32) {
+        let [across, down] = self.lines(at, reach);
         let ((least_w, least_h), (left, top, right, bottom)) = self.limits(at);
         // The opposite edge stays where it is.
-        let pull =
-            |first: i32, size: i32, by: i32, ends: (bool, bool), least: i32, lim: (i32, i32)| {
-                let last = first + size;
-                let first = if ends.0 {
-                    within(first + by, lim.0, last - least)
-                } else {
-                    first
-                };
-                let last = if ends.1 {
-                    within(last + by, first + least, lim.1)
-                } else {
-                    last
-                };
-                (first, last - first)
-            };
-        let (x, w) = pull(
-            was.x,
-            was.w,
+        let pull = |lines: &Lines, (first, size): (i32, i32), by: i32, ends, least, lim| {
+            let last = first + size;
+            let ((starts, stops), (from, to)): ((bool, bool), (i32, i32)) = (ends, lim);
+            let (mut now, mut guide) = ((first, last), None);
+            if starts {
+                let room = (from, last - least);
+                let at = within(first + by, room.0, room.1);
+                (now.0, guide) = lines.edge(at, &lines.first, room);
+            }
+            if stops {
+                let room = (now.0 + least, to);
+                let at = within(last + by, room.0, room.1);
+                (now.1, guide) = lines.edge(at, &lines.last, room);
+            }
+            (now.0, now.1 - now.0, guide)
+        };
+        let (x, w, line_x) = pull(
+            &across,
+            (was.x, was.w),
             dx,
             (grip.left, grip.right),
             least_w,
             (left, right),
         );
-        let (y, h) = pull(
-            was.y,
-            was.h,
+        let (y, h, line_y) = pull(
+            &down,
+            (was.y, was.h),
             dy,
             (grip.top, grip.bottom),
             least_h,
             (top, bottom),
         );
         self.put(at, Area { x, y, w, h });
+        self.guides = (line_x, line_y);
     }
 
     /// Returns whether something has moved.
     fn up(&mut self) -> bool {
+        self.guides = (None, None);
         (self.held.take()).is_some_and(|held| held.was != self.areas[held.at])
     }
 
@@ -414,34 +621,46 @@ struct Bar {
     whole: Area,
     done: Area,
     reset: Area,
+    snap: Area,
 }
 
 impl Bar {
     /// From the top of the screen (0) to the bottom (1).
     const PLACES: [f32; 3] = [0.0, 1.0, 0.5];
 
-    fn draw(place: usize, start: &Start, painter: &mut Painter) -> (Frame, Self) {
+    fn draw(place: usize, snap: bool, start: &Start, painter: &mut Painter) -> (Frame, Self) {
         let screen = start.screen;
         let hint = tr!("Drag the boxes where you want them, and their edges to change the size");
-        let buttons = [tr!("Done (Esc)"), tr!("Put Everything Back")];
-        let (picture, areas) = painter.draw_desk(
+        let snapping = if snap {
+            tr!("Snapping: on")
+        } else {
+            tr!("Snapping: off")
+        };
+        let buttons = [
+            (tr!("Done (Esc)"), true),
+            (tr!("Put Everything Back"), false),
+            (snapping, snap),
+        ];
+        let (picture, whole, areas) = painter.draw_desk(
             (screen.width, screen.height),
             screen.scale,
             (hint, buttons),
             Self::PLACES[place],
             start.colors,
         );
-        let [whole, done, reset] = areas.map(|(x, y, w, h)| Area {
+        let area = |(x, y, w, h)| Area {
             x: x as i32,
             y: y as i32,
             w: w as i32,
             h: h as i32,
-        });
+        };
+        let [done, reset, snap] = areas.map(area);
         let bar = Self {
             place,
-            whole,
+            whole: area(whole),
             done,
             reset,
+            snap,
         };
         (picture, bar)
     }
@@ -469,6 +688,8 @@ pub(super) struct Arranging {
     pub desk: Desk,
     start: Start,
     bar: Bar,
+    /// What the button says.
+    snapped: bool,
     settings: GameOverlaySettings,
 }
 
@@ -481,15 +702,16 @@ impl Arranging {
         let screen = start.screen;
         let size = (screen.width, screen.height);
         let desk = Desk::new(settings, screen);
-        let (mut picture, mut bar) = Bar::draw(0, &start, painter);
+        let (mut picture, mut bar) = Bar::draw(0, desk.snap, &start, painter);
         let place = bar.free_place(&desk);
         if place != bar.place {
-            (picture, bar) = Bar::draw(place, &start, painter);
+            (picture, bar) = Bar::draw(place, desk.snap, &start, painter);
         }
         let at = (screen.x, screen.y);
         let window = ArrangeWindow::open(&picture.rgba, size, at, start.to_front)?;
         Ok(Self {
             window,
+            snapped: desk.snap,
             desk,
             start,
             bar,
@@ -500,11 +722,25 @@ impl Arranging {
     /// Moves the plate with the buttons out of the way of the parts.
     pub(super) fn clear_bar(&mut self, painter: &mut Painter) {
         let place = self.bar.free_place(&self.desk);
-        if self.desk.held.is_some() || place == self.bar.place {
-            return;
+        if self.desk.held.is_none() && place != self.bar.place {
+            self.put_bar(place, painter);
         }
+    }
+
+    /// Whether the parts snap, if its button was clicked since the last look.
+    pub(super) fn snap_changed(&mut self, painter: &mut Painter) -> Option<bool> {
+        let on = self.desk.snap;
+        if on == self.snapped {
+            return None;
+        }
+        self.snapped = on;
+        self.put_bar(self.bar.place, painter);
+        Some(on)
+    }
+
+    fn put_bar(&mut self, place: usize, painter: &mut Painter) {
         let screen = self.start.screen;
-        let (picture, bar) = Bar::draw(place, &self.start, painter);
+        let (picture, bar) = Bar::draw(place, self.desk.snap, &self.start, painter);
         let size = (screen.width, screen.height);
         if (self.window).show(&picture.rgba, size, (screen.x, screen.y)) {
             self.bar = bar;
@@ -523,15 +759,21 @@ impl Arranging {
                             return After::Done(after == After::Save);
                         }
                         if self.bar.reset.holds((x, y), 0) {
+                            let first = GameOverlaySettings::default();
                             let at_first = GameOverlaySettings {
-                                chat: self.settings.chat,
-                                events: self.settings.events,
-                                viewers: self.settings.viewers,
-                                text: self.settings.text,
-                                ..GameOverlaySettings::default()
+                                across: first.across,
+                                down: first.down,
+                                width: first.width,
+                                height: first.height,
+                                boxes: None,
+                                snap: self.desk.snap,
+                                ..self.settings.clone()
                             };
                             self.desk = Desk::new(&at_first, self.start.screen);
                             return After::Reset;
+                        }
+                        if self.bar.snap.holds((x, y), 0) {
+                            self.desk.snap = !self.desk.snap;
                         }
                     }
                 }
@@ -586,7 +828,10 @@ impl Arranging {
     fn cursor(&self, point: (i32, i32)) -> ArrangeCursor {
         match self.desk.under(point) {
             Some((_, grip)) => grip.cursor(),
-            None if self.bar.done.holds(point, 0) || self.bar.reset.holds(point, 0) => {
+            None if [self.bar.done, self.bar.reset, self.bar.snap]
+                .iter()
+                .any(|button| button.holds(point, 0)) =>
+            {
                 ArrangeCursor::Hand
             }
             None => ArrangeCursor::Arrow,
@@ -604,24 +849,48 @@ impl Arranging {
         let area = self.desk.areas[at];
         let samples = &self.start.samples;
         let (_, accent, ink) = self.start.colors;
+        let time = samples.signs.live_line();
+        let (heading, messages): (_, &[_]) = match part {
+            Part::Chat => (None, &samples.chat),
+            Part::Events => (None, &samples.events),
+            Part::Viewers => (Some(&*samples.viewers), &[]),
+            Part::Mic => (Some(&*samples.signs.mic), &[]),
+            Part::Trouble => (Some(&*samples.signs.trouble), &[]),
+            Part::Live => (Some(&*time), &[]),
+        };
         let sample = Sample {
-            name: (part != Part::Viewers).then(|| part.name()),
-            heading: (part == Part::Viewers).then_some(&*samples.viewers),
-            messages: match part {
-                Part::Chat => &samples.chat,
-                Part::Events => &samples.events,
-                Part::Viewers => &[],
-            },
+            name: (!part.is_line()).then(|| part.name()),
+            heading,
+            messages,
             rest: rest(area, screen),
             accent,
             ink,
             chosen: at == self.desk.chosen,
         };
-        let mut style = style_of(&self.settings, screen, area);
+        let mut style = style_of(&self.settings, screen, area, part);
         // The samples stay as long as the mode is on.
         style.hide_after = 0.0;
         let frame = painter.draw_sample(&style, &sample, Instant::now());
         Some((frame, (screen.x + area.x, screen.y + area.y)))
+    }
+
+    /// The lines the held part has snapped to, across the whole screen.
+    pub(super) fn guides(&self) -> [Option<(Frame, (i32, i32))>; 2] {
+        let screen = &self.start.screen;
+        let thick = (GUIDE * screen.scale).round().max(1.0) as u32;
+        let (_, [r, g, b], _) = self.start.colors;
+        let line = |width: u32, height: u32| Frame {
+            width,
+            height,
+            rgba: [r, g, b, 255].repeat((width * height) as usize),
+        };
+        // Across it, so that the line is half on the part's own edge.
+        let at = |guide: i32| guide - thick as i32 / 2;
+        let (x, y) = self.desk.guides;
+        [
+            x.map(|x| (line(thick, screen.height), (screen.x + at(x), screen.y))),
+            y.map(|y| (line(screen.width, thick), (screen.x, screen.y + at(y)))),
+        ]
     }
 
     pub(super) fn boxes(&self) -> OverlayBoxes {
@@ -653,8 +922,7 @@ mod tests {
     }
 
     fn apart(areas: &Parts<Area>) -> bool {
-        let [a, b, c] = *areas;
-        !a.meets(b) && !a.meets(c) && !b.meets(c)
+        (areas.iter().enumerate()).all(|(i, a)| areas[..i].iter().all(|b| !a.meets(*b)))
     }
 
     #[test]
@@ -793,7 +1061,7 @@ mod tests {
     #[test]
     fn with_the_keyboard() {
         let mut desk = desk();
-        desk.on[1] = false;
+        desk.on = [true, false, true, false, false, false];
         let was = desk.areas;
         desk.nudge(20, 0);
         assert_eq!(desk.areas[0].x, was[0].x + 20);
@@ -811,6 +1079,8 @@ mod tests {
     #[test]
     fn the_buttons_stay_free() {
         let mut desk = desk();
+        // At the top in the middle, where the plate is.
+        desk.on = [true, true, true, false, false, false];
         let button = Area {
             x: 0,
             y: 0,
@@ -827,6 +1097,7 @@ mod tests {
             },
             done: button,
             reset: button,
+            snap: button,
         };
         assert_eq!(bar.free_place(&desk), 0);
         let put = |desk: &mut Desk, at: usize, y| {
@@ -852,6 +1123,135 @@ mod tests {
         desk.on[0] = false;
         bar.place = 0;
         assert_eq!(bar.free_place(&desk), 0);
+    }
+
+    /// The chat and the events alone, at known places.
+    fn two() -> Desk {
+        let mut desk = desk();
+        desk.on = [true, true, false, false, false, false];
+        desk.areas[0] = Area {
+            x: 100,
+            y: 200,
+            w: 300,
+            h: 320,
+        };
+        desk.areas[1] = Area {
+            x: 700,
+            y: 600,
+            w: 360,
+            h: 160,
+        };
+        desk
+    }
+
+    #[test]
+    fn snaps_to_the_others_and_to_the_screen() {
+        let mut desk = two();
+        desk.areas[1].y = 400;
+        let place = |desk: &mut Desk, x, y| {
+            desk.down((150, 300));
+            desk.moved((150 + x - 100, 300 + y - 200));
+            let now = desk.areas[0];
+            let guides = desk.guides;
+            desk.up();
+            assert_eq!(desk.guides, (None, None), "no line without a mouse");
+            desk.areas[0] = Area {
+                x: 100,
+                y: 200,
+                ..now
+            };
+            ((now.x, now.y), guides)
+        };
+        // Left edges in a line.
+        let found = place(&mut desk, 705, 250);
+        assert_eq!(found, ((700, 250), (Some(700), None)));
+        // Right edges, and below it with the usual distance.
+        let found = place(&mut desk, 757, 563);
+        assert_eq!(found, ((760, 568), (Some(1060), Some(568))));
+        // Beside it, its right edge 8 before the other's left one.
+        let found = place(&mut desk, 389, 250);
+        assert_eq!(found, ((392, 250), (Some(692), None)));
+        // The middle of the screen.
+        let found = place(&mut desk, 813, 383);
+        assert_eq!(found, ((810, 380), (Some(960), Some(540))));
+        // The corner.
+        let found = place(&mut desk, 17, 2);
+        assert_eq!(found, ((12, 12), (Some(12), Some(12))));
+        // Too far from everything.
+        assert_eq!(place(&mut desk, 640, 250), ((640, 250), (None, None)));
+        // What isn't shown is nothing to snap to.
+        desk.on[1] = false;
+        assert_eq!(place(&mut desk, 705, 250), ((705, 250), (None, None)));
+        desk.on[1] = true;
+        desk.snap = false;
+        assert_eq!(place(&mut desk, 705, 250), ((705, 250), (None, None)));
+    }
+
+    #[test]
+    fn edges_snap_too() {
+        let mut desk = two();
+        // The lower right corner, to the other's left edge and top.
+        desk.down((399, 519));
+        desk.moved((399 + 295, 519 + 76));
+        let now = desk.areas[0];
+        assert_eq!((now.x, now.y, now.w, now.h), (100, 200, 592, 392));
+        assert_eq!(desk.guides, (Some(692), Some(592)));
+        desk.up();
+        // On the small screen with its own reach, by the corner and whole.
+        let mut desk = two();
+        let was = desk.areas[0];
+        desk.drag(0, Area { w: 575, ..was }, 25);
+        assert_eq!(desk.areas[0].w, 592);
+        desk.drag(
+            0,
+            Area {
+                x: 90,
+                ..desk.areas[0]
+            },
+            3,
+        );
+        assert_eq!((desk.areas[0].x, desk.areas[0].w), (90, 592));
+        let same = desk.areas[0];
+        desk.drag(0, same, 200);
+        assert_eq!(desk.areas[0], same, "not moved");
+    }
+
+    #[test]
+    fn what_came_later_finds_a_place() {
+        // The chat in the corner where the mic would be.
+        let corner = OverlayBox {
+            across: 0,
+            down: 0,
+            ..OverlayBox::default()
+        };
+        let right = OverlayBox {
+            across: 10_000,
+            ..OverlayBox::default()
+        };
+        let mut settings = GameOverlaySettings {
+            boxes: Some(OverlayBoxes {
+                chat: corner,
+                events: right,
+                viewers: right,
+                ..OverlayBoxes::default()
+            }),
+            ..Default::default()
+        };
+        let all = areas(&settings, &SCREEN);
+        assert_eq!((all[3].x, all[3].y), (12, 12 + 320 + 8));
+        assert_eq!(all[4].y, 12);
+        assert!((all[4].x + all[4].w / 2 - 960).abs() <= 1, "{:?}", all[4]);
+        assert_eq!(all[5].x + all[5].w, 1920 - 12);
+        // Moved, it stays, even above another.
+        let mut moved = boxes(&all, &SCREEN);
+        moved.mic = Some(corner);
+        settings.boxes = Some(moved);
+        let now = areas(&settings, &SCREEN);
+        assert_eq!((now[3].x, now[3].y, now[3].h), (12, 12, 36));
+        // Larger text, more room.
+        settings.boxes = None;
+        settings.text = 32;
+        assert_eq!(areas(&settings, &SCREEN)[3].w, 400);
     }
 
     #[test]

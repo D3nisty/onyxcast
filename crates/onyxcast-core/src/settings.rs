@@ -336,6 +336,14 @@ pub struct GameOverlaySettings {
     pub chat: bool,
     pub events: bool,
     pub viewers: bool,
+    /// The mic is muted while something is streamed or recorded.
+    pub mic: bool,
+    /// The stream lost its connection, or pictures of it.
+    pub trouble: bool,
+    /// How long the stream runs.
+    pub live: bool,
+    /// Parts that are moved snap to the screen and to each other.
+    pub snap: bool,
     /// The chat's place on the screen in percent, from the left and from the
     /// top, and its size, as long as there are no `boxes`.
     pub across: u32,
@@ -359,8 +367,15 @@ pub struct GameOverlaySettings {
 pub struct OverlayBoxes {
     pub chat: OverlayBox,
     pub events: OverlayBox,
-    /// Only as tall as its line.
+    /// This one and the following are only as tall as their line.
     pub viewers: OverlayBox,
+    /// These came later: `None` until the user moves a part again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mic: Option<OverlayBox>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<OverlayBox>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<OverlayBox>,
 }
 
 /// A part of the in-game overlay: how much of the room that is left on the
@@ -394,6 +409,10 @@ impl Default for GameOverlaySettings {
             chat: true,
             events: true,
             viewers: true,
+            mic: true,
+            trouble: true,
+            live: false,
+            snap: true,
             across: 0,
             down: 40,
             width: 360,

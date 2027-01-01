@@ -8,6 +8,7 @@
 //! part, so that each can be anywhere on the screen (`arrange`).
 
 mod arrange;
+mod signs;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,8 +17,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use onyxcast_core::{
-    Frame, GameOverlay, GameOverlaySettings, GameScreen, HotkeyAction, OverlayBoxes,
-    game_has_screen, game_in_front, screen_of_window,
+    Frame, GameOverlay, GameOverlaySettings, GameScreen, HotkeyAction, OverlayBoxes, Stats,
+    StreamState, game_has_screen, game_in_front, screen_of_window,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::Activity;
@@ -27,9 +28,10 @@ use crate::chat_overlay::{ChatFeed, OverlayMessage, Painter, Piece, Style};
 use crate::{App, OverlayBoxRow, OverlaySlider, Shell, defer};
 
 use arrange::{After, Area, Arranging, Desk, Part, Start};
+use signs::{Signs, Watch};
 
 /// Something for each of [`Part::ALL`].
-type Parts<T> = [T; 3];
+type Parts<T> = [T; 6];
 
 /// How often the thread looks for a game and for something new.
 const LOOK: Duration = Duration::from_millis(250);
@@ -57,6 +59,8 @@ pub(crate) struct State {
     boxes: Rc<VecModel<OverlayBoxRow>>,
     /// The screen they were laid out for.
     screen: Cell<Option<GameScreen>>,
+    /// What there is to warn of.
+    watch: Watch,
 }
 
 #[derive(Default, Clone)]
@@ -71,12 +75,15 @@ struct Samples {
     chat: Vec<Arc<OverlayMessage>>,
     events: Vec<Arc<OverlayMessage>>,
     viewers: String,
+    signs: Signs,
 }
 
 enum Tell {
     Look(GameOverlaySettings),
     /// How many watch, as it is written above the messages; empty: unknown.
     Viewers(String),
+    /// What there is to warn of.
+    Signs(Signs),
     /// Shows these on that screen for a moment, game or not.
     Preview(GameScreen, Samples),
     /// Lets the user move the parts with the mouse, or stops that.
@@ -157,6 +164,10 @@ fn fill(app: &App, settings: &GameOverlaySettings) {
     app.set_overlay_chat(settings.chat);
     app.set_overlay_events(settings.events);
     app.set_overlay_viewers(settings.viewers);
+    app.set_overlay_mic(settings.mic);
+    app.set_overlay_trouble(settings.trouble);
+    app.set_overlay_live(settings.live);
+    app.set_overlay_snap(settings.snap);
     app.set_overlay_hides(ModelRc::new(VecModel::from(hide_choices().to_vec())));
     app.set_overlay_hide(hide_place(settings.hide_after));
 }
@@ -197,7 +208,7 @@ fn show_boxes(shell: &Shell) {
             y: area.y as f32 / height,
             w: area.w as f32 / width,
             h: area.h as f32 / height,
-            tall: part != Part::Viewers,
+            tall: !part.is_line(),
         };
         // One that is held stays the same element.
         match model.row_data(i) {
@@ -237,16 +248,24 @@ fn place_box(shell: &Shell, at: usize, (x, y, w, h): (f32, f32, f32, f32), done:
     let mut desk = Desk::new(&settings, screen);
     // Let go, it stays where it was drawn last.
     if !done {
-        desk.put(at, to);
+        // The small screen is some 300 pixels wide: about four of them.
+        desk.drag(at, to, screen.width as i32 / 75);
     }
+    let share = |guide: Option<i32>, whole: u32| {
+        guide.map_or(-1.0, |guide| guide as f32 / whole.max(1) as f32)
+    };
+    let guides = (
+        share(desk.guides.0, screen.width),
+        share(desk.guides.1, screen.height),
+    );
+    shell.each_app(|app| {
+        app.set_overlay_guide_x(guides.0);
+        app.set_overlay_guide_y(guides.1);
+    });
     let moved = arrange::boxes(&desk.areas, &screen);
     let mut boxes = settings.boxes.unwrap_or(moved);
     if !done {
-        match Part::ALL[at] {
-            Part::Chat => boxes.chat = moved.chat,
-            Part::Events => boxes.events = moved.events,
-            Part::Viewers => boxes.viewers = moved.viewers,
-        }
+        Part::ALL[at].take(&mut boxes, &moved);
     }
     if done && settings.boxes.is_none() {
         // Only clicked.
@@ -285,6 +304,7 @@ pub(crate) fn refresh_texts(shell: &Shell) {
     let settings = shell.settings.borrow().game_overlay.clone();
     shell.each_app(|app| fill(app, &settings));
     viewers_changed(shell);
+    signs_changed(shell);
 }
 
 /// Changes a setting and shows the overlay with it, if it is on.
@@ -342,7 +362,11 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
             change(shell, true, |s| match flag.as_str() {
                 "chat" => s.chat = on,
                 "events" => s.events = on,
-                _ => s.viewers = on,
+                "viewers" => s.viewers = on,
+                "mic" => s.mic = on,
+                "trouble" => s.trouble = on,
+                "live" => s.live = on,
+                _ => s.snap = on,
             });
         });
     });
@@ -432,6 +456,15 @@ fn arranged(boxes: Option<OverlayBoxes>) {
     });
 }
 
+/// The button on the plate.
+fn snapping(on: bool) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(shell) = crate::current_shell() {
+            change(&shell, true, |s| s.snap = on);
+        }
+    });
+}
+
 // --- What comes in -------------------------------------------------------------------
 
 /// A chat message of any platform.
@@ -484,6 +517,34 @@ fn viewers_line(shell: &Shell) -> String {
     }
 }
 
+/// Something the overlay may warn of has changed: the mic, the stream or
+/// whether something is recorded.
+pub(crate) fn signs_changed(shell: &Shell) {
+    if shell.game_overlay.thread.borrow().is_some() {
+        tell(
+            shell,
+            Tell::Signs(signs::now(shell, &shell.game_overlay.watch)),
+        );
+    }
+}
+
+/// Called before the new state is the stream's.
+pub(crate) fn stream_changed(shell: &Shell, state: &StreamState) {
+    let before = shell.live.stream.borrow();
+    shell.game_overlay.watch.stream_changed(&before, state);
+}
+
+/// One of several destinations is gone for good.
+pub(crate) fn destination_ended(shell: &Shell, name: &str) {
+    shell.game_overlay.watch.destination_ended(name);
+}
+
+/// Once a second while something is streamed or recorded.
+pub(crate) fn stats_changed(shell: &Shell, stats: &Stats) {
+    shell.game_overlay.watch.count(stats);
+    signs_changed(shell);
+}
+
 // --- The thread ----------------------------------------------------------------------
 
 fn tell(shell: &Shell, what: Tell) {
@@ -508,6 +569,8 @@ fn start(shell: &Shell, first: Option<Tell>) -> Sender<Tell> {
     let (sender, heard) = mpsc::channel();
     let _ = sender.send(Tell::Look(shell.settings.borrow().game_overlay.clone()));
     let _ = sender.send(Tell::Viewers(viewers_line(shell)));
+    let signs = signs::now(shell, &shell.game_overlay.watch);
+    let _ = sender.send(Tell::Signs(signs));
     if let Some(first) = first {
         let _ = sender.send(first);
     }
@@ -531,6 +594,7 @@ fn samples() -> Samples {
         chat: chat.map(Arc::new).into(),
         events: vec![Arc::new(event(tr!("{0} followed", viewer)))],
         viewers: trn!("{n} viewer", "{n} viewers", 42),
+        signs: Signs::samples(),
     }
 }
 
@@ -557,6 +621,7 @@ fn tell_or_start(shell: &Shell, what: Tell) {
 struct Now {
     settings: GameOverlaySettings,
     viewers: String,
+    signs: Signs,
     preview: Option<(GameScreen, Samples, Instant)>,
 }
 
@@ -583,7 +648,8 @@ impl Pane {
 
 fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
     let mut panes = Vec::new();
-    for _ in Part::ALL {
+    // The last two are the lines a part snaps to.
+    for _ in 0..Part::ALL.len() + 2 {
         match GameOverlay::new() {
             Ok(window) => panes.push(Pane {
                 window,
@@ -597,6 +663,7 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
     let mut now = Now {
         settings: GameOverlaySettings::default(),
         viewers: String::new(),
+        signs: Signs::default(),
         preview: None,
     };
     let mut arranging: Option<Arranging> = None;
@@ -609,6 +676,7 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
             match said {
                 Ok(Tell::Look(settings)) => now.settings = settings,
                 Ok(Tell::Viewers(viewers)) => now.viewers = viewers,
+                Ok(Tell::Signs(signs)) => now.signs = signs,
                 Ok(Tell::Preview(screen, samples)) => {
                     now.preview = Some((screen, samples, Instant::now() + PREVIEW));
                 }
@@ -634,6 +702,9 @@ fn run(feeds: &Feeds, heard: &Receiver<Tell>) {
         }
         if let Some(mode) = &mut arranging {
             let after = mode.follow();
+            if let Some(on) = mode.snap_changed(&mut painter) {
+                snapping(on);
+            }
             match after {
                 After::Done(moved) => {
                     if moved {
@@ -700,8 +771,12 @@ fn begin(
 }
 
 fn draw_arranging(mode: &Arranging, painter: &mut Painter, panes: &mut [Pane]) {
-    for (part, pane) in Part::ALL.into_iter().zip(panes) {
+    let (parts, guides) = panes.split_at_mut(Part::ALL.len());
+    for (part, pane) in Part::ALL.into_iter().zip(parts) {
         pane.show(mode.picture(part, painter));
+    }
+    for (guide, pane) in mode.guides().into_iter().zip(guides) {
+        pane.show(guide);
     }
 }
 
@@ -742,18 +817,20 @@ fn show(
     game: Option<GameScreen>,
     started: Instant,
 ) -> bool {
-    let (screen, chat, events, viewers) = match (&now.preview, game) {
+    let (screen, chat, events, viewers, signs) = match (&now.preview, game) {
         (Some((screen, samples, _)), game) => (
             game.unwrap_or(*screen),
             samples.chat.clone(),
             samples.events.clone(),
             &samples.viewers,
+            &samples.signs,
         ),
         (None, Some(game)) => (
             game,
             feeds.chat.snapshot().1,
             feeds.events.snapshot().1,
             &now.viewers,
+            &now.signs,
         ),
         (None, None) => {
             for pane in panes {
@@ -763,18 +840,27 @@ fn show(
         }
     };
     let areas = arrange::areas(&now.settings, &screen);
+    let time = signs.live_line();
     let mut moves = false;
-    for ((part, area), pane) in Part::ALL.into_iter().zip(areas).zip(panes) {
+    let (parts, guides) = panes.split_at_mut(Part::ALL.len());
+    for pane in guides {
+        pane.show(None);
+    }
+    for ((part, area), pane) in Part::ALL.into_iter().zip(areas).zip(parts) {
         if !part.is_on(&now.settings) {
             pane.show(None);
             continue;
         }
-        let style = style_of(&now.settings, &screen, area);
-        let (heading, messages) = match part {
-            Part::Chat => (None, &*chat),
-            Part::Events => (None, &*events),
-            Part::Viewers => ((!viewers.is_empty()).then_some(&**viewers), &[][..]),
+        let style = style_of(&now.settings, &screen, area, part);
+        let (line, messages) = match part {
+            Part::Chat => ("", &*chat),
+            Part::Events => ("", &*events),
+            Part::Viewers => (&**viewers, &[][..]),
+            Part::Mic => (&*signs.mic, &[][..]),
+            Part::Trouble => (signs.trouble(Instant::now()), &[][..]),
+            Part::Live => (&*time, &[][..]),
         };
+        let heading = (!line.is_empty()).then_some(line);
         let (frame, moving) =
             painter.draw_fitting(&style, heading, messages, Instant::now(), started);
         moves |= moving;
@@ -789,7 +875,7 @@ fn show(
     moves
 }
 
-fn style_of(settings: &GameOverlaySettings, screen: &GameScreen, area: Area) -> Style {
+fn style_of(settings: &GameOverlaySettings, screen: &GameScreen, area: Area, part: Part) -> Style {
     let (min, max) = Dial::Text.range();
     Style {
         width: area.w.max(1) as u32,
@@ -798,7 +884,7 @@ fn style_of(settings: &GameOverlaySettings, screen: &GameScreen, area: Area) -> 
         hide_after: settings.hide_after as f32,
         badges: true,
         shadow: true,
-        text: 0xFFFF_FFFF,
+        text: part.color(),
         background: (settings.background.min(100) * 255 / 100) << 24,
     }
 }
@@ -840,7 +926,7 @@ mod tests {
         // Out of range, as written by hand.
         settings.text = 900;
         assert_eq!(Dial::Text.row(&settings).value, 1.0);
-        assert_eq!(style_of(&settings, &SCREEN, CHAT).font_px, 40.0);
+        assert_eq!(style_of(&settings, &SCREEN, CHAT, Part::Chat).font_px, 40.0);
     }
 
     #[test]
@@ -855,7 +941,7 @@ mod tests {
     #[test]
     fn as_big_as_its_messages() {
         let settings = GameOverlaySettings::default();
-        let style = style_of(&settings, &SCREEN, CHAT);
+        let style = style_of(&settings, &SCREEN, CHAT, Part::Chat);
         let mut painter = Painter::default();
         let now = Instant::now();
         let mut draw = |heading, messages: &[Arc<OverlayMessage>]| {

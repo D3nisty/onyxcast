@@ -35,7 +35,8 @@ component OverlayBox inherits Rectangle {
 
     Text {
         x: 4px;
-        width: parent.width - 8px;
+        // Beside the corner where the two would be on one line.
+        width: parent.width - (parent.height < 30px ? 18px : 8px);
         height: parent.height;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -160,6 +161,30 @@ export component GameOverlayPanel inherits Panel {
                     App.set-overlay-flag("viewers", !App.overlay-viewers);
                 }
             }
+            Toggle {
+                text: @tr("That my mic is muted, while I stream or record");
+                checked: App.overlay-mic;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("mic", !App.overlay-mic);
+                }
+            }
+            Toggle {
+                text: @tr("Trouble with the stream");
+                checked: App.overlay-trouble;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("trouble", !App.overlay-trouble);
+                }
+            }
+            Toggle {
+                text: @tr("How long I have been live");
+                checked: App.overlay-live;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("live", !App.overlay-live);
+                }
+            }
             Label {
                 text: @tr("Messages go after");
             }
@@ -195,6 +220,25 @@ export component GameOverlayPanel inherits Panel {
                     place(x, y, w, h, done) => {
                         App.place-overlay-box(i, x, y, w, h, done);
                     }
+                }
+                // What the one that is moved has snapped to.
+                if App.overlay-guide-x >= 0: Rectangle {
+                    x: App.overlay-guide-x * map.width;
+                    width: 1px;
+                    background: Theme.fg-primary;
+                }
+                if App.overlay-guide-y >= 0: Rectangle {
+                    y: App.overlay-guide-y * map.height;
+                    height: 1px;
+                    background: Theme.fg-primary;
+                }
+            }
+            Toggle {
+                text: @tr("Snap to the edges and to each other");
+                checked: App.overlay-snap;
+                controlled: true;
+                toggled => {
+                    App.set-overlay-flag("snap", !App.overlay-snap);
                 }
             }
             Button {

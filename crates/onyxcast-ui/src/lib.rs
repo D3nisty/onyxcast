@@ -1492,6 +1492,7 @@ fn apply(shell: &Shell, event: Event) {
                 app.set_recording_paused(paused);
             });
             overlay_window::air_changed(shell);
+            game_overlay::signs_changed(shell);
             match state {
                 RecordingState::Recording {
                     since,

@@ -301,6 +301,9 @@ pub(crate) fn line_height(font_px: f32) -> f32 {
 const DESK_TEXT: f32 = 15.0;
 const DESK_TALL: f32 = 5.6;
 
+/// x, y, width and height in a picture.
+type Place = (f32, f32, f32, f32);
+
 /// Where that plate begins on a screen that tall, from its top (0) to its
 /// bottom (1).
 pub(crate) fn desk_top(place: f32, height: u32, scale: f32) -> f32 {
@@ -459,22 +462,23 @@ impl Painter {
         canvas.into_frame()
     }
 
-    /// The darkened screen behind the boxes, with what to do and two
-    /// buttons: the picture, and where each button is (x, y, width, height).
-    pub(crate) fn draw_desk(
+    /// The darkened screen behind the boxes, with what to do and some
+    /// buttons, each with whether it stands out: the picture, where the
+    /// plate is and where each button is (x, y, width, height).
+    pub(crate) fn draw_desk<const N: usize>(
         &mut self,
         (width, height): (u32, u32),
         scale: f32,
-        (hint, buttons): (&str, [&str; 2]),
+        (hint, buttons): (&str, [(&str, bool); N]),
         place: f32,
         (plate, accent, ink): ([u8; 3], [u8; 3], [u8; 3]),
-    ) -> (Frame, [(f32, f32, f32, f32); 3]) {
+    ) -> (Frame, Place, [Place; N]) {
         let px = DESK_TEXT * scale;
         let mut canvas = Canvas::new(width, height, [0, 0, 0, 120]);
         let hint = (self.glyphs).fit(hint, false, px, width as f32 - 4.0 * px);
         let hint_wide = self.text_width(&hint, false, px);
-        let widths = buttons.map(|b| self.text_width(b, true, px) + 2.0 * px);
-        let row = widths[0] + px * 0.6 + widths[1];
+        let widths = buttons.map(|(b, _)| self.text_width(b, true, px) + 2.0 * px);
+        let row = widths.iter().sum::<f32>() + px * 0.6 * N.saturating_sub(1) as f32;
         let (wide, tall) = (hint_wide.max(row) + 2.0 * px, px * DESK_TALL);
         let top = desk_top(place, height, scale);
         let bar = ((width as f32 - wide) / 2.0, top, wide, tall);
@@ -483,11 +487,10 @@ impl Painter {
         let line = ((width as f32 - hint_wide) / 2.0, top + px * 0.7, px * 1.5);
         self.draw_text(&mut canvas, &hint, false, px, line, white, 1.0, false);
         let mut x = (width as f32 - row) / 2.0;
-        let mut places = [bar; 3];
-        for (i, text) in buttons.into_iter().enumerate() {
+        let mut places = [bar; N];
+        for (i, (text, strong)) in buttons.into_iter().enumerate() {
             let place = (x, top + px * 2.8, widths[i], px * 2.1);
-            // The first is the main one.
-            let (fill, color) = if i == 0 {
+            let (fill, color) = if strong {
                 (accent, ink)
             } else {
                 ([70, 58, 100], white)
@@ -495,10 +498,10 @@ impl Painter {
             canvas.rounded(place, px * 0.5, fill, 1.0);
             let line = (x + px, place.1, place.3);
             self.draw_text(&mut canvas, text, true, px, line, color, 1.0, false);
-            places[i + 1] = place;
+            places[i] = place;
             x += widths[i] + px * 0.6;
         }
-        (canvas.into_frame(), places)
+        (canvas.into_frame(), bar, places)
     }
 
     /// Lays the newest messages out that fit into `free` pixels, at least
