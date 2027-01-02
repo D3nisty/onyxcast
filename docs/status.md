@@ -1,6 +1,6 @@
 # Where Onyxcast stands
 
-As of 2026-12-31, version 0.2.0-beta.4. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
+As of 2027-01-02, version 0.2.0-beta.4. [`concept.md`](concept.md) says how each part works; this page only says what is done and what is open. Tick things off here as they are finished.
 
 ## Done last
 
@@ -29,6 +29,9 @@ As of 2026-12-31, version 0.2.0-beta.4. [`concept.md`](concept.md) says how each
 - **All built-in themes as cards** (§4): Base Dark, Base Light, High Contrast and Onyx Night have name plates, frames and one colour per purpose like Onyx Cards, each in its own shades; no theme has yellow in it any more.
 - **Narrow panels** (§5.2): tabs show their glyph where the titles don't fit; the Scenes buttons turn to a second page and a mixer channel's buttons move into one menu instead of being cut off; every button with only a glyph says what it does in its tooltip.
 - **Redesign, step 4 of 4: the settings** (§5.5): every page is a stack of cards, the open tab lists its cards for jumping to one, and longer explanations wait behind a “?” on the card. Themes are chosen from small pictures. Onyx Cards, by now in dark purple, is the default: settings that name the old default move to it once, and choosing Onyx Night again stays.
+- **Points to bet with** (§5.65): viewers collect made-up points in the chat and bet them with `!gamble`; names, chances and limits can be set. Off at first.
+- **Videos and music by command** (§5.52): `!video` and `!sr` with an address, beside rewards, bits and tips.
+- **Wishes** (§5.66): a chat command can collect what viewers wish for, e.g. games; a panel lists it and picks one by chance.
 
 Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Windows code from the Mac. All libobs tests passed for the port; after the soundboard, those of the core for `soundboard`, `rewards`, `highlights` and `core` ran again. After ducking, its own test ran, and `push`, `core`, `monitoring` and undo again. The giveaway was tried in the app with the stand-ins for Twitch and Kick. The loudness meter has a test on libobs' mix, and showed a test tone right in the app, also over a stream to the local stand-in; `core`, `monitoring` and `soundboard` ran again after it. The visualizer has a test for every shape, and moved to a test melody in the app. The stream report counted a two-minute stream to the local stand-ins right; its long charts were tried with made-up streams. The app was used by hand in the background.
 
@@ -57,7 +60,7 @@ Checked on the Mac: the unit tests (1229 passed), Clippy, and Clippy for the Win
 
 - [ ] VTube Studio: allow the connection, press hotkeys, change the model
 - [ ] A stream to a real platform, first to Twitch
-- [ ] Twitch: channel points, sub train, chat bot, watching other channels
+- [ ] Twitch: channel points, sub train, chat bot with points, wishes and video commands, watching other channels
 - [ ] A giveaway with real viewers, also on YouTube and Kick
 - [ ] The stream report after a real stream: do viewers and chat match what Twitch says?
 - [ ] Twitch Enhanced Broadcasting: Twitch may refuse a client it doesn't know (§5.31)
@@ -90,7 +93,9 @@ After that, what comes next is up to the owner.
 
 Small things known:
 
+- [x] A captured window vanished from the picture while it was minimised. Its last picture stays now (§5.67); off in the source's right-click menu
 - [x] Showing an empty scene flashed what was last painted under the preview (its "Starting libobs…") for one frame. Whatever a hidden preview uncovers is now filled with the theme's colour first
 - [x] A window that is shown again or grows was see-through for one frame where nothing was painted yet, e.g. a white patch in Properties. It is filled with the theme's colour first
+- [x] Tooltips were cut off where the preview or another native view begins. The view gets a hole where the tooltip is (§3.3); not on the Mac yet
 - [ ] Whether the setup assistant opens by itself on a fresh install was never tried
 - [ ] The windows of the installer were never looked at, only the silent way was tried

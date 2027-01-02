@@ -253,6 +253,8 @@ pub enum PanelId {
     Soundboard,
     /// A draw among those who write in the chat (`crate::giveaway`).
     Giveaway,
+    /// What viewers wished for with a command (`crate::wishes`).
+    Wishes,
     /// What the latest streams were like (`crate::report_panel`).
     Report,
     /// The hotkeys of a model in VTube Studio (`crate::vtube`).
@@ -346,7 +348,7 @@ static BROWSER_DOCKS: Registry = Registry::new();
 
 impl PanelId {
     /// The built-in panels.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -367,6 +369,7 @@ impl PanelId {
         Self::VideoRequests,
         Self::Soundboard,
         Self::Giveaway,
+        Self::Wishes,
         Self::Report,
         Self::VTube,
         Self::GameOverlay,
@@ -376,7 +379,7 @@ impl PanelId {
         Self::WatchChat,
     ];
 
-    const NAMES: [&'static str; 27] = [
+    const NAMES: [&'static str; 28] = [
         "preview",
         "scenes",
         "sources",
@@ -397,6 +400,7 @@ impl PanelId {
         "video-requests",
         "soundboard",
         "giveaway",
+        "wishes",
         "stream-report",
         "vtube-studio",
         "game-overlay",
@@ -510,6 +514,7 @@ impl PanelId {
             Self::VideoRequests => tr!("Video Requests").into(),
             Self::Soundboard => tr!("Soundboard").into(),
             Self::Giveaway => tr!("Giveaway").into(),
+            Self::Wishes => tr!("Wishes").into(),
             Self::Report => tr!("Stream Report").into(),
             Self::VTube => "VTube Studio".into(),
             Self::GameOverlay => tr!("In-Game Overlay").into(),
@@ -571,7 +576,8 @@ impl PanelId {
             | Self::Activity
             | Self::TwitchActions
             | Self::VideoRequests
-            | Self::Giveaway => Purpose::Community,
+            | Self::Giveaway
+            | Self::Wishes => Purpose::Community,
             Self::VTube | Self::GameOverlay | Self::Plugin(_) | Self::Browser(_) => Purpose::Extras,
             Self::WatchChannels | Self::WatchPlayer | Self::WatchChat => Purpose::Watching,
         }

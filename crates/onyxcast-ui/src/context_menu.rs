@@ -190,6 +190,7 @@ pub(crate) enum Action {
     Look(ItemId, ItemLook),
     Interlacing(ItemId, Interlacing),
     /// Which pictures the source is in.
+    PictureKept(ItemId, bool),
     ShownIn(ItemId, ShownIn),
     /// Makes the preview show the recording's picture, or the stream's.
     RecordingView(bool),
@@ -315,6 +316,9 @@ pub(crate) struct SourceFacts<'a> {
     pub(crate) isolated: bool,
     /// Which pictures it is in; `None` if it can't be in one only.
     pub(crate) shown_in: Option<ShownIn>,
+    /// Its last picture stays while the window is minimised; `None` if it
+    /// captures no window.
+    pub(crate) keeps_picture: Option<bool>,
     pub(crate) look: ItemLook,
     /// `None` if it isn't a video or a camera.
     pub(crate) interlacing: Option<Interlacing>,
@@ -584,6 +588,16 @@ fn editing_entries(source: SourceFacts<'_>) -> Vec<Entry> {
                 Action::RecordSeparately(id, !source.isolated),
             )
             .checked(source.isolated),
+        );
+    }
+    if let Some(keeps) = source.keeps_picture {
+        entries.push(
+            Entry::new(
+                tr!("Keep the picture when minimised"),
+                icon::SCREENSHOT,
+                Action::PictureKept(id, !keeps),
+            )
+            .checked(keeps),
         );
     }
     if let Some(now) = source.shown_in {
@@ -1193,8 +1207,12 @@ pub(crate) struct Menus {
     copied_transitions: Cell<Option<ItemId>>,
     transforms: RefCell<Vec<ItemTransform>>,
     /// How the listed sources are drawn, as the core last sent it.
-    looks: RefCell<Vec<(ItemId, ItemLook, Option<Interlacing>)>>,
+    looks: RefCell<Vec<DrawnSource>>,
 }
+
+/// A source, its look, its interlacing and whether its picture stays while
+/// its window is minimised, as [`SourceFacts`] has them.
+type DrawnSource = (ItemId, ItemLook, Option<Interlacing>, Option<bool>);
 
 /// The submenu window, beside the menu: a second [`ContextMenu`], owned by
 /// the menu window and shown without taking activation.
@@ -1225,7 +1243,9 @@ pub(crate) fn transforms_changed(shell: &Shell, items: Vec<ItemTransform>) {
 
 /// The core sent the current scene's sources.
 pub(crate) fn sources_changed(shell: &Shell, sources: &[SourceInfo]) {
-    let looks = sources.iter().map(|s| (s.id, s.look, s.interlacing));
+    let looks = sources
+        .iter()
+        .map(|s| (s.id, s.look, s.interlacing, s.keeps_picture));
     *shell.menus.looks.borrow_mut() = looks.collect();
 }
 
@@ -1392,9 +1412,9 @@ fn source_facts<'a>(shell: &Shell, id: ItemId, groups: &'a [Target]) -> Option<S
     let row = rows.iter().find(|s| s.id == id32)?;
     let (index, count) = crate::groups::place(&rows, id32)?;
     let menus = &shell.menus;
-    let (look, interlacing) = (menus.looks.borrow().iter())
+    let (look, interlacing, keeps_picture) = (menus.looks.borrow().iter())
         .find(|(of, ..)| *of == id)
-        .map(|(_, look, interlacing)| (*look, *interlacing))
+        .map(|(_, look, interlacing, keeps)| (*look, *interlacing, *keeps))
         .unwrap_or_default();
     Some(SourceFacts {
         id,
@@ -1412,6 +1432,7 @@ fn source_facts<'a>(shell: &Shell, id: ItemId, groups: &'a [Target]) -> Option<S
         has_video: row.has_video,
         isolated: row.isolated,
         shown_in: crate::selective::from_name(&row.shown_in),
+        keeps_picture,
         look,
         interlacing,
     })
@@ -2236,6 +2257,7 @@ fn run(shell: &Shell, action: Action) {
         Action::RecordSeparately(id, on) => send(Command::SetRecordSeparately(id, on)),
         Action::Look(id, look) => send(Command::SetItemLook(id, look)),
         Action::Interlacing(id, to) => send(Command::SetInterlacing(id, to)),
+        Action::PictureKept(id, on) => send(Command::SetPictureKept(id, on)),
         Action::ShownIn(id, shown_in) => send(Command::SetShownIn(id, shown_in)),
         Action::RecordingView(on) => send(Command::SetRecordingView(on)),
         Action::ArrangeCameras(layout) => send(Command::ArrangeCameras(layout)),
@@ -2495,6 +2517,7 @@ mod tests {
             has_video: false,
             isolated: false,
             shown_in: None,
+            keeps_picture: None,
             look: ItemLook::default(),
             interlacing: None,
         }
@@ -2639,6 +2662,21 @@ mod tests {
         let record = find(&entries, "Record separately");
         assert_eq!(record.checked, Some(true));
         assert_eq!(record.action, Some(Action::RecordSeparately(7, false)));
+    }
+
+    #[test]
+    fn a_minimised_window_may_keep_its_picture() {
+        let label = "Keep the picture when minimised";
+        let entries = source_entries(source(0, 1, false), false);
+        assert!(!entries.iter().any(|e| e.label == label));
+        let window = SourceFacts {
+            keeps_picture: Some(true),
+            ..source(0, 1, false)
+        };
+        let entries = source_entries(window, false);
+        let keep = find(&entries, label);
+        assert_eq!(keep.checked, Some(true));
+        assert_eq!(keep.action, Some(Action::PictureKept(7, false)));
     }
 
     #[test]

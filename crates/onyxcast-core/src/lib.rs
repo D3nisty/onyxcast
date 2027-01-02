@@ -47,6 +47,7 @@ mod mixer;
 mod multiview;
 mod overlay;
 mod platform;
+mod points;
 mod profile;
 mod recommend;
 mod rewards;
@@ -63,6 +64,7 @@ mod undo;
 mod upright;
 mod vertical;
 mod video_requests;
+mod wishes;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -88,8 +90,8 @@ pub use bandwidth::{
     is_twitch_ingest,
 };
 pub use bot::{
-    Bot, BotAnswer, BotCommand, BotHears, BotMessage, BotSettings, BotWho, MAX_BOT_ENTRIES,
-    MAX_BOT_TEXT, bot_placeholders,
+    Bot, BotAnswer, BotCommand, BotDoes, BotHears, BotMessage, BotSettings, BotWho,
+    MAX_BOT_ENTRIES, MAX_BOT_TEXT, bot_command, bot_placeholders,
 };
 pub use camera_settings::{CameraPreset, CameraSettings, SavedCamera};
 pub use captions::{
@@ -142,14 +144,14 @@ pub use onyxcast_obs::PreviewView;
 pub use onyxcast_obs::version as libobs_version;
 pub use onyxcast_obs::{
     Accelerator, ForegroundWindow, GlobalHotkeys, LocalTime, Monitor, NativeView, NativeWindow,
-    OutputStats, PreviewWindow, ProjectorEvent, ProjectorWindow, WindowPlacement,
+    OutputStats, PreviewWindow, ProjectorEvent, ProjectorWindow, ViewHole, WindowPlacement,
     activate_if_app_in_front, activate_instead, bring_to_front, client_origin, cursor_position,
-    delete_secret, drawable_font_families, enforce_min_size, font_families, foreground_window,
-    is_foreground, is_minimized, is_on_a_monitor, is_process_running, is_visible, load_secret,
-    local_clock, local_time, make_popup, monitor_scale, monitors, own_foreground_window,
-    restored_rect, set_backdrop, set_dark_title_bar, set_owner, set_window_enabled, show_again,
-    started_without_activation, store_secret, user_ui_language, utc_offset_minutes, window_at,
-    window_placement, work_area, z_depth,
+    cut_views, delete_secret, drawable_font_families, enforce_min_size, font_families,
+    foreground_window, is_foreground, is_minimized, is_on_a_monitor, is_process_running,
+    is_visible, load_secret, local_clock, local_time, make_popup, monitor_scale, monitors,
+    own_foreground_window, restored_rect, set_backdrop, set_dark_title_bar, set_owner,
+    set_window_enabled, show_again, started_without_activation, store_secret, user_ui_language,
+    utc_offset_minutes, window_at, window_placement, work_area, z_depth,
 };
 pub use onyxcast_obs::{AppWindow, open_windows};
 pub use onyxcast_obs::{
@@ -172,6 +174,9 @@ pub use onyxcast_obs::{Shape, Sound, Visualizer, sounds};
 pub use onyxcast_obs::{TextAlign, TextLook, draw_text, main_thread_serves, title_bar_height};
 use onyxcast_remote::{Action, Failure, Reply, Sink, status};
 pub use overlay::{AlertView, GoalView};
+pub use points::{
+    Asker, Ledger, MAX_POINTS, Points, PointsCommand, PointsSettings, Purse, command_name,
+};
 pub use profile::{
     DEFAULT_PROFILE, EncoderSettings, FileCodec, MAX_STREAM_DELAY_SECS, PROFILE_SCHEMA, Profile,
     Profiles, RecordingFormat, RecordingSettings, SplitMode, StreamProtocol, StreamSettings,
@@ -208,6 +213,7 @@ pub use upright::{
     Section, UPRIGHT_SIZE, UPRIGHT_ZOOM_MAX, UprightExport, UprightLayout, UprightLook,
 };
 pub use video_requests::VideoRequestSettings;
+pub use wishes::{Wish, WishRefusal, Wishes};
 
 pub use switcher::{
     Fired, MAX_RULE_SECS, Otherwise, RuleId, RuleProblem, SwitchRule, SwitchWhen, SwitcherChange,
@@ -505,6 +511,10 @@ pub enum Command {
     /// recording, e.g. each camera for editing later). Saved with the
     /// source; applies at once while recording.
     SetRecordSeparately(ItemId, bool),
+    /// Keeps the last picture of a captured window while it is minimised
+    /// (the default), or lets the source vanish as OBS does. In every
+    /// scene; saved with the source.
+    SetPictureKept(ItemId, bool),
     /// How a source is mixed with what is below it and scaled, in this
     /// scene only.
     SetItemLook(ItemId, ItemLook),
@@ -1239,6 +1249,9 @@ pub struct SourceInfo {
     /// Which pictures it is in; `None` for a source that can't be in one
     /// only: one without a picture, and a scene.
     pub shown_in: Option<ShownIn>,
+    /// Whether its last picture stays while the window is minimised
+    /// ([`Command::SetPictureKept`]); `None` if it captures no window.
+    pub keeps_picture: Option<bool>,
     /// How it is mixed and scaled ([`Command::SetItemLook`]).
     pub look: ItemLook,
     /// How it is deinterlaced ([`Command::SetInterlacing`]); `None` if it

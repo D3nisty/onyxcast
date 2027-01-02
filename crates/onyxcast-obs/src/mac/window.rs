@@ -407,6 +407,21 @@ impl NativeView {
 /// drawn.
 pub fn set_backdrop(_window: [u8; 3], _view: [u8; 3]) {}
 
+/// A place in a window where its native views must not cover what the UI
+/// toolkit draws there, in physical pixels of the client area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewHole {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    /// How round its corners are.
+    pub radius: i32,
+}
+
+/// Not done on a Mac yet: a tooltip over the preview stays covered.
+pub fn cut_views(_window: NativeWindow, _holes: &[ViewHole]) {}
+
 /// Draws `window`'s title bar dark or light, so it matches the theme.
 pub fn set_dark_title_bar(window: NativeWindow, dark: bool) {
     let Some(window) = ns_window(window) else {

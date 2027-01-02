@@ -46,7 +46,7 @@ const PRIVATE: [&str; 4] = ["plugin_config", "cache", "logs", "speech"];
 /// What the user made in the app's folder. Anything not in here stays out:
 /// besides [`PRIVATE`] that is [`MEDIA`], whose files count as files the
 /// scenes use, and what restoring leaves (`backup/swap.rs`).
-const FILES: [&str; 7] = [
+const FILES: [&str; 9] = [
     "settings.toml",
     "mixer-filters.json",
     "score.toml",
@@ -54,6 +54,8 @@ const FILES: [&str; 7] = [
     "raid_history.toml",
     "stream_reports.toml",
     "lol_matches.toml",
+    "points.toml",
+    "wishes.toml",
 ];
 /// The folders; [`takes`] says what of each.
 const FOLDERS: [&str; 7] = [

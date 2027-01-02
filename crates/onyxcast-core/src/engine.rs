@@ -215,6 +215,8 @@ struct ItemEntry {
     lent: bool,
     /// The source's, the same for all its items.
     shown_in: ShownIn,
+    /// See [`SourceInfo::keeps_picture`].
+    keeps_picture: Option<bool>,
     /// A scene in a scene.
     is_scene: bool,
     /// Which guest it is, if it is one.
@@ -250,6 +252,7 @@ impl ItemEntry {
             vertical: None,
             lent: false,
             shown_in: selective::mark_of(&source),
+            keeps_picture: held::follow(&source),
             guest: guests::note(&source),
             group: None,
             is_group: item.is_group(),
@@ -504,6 +507,7 @@ impl<'a> Engine<'a> {
         ctx.register_voice_gate(tr!("Voice activation"));
         ctx.register_ducking(tr!("Quieter while I speak"));
         ctx.register_withheld();
+        ctx.register_held();
         ctx.register_drawing();
         ctx.register_background_filter(&background_texts());
         let [name, sender, automatic] = spout_texts();
@@ -867,6 +871,7 @@ impl<'a> Engine<'a> {
             C::DuplicateScene(id) => self.duplicate_scene(id),
             C::SetSourceLocked(id, locked) => self.set_source_locked(id, locked),
             C::SetRecordSeparately(id, on) => self.set_record_separately(id, on),
+            C::SetPictureKept(id, on) => self.set_picture_kept(id, on),
             C::SetShownIn(id, shown_in) => self.set_shown_in(id, shown_in),
             C::SetItemLook(id, look) => self.set_item_look(id, look),
             C::SetInterlacing(id, interlacing) => self.set_interlacing(id, interlacing),
@@ -1867,6 +1872,7 @@ impl<'a> Engine<'a> {
                         has_video: i.source.has_video(),
                         record_separately: i.source.private_flag(isolated::FLAG),
                         shown_in: i.can_be_selective().then_some(i.shown_in),
+                        keeps_picture: i.keeps_picture,
                         look: i.item.look(),
                         interlacing: i.source.interlacing(),
                         guest: i.guest.is_some(),
@@ -3040,6 +3046,7 @@ mod file_transitions;
 mod filters;
 mod groups;
 mod guests;
+mod held;
 mod highlights;
 mod interact;
 mod isolated;

@@ -7,9 +7,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use onyxcast_core::{ClipPlace, Command, VideoRequestSettings};
+use onyxcast_core::{BotWho, ClipPlace, Command, VideoRequestSettings, command_name};
 use onyxcast_i18n::{decimal, tr};
 use onyxcast_services::{
     AboutVideo, Activity, ActivityKind, Service, SharedVideo, TwitchRequest, VideoNews, VideoPage,
@@ -17,7 +17,9 @@ use onyxcast_services::{
 };
 use slint::{ModelRc, Timer, TimerMode, VecModel};
 
-use crate::{App, Shell, VideoRow, channel_points, current_shell, defer};
+use crate::scene_switch::strings;
+
+use crate::{App, Shell, VideoRow, channel_points, chat_bot, current_shell, defer};
 
 /// The most that wait at once, and of one viewer.
 const MOST: usize = 50;
@@ -26,6 +28,8 @@ const EACH: usize = 3;
 const ANSWERS: Duration = Duration::from_secs(4);
 /// How long a video may take to begin.
 const BEGINS: Duration = Duration::from_secs(25);
+/// Between two reminders in the chat of how a command is used.
+const HINTS: Duration = Duration::from_secs(10);
 /// Between two videos.
 const GAP: Duration = Duration::from_secs(1);
 /// Clips are a minute at most. Twitch's player doesn't tell when one ends.
@@ -40,13 +44,23 @@ struct Paid {
     redemption: String,
 }
 
+/// Who asked for a video, and how.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Asked {
+    /// Empty for the streamer and those without a name.
+    from: String,
+    paid: Option<Paid>,
+    /// It is a song: another command, and it may be longer.
+    music: bool,
+    /// With a command: the chat bot says what comes of it.
+    chat: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Request {
     number: u32,
     video: SharedVideo,
-    /// Who asked; empty for the streamer and those without a name.
-    from: String,
-    paid: Option<Paid>,
+    asked: Asked,
     about: AboutVideo,
     /// The site was asked what it is called.
     asking: bool,
@@ -81,13 +95,8 @@ struct List {
 
 impl List {
     /// Takes a request and gives its number.
-    fn add(
-        &mut self,
-        video: SharedVideo,
-        from: &str,
-        paid: Option<Paid>,
-        waits: bool,
-    ) -> Result<u32, Full> {
+    fn add(&mut self, video: SharedVideo, asked: Asked, waits: bool) -> Result<u32, Full> {
+        let from = &asked.from;
         if self.all.len() >= MOST {
             return Err(Full::List);
         }
@@ -95,15 +104,14 @@ impl List {
         if self.all.iter().any(|r| same(&r)) {
             return Err(Full::There);
         }
-        if !from.is_empty() && self.all.iter().filter(|r| r.from == from).count() >= EACH {
+        if !from.is_empty() && self.all.iter().filter(|r| r.asked.from == *from).count() >= EACH {
             return Err(Full::Viewer);
         }
         self.count = self.count.wrapping_add(1);
         self.all.push(Request {
             number: self.count,
             video,
-            from: from.to_owned(),
-            paid,
+            asked,
             about: AboutVideo::default(),
             asking: true,
             waits,
@@ -147,6 +155,8 @@ pub(crate) struct State {
     now: RefCell<Option<Now>>,
     /// Between two videos.
     pause: Cell<bool>,
+    /// When the chat was last told how a command is used.
+    hinted: Cell<Option<Instant>>,
     /// When the video ends, or has to have begun, or the next begins.
     timer: Timer,
     /// `App.videos`.
@@ -171,13 +181,14 @@ fn title(request: &Request) -> String {
 }
 
 fn row(request: &Request) -> VideoRow {
-    let from = (!request.from.is_empty()).then(|| request.from.clone());
+    let music = request.asked.music.then(|| tr!("Music").to_owned());
+    let from = Some(request.asked.from.clone()).filter(|from| !from.is_empty());
     let by = Some(&request.about.by).filter(|by| !by.is_empty()).cloned();
     let site = by.map_or_else(
         || request.video.site.name().to_owned(),
         |by| format!("{by} ({})", request.video.site.name()),
     );
-    let detail: Vec<String> = [from, request.about.seconds.map(length), Some(site)]
+    let detail: Vec<String> = [music, from, request.about.seconds.map(length), Some(site)]
         .into_iter()
         .flatten()
         .collect();
@@ -191,7 +202,11 @@ fn row(request: &Request) -> VideoRow {
 
 /// The line below the video in the stream.
 fn line(request: &Request, names: bool) -> String {
-    let who = if names { request.from.as_str() } else { "" };
+    let who = if names {
+        request.asked.from.as_str()
+    } else {
+        ""
+    };
     match (who, request.about.title.as_str()) {
         ("", "") => String::new(),
         ("", title) => title.to_owned(),
@@ -202,14 +217,26 @@ fn line(request: &Request, names: bool) -> String {
 
 /// What is missing for viewers to ask, if anything.
 fn problem(shell: &Shell) -> String {
-    let settings = &shell.settings.borrow().video_requests;
+    let all = shell.settings.borrow();
+    let settings = &all.video_requests;
     if !settings.on {
         return String::new();
     }
     if settings.is_closed() {
-        return tr!("Nobody can ask yet: choose a reward, bits or a tip in the options.").into();
+        return tr!(
+            "Nobody can ask yet: choose a command, a reward, bits or a tip in the options."
+        )
+        .into();
     }
-    if !settings.youtube && !settings.clips {
+    if settings.commands().next().is_some()
+        && let Some(name) = chat_bot::clash(&all)
+    {
+        return tr!(
+            "There are two commands called !{0}: one hides the other.",
+            name
+        );
+    }
+    if !settings.youtube && !settings.clips && !settings.music {
         return tr!("Neither YouTube nor Twitch clips are allowed.").into();
     }
     let reward = settings.reward.trim();
@@ -258,6 +285,11 @@ pub(crate) fn start(shell: &Shell) {
 fn fill(app: &App, settings: &VideoRequestSettings) {
     app.set_video_on(settings.on);
     app.set_video_approve(settings.approve);
+    app.set_video_chat(settings.chat);
+    app.set_video_music(settings.music);
+    let who = BotWho::ALL.iter().position(|who| *who == settings.who);
+    app.set_video_who(who.unwrap_or(0) as i32);
+    app.set_video_who_names(strings(BotWho::ALL.map(BotWho::label)));
     app.set_video_youtube(settings.youtube);
     app.set_video_clips(settings.clips);
     app.set_video_names(settings.names);
@@ -267,11 +299,15 @@ fn fill(app: &App, settings: &VideoRequestSettings) {
     app.set_video_place(place.unwrap_or(0) as i32);
     let longest = (VideoRequestSettings::LENGTHS.iter()).position(|l| *l == settings.longest());
     app.set_video_longest(longest.map_or(-1, |i| i as i32));
+    let song = (VideoRequestSettings::LENGTHS.iter()).position(|l| *l == settings.longest_song());
+    app.set_video_song(song.map_or(-1, |i| i as i32));
 }
 
 /// What the user types: only when a window opens, not while they type.
 fn fill_texts(app: &App, settings: &VideoRequestSettings) {
     app.set_video_reward(settings.reward.as_str().into());
+    app.set_video_command(format!("!{}", settings.command).into());
+    app.set_video_music_command(format!("!{}", settings.music_command).into());
     let bits = Some(settings.bits).filter(|b| *b > 0);
     app.set_video_bits(bits.map(|b| b.to_string()).unwrap_or_default().into());
     let tips = Some(settings.tips).filter(|t| *t > 0.0);
@@ -331,7 +367,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
     app.on_video_add(|text| {
         current_shell().is_some_and(|shell| match SharedVideo::find(&text) {
             Some(video) => {
-                defer(move |shell| offer(shell, video, "", None, true));
+                defer(move |shell| offer(shell, video, Asked::default(), true));
                 true
             }
             None => {
@@ -347,6 +383,8 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
             change(shell, true, |s| match key.as_str() {
                 "on" => s.on = on,
                 "approve" => s.approve = on,
+                "chat" => s.chat = on,
+                "music" => s.music = on,
                 "youtube" => s.youtube = on,
                 "clips" => s.clips = on,
                 "names" => s.names = on,
@@ -359,6 +397,8 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
         defer(move |shell| {
             change(shell, true, |s| match key.as_str() {
                 "reward" => s.reward = text.trim().to_owned(),
+                "command" => s.command = command_name(&text).unwrap_or_default(),
+                "music-command" => s.music_command = command_name(&text).unwrap_or_default(),
                 "bits" => s.bits = text.trim().parse().unwrap_or(0),
                 "tips" => s.tips = amount(&text),
                 _ => {}
@@ -371,12 +411,24 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
             change(shell, true, |s| s.look.place = place.unwrap_or_default());
         });
     });
-    app.on_set_video_longest(|i| {
+    app.on_set_video_who(|i| {
+        defer(move |shell| {
+            let who = (usize::try_from(i).ok()).and_then(|i| BotWho::ALL.get(i).copied());
+            change(shell, true, |s| s.who = who.unwrap_or_default());
+        });
+    });
+    app.on_set_video_longest(|i, song| {
         defer(move |shell| {
             let longest = (usize::try_from(i).ok())
                 .and_then(|i| VideoRequestSettings::LENGTHS.get(i).copied());
             if let Some(longest) = longest {
-                change(shell, true, |s| s.longest_secs = longest);
+                change(shell, true, |s| {
+                    *(if song {
+                        &mut s.music_secs
+                    } else {
+                        &mut s.longest_secs
+                    }) = longest;
+                });
             }
         });
     });
@@ -414,8 +466,12 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
     });
     match video {
         Some(video) => {
-            let from = activity.user.clone().unwrap_or_default();
-            offer(shell, video, &from, paid, !settings.approve);
+            let asked = Asked {
+                from: activity.user.clone().unwrap_or_default(),
+                paid,
+                ..Asked::default()
+            };
+            offer(shell, video, asked, !settings.approve);
         }
         // A cheer without a link is only a cheer.
         None => {
@@ -424,6 +480,62 @@ pub(crate) fn activity(shell: &Shell, activity: &Activity) {
                 give_back(shell, &paid, why);
             }
         }
+    }
+}
+
+/// Somebody used a command in the Twitch chat: maybe the one for videos or
+/// for music.
+pub(crate) fn asked(shell: &Shell, from: &str, who: BotWho, name: &str, rest: &str) {
+    let settings = shell.settings.borrow().video_requests.clone();
+    let Some((music, _)) = settings.commands().find(|(_, n)| *n == name) else {
+        return;
+    };
+    if who < settings.who {
+        return;
+    }
+    let (youtube, clips) = if music {
+        (true, false)
+    } else {
+        (settings.youtube, settings.clips)
+    };
+    let video = SharedVideo::find(rest).filter(|video| match video.site {
+        VideoSite::YouTube => youtube,
+        VideoSite::TwitchClip => clips,
+    });
+    if let Some(video) = video {
+        let asked = Asked {
+            from: from.to_owned(),
+            paid: None,
+            music,
+            chat: true,
+        };
+        return offer(shell, video, asked, !settings.approve);
+    }
+    let now = Instant::now();
+    let hinted = &shell.video_requests.hinted;
+    if (hinted.get()).is_some_and(|at| now.saturating_duration_since(at) < HINTS) {
+        return;
+    }
+    let text = match (youtube, clips) {
+        (true, true) => tr!(
+            "@{0}: write the address of a YouTube video or a Twitch clip after !{1}.",
+            from,
+            name
+        ),
+        (true, false) => tr!(
+            "@{0}: write the address of a YouTube video after !{1}.",
+            from,
+            name
+        ),
+        (false, true) => tr!(
+            "@{0}: write the address of a Twitch clip after !{1}.",
+            from,
+            name
+        ),
+        (false, false) => return,
+    };
+    if chat_bot::answer(shell, text) {
+        hinted.set(Some(now));
     }
 }
 
@@ -437,7 +549,7 @@ fn give_back(shell: &Shell, paid: &Paid, why: &str) {
 }
 
 /// Puts a video on the list and asks its site what it is called.
-fn offer(shell: &Shell, video: SharedVideo, from: &str, paid: Option<Paid>, agreed: bool) {
+fn offer(shell: &Shell, video: SharedVideo, asked: Asked, agreed: bool) {
     let state = &shell.video_requests;
     let playing = (state.now.borrow().as_ref()).is_some_and(|now| {
         now.request.video.site == video.site && now.request.video.id == video.id
@@ -445,14 +557,17 @@ fn offer(shell: &Shell, video: SharedVideo, from: &str, paid: Option<Paid>, agre
     let added = if playing {
         Err(Full::There)
     } else {
-        (state.list.borrow_mut()).add(video.clone(), from, paid.clone(), !agreed)
+        (state.list.borrow_mut()).add(video.clone(), asked.clone(), !agreed)
     };
     let number = match added {
         Ok(number) => number,
         Err(why) => {
-            match paid {
+            match asked.paid {
                 Some(paid) => give_back(shell, &paid, why.text()),
-                None if from.is_empty() => {
+                None if asked.chat => {
+                    chat_bot::answer(shell, refused(&asked.from, why.text()));
+                }
+                None if asked.from.is_empty() => {
                     shell.notice(&tr!("The video was not added: {0}", why.text()));
                 }
                 None => {}
@@ -519,16 +634,46 @@ fn answered(shell: &Shell, number: u32, about: Result<Option<AboutVideo>, VideoR
         if let Some(request) = request {
             failed(shell, &request, why);
         }
+    } else {
+        say_added(shell, number);
     }
     show(shell);
     play_next(shell);
 }
 
+/// Tells who asked with a command that the video is on the list. Not before
+/// its site knows it, or the chat would read two answers.
+fn say_added(shell: &Shell, number: u32) {
+    let text = {
+        let list = shell.video_requests.list.borrow();
+        let Some(at) = list.all.iter().position(|r| r.number == number) else {
+            return;
+        };
+        let request = &list.all[at];
+        let from = &request.asked.from;
+        if !request.asked.chat {
+            return;
+        } else if request.waits {
+            tr!("@{0}: added. It plays once it was allowed.", from)
+        } else {
+            tr!("@{0}: added, number {1} on the list.", from, at + 1)
+        }
+    };
+    chat_bot::answer(shell, text);
+}
+
+/// What the chat bot says to somebody whose video isn't played.
+fn refused(from: &str, why: &str) -> String {
+    tr!("@{0}: that doesn't work: {1}", from, why)
+}
+
 /// A video can't be played: the points go back.
 fn failed(shell: &Shell, request: &Request, why: VideoRefusal) {
     log::info!("a video viewers asked for can't be played ({why:?})");
-    match &request.paid {
+    let asked = &request.asked;
+    match &asked.paid {
         Some(paid) => give_back(shell, paid, why.text()),
+        None if asked.chat && chat_bot::answer(shell, refused(&asked.from, why.text())) => {}
         None => shell.notice(&tr!(
             "“{0}” can't be played: {1}",
             title(request),
@@ -568,7 +713,7 @@ fn play_at_once(shell: &Shell, number: u32) {
 
 fn refuse(shell: &Shell, number: u32) {
     let request = shell.video_requests.list.borrow_mut().take(number);
-    if let Some(paid) = request.and_then(|r| r.paid) {
+    if let Some(paid) = request.and_then(|r| r.asked.paid) {
         give_back(shell, &paid, "");
     }
     show(shell);
@@ -642,7 +787,10 @@ fn play_next(shell: &Shell) {
 
 /// The page told something about video `number`.
 fn heard(shell: &Shell, number: u32, news: VideoNews) {
-    let longest = shell.settings.borrow().video_requests.longest();
+    let (longest, longest_song) = {
+        let settings = &shell.settings.borrow().video_requests;
+        (settings.longest(), settings.longest_song())
+    };
     let state = &shell.video_requests;
     let wait = {
         let mut now = state.now.borrow_mut();
@@ -655,6 +803,11 @@ fn heard(shell: &Shell, number: u32, news: VideoNews) {
                 now.began = true;
                 let about = &mut now.request.about;
                 about.seconds = about.seconds.or(seconds);
+                let longest = if now.request.asked.music {
+                    longest_song
+                } else {
+                    longest
+                };
                 Some(plays_for(&now.request, longest))
             }
             VideoNews::Ended | VideoNews::Failed(_) => None,
@@ -688,7 +841,7 @@ fn plays_for(request: &Request, longest: u32) -> Duration {
 /// The video is over, by itself or because somebody said so.
 fn end(shell: &Shell) {
     if let Some(now) = take_away(shell)
-        && let Some(paid) = &now.request.paid
+        && let Some(paid) = &now.request.asked.paid
     {
         channel_points::finish(shell, &paid.reward, &paid.redemption, true);
     }
@@ -730,6 +883,13 @@ mod tests {
         SharedVideo::find(&format!("clips.twitch.tv/{id}")).unwrap()
     }
 
+    fn by(from: &str) -> Asked {
+        Asked {
+            from: from.into(),
+            ..Asked::default()
+        }
+    }
+
     fn numbers(list: &List) -> Vec<u32> {
         list.shown().map(|r| r.number).collect()
     }
@@ -737,9 +897,9 @@ mod tests {
     #[test]
     fn who_comes_next() {
         let mut list = List::default();
-        let one = list.add(video("Clip-1"), "Ada", None, true).unwrap();
-        let two = list.add(video("Clip-2"), "Bob", None, false).unwrap();
-        let three = list.add(video("Clip-3"), "Bob", None, false).unwrap();
+        let one = list.add(video("Clip-1"), by("Ada"), true).unwrap();
+        let two = list.add(video("Clip-2"), by("Bob"), false).unwrap();
+        let three = list.add(video("Clip-3"), by("Bob"), false).unwrap();
         assert_eq!(numbers(&list), [one, two, three]);
         // Nothing before its site answered, or without a yes.
         assert_eq!(list.next(), None);
@@ -758,10 +918,10 @@ mod tests {
     fn not_too_many() {
         let mut list = List::default();
         for i in 0..EACH {
-            list.add(video(&format!("Clip-{i}")), "Ada", None, true)
+            list.add(video(&format!("Clip-{i}")), by("Ada"), true)
                 .unwrap();
         }
-        let again = |list: &mut List, id: &str, from: &str| list.add(video(id), from, None, true);
+        let again = |list: &mut List, id: &str, from: &str| list.add(video(id), by(from), true);
         assert_eq!(again(&mut list, "Clip-1", "Bob"), Err(Full::There));
         assert_eq!(again(&mut list, "Clip-9", "Ada"), Err(Full::Viewer));
         // Those without a name don't count together.
@@ -774,9 +934,12 @@ mod tests {
     #[test]
     fn what_stands_there() {
         let mut list = List::default();
-        let number = list.add(video("Clip-1"), "Ada", None, true).unwrap();
+        let number = list.add(video("Clip-1"), by("Ada"), true).unwrap();
         let request = list.get(number).unwrap();
         assert_eq!(row(request).detail, "Ada · Twitch");
+        request.asked.music = true;
+        assert_eq!(row(request).detail, "Music · Ada · Twitch");
+        request.asked.music = false;
         assert_eq!(line(request, true), "Picked by Ada");
         assert_eq!(line(request, false), "");
         request.asking = false;
@@ -806,8 +969,7 @@ mod tests {
         let mut request = {
             list.add(
                 SharedVideo::find("youtu.be/dQw4w9WgXcQ?t=60").unwrap(),
-                "",
-                None,
+                Asked::default(),
                 false,
             )
             .unwrap();

@@ -14,8 +14,9 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
-    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 
 /// Another program's window.
@@ -54,18 +55,8 @@ impl FrontWatch {
 /// The windows a user would call open: visible, with a title, no tool
 /// windows, not this app's. The ones in front come first.
 pub fn open_windows() -> Vec<AppWindow> {
-    unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> i32 {
-        // SAFETY: `open_windows` passes its list, which outlives the call.
-        let list = unsafe { &mut *(list as *mut Vec<HWND>) };
-        list.push(window);
-        1
-    }
-    let mut handles: Vec<HWND> = Vec::new();
-    // SAFETY: the callback matches the type EnumWindows wants and only
-    // uses the list while this call runs.
-    unsafe { EnumWindows(Some(collect), &raw mut handles as LPARAM) };
     let mut found: Vec<AppWindow> = Vec::new();
-    for window in handles.into_iter().filter(|&w| is_app_window(w)) {
+    for window in all_windows().into_iter().filter(|&w| is_app_window(w)) {
         let Some(process) = process_of(window) else {
             continue;
         };
@@ -82,6 +73,52 @@ pub fn open_windows() -> Vec<AppWindow> {
         }
     }
     found
+}
+
+/// Every top-level window.
+fn all_windows() -> Vec<HWND> {
+    unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> i32 {
+        // SAFETY: `all_windows` passes its list, which outlives the call.
+        let list = unsafe { &mut *(list as *mut Vec<HWND>) };
+        list.push(window);
+        1
+    }
+    let mut handles: Vec<HWND> = Vec::new();
+    // SAFETY: the callback matches the type EnumWindows wants and only
+    // uses the list while this call runs.
+    unsafe { EnumWindows(Some(collect), &raw mut handles as LPARAM) };
+    handles
+}
+
+/// The windows of other programs with this class and title, or only this
+/// class if the title changed.
+pub(crate) fn windows_called(class: &str, title: &str) -> Vec<isize> {
+    let same: Vec<HWND> = (all_windows().into_iter())
+        .filter(|&w| process_of(w).is_some() && class_of(w) == class)
+        .collect();
+    let titled: Vec<isize> = (same.iter().filter(|&&w| title_of(w) == title))
+        .map(|&w| w as isize)
+        .collect();
+    if titled.is_empty() {
+        same.into_iter().map(|w| w as isize).collect()
+    } else {
+        titled
+    }
+}
+
+/// Whether the window is minimised; `None` if it is gone.
+pub(crate) fn is_minimised(window: isize) -> Option<bool> {
+    let window = window as HWND;
+    // SAFETY: plain queries; a handle that is gone gives 0.
+    unsafe { (IsWindow(window) != 0).then(|| IsIconic(window) != 0) }
+}
+
+/// The name of a window's class.
+fn class_of(window: HWND) -> String {
+    let mut text = [0u16; 257];
+    // SAFETY: the buffer is writable and its size is passed.
+    let len = unsafe { GetClassNameW(window, text.as_mut_ptr(), text.len() as i32) };
+    String::from_utf16_lossy(&text[..usize::try_from(len).unwrap_or(0)])
 }
 
 /// The process of `window`; `None` for this app's own, whose title must

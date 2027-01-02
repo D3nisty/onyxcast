@@ -14,6 +14,9 @@ onyxcast-core.workspace = true
 onyxcast-i18n.workspace = true
 onyxcast-themes.workspace = true
 onyxcast-ui-slint.workspace = true
+# Which tooltips and lists are open, for over_views.rs; Slint has no public
+# way to ask. Exactly the version Slint brings.
+i-slint-core = { version = "=1.19.1", default-features = false }
 onyxcast-plugins.workspace = true
 onyxcast-remote.workspace = true
 onyxcast-services.workspace = true

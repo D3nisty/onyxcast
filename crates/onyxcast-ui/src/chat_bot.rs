@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use onyxcast_core::{
-    Bot, BotCommand, BotHears, BotMessage, BotSettings, BotWho, MAX_BOT_ENTRIES, StreamState,
-    bot_placeholders, local_time,
+    Bot, BotCommand, BotDoes, BotHears, BotMessage, BotSettings, BotWho, MAX_BOT_ENTRIES,
+    PointsCommand, Settings, StreamState, WishRefusal, bot_command, bot_placeholders, local_time,
 };
 use onyxcast_i18n::{tr, trn};
 use onyxcast_services::{ChatMessage, Connection};
@@ -16,10 +16,18 @@ use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, TimerMode, Ve
 
 use crate::docking::{Host, place_near_main, set_rows};
 use crate::scene_switch::strings;
-use crate::{App, BotRow, ChatBotWindow, Shell, confirm, current_shell, defer, init_window};
+use crate::{
+    App, BotRow, ChatBotWindow, Shell, confirm, current_shell, defer, init_window, points,
+    video_requests, wishes,
+};
 
 /// How often the bot looks whether a message is due.
 const LOOK: Duration = Duration::from_secs(10);
+/// How often it looks whether the next waiting message can be sent.
+const SENDS: Duration = Duration::from_millis(250);
+/// Pages of the window; the first has the commands.
+const MESSAGES: i32 = 1;
+pub(crate) const POINTS: i32 = 2;
 /// The longest piece of a message shown as its title.
 const TITLE: usize = 80;
 
@@ -30,6 +38,8 @@ pub(crate) struct State {
     /// Whom Twitch calls the account the bot writes with.
     user_id: RefCell<String>,
     timer: Timer,
+    /// Runs while messages wait to be sent.
+    sends: Timer,
     commands: Rc<VecModel<BotRow>>,
     messages: Rc<VecModel<BotRow>>,
     /// The entry in the form: its place, or `None` for a new one.
@@ -47,18 +57,57 @@ pub(crate) fn heard(shell: &Shell, message: &ChatMessage) {
     let state = &shell.chat_bot;
     let now = Instant::now();
     let who = BotWho::of_badges(message.badges.iter().map(|b| b.name.as_str()));
+    let own = !message.user_id.is_empty() && message.user_id == *state.user_id.borrow();
+    if own && state.bot.borrow_mut().is_echo(&message.text, now) {
+        return;
+    }
+    points::saw(shell, message);
     let answer = {
         let settings = shell.settings.borrow();
         let hears = BotHears {
             text: &message.text,
             who,
-            own: !message.user_id.is_empty() && message.user_id == *state.user_id.borrow(),
         };
         state.bot.borrow_mut().hear(&settings.bot, hears, now)
     };
     let Some(answer) = answer else {
+        if let Some((name, rest)) = bot_command(&message.text)
+            && !shell.settings.borrow().bot.has(&name)
+            && !points::asked(shell, message, who, &name, rest)
+        {
+            video_requests::asked(shell, &message.user, who, &name, rest);
+        }
         return;
     };
+    let wish = {
+        let settings = shell.settings.borrow();
+        (settings.bot.commands.get(answer.command))
+            .filter(|c| c.does == BotDoes::Wish)
+            .map(|c| (c.name.clone(), c.each))
+    };
+    if let Some((name, each)) = wish {
+        match wishes::add(shell, &name, &answer.rest, &message.user, each) {
+            Ok(()) => {}
+            Err(why) => {
+                let said = match why {
+                    WishRefusal::Empty => tr!(
+                        "@{0}: write what you wish for after !{1}.",
+                        message.user,
+                        name
+                    ),
+                    WishRefusal::Viewer => tr!(
+                        "@{0}: you have enough wishes waiting already.",
+                        message.user
+                    ),
+                    WishRefusal::Full | WishRefusal::There => return,
+                };
+                if answer.answers {
+                    send(shell, said);
+                }
+                return;
+            }
+        }
+    }
     let text = {
         let mut settings = shell.settings.borrow_mut();
         let Some(command) = settings.bot.commands.get_mut(answer.command) else {
@@ -67,7 +116,8 @@ pub(crate) fn heard(shell: &Shell, message: &ChatMessage) {
         command.count += 1;
         let (text, count) = (command.text.clone(), command.count);
         let target = answer.target.as_deref().unwrap_or(&message.user);
-        settings.bot.say(&text, who, |name| match name {
+        let more = tools(&settings, who);
+        settings.bot.say(&text, who, &more, |name| match name {
             "user" => Some(message.user.clone()),
             "target" => Some(target.to_owned()),
             "count" => Some(count.to_string()),
@@ -76,15 +126,73 @@ pub(crate) fn heard(shell: &Shell, message: &ChatMessage) {
     };
     shell.save_settings();
     fill(shell);
-    send(shell, &text);
+    if answer.answers {
+        send(shell, text);
+    }
 }
 
-fn send(shell: &Shell, text: &str) {
-    if text.is_empty() {
-        return;
+/// The commands beside the bot's own that somebody can use, as they type
+/// them.
+fn tools(settings: &Settings, who: BotWho) -> Vec<String> {
+    let points = (settings.points.names())
+        .filter(|(command, _)| *command != PointsCommand::Change || who == BotWho::Mods);
+    let videos = &settings.video_requests;
+    let videos = (videos.commands()).filter(|_| videos.who <= who);
+    (points.map(|(_, name)| name))
+        .chain(videos.map(|(_, name)| name))
+        .map(|name| format!("!{name}"))
+        .collect()
+}
+
+/// A name that two commands have, if there is one: the first would hide the
+/// other.
+pub(crate) fn clash(settings: &Settings) -> Option<String> {
+    let own = settings.bot.commands.iter().filter(|c| !c.off);
+    let mut names: Vec<&str> = own.map(|c| c.name.as_str()).collect();
+    names.extend(settings.points.names().map(|(_, name)| name));
+    names.extend(settings.video_requests.commands().map(|(_, name)| name));
+    names.sort_unstable();
+    (names.windows(2))
+        .find(|two| two[0] == two[1])
+        .map(|two| two[0].to_owned())
+}
+
+/// Whether nothing more can be said for now. Who asks for something then
+/// gets no answer, so it isn't done either.
+pub(crate) fn is_busy(shell: &Shell) -> bool {
+    shell.chat_bot.bot.borrow().is_full()
+}
+
+/// Says something in the chat if the bot is on; whether it is.
+pub(crate) fn answer(shell: &Shell, text: String) -> bool {
+    let on = shell.settings.borrow().bot.on;
+    if on {
+        send(shell, text);
     }
-    shell.chat_bot.bot.borrow_mut().sent(text, Instant::now());
-    shell.services.with_twitch(|twitch| twitch.send_chat(text));
+    on
+}
+
+/// Sends a message as soon as it's its turn.
+fn send(shell: &Shell, text: String) {
+    shell.chat_bot.bot.borrow_mut().queue(text);
+    send_next(shell);
+}
+
+fn send_next(shell: &Shell) {
+    let state = &shell.chat_bot;
+    let next = state.bot.borrow_mut().next_to_send(Instant::now());
+    if let Some(text) = next {
+        shell.services.with_twitch(|twitch| twitch.send_chat(&text));
+    }
+    if !state.bot.borrow().waits_to_send() {
+        state.sends.stop();
+    } else if !state.sends.running() {
+        state.sends.start(TimerMode::Repeated, SENDS, || {
+            if let Some(shell) = current_shell() {
+                send_next(&shell);
+            }
+        });
+    }
 }
 
 /// What a placeholder stands for now, but for those of a command.
@@ -128,11 +236,14 @@ fn look(shell: &Shell) {
         let due = (shell.chat_bot.bot.borrow_mut()).due(&settings.bot, Instant::now());
         due.and_then(|i| settings.bot.messages.get(i))
             .map(|message| {
-                (settings.bot).say(&message.text, BotWho::Everyone, |name| value(shell, name))
+                let more = tools(&settings, BotWho::Everyone);
+                (settings.bot).say(&message.text, BotWho::Everyone, &more, |name| {
+                    value(shell, name)
+                })
             })
     };
     if let Some(text) = text {
-        send(shell, &text);
+        send(shell, text);
     }
 }
 
@@ -153,6 +264,7 @@ pub(crate) fn update(shell: &Shell) {
     if idle || is_live {
         state.bot.borrow_mut().set_live(is_live, Instant::now());
     }
+    points::update(shell);
     if settings.bot.uses("song") {
         crate::now_playing::song();
     }
@@ -189,6 +301,8 @@ fn change(shell: &Shell, f: impl FnOnce(&mut BotSettings)) {
     shell.save_settings();
     update(shell);
     fill(shell);
+    wishes::refresh(shell);
+    video_requests::refresh_problem(shell);
 }
 
 pub(crate) fn bind_app(shell: &Shell, app: &App) {
@@ -201,6 +315,7 @@ pub(crate) fn bind_app(shell: &Shell, app: &App) {
 pub(crate) fn refresh_texts(shell: &Shell) {
     if let Some(window) = &*shell.chat_bot.window.borrow() {
         window.set_who_names(strings(BotWho::ALL.map(BotWho::label)));
+        points::fill(shell, window);
     }
     fill(shell);
     check_form(shell);
@@ -210,6 +325,8 @@ pub(crate) fn refresh_texts(shell: &Shell) {
 pub(crate) fn stop(shell: &Shell) {
     let state = &shell.chat_bot;
     state.timer.stop();
+    state.sends.stop();
+    points::stop(shell);
     if let Some(window) = state.window.borrow_mut().take() {
         let _ = window.hide();
     }
@@ -233,6 +350,7 @@ pub(crate) fn open(shell: &Shell) {
         window.set_messages(ModelRc::from(state.messages.clone()));
         window.set_who_names(strings(BotWho::ALL.map(BotWho::label)));
         bind_window(&window);
+        points::bind_window(&window);
         place_near_main(shell, window.window(), |(x, y, width, _), scale| {
             let own = (540.0 * scale) as i32;
             (x + ((width - own) / 2).max(0), y + (90.0 * scale) as i32)
@@ -241,6 +359,8 @@ pub(crate) fn open(shell: &Shell) {
     }
     fill(shell);
     if let Some(window) = &*state.window.borrow() {
+        points::fill_texts(shell, window);
+        points::fill(shell, window);
         crate::docking::show(shell, window);
     }
 }
@@ -269,7 +389,7 @@ fn fill(shell: &Shell) {
         &state.messages,
         bot.messages.iter().map(message_row).collect(),
     );
-    let count = if window.get_timed() {
+    let count = if window.get_page() == MESSAGES {
         bot.messages.len()
     } else {
         bot.commands.len()
@@ -287,7 +407,11 @@ fn fill(shell: &Shell) {
 }
 
 fn command_row(command: &BotCommand) -> BotRow {
-    let mut detail = vec![command.who.label().to_owned()];
+    let mut detail = Vec::new();
+    if command.does == BotDoes::Wish {
+        detail.push(tr!("Collects wishes").to_owned());
+    }
+    detail.push(command.who.label().to_owned());
     if command.cooldown > 0 {
         detail.push(tr!("every {0} s at most", command.cooldown));
     }
@@ -320,6 +444,18 @@ fn message_row(message: &BotMessage) -> BotRow {
     }
 }
 
+/// Runs `f` with the window if there is one.
+pub(crate) fn with_window(shell: &Shell, f: impl FnOnce(&ChatBotWindow)) {
+    if let Some(window) = &*shell.chat_bot.window.borrow() {
+        f(window);
+    }
+}
+
+/// Whether the window shows the messages that come by themselves.
+fn on_messages(shell: &Shell) -> bool {
+    (shell.chat_bot.window.borrow().as_ref()).is_some_and(|w| w.get_page() == MESSAGES)
+}
+
 fn short(text: &str) -> String {
     match text.char_indices().nth(TITLE) {
         Some((end, _)) => format!("{}…", text[..end].trim_end()),
@@ -328,16 +464,7 @@ fn short(text: &str) -> String {
 }
 
 fn ask_delete(shell: &Shell, index: usize) {
-    let Some(window) = shell
-        .chat_bot
-        .window
-        .borrow()
-        .as_ref()
-        .map(|w| w.get_timed())
-    else {
-        return;
-    };
-    let timed = window;
+    let timed = on_messages(shell);
     let (heading, name) = {
         let bot = &shell.settings.borrow().bot;
         if timed {
@@ -384,8 +511,7 @@ fn edit(shell: &Shell, index: Option<usize>) {
             return;
         };
         let bot = &shell.settings.borrow().bot;
-        let timed = window.get_timed();
-        if timed {
+        if window.get_page() == MESSAGES {
             let message = match index {
                 Some(i) => match bot.messages.get(i) {
                     Some(message) => message.clone(),
@@ -414,6 +540,8 @@ fn edit(shell: &Shell, index: Option<usize>) {
             window.set_cooldown(command.cooldown.to_string().into());
             let who = BotWho::ALL.iter().position(|who| *who == command.who);
             window.set_who(who.unwrap_or_default() as i32);
+            window.set_wish(command.does == BotDoes::Wish);
+            window.set_each(command.each.to_string().into());
         }
         window.set_is_new(index.is_none());
         window.set_editing(true);
@@ -441,11 +569,12 @@ fn number(text: &str) -> u32 {
 
 fn read_form(
     window: &ChatBotWindow,
-    bot: &BotSettings,
+    settings: &Settings,
     index: Option<usize>,
 ) -> Result<Made, String> {
+    let bot = &settings.bot;
     let text = window.get_text().into();
-    if window.get_timed() {
+    if window.get_page() == MESSAGES {
         let old = index.and_then(|i| bot.messages.get(i)).cloned();
         let message = BotMessage {
             text,
@@ -459,6 +588,12 @@ fn read_form(
     let who = usize::try_from(window.get_who()).ok();
     let command = BotCommand {
         name: window.get_name().into(),
+        does: if window.get_wish() {
+            BotDoes::Wish
+        } else {
+            BotDoes::Answer
+        },
+        each: number(&window.get_each()),
         text,
         who: (who.and_then(|i| BotWho::ALL.get(i)).copied()).unwrap_or_default(),
         cooldown: number(&window.get_cooldown()),
@@ -466,7 +601,9 @@ fn read_form(
     };
     let others = (bot.commands.iter().enumerate())
         .filter(|(i, _)| Some(*i) != index)
-        .map(|(_, c)| c.name.as_str());
+        .map(|(_, c)| c.name.as_str())
+        .chain(settings.points.names().map(|(_, name)| name))
+        .chain(settings.video_requests.commands().map(|(_, name)| name));
     command.check(others).map(Made::Command)
 }
 
@@ -478,19 +615,22 @@ fn check_form(shell: &Shell) {
         return;
     };
     let settings = shell.settings.borrow();
-    let missing = (read_form(window, &settings.bot, index).err()).unwrap_or_default();
+    let missing = (read_form(window, &settings, index).err()).unwrap_or_default();
     window.set_missing(missing.into());
-    window.set_placeholders(bot_placeholders(!window.get_timed()).into());
+    window.set_placeholders(bot_placeholders(window.get_page() != MESSAGES).into());
     let text = window.get_text();
     let preview = if text.contains('{') {
-        settings
-            .bot
-            .say(&text, BotWho::Everyone, |name| match name {
+        settings.bot.say(
+            &text,
+            BotWho::Everyone,
+            &tools(&settings, BotWho::Everyone),
+            |name| match name {
                 "user" => Some(tr!("Viewer").into()),
                 "target" => Some(tr!("Friend").into()),
                 "count" => Some("12".into()),
                 _ => value(shell, name),
-            })
+            },
+        )
     } else {
         String::new()
     };
@@ -505,7 +645,7 @@ fn save(shell: &Shell) {
             return;
         };
         let settings = shell.settings.borrow();
-        read_form(window, &settings.bot, index).map(|made| (made, index))
+        read_form(window, &settings, index).map(|made| (made, index))
     };
     let Ok((made, index)) = made else {
         return;
@@ -547,11 +687,12 @@ fn bind_window(window: &ChatBotWindow) {
         }
     }
 
-    window.on_show_page(|timed| {
+    window.on_show_page(|page| {
         defer(move |shell| {
             if let Some(window) = &*shell.chat_bot.window.borrow() {
-                window.set_timed(timed);
+                window.set_page(page);
                 window.set_selected(-1);
+                points::fill(shell, window);
             }
             fill(shell);
         });
@@ -561,7 +702,7 @@ fn bind_window(window: &ChatBotWindow) {
     window.on_remove(|index| with(index, ask_delete));
     window.on_enable(|index, on| {
         with(index, move |shell, i| {
-            let timed = (shell.chat_bot.window.borrow().as_ref()).is_some_and(|w| w.get_timed());
+            let timed = on_messages(shell);
             change(shell, |bot| {
                 if timed {
                     if let Some(message) = bot.messages.get_mut(i) {

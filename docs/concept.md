@@ -101,6 +101,8 @@ We chose **Option A1**: link libobs directly and replace OBS's frontend.
 - Phase 2 needed no popups. Real popups over the preview must be top-level windows; the context menus are (below), and so is the **Add Source** dialog (§5.21).
 - Not tested yet: moving the window between monitors with **different** scale factors. Both monitors on the dev machine run at 100 %.
 
+**Tooltips and drop-down lists over a native view** (`src/over_views.rs`): Slint draws them inside the window, so the view would cover them. While one is open, `cut_views` in `onyxcast-obs` cuts its place out of every native view of that window with a window region, and follows it. What is open and where comes from `i-slint-core`, as Slint has no public way to ask; it is pinned to the version Slint brings. On the Mac they are still covered.
+
 **Preview zoom** (`onyxcast-obs/src/view.rs`, `onyxcast-ui/src/preview_zoom.rs`): Ctrl and the wheel make the canvas in the Preview and the Vertical preview larger or smaller at the mouse, from 5 % to 1600 % of its own size; on the way past it, the whole canvas fits again exactly. While it is larger than the panel, the wheel (with Shift sideways) or the middle button moves it, never past its edges. The right-click menu has **Zoom** (whole canvas, 50 to 800 %, at the click), and while zoomed a button in the panel's bar shows the size and leads back. A size stays the same when the panel's changes. Only the display's viewport changes, so stream and recording never do. The display and the mouse use the same `PreviewView`, so a click always hits what is seen there. What sticks out of the canvas is outlined too: zoomed out, its handles can be reached. Not kept over a restart.
 
 **Popups over the preview (context menus, §5.1):**
@@ -921,10 +923,11 @@ Three more sources that Onyxcast draws itself (§5.18), without a browser or an 
 
 A small bot for the Twitch chat, **off by default**, as it writes with the user's own account. The rules are in `onyxcast-core` (`bot.rs`, no connection and no clock of its own); `chat_bot.rs` and `ui/chat_bot.slint` are its window, opened from the Twitch Actions panel and Settings → Accounts.
 
-- **Commands:** `!name` at the start of a message gets an answer. Each has who can use it (everyone; subscribers, VIPs and moderators; moderators and the streamer), a cooldown (10 s by default) and a counter.
+- **Commands:** `!name` at the start of a message gets an answer. Each has who can use it (everyone; subscribers, VIPs and moderators; moderators and the streamer), a cooldown (10 s by default) and a counter. A command can also **collect wishes** (§5.66).
+- **More commands** come from other parts: points to bet with (§5.65), and videos and music (§5.52). A command of the user's with the same name goes first; the windows say when two have one name.
 - **Regular messages:** sent every N minutes (5–240) while streaming, and only after so many chat messages since the last time, so the bot doesn't fill an empty chat. Never two within a minute.
 - **Placeholders:** `{user}`, `{target}` (the name typed after the command, else the user), `{count}`, `{uptime}`, `{title}`, `{game}`, `{song}` (whatever plays on the PC, a video in the browser too), `{time}`, `{commands}`. Nothing else a viewer types is repeated: it would be said in the streamer's name. For the same reason `{target}` takes only what can be a Twitch name, and a text can't start with `/`.
-- **Limits:** at most one message in 2 seconds (Twitch allows 20 in 30 seconds, and the streamer writes too). Twitch sends the bot's own messages back like everyone's; those are recognised and never answered, while the streamer can use commands too.
+- **Limits:** at most one message in 2 seconds (Twitch allows 20 in 30 seconds, and the streamer writes too). Up to ten wait for their turn; beyond that commands do nothing, so nobody bets points without hearing what came of it. Twitch sends the bot's own messages back like everyone's; those are recognised and never answered, while the streamer can use commands too.
 - **Costs nothing when off:** the bot only looks at messages that arrive anyway. The timer for regular messages runs only while streaming with at least one turned on; the song is watched only if a text has `{song}`.
 - Saved in `settings.toml` under `[bot]`. Twitch only: YouTube's daily request limit doesn't allow a bot. Tested against `tools/twitch-mock.mjs`; not yet with the real Twitch.
 
@@ -1097,7 +1100,9 @@ A source (`jar`, `jar_source.rs`) as Streamlabs' "The Jar": a glass jar that som
 
 Viewers ask for a video and it plays in the stream, as Streamlabs' "Media Share". The panel **Video Requests** (`ui/videos.slint`, `src/video_requests.rs`; in the library only) has the switch, the settings, the list and what plays. Off at first.
 
-- **How viewers ask:** with a channel point reward (by its title; it has to let them type something, and the panel says so if it doesn't), with bits or with a tip from an amount on. The link stands in their message. Each way is off until it is filled in. What viewers on YouTube and Kick do stays out of the picture (§5.7). The streamer can add an address too.
+- **How viewers ask:** with a command in the Twitch chat (`!video <address>`, for everyone, for subscribers, VIPs and moderators or for moderators), with a channel point reward (by its title; it has to let them type something, and the panel says so if it doesn't), with bits or with a tip from an amount on. The link stands in their message. Each way is off until it is filled in. What viewers on YouTube and Kick do stays out of the picture (§5.7). The streamer can add an address too.
+- **Music** has a command of its own (`!sr <address>`) and a longest time of its own (5 minutes at first), and is in the same list, marked as music. Songs come from YouTube, and their video shows too, as YouTube's rules want it. Only an address works, not a song's name: looking names up needs YouTube's API, whose free daily limit is about 100 searches.
+- **With the chat bot on** it says in the chat whether a command worked: the place in the list, or why not. It never repeats a title or an address.
 - **Only YouTube videos and Twitch clips.** An address a viewer wrote is never opened: only the video's id is taken from it, if it looks like one, and the address is made anew.
 - **The streamer says yes first** (can be turned off, with a warning): allow, play now, look at it in the browser, or refuse. What is called how comes from YouTube's oEmbed interface, without a login, and from Twitch's `/clips` with the user's.
 - **Points:** a request without a usable link, one that can't be played or is refused gets its points back, one that was played is marked as done; both only for rewards made in Onyxcast (§5.35).
@@ -1284,6 +1289,35 @@ Everything the user set up goes into one file and comes back from it, also on an
 - **The dialog** is modal like the questions before deleting (§3.3), whose code it shares. Problems come before hints. Looked at again four times a second: a point that is settled gets a tick and keeps its place, new ones come last, so no button moves away under the pointer. Buttons unmute right there; those for the microphone's device, the title, the missing files and the settings close the dialog, since it blocks the window behind it. Enter goes live, Esc cancels. If the stream starts otherwise meanwhile, it closes.
 - **Own points** ("Water") are shown every time with boxes to tick; the ticks aren't saved and nothing depends on them.
 - Settings → Stream → "Before you go live", saved in `settings.toml` under `[checklist]`: a master switch and one for each check, all on at first, and the own points, none at first.
+
+### 5.65 Points to bet with
+
+Made-up points for the Twitch chat, as other chat bots have them. **Off at first**; the page **Points** in the chat bot's window turns them on and has all settings. They are only for fun: nobody can buy them or turn them into anything, and Twitch's own channel points are untouched. The rules are in `onyxcast-core` (`points.rs`), the page and the file in `src/points.rs`.
+
+- **Getting them:** who writes for the first time has 100; while streaming, whoever wrote in the last 15 minutes gets 10 more every 10 minutes. Both numbers and the time can be changed. Twitch doesn't tell without a further permission who only watches, so they get nothing.
+- **Commands**, each with a name to choose (empty: there is none): `!gamble 50`, `25%`, `half` or `all`; `!points` (also of somebody else); `!give @Ada 50`; `!top`; and for moderators and the streamer `!addpoints @Ada 50` or `-50`.
+- **Betting:** the chance (45 % at first) and how many times a won bet comes back (2) can be set, and the page says how much of 100 points comes back in the long run. There is a lowest and a highest bet and a pause for each viewer (30 s). The random numbers are the operating system's.
+- **Needs the chat bot to be on:** without it nobody would hear what came of a bet.
+- **Kept** in `points.toml` with Twitch's user id, name, points and the day of the last message, for at most 20,000 viewers (then who was away longest goes). "Everyone starts over" deletes all. It is part of a backup. Neither names nor bets go to the log.
+
+### 5.66 Wishes
+
+A command of the chat bot can collect wishes, e.g. `!game Elden Ring` or `!map …`: in its form, **What it does** is "Collects wishes". What viewers write after it goes to the panel **Wishes** (`ui/wishes.slint`, `src/wishes.rs`; rules in `onyxcast-core/src/wishes.rs`) and nowhere else: the chat doesn't repeat it, and the stream doesn't show it.
+
+- **The list** has each wish once, with everyone who wants it. A wish leaves it when it is done. With several such commands, one of them can be chosen.
+- **Pick one** draws by chance; what more viewers want is more likely. The picked one stays on the list until it is done.
+- **Limits:** 3 wishes of one viewer wait per command (can be changed), 500 in all, 100 characters each. A wish always counts; only the bot's answer waits for the command's cooldown. The answer can stay empty.
+- **Kept** in `wishes.toml`, as such a list often lasts for several streams; part of a backup.
+
+### 5.67 A minimised window keeps its picture
+
+Windows draws nothing for a minimised window, and libobs' Window Capture then is 0×0 and shows nothing: the League client, minimised for a moment, leaves a hole in the scene. A live picture of a minimised window isn't possible; a window only *behind* others is captured as usual.
+
+- **The last picture stays** while the window is minimised, and the live one is back with the window. On by default, for every Window Capture, also old ones. It is at most a quarter of a second old.
+- **Off** in the source's right-click menu (**Keep the picture when minimised**): then it vanishes as in OBS, for people who minimise a window to hide it. The choice belongs to the source, in every scene (private setting `onyxcast_vanishes_minimised`), and can be undone. OBS ignores it.
+- **A closed window** vanishes as before, and so does one that was minimised before it was ever shown: there is no picture to keep.
+- **How:** a filter of the app's own (`onyxcast_held_picture`, `onyxcast-obs/src/held.rs`), the first to run, so the user's filters work on the kept picture too. It isn't listed and isn't saved. While there is a live picture it passes it on untouched and copies it four times a second on the graphics card. Which window it is comes from the source (`get_hooked`: class and title); whether it is minimised only asks Windows, nothing touches the other program.
+- **Windows only.** Not for Game Capture, which goes on showing a game's last frame by itself.
 
 ## 6. Performance rules for the UI
 1. **Redraw only when something changes.** Nothing animates while idle. A test asserts zero redraws while idle.

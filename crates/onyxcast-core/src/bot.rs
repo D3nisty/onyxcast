@@ -18,6 +18,9 @@ pub const MAX_BOT_ENTRIES: usize = 100;
 /// The longest name of a command, without the "!".
 const MAX_NAME: usize = 25;
 const MAX_COOLDOWN: u32 = 3600;
+const MAX_EACH: u32 = 100;
+/// The most messages that wait to be sent.
+const MAX_WAITING: usize = 10;
 /// How often a message can come by itself.
 const MINUTES: std::ops::RangeInclusive<u32> = 5..=240;
 const MAX_LINES: u32 = 100;
@@ -65,16 +68,31 @@ impl BotWho {
     }
 }
 
+/// What a command does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotDoes {
+    /// Says its text.
+    #[default]
+    Answer,
+    /// Puts what the viewer wrote after it on the list of wishes
+    /// (`crate::Wishes`), and says its text if it has one.
+    Wish,
+}
+
 /// `!name` in the chat gets `text` as the answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BotCommand {
     /// Without the "!", in small letters.
     pub name: String,
+    pub does: BotDoes,
     pub text: String,
     pub who: BotWho,
     /// Seconds until it answers again.
     pub cooldown: u32,
+    /// How many wishes of one viewer can wait; 0: any number.
+    pub each: u32,
     /// How often it was used, for `{count}`.
     pub count: u64,
     pub off: bool,
@@ -84,9 +102,11 @@ impl Default for BotCommand {
     fn default() -> Self {
         Self {
             name: String::new(),
+            does: BotDoes::Answer,
             text: String::new(),
             who: BotWho::Everyone,
             cooldown: 10,
+            each: 3,
             count: 0,
             off: false,
         }
@@ -210,7 +230,15 @@ impl BotCommand {
             return Err(tr!("There is already a command !{0}", name));
         }
         self.name = name;
-        self.text = check_text(&self.text, true)?;
+        self.text = match self.does {
+            BotDoes::Wish if self.text.trim().is_empty() => String::new(),
+            _ => check_text(&self.text, true)?,
+        };
+        check_number(
+            self.each,
+            0..=MAX_EACH,
+            tr!("Wishes one viewer can have waiting"),
+        )?;
         check_number(
             self.cooldown,
             0..=MAX_COOLDOWN,
@@ -247,20 +275,34 @@ impl BotSettings {
     }
 
     /// The commands `who` can use: "!discord, !uptime".
-    fn names_for(&self, who: BotWho) -> String {
+    fn names_for(&self, who: BotWho, more: &[String]) -> String {
         let mut names: Vec<String> = (self.commands.iter())
             .filter(|c| !c.off && c.who <= who)
             .map(|c| format!("!{}", c.name))
+            .chain(more.iter().cloned())
             .collect();
         names.sort();
         names.join(", ")
     }
 
+    /// Whether there is a command of the user's with this name.
+    pub fn has(&self, name: &str) -> bool {
+        self.on && self.commands.iter().any(|c| !c.off && c.name == name)
+    }
+
     /// `text` with its placeholders filled in, for somebody who may use as
-    /// much as `who`. `value` knows the ones this doesn't.
-    pub fn say(&self, text: &str, who: BotWho, value: impl Fn(&str) -> Option<String>) -> String {
+    /// much as `who`. `more`: the commands that aren't in the settings of
+    /// the bot, as viewers type them. `value` knows the placeholders this
+    /// doesn't.
+    pub fn say(
+        &self,
+        text: &str,
+        who: BotWho,
+        more: &[String],
+        value: impl Fn(&str) -> Option<String>,
+    ) -> String {
         let said = fill_placeholders(text, MAX_SENT, |name| match name {
-            "commands" => Some(self.names_for(who)),
+            "commands" => Some(self.names_for(who, more)),
             _ => value(name),
         });
         clean(&said, MAX_SENT)
@@ -272,8 +314,6 @@ impl BotSettings {
 pub struct BotHears<'m> {
     pub text: &'m str,
     pub who: BotWho,
-    /// From the account the bot writes with.
-    pub own: bool,
 }
 
 /// A command somebody used.
@@ -283,6 +323,11 @@ pub struct BotAnswer {
     pub command: usize,
     /// The name after the command, if there is one: `!hug @Ada`.
     pub target: Option<String>,
+    /// All that was written after the command. Never said in the chat.
+    pub rest: String,
+    /// The command answers; `false`: a wish counts, but the last answer
+    /// was just now.
+    pub answers: bool,
 }
 
 /// What the bot remembers while it runs.
@@ -290,6 +335,8 @@ pub struct BotAnswer {
 pub struct Bot {
     /// When a command answered last, by name.
     answered: HashMap<String, Instant>,
+    /// What is to be sent, one after the other.
+    waiting: VecDeque<String>,
     /// What it sent and didn't hear back yet.
     echoes: VecDeque<(String, Instant)>,
     last_sent: Option<Instant>,
@@ -322,24 +369,28 @@ impl Bot {
         }
     }
 
-    /// Hears a chat message; says which command to answer, if any.
+    /// Whether this message from the bot's account is one of its own, come
+    /// back like everyone's. Never an answer to those, or it would talk to
+    /// itself. Asked once for every message.
+    pub fn is_echo(&mut self, text: &str, now: Instant) -> bool {
+        self.echoes
+            .retain(|(_, at)| now.saturating_duration_since(*at) < ECHO);
+        let text = text.trim();
+        let Some(i) = self.echoes.iter().position(|(sent, _)| sent == text) else {
+            return false;
+        };
+        self.echoes.remove(i);
+        true
+    }
+
+    /// Hears a chat message that isn't an echo; says which command to
+    /// answer, if any.
     pub fn hear(
         &mut self,
         settings: &BotSettings,
         message: BotHears<'_>,
         now: Instant,
     ) -> Option<BotAnswer> {
-        self.echoes
-            .retain(|(_, at)| now.saturating_duration_since(*at) < ECHO);
-        let text = message.text.trim();
-        // Its own messages come back like everyone's: never an answer to
-        // them, or it would talk to itself.
-        if message.own
-            && let Some(i) = self.echoes.iter().position(|(sent, _)| sent == text)
-        {
-            self.echoes.remove(i);
-            return None;
-        }
         if !settings.on {
             return None;
         }
@@ -347,21 +398,23 @@ impl Bot {
         for (_, lines) in &mut self.timed {
             *lines = lines.saturating_add(1);
         }
-        let mut words = text.strip_prefix('!')?.split_whitespace();
-        let name = words.next()?.to_lowercase();
+        let (name, rest) = bot_command(message.text)?;
         let (index, command) = (settings.commands.iter().enumerate())
             .find(|(_, c)| !c.off && c.name == name && c.who <= message.who)?;
         let since = |at: &Instant| now.saturating_duration_since(*at);
         let cooldown = Duration::from_secs(u64::from(command.cooldown));
-        if (self.answered.get(&name)).is_some_and(|at| since(at) < cooldown)
-            || (self.last_sent.as_ref()).is_some_and(|at| since(at) < GAP)
-        {
+        let answers =
+            !self.is_full() && !(self.answered.get(&name)).is_some_and(|at| since(at) < cooldown);
+        if answers {
+            self.answered.insert(name, now);
+        } else if command.does == BotDoes::Answer {
             return None;
         }
-        self.answered.insert(name, now);
         Some(BotAnswer {
             command: index,
-            target: words.next().and_then(target),
+            target: rest.split_whitespace().next().and_then(target),
+            rest: rest.to_owned(),
+            answers,
         })
     }
 
@@ -374,7 +427,10 @@ impl Bot {
         let waits = |at: Option<Instant>, time| {
             at.is_some_and(|at| now.saturating_duration_since(at) < time)
         };
-        if waits(self.last_timed, TIMED_GAP) || waits(self.last_sent, GAP) {
+        if waits(self.last_timed, TIMED_GAP)
+            || waits(self.last_sent, GAP)
+            || !self.waiting.is_empty()
+        {
             return None;
         }
         let due = |(message, (at, lines)): (&BotMessage, &(Instant, u32))| {
@@ -391,11 +447,44 @@ impl Bot {
         Some(index)
     }
 
-    /// This was sent.
-    pub fn sent(&mut self, text: &str, now: Instant) {
+    /// So much waits to be sent that nothing more is taken.
+    pub fn is_full(&self) -> bool {
+        self.waiting.len() >= MAX_WAITING
+    }
+
+    /// Puts a message behind those that wait to be sent.
+    pub fn queue(&mut self, text: String) {
+        if !text.is_empty() && !self.is_full() {
+            self.waiting.push_back(text);
+        }
+    }
+
+    /// What is to be sent now: not two messages at once.
+    pub fn next_to_send(&mut self, now: Instant) -> Option<String> {
+        if (self.last_sent).is_some_and(|at| now.saturating_duration_since(at) < GAP) {
+            return None;
+        }
+        let text = self.waiting.pop_front()?;
+        self.sent(&text, now);
+        Some(text)
+    }
+
+    pub fn waits_to_send(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    fn sent(&mut self, text: &str, now: Instant) {
         self.last_sent = Some(now);
         self.echoes.push_back((text.trim().to_owned(), now));
     }
+}
+
+/// The command in a chat message, in small letters without the "!", and what
+/// is written after it.
+pub fn bot_command(text: &str) -> Option<(String, &str)> {
+    let text = text.trim().strip_prefix('!')?;
+    let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    (!name.is_empty()).then(|| (name.to_lowercase(), rest.trim()))
 }
 
 /// A channel's name typed after a command. Nothing else a viewer types is
@@ -443,7 +532,6 @@ mod tests {
         BotHears {
             text,
             who: BotWho::Everyone,
-            own: false,
         }
     }
 
@@ -495,20 +583,55 @@ mod tests {
         let mut all = settings();
         all.commands[0].text = "!discord".into();
         all.commands[0].cooldown = 0;
-        let own = BotHears {
-            own: true,
-            who: BotWho::Mods,
-            ..hears("!discord")
-        };
         // The streamer can use commands too.
-        assert!(bot.hear(&all, own, start).is_some());
-        bot.sent("!discord", start);
-        assert_eq!(bot.hear(&all, own, at(start, 5)), None);
+        assert!(!bot.is_echo("!discord", start));
+        assert!(bot.hear(&all, hears("!discord"), start).is_some());
+        bot.queue("!discord".into());
+        assert_eq!(bot.next_to_send(start).as_deref(), Some("!discord"));
+        assert!(bot.is_echo("!discord", at(start, 5)));
         // The streamer again.
-        assert!(bot.hear(&all, own, at(start, 6)).is_some());
-        // Not two messages at once.
-        bot.sent("x", at(start, 7));
-        assert_eq!(bot.hear(&all, own, at(start, 8)), None);
+        assert!(!bot.is_echo("!discord", at(start, 6)));
+    }
+
+    #[test]
+    fn one_message_after_the_other() {
+        let (mut bot, all, start) = (Bot::default(), settings(), Instant::now());
+        bot.queue(String::new());
+        assert!(!bot.waits_to_send());
+        for i in 0..MAX_WAITING + 3 {
+            bot.queue(format!("{i}"));
+        }
+        assert!(bot.is_full());
+        // Nothing is promised that isn't said.
+        assert_eq!(bot.hear(&all, hears("!discord"), start), None);
+        assert_eq!(bot.next_to_send(start).as_deref(), Some("0"));
+        assert_eq!(bot.next_to_send(at(start, 1)), None);
+        assert_eq!(bot.next_to_send(at(start, 2)).as_deref(), Some("1"));
+        assert!(bot.hear(&all, hears("!discord"), start).is_some());
+    }
+
+    #[test]
+    fn wishes_count_without_an_answer() {
+        let (mut bot, mut all, start) = (Bot::default(), settings(), Instant::now());
+        all.commands.push(BotCommand {
+            does: BotDoes::Wish,
+            ..command("game", "")
+        });
+        let mut hear = |text: &str, s| {
+            let answer = bot.hear(&all, hears(text), at(start, s))?;
+            Some((answer.rest, answer.answers))
+        };
+        let wish = |text: &str, answers| Some((text.to_owned(), answers));
+        assert_eq!(hear("!Game  Elden Ring ", 0), wish("Elden Ring", true));
+        assert_eq!(hear("!game Portal", 1), wish("Portal", false));
+        assert_eq!(hear("!game", 10), wish("", true));
+        assert!(all.has("game") && !all.has("map"));
+        // Its text can stay empty, an answer's can't.
+        let check = |c: BotCommand| c.check(std::iter::empty());
+        assert!(check(all.commands[2].clone()).is_ok());
+        assert!(check(command("game", "")).is_err());
+        assert_eq!(bot_command("! x"), None);
+        assert_eq!(bot_command("!"), None);
     }
 
     #[test]
@@ -571,13 +694,19 @@ mod tests {
     #[test]
     fn fills_its_texts() {
         let all = settings();
-        let say =
-            |text: &str, who| all.say(text, who, |name| (name == "user").then(|| "Ada".to_owned()));
+        let say = |text: &str, who| {
+            all.say(text, who, &[], |name| {
+                (name == "user").then(|| "Ada".to_owned())
+            })
+        };
         assert_eq!(
             say("Hi {user}: {commands}", BotWho::Everyone),
             "Hi Ada: !discord"
         );
         assert_eq!(say("{commands}", BotWho::Mods), "!discord, !so");
+        let more = ["!gamble".to_owned()];
+        let said = all.say("{commands}", BotWho::Everyone, &more, |_| None);
+        assert_eq!(said, "!discord, !gamble");
         assert_eq!(say("{nothing}", BotWho::Mods), "{nothing}");
         assert!(!all.uses("song"));
         assert!(all.uses("target"));

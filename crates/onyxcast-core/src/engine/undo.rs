@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 
 use super::dragging::Handle;
 use super::remote::Call;
-use super::{Engine, SceneEntry, audio_state_of, isolated, monitoring, multiview, selective};
+use super::{Engine, SceneEntry, audio_state_of, held, isolated, monitoring, multiview, selective};
 use crate::undo::{
     Document, Label, Parts, Step, Steps, What, apply, as_saved, difference, filters, has_items,
     items, remember,
@@ -207,6 +207,7 @@ impl Engine<'_> {
                 item(if *on { What::Lock } else { What::Unlock }, *id).into()
             }
             C::SetRecordSeparately(id, _) => item(What::RecordSeparately, *id).into(),
+            C::SetPictureKept(id, _) => item(What::PictureKept, *id).into(),
             C::SetShownIn(id, _) => item(What::ShownIn, *id).into(),
             C::SetItemLook(id, _) => item(What::Look, *id).into(),
             C::SetInterlacing(id, _) => item(What::Deinterlace, *id).into(),
@@ -936,6 +937,7 @@ impl Engine<'_> {
         for source in &created {
             // Before a scene shows it.
             selective::mark_of(source);
+            held::follow(source);
             monitoring::hold_if_muted(source);
         }
         created
@@ -968,6 +970,7 @@ impl Engine<'_> {
         if fields.contains(&"private_settings") {
             let withheld = selective::mark_of(source) == ShownIn::Recording;
             source.set_withheld(withheld);
+            self.follow_picture_kept(source);
             let marked = |of| private(of, isolated::FLAG) == Some(&Value::Bool(true));
             if marked(have) != marked(want) {
                 self.follow_separate_mark(&source.name(), source, marked(want));

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AlertEvents, AlertLook, AudioChannel, AudioState, BotSettings, CameraSettings, CaptionSettings,
     ChecklistSettings, ClipLook, DrawingSettings, GiveawaySettings, GuestSettings,
-    LoudnessSettings, MultiviewSettings, ShownIn, SoundboardSettings, SpeechSettings, UprightLook,
-    VideoRequestSettings, alert_look,
+    LoudnessSettings, MultiviewSettings, PointsSettings, ShownIn, SoundboardSettings,
+    SpeechSettings, UprightLook, VideoRequestSettings, alert_look,
 };
 pub use onyxcast_i18n::LanguageSetting;
 
@@ -110,6 +110,9 @@ pub struct Settings {
     /// The chat bot (`docs/concept.md` §5.38).
     #[serde(skip_serializing_if = "BotSettings::is_default")]
     pub bot: BotSettings,
+    /// Made-up points for the chat, to bet with (`docs/concept.md` §5.65).
+    #[serde(skip_serializing_if = "PointsSettings::is_default")]
+    pub points: PointsSettings,
     #[serde(skip_serializing_if = "GameSettings::is_default")]
     pub games: GameSettings,
     /// The icon in the notification area (`docs/concept.md` §5.47).
@@ -805,6 +808,7 @@ fn library_by_task(library: Vec<LibraryCategory>) -> Vec<LibraryCategory> {
                 | "twitch-actions"
                 | "video-requests"
                 | "giveaway"
+                | "wishes"
                 | "vtube-studio"
                 | "game-overlay"
                 | "watch-channels"
@@ -1554,6 +1558,7 @@ impl Default for Settings {
             updates: UpdateSettings::default(),
             checklist: ChecklistSettings::default(),
             bot: BotSettings::default(),
+            points: PointsSettings::default(),
             games: GameSettings::default(),
             tray: TraySettings::default(),
             highlights: ClipLook::default(),

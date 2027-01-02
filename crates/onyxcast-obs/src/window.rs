@@ -24,23 +24,25 @@ use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, DCX_CACHE, DCX_CLIPCHILDREN,
-    DIB_RGB_COLORS, DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetDCEx,
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW,
-    MapWindowPoints, MonitorFromPoint, ReleaseDC, SRCCOPY, StretchDIBits,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CombineRgn, CreateRectRgn,
+    CreateRoundRectRgn, DCX_CACHE, DCX_CLIPCHILDREN, DIB_RGB_COLORS, DISPLAY_DEVICEW, DeleteObject,
+    EnumDisplayDevicesW, EnumDisplayMonitors, EqualRgn, GetDCEx, GetMonitorInfoW, GetWindowRgn,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MapWindowPoints,
+    MonitorFromPoint, RGN_DIFF, RGN_ERROR, ReleaseDC, SRCCOPY, SetWindowRgn, StretchDIBits,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_PARENT, GA_ROOT,
-    GW_HWNDPREV, GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GWLP_WNDPROC, GetAncestor, GetClientRect,
-    GetCursorPos, GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HTTRANSPARENT,
-    IsIconic, IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY, RegisterClassExW, SIZE_MINIMIZED,
-    SW_HIDE, SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WA_INACTIVE, WINDOWPLACEMENT, WINDOWPOS, WM_ACTIVATE, WM_ERASEBKGND, WM_NCDESTROY,
-    WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW, WindowFromPoint,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_PARENT, GA_ROOT, GW_CHILD,
+    GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE, GWL_STYLE, GWLP_HWNDPARENT, GWLP_WNDPROC, GetAncestor,
+    GetClassNameW, GetClientRect, GetCursorPos, GetWindow, GetWindowLongPtrW, GetWindowPlacement,
+    GetWindowRect, HTTRANSPARENT, IsIconic, IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY,
+    RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetParent,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOWPLACEMENT, WINDOWPOS,
+    WM_ACTIVATE, WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WNDCLASSEXW, WNDPROC,
+    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW, WindowFromPoint,
 };
 
 use crate::NativeWindow;
@@ -452,6 +454,103 @@ fn show(hwnd: HWND, visible: bool) {
     }
     // SAFETY: the window is live and owned by this thread.
     unsafe { ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE }) };
+}
+
+/// A place in a window where its native views must not cover what the UI
+/// toolkit draws there, in physical pixels of the client area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewHole {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    /// How round its corners are.
+    pub radius: i32,
+}
+
+impl ViewHole {
+    /// The hole as seen from a view at `area` of the same window; `None`
+    /// if it doesn't touch the view.
+    fn within(self, area: &RECT) -> Option<Self> {
+        let touches = self.left < area.right
+            && self.right > area.left
+            && self.top < area.bottom
+            && self.bottom > area.top;
+        touches.then_some(Self {
+            left: self.left - area.left,
+            top: self.top - area.top,
+            right: self.right - area.left,
+            bottom: self.bottom - area.top,
+            radius: self.radius,
+        })
+    }
+}
+
+/// Cuts `holes` into `window`'s native views ([`PreviewWindow`],
+/// [`NativeView`]), so that a tooltip drawn by the UI toolkit shows there.
+/// No holes: the views are whole again. Cheap if nothing changed.
+pub fn cut_views(window: NativeWindow, holes: &[ViewHole]) {
+    let parent = window.0 as HWND;
+    // SAFETY: plain calls on windows of this thread; an invalid one gives
+    // null. The buffers live for the calls and are passed with their size.
+    unsafe {
+        let mut view = GetWindow(parent, GW_CHILD);
+        while !view.is_null() {
+            let mut name = [0u16; 32];
+            let len = GetClassNameW(view, name.as_mut_ptr(), name.len() as i32) as usize;
+            // CLASS_NAME ends with a 0.
+            if name[..len] == CLASS_NAME[..CLASS_NAME.len() - 1] {
+                let mut area = RECT::default();
+                if GetWindowRect(view, &mut area) != 0 {
+                    MapWindowPoints(std::ptr::null_mut(), parent, (&raw mut area).cast(), 2);
+                    let holes: Vec<_> = holes.iter().filter_map(|h| h.within(&area)).collect();
+                    cut_view(
+                        view,
+                        (area.right - area.left, area.bottom - area.top),
+                        &holes,
+                    );
+                }
+            }
+            view = GetWindow(view, GW_HWNDNEXT);
+        }
+    }
+}
+
+/// Gives the view `hwnd` of `size` these holes, if it hasn't got them yet.
+fn cut_view(hwnd: HWND, size: (i32, i32), holes: &[ViewHole]) {
+    // SAFETY: `hwnd` is a live window of this thread. Every region made here
+    // is deleted, except the one SetWindowRgn takes over when it succeeds.
+    unsafe {
+        let now = CreateRectRgn(0, 0, 0, 0);
+        let is_cut = GetWindowRgn(hwnd, now) != RGN_ERROR;
+        if holes.is_empty() {
+            DeleteObject(now);
+            if is_cut {
+                SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
+            }
+            return;
+        }
+        let region = CreateRectRgn(0, 0, size.0, size.1);
+        for hole in holes {
+            // The right and bottom edges of a round region are one short.
+            let round = hole.radius * 2;
+            let hole = CreateRoundRectRgn(
+                hole.left,
+                hole.top,
+                hole.right + 1,
+                hole.bottom + 1,
+                round,
+                round,
+            );
+            CombineRgn(region, region, hole, RGN_DIFF);
+            DeleteObject(hole);
+        }
+        let same = is_cut && EqualRgn(now, region) != 0;
+        DeleteObject(now);
+        if same || SetWindowRgn(hwnd, region, 1) == 0 {
+            DeleteObject(region);
+        }
+    }
 }
 
 /// Wraps `parent`'s window procedure to report minimise and restore, and

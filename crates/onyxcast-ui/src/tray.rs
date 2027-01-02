@@ -247,6 +247,12 @@ pub(crate) fn watch(window: &slint::Window) {
             WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 defer(crate::game_overlay::window_moved);
             }
+            // Tests post the mouse's messages, and the real mouse is
+            // elsewhere: Windows says at once that it left.
+            #[cfg(debug_assertions)]
+            WindowEvent::CursorLeft { .. } if std::env::var_os("ONYXCAST_TEST_MOUSE").is_some() => {
+                return EventResult::PreventDefault;
+            }
             _ => {}
         }
         EventResult::Propagate

@@ -74,12 +74,14 @@ mod multiview;
 mod names;
 mod notices;
 mod now_playing;
+mod over_views;
 mod overlay_preview;
 mod overlay_window;
 mod overlays;
 mod platforms;
 mod plugins;
 mod pngtuber;
+mod points;
 mod preview_zoom;
 mod projectors;
 mod properties;
@@ -114,6 +116,7 @@ mod watch;
 mod wheel_source;
 mod widgets;
 mod window_places;
+mod wishes;
 mod wizard;
 mod zoom;
 
@@ -219,6 +222,8 @@ pub(crate) struct Shell {
     channel_points: channel_points::State,
     /// The chat bot (`docs/concept.md` §5.38).
     chat_bot: chat_bot::State,
+    points: points::State,
+    wishes: wishes::State,
     /// What a League of Legends game sets off (`docs/concept.md` §5.41).
     convert: convert::State,
     backup: backup::State,
@@ -515,6 +520,8 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
         scene_switch: scene_switch::State::default(),
         channel_points: channel_points::State::default(),
         chat_bot: chat_bot::State::default(),
+        points: points::State::default(),
+        wishes: wishes::State::default(),
         convert: convert::State::default(),
         backup: backup::State::default(),
         missing: missing::State::default(),
@@ -552,6 +559,7 @@ pub fn run(mut config: CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     SHELL.set(Some(shell.clone()));
 
     bind_app(&shell, &shell.main.global::<App>(), Host::Main);
+    over_views::watch(shell.main.window());
     camera::bind(&shell, &shell.main.camera());
     docking::connect_main(&shell);
     zoom::set_user(shell.settings.borrow().ui_scale_factor());
@@ -913,6 +921,7 @@ impl Shell {
         video_requests::refresh_texts(self);
         soundboard::refresh_texts(self);
         giveaway::refresh_texts(self);
+        wishes::refresh_texts(self);
         vtube::refresh_texts(self);
         game_overlay::refresh_texts(self);
         drawing::refresh_texts(self);
@@ -992,6 +1001,7 @@ pub(crate) fn init_window(shell: &Shell, window: &dyn AppWindow, host: Host) {
     let main = shell.main.global::<App>();
     bind_app(shell, &app, host);
     camera::bind(shell, &window.camera());
+    over_views::watch(window.slint_window());
     app.set_engine_ready(main.get_engine_ready());
     app.set_scene_empty(main.get_scene_empty());
     app.set_engine_error(main.get_engine_error());
@@ -1089,6 +1099,7 @@ fn bind_app(shell: &Shell, app: &App, host: Host) {
     video_requests::bind_app(shell, app);
     soundboard::bind_app(shell, app);
     giveaway::bind_app(shell, app);
+    wishes::bind_app(shell, app);
     vtube::bind_app(shell, app);
     game_overlay::bind_app(shell, app);
     drawing::bind_app(shell, app);
@@ -1279,6 +1290,7 @@ pub(crate) fn apply_theme(shell: &Shell, resolved: Resolved) {
     let name = resolved.info.name.as_str();
     shell.each_app(|app| app.set_theme_name(name.into()));
     let (app, bg) = (resolved.tokens.bg_app, resolved.tokens.preview_background);
+    over_views::set_radius(resolved.tokens.radius_sm);
     onyxcast_core::set_backdrop([app.r, app.g, app.b], [bg.r, bg.g, bg.b]);
     shell
         .commands

@@ -215,6 +215,16 @@ export struct SourceKindRow {
 }
 
 // The built-in panels (docs/concept.md §5.1).
+// What viewers wished for with a command (docs/concept.md §5.66).
+export struct WishRow {
+    number: int,
+    text: string,
+    // "!game · Ada, Bob"
+    detail: string,
+    // How many want it.
+    count: int,
+}
+
 // Somebody who takes part in a giveaway (docs/concept.md §5.56).
 export struct GiveawayRow {
     name: string,
@@ -243,7 +253,7 @@ export struct ReportPoint {
     text: string,
 }
 
-export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, report, vtube, game-overlay, drawing, watch-channels, watch-player, watch-chat, plugin, browser }
+export enum PanelKind { preview, scenes, sources, controls, mixer, stats, chat, activity, stream-info, transitions, twitch-actions, vertical-preview, camera, multiview, guests, captions, highlights, video-requests, soundboard, giveaway, wishes, report, vtube, game-overlay, drawing, watch-channels, watch-player, watch-chat, plugin, browser }
 
 // A panel in the dock: a built-in kind, `plugin` with the plugin panel's
 // index into `App.plugin-panels`, or `browser` with the browser dock's
@@ -1112,6 +1122,16 @@ export global App {
     in property <VideoRow> video-now;
     // What is missing for viewers to ask, if anything.
     in property <string> video-problem;
+    // The commands in the Twitch chat for videos and for music.
+    in property <bool> video-chat;
+    in-out property <string> video-command;
+    in property <bool> video-music;
+    in-out property <string> video-music-command;
+    in property <[string]> video-who-names;
+    in property <int> video-who;
+    // How long a song plays, as `video-longest`.
+    in property <int> video-song;
+    callback set-video-who(int);
     in property <bool> video-on;
     in property <bool> video-approve;
     in property <bool> video-youtube;
@@ -1135,10 +1155,27 @@ export global App {
     // The settings above, by their names without "video-".
     callback set-video-flag(string, bool);
     callback set-video-text(string, string);
-    callback set-video-longest(int);
+    // true: for songs.
+    callback set-video-longest(int, bool);
     callback set-video-place(int);
     // true: the slider was let go.
     callback set-video-volume(float, bool);
+    // The Wishes panel (src/wishes.rs).
+    in property <[WishRow]> wishes;
+    // "All wishes", "!game", …, and the chosen one's place.
+    in property <[string]> wish-commands;
+    in property <int> wish-command;
+    // Why nobody can wish for anything, if so.
+    in property <string> wish-problem;
+    in property <bool> wish-is-drawn;
+    in property <WishRow> wish-drawn;
+    // The row's number and its text.
+    callback wish-done(int, string);
+    callback wish-draw();
+    callback wish-drawn-done();
+    callback wish-drawn-hide();
+    callback wish-clear();
+    callback set-wish-command(int);
     // How loud the stream is (src/loudness.rs), in the mixer.
     in property <bool> loud-shown;
     // Positions on its scale, 0 to 1: the last 3 seconds, and the range

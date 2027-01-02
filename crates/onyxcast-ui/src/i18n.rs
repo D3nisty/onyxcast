@@ -104,7 +104,7 @@ mod tests {
     /// Literals in visible properties that stay as they are in every
     /// language: brand names, window titles other code looks for by name,
     /// languages by their own names, examples of what to type, units.
-    const UNTRANSLATED: [&str; 14] = [
+    const UNTRANSLATED: [&str; 20] = [
         "Onyxcast",
         "Onyxcast Mini",
         "Twitch",
@@ -114,6 +114,12 @@ mod tests {
         "Deutsch",
         "https://…",
         "!discord",
+        "!game",
+        "!gamble",
+        "!points",
+        "!give",
+        "!top",
+        "!addpoints",
         "body { font-size: 120%; }",
         "#RRGGBB",
         "1920x1080",

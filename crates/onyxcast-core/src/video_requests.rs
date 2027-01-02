@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ClipLook, ClipPlace};
+use crate::{BotWho, ClipLook, ClipPlace};
 
 /// `[video_requests]` in `settings.toml`. Off at first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19,6 +19,17 @@ pub struct VideoRequestSettings {
     pub bits: u32,
     /// Tips from that amount on, in their own currency; 0: none.
     pub tips: f64,
+    /// With a command in the Twitch chat: `!video <address>`.
+    pub chat: bool,
+    /// Its name without the "!".
+    pub command: String,
+    /// Who can use it and the one for music.
+    pub who: BotWho,
+    /// Songs with a command of their own, `!sr <address>`: music videos,
+    /// that may be longer than the others.
+    pub music: bool,
+    pub music_command: String,
+    pub music_secs: u32,
     pub youtube: bool,
     pub clips: bool,
     /// Longer videos end after that.
@@ -36,6 +47,12 @@ impl Default for VideoRequestSettings {
             reward: String::new(),
             bits: 0,
             tips: 0.0,
+            chat: false,
+            command: "video".into(),
+            who: BotWho::Everyone,
+            music: false,
+            music_command: "sr".into(),
+            music_secs: 300,
             youtube: true,
             clips: true,
             longest_secs: 180,
@@ -63,6 +80,22 @@ impl VideoRequestSettings {
         self.longest_secs.clamp(10, 3600)
     }
 
+    /// The longest a song plays.
+    pub fn longest_song(&self) -> u32 {
+        self.music_secs.clamp(10, 3600)
+    }
+
+    /// The commands that are on, and whether each is for music.
+    pub fn commands(&self) -> impl Iterator<Item = (bool, &str)> {
+        let all = [
+            (false, self.chat, self.command.as_str()),
+            (true, self.music, self.music_command.as_str()),
+        ];
+        (all.into_iter())
+            .filter(|(_, on, name)| self.on && *on && !name.is_empty())
+            .map(|(music, _, name)| (music, name))
+    }
+
     /// Whether this reward is the one to ask with.
     pub fn is_reward(&self, title: &str) -> bool {
         let own = self.reward.trim();
@@ -79,7 +112,10 @@ impl VideoRequestSettings {
 
     /// Nobody can ask yet.
     pub fn is_closed(&self) -> bool {
-        self.reward.trim().is_empty() && self.bits == 0 && !self.takes_tip(f64::MAX)
+        self.reward.trim().is_empty()
+            && self.bits == 0
+            && !self.takes_tip(f64::MAX)
+            && self.commands().next().is_none()
     }
 }
 
@@ -99,6 +135,16 @@ mod tests {
         assert!(settings.is_reward("video request") && !settings.is_reward("Hydrate"));
         assert!(settings.takes_bits(100) && !settings.takes_bits(99));
         assert!(settings.takes_tip(2.5) && !settings.takes_tip(2.0));
+        settings = VideoRequestSettings {
+            on: true,
+            music: true,
+            ..VideoRequestSettings::default()
+        };
+        assert!(!settings.is_closed());
+        assert_eq!(settings.commands().collect::<Vec<_>>(), [(true, "sr")]);
+        settings.chat = true;
+        settings.music_command.clear();
+        assert_eq!(settings.commands().collect::<Vec<_>>(), [(false, "video")]);
         settings.longest_secs = 0;
         assert_eq!(settings.longest(), 10);
         settings.tips = f64::NAN;

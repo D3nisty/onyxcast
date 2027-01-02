@@ -94,6 +94,7 @@ component VideoLine inherits Rectangle {
 
 export component VideoRequestsPanel inherits Panel {
     property <bool> options;
+    property <[string]> lengths: [@tr("30 seconds"), @tr("1 minute"), @tr("2 minutes"), @tr("3 minutes"), @tr("5 minutes"), @tr("10 minutes")];
     title: @tr("VIDEO REQUESTS");
 
     function add() {
@@ -112,7 +113,7 @@ export component VideoRequestsPanel inherits Panel {
             toggled => {
                 App.set-video-flag("on", !App.video-on);
                 // The first time there is something to set up.
-                if !App.video-on && App.video-reward == "" && App.video-bits == "" && App.video-tips == "" {
+                if !App.video-on && !App.video-chat && !App.video-music && App.video-reward == "" && App.video-bits == "" && App.video-tips == "" {
                     root.options = true;
                 }
             }
@@ -158,6 +159,67 @@ export component VideoRequestsPanel inherits Panel {
                 Heading {
                     text: @tr("How viewers ask");
                 }
+                Toggle {
+                    text: @tr("With a command in the Twitch chat");
+                    checked: App.video-chat;
+                    controlled: true;
+                    toggled => {
+                        App.set-video-flag("chat", !App.video-chat);
+                    }
+                }
+                if App.video-chat: TextField {
+                    label: @tr("The command for videos");
+                    text <=> App.video-command;
+                    edited(text) => {
+                        App.set-video-text("command", text);
+                    }
+                }
+                Toggle {
+                    text: @tr("Music too, with a command of its own");
+                    checked: App.video-music;
+                    controlled: true;
+                    toggled => {
+                        App.set-video-flag("music", !App.video-music);
+                    }
+                }
+                if App.video-music: TextField {
+                    label: @tr("The command for music");
+                    text <=> App.video-music-command;
+                    edited(text) => {
+                        App.set-video-text("music-command", text);
+                    }
+                }
+                if App.video-music: Label {
+                    text: @tr("Longest time of a song");
+                }
+                if App.video-music: Choice {
+                    label: @tr("Longest time of a song");
+                    options: root.lengths;
+                    current: App.video-song;
+                    chosen(i) => {
+                        App.set-video-longest(i, true);
+                    }
+                    opened(top, height) => {
+                        scroll.reveal(top, height);
+                    }
+                }
+                if App.video-chat || App.video-music: Label {
+                    text: @tr("Who can use it");
+                }
+                if App.video-chat || App.video-music: Choice {
+                    label: @tr("Who can use it");
+                    options: App.video-who-names;
+                    current: App.video-who;
+                    chosen(i) => {
+                        App.set-video-who(i);
+                    }
+                    opened(top, height) => {
+                        scroll.reveal(top, height);
+                    }
+                }
+                if App.video-chat || App.video-music: Hint {
+                    text: (App.video-music ? @tr("Viewers write the address after the command, e.g. {} youtu.be/… Songs come from YouTube, and their video shows too: YouTube wants it so.", App.video-music-command) : @tr("Viewers write the address after the command, e.g. {} youtu.be/…", App.video-command)) + " " + (App.chat-bot-on ? @tr("The chat bot says whether it worked.") : @tr("Turn on the chat bot if it should say in the chat whether it worked."));
+                }
                 Label {
                     text: @tr("With this channel point reward (its title)");
                 }
@@ -192,7 +254,7 @@ export component VideoRequestsPanel inherits Panel {
                     }
                 }
                 Hint {
-                    text: @tr("They write the link into the message. The reward has to let them type something.");
+                    text: @tr("With points, bits and tips they write the link into the message. The reward has to let them type something.");
                 }
                 Toggle {
                     text: @tr("YouTube videos");
@@ -230,10 +292,10 @@ export component VideoRequestsPanel inherits Panel {
                 }
                 Choice {
                     label: @tr("Longest time");
-                    options: [@tr("30 seconds"), @tr("1 minute"), @tr("2 minutes"), @tr("3 minutes"), @tr("5 minutes"), @tr("10 minutes")];
+                    options: root.lengths;
                     current: App.video-longest;
                     chosen(i) => {
-                        App.set-video-longest(i);
+                        App.set-video-longest(i, false);
                     }
                     opened(top, height) => {
                         scroll.reveal(top, height);

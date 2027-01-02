@@ -14,7 +14,8 @@ use crate::objects::{Order, Source, owned_str};
 
 /// The filters the app puts on sources itself. They aren't the user's: no
 /// list shows them, and nothing saves them.
-pub const OWN_FILTERS: [&str; 3] = [
+pub const OWN_FILTERS: [&str; 4] = [
+    crate::HELD_FILTER,
     crate::VOICE_GATE_FILTER,
     crate::WITHHELD_FILTER,
     crate::DUCKING_FILTER,

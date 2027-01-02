@@ -878,6 +878,20 @@ impl Target {
     /// blend stacks as it found them.
     pub(crate) unsafe fn render(
         &mut self,
+        size: (u32, u32),
+        draw: impl FnOnce(),
+    ) -> Option<*mut sys::gs_texture_t> {
+        // SAFETY: per the contract.
+        unsafe { self.render_as(target_space(), size, draw) }
+    }
+
+    /// [`Target::render`] in a colour space and texture format of its own.
+    ///
+    /// # Safety
+    /// As for [`Target::render`].
+    pub(crate) unsafe fn render_as(
+        &mut self,
+        (space, format): (sys::gs_color_space, sys::gs_color_format),
         (width, height): (u32, u32),
         draw: impl FnOnce(),
     ) -> Option<*mut sys::gs_texture_t> {
@@ -885,7 +899,6 @@ impl Target {
         // projection and matrix, end puts them back; between them the
         // target is ours.
         unsafe {
-            let (space, format) = target_space();
             if !self.raw.is_null() && sys::gs_texrender_get_format(self.raw) != format {
                 self.free();
             }

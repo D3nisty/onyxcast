@@ -3783,6 +3783,7 @@ name = "onyxcast-ui"
 version = "0.2.0-beta.4"
 dependencies = [
  "fontdue",
+ "i-slint-core",
  "image",
  "log",
  "onyxcast-camera",

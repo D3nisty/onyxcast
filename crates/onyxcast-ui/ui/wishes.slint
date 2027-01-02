@@ -1,0 +1,200 @@
+// The Wishes panel (docs/concept.md §5.66): what viewers wished for with a
+// command of the chat bot. Rust (src/wishes.rs) has the list.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Icons, Panel } from "widgets.slint";
+import { Choice } from "properties.slint";
+import { Hint, Label, Problem } from "acts.slint";
+import { App, WishRow } from "app.slint";
+
+component WishLine inherits Rectangle {
+    in property <WishRow> item;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg-app;
+    accessible-role: list-item;
+    accessible-label: root.item.text + ", " + root.item.detail;
+
+    HorizontalLayout {
+        padding: Theme.space-xs;
+        padding-left: Theme.space-sm;
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            Text {
+                min-width: 0px;
+                text: root.item.text;
+                color: Theme.fg-primary;
+                font-size: Theme.size-md;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            Text {
+                min-width: 0px;
+                text: root.item.detail;
+                color: Theme.fg-muted;
+                font-size: Theme.size-sm;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+        if root.item.count > 1: Text {
+            text: "×" + root.item.count;
+            color: Theme.accent-text;
+            font-size: Theme.size-md;
+            font-weight: 600;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                icon: Icons.check;
+                text: @tr("Done: {}", root.item.text);
+                tooltip: @tr("Done: take it off the list");
+                flat: true;
+                clicked => {
+                    App.wish-done(root.item.number, root.item.text);
+                }
+            }
+        }
+    }
+}
+
+component DrawnCard inherits Rectangle {
+    background: Theme.accent.with-alpha(0.22);
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.accent;
+    accessible-role: groupbox;
+    accessible-label: @tr("Picked: {}", App.wish-drawn.text);
+    HorizontalLayout {
+        padding: Theme.space-sm;
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 2px;
+            Label {
+                text: @tr("Picked by chance");
+            }
+            Text {
+                min-width: 0px;
+                text: App.wish-drawn.text;
+                color: Theme.fg-primary;
+                font-size: Theme.size-lg;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Hint {
+                min-width: 0px;
+                text: App.wish-drawn.detail;
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            Button {
+                icon: Icons.check;
+                text: @tr("Done: take it off the list");
+                tooltip: self.text;
+                clicked => {
+                    App.wish-drawn-done();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            Button {
+                icon: Icons.close;
+                text: @tr("Put it back");
+                tooltip: self.text;
+                flat: true;
+                clicked => {
+                    App.wish-drawn-hide();
+                }
+            }
+        }
+    }
+}
+
+export component WishesPanel inherits Panel {
+    title: @tr("WISHES");
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        Button {
+            horizontal-stretch: 1;
+            icon: Icons.star;
+            text: @tr("Pick one");
+            tooltip: @tr("Picks one by chance. What more viewers want is more likely.");
+            show-text: true;
+            primary: !App.wish-is-drawn;
+            enabled: App.wishes.length > 0;
+            clicked => {
+                App.wish-draw();
+            }
+        }
+        Button {
+            icon: Icons.switcher;
+            text: @tr("Chat bot");
+            tooltip: @tr("The chat bot's commands");
+            clicked => {
+                App.show-chat-bot();
+            }
+        }
+        Button {
+            icon: Icons.remove;
+            text: @tr("Empty the list");
+            tooltip: self.text;
+            enabled: App.wishes.length > 0;
+            clicked => {
+                App.wish-clear();
+            }
+        }
+    }
+    if App.wish-problem != "": Problem {
+        text: App.wish-problem;
+    }
+
+    // Scrolls when the group is small: every panel works at any size.
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        // An open list is scrolled into view.
+        function reveal(top: length, height: length) {
+            self.content-y = min(0px, max(self.content-y - max(0px, top + height - self.absolute-position.y - self.visible-height), self.visible-height - self.content-height));
+        }
+
+        content := VerticalLayout {
+            width: scroll.visible-width;
+            // The scroll bar's strip, so it covers no buttons (QA N21).
+            padding-right: 12px;
+            spacing: Theme.space-xs;
+            alignment: start;
+
+            // With one command there is nothing to choose.
+            if App.wish-commands.length > 2: Choice {
+                label: @tr("Which wishes");
+                options: App.wish-commands;
+                current: App.wish-command;
+                chosen(i) => {
+                    App.set-wish-command(i);
+                }
+                opened(top, height) => {
+                    scroll.reveal(top, height);
+                }
+            }
+            if App.wish-is-drawn: DrawnCard { }
+            for wish in App.wishes: WishLine {
+                item: wish;
+            }
+            if App.wishes.length == 0 && App.wish-problem == "": Hint {
+                text: @tr("Nothing yet. What viewers wish for with a command appears here.");
+            }
+        }
+    }
+}

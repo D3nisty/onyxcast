@@ -1,12 +1,13 @@
 // The window for the chat bot (docs/concept.md §5.38): its commands, the
-// messages that come by themselves while streaming, and a form for one of
-// them. Opened from the Twitch Actions panel and from Settings → Accounts.
+// messages that come by themselves while streaming, a form for one of them,
+// and the points viewers can bet with (§5.65). Opened from the Twitch Actions panel and from Settings → Accounts.
 // Rust (src/chat_bot.rs) fills in the texts and says what is missing.
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { App } from "app.slint";
-import { Button, Icons, ListFrame, TextField } from "widgets.slint";
+import { Button, Icons, ListFrame, TextField, Toggle } from "widgets.slint";
+import { Heading, Problem } from "acts.slint";
 import { Choice } from "properties.slint";
 
 export struct BotRow {
@@ -17,6 +18,12 @@ export struct BotRow {
     // "Everyone · every 10 s · used 3 times".
     detail: string,
     on: bool,
+}
+
+// How many points somebody has.
+export struct PurseRow {
+    name: string,
+    points: string,
 }
 
 component Label inherits Text {
@@ -121,8 +128,9 @@ component BotLine inherits Rectangle {
 }
 
 export component ChatBotWindow inherits Window {
-    // The messages that come by themselves, not the commands.
-    in-out property <bool> timed;
+    // 0: the commands, 1: the messages that come by themselves, 2: points.
+    in-out property <int> page;
+    property <bool> timed: root.page == 1;
     in property <[BotRow]> commands;
     in property <[BotRow]> messages;
     // The chosen one's place in the list that shows, or -1.
@@ -140,6 +148,9 @@ export component ChatBotWindow inherits Window {
     in property <[string]> who-names;
     in-out property <int> who;
     in-out property <string> cooldown;
+    // The command collects wishes, and how many one viewer can have waiting.
+    in-out property <bool> wish;
+    in-out property <string> each;
     in-out property <string> minutes;
     in-out property <string> lines;
     // What a text can have in it, as a list.
@@ -148,10 +159,34 @@ export component ChatBotWindow inherits Window {
     in property <string> preview;
     in property <string> missing;
 
+    // The points. What is typed changes the settings once it is right.
+    in property <bool> points-on;
+    in property <string> points-problem;
+    in property <string> points-returns;
+    in-out property <string> points-name;
+    in-out property <string> points-start;
+    in-out property <string> points-amount;
+    in-out property <string> points-minutes;
+    in-out property <string> points-chance;
+    in-out property <string> points-factor;
+    in-out property <string> points-least;
+    in-out property <string> points-highest;
+    in-out property <string> points-wait;
+    in-out property <string> points-show;
+    in-out property <string> points-gamble;
+    in-out property <string> points-give;
+    in-out property <string> points-list;
+    in-out property <string> points-change;
+    in property <[PurseRow]> points-top;
+    in property <string> points-count;
+    callback set-points(bool);
+    callback points-edited();
+    callback points-clear();
+
     property <[BotRow]> rows: root.timed ? root.messages : root.commands;
     property <bool> has-selected: root.selected >= 0 && root.selected < root.rows.length;
 
-    callback show-page(/* timed */ bool);
+    callback show-page(int);
     callback add();
     callback edit(int);
     callback remove(int);
@@ -208,9 +243,9 @@ export component ChatBotWindow inherits Window {
             Button {
                 text: @tr("Commands");
                 toggle: true;
-                checked: !root.timed;
+                checked: root.page == 0;
                 clicked => {
-                    root.show-page(false);
+                    root.show-page(0);
                 }
             }
             Button {
@@ -218,12 +253,209 @@ export component ChatBotWindow inherits Window {
                 toggle: true;
                 checked: root.timed;
                 clicked => {
-                    root.show-page(true);
+                    root.show-page(1);
+                }
+            }
+            Button {
+                text: @tr("Points");
+                toggle: true;
+                checked: root.page == 2;
+                clicked => {
+                    root.show-page(2);
                 }
             }
         }
 
-        ListFrame {
+        if root.page == 2: points := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: all.preferred-height;
+
+            all := VerticalLayout {
+                width: points.visible-width;
+                padding-right: Theme.space-md;
+                spacing: Theme.space-sm;
+                alignment: start;
+
+                Toggle {
+                    text: @tr("Viewers collect points");
+                    checked: root.points-on;
+                    controlled: true;
+                    toggled => {
+                        root.set-points(!root.points-on);
+                    }
+                }
+                Hint {
+                    text: @tr("Made-up points, only for fun: nobody can buy them or turn them into anything. Who writes in the chat while you stream gets some, and can bet them.");
+                }
+                if root.points-on && !App.chat-bot-on: Problem {
+                    text: @tr("The chat bot is off, so nobody gets points or can bet.");
+                }
+                if root.points-problem != "": Problem {
+                    text: root.points-problem;
+                }
+                Field {
+                    label: @tr("What the points are called");
+                    text <=> root.points-name;
+                    placeholder: @tr("points");
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("What somebody new has");
+                    text <=> root.points-start;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("Points for watching");
+                    text <=> root.points-amount;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("Every so many minutes");
+                    text <=> root.points-minutes;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+
+                Heading {
+                    text: @tr("Betting");
+                }
+                Hint {
+                    text: @tr("A viewer writes, for example, {0} 50, {0} 25%, {0} half or {0} all.", root.points-gamble == "" ? "!gamble" : root.points-gamble);
+                }
+                Field {
+                    label: @tr("Chance to win, in percent");
+                    text <=> root.points-chance;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("A won bet comes back so many times");
+                    text <=> root.points-factor;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Hint {
+                    text: root.points-returns;
+                }
+                Field {
+                    label: @tr("The lowest bet");
+                    text <=> root.points-least;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("The highest bet (empty: any)");
+                    text <=> root.points-highest;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("Seconds until the same viewer can bet again");
+                    text <=> root.points-wait;
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+
+                Heading {
+                    text: @tr("Commands (empty: there is none)");
+                }
+                Field {
+                    label: @tr("Bet points");
+                    text <=> root.points-gamble;
+                    placeholder: "!gamble";
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("How many points somebody has");
+                    text <=> root.points-show;
+                    placeholder: "!points";
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("Give points to another viewer");
+                    text <=> root.points-give;
+                    placeholder: "!give";
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("Who has most");
+                    text <=> root.points-list;
+                    placeholder: "!top";
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+                Field {
+                    label: @tr("Add or take points, for moderators and you");
+                    text <=> root.points-change;
+                    placeholder: "!addpoints";
+                    edited => {
+                        root.points-edited();
+                    }
+                }
+
+                Heading {
+                    text: @tr("Who has most");
+                }
+                Hint {
+                    text: root.points-count;
+                }
+                for purse in root.points-top: HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    accessible-role: list-item;
+                    accessible-label: purse.name + ", " + purse.points;
+                    Text {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        text: purse.name;
+                        color: Theme.fg-primary;
+                        font-size: Theme.size-md;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                    Text {
+                        text: purse.points;
+                        color: Theme.fg-muted;
+                        font-size: Theme.size-md;
+                        accessible-role: none;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    padding-bottom: Theme.space-sm;
+                    Button {
+                        icon: Icons.remove;
+                        text: @tr("Everyone starts over…");
+                        show-text: true;
+                        enabled: root.points-top.length > 0;
+                        clicked => {
+                            root.points-clear();
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.page != 2: ListFrame {
             vertical-stretch: 1;
             if root.rows.length == 0: Hint {
                 text: root.timed ? @tr("No regular messages yet. They come by themselves while you stream, for example a reminder to follow.\n\nMake one with the plus below.") : @tr("No commands yet. A viewer types !discord, for example, and the bot answers with your text.\n\nMake one with the plus below.");
@@ -245,7 +477,7 @@ export component ChatBotWindow inherits Window {
 
         HorizontalLayout {
             spacing: Theme.space-xs;
-            Button {
+            if root.page != 2: Button {
                 text: root.timed ? @tr("New regular message") : @tr("New command");
                 tooltip: self.text;
                 icon: Icons.add;
@@ -254,7 +486,7 @@ export component ChatBotWindow inherits Window {
                     root.add();
                 }
             }
-            Button {
+            if root.page != 2: Button {
                 text: @tr("Edit");
                 tooltip: self.text;
                 icon: Icons.edit;
@@ -263,7 +495,7 @@ export component ChatBotWindow inherits Window {
                     root.edit(root.selected);
                 }
             }
-            Button {
+            if root.page != 2: Button {
                 text: @tr("Delete…");
                 tooltip: self.text;
                 icon: Icons.remove;
@@ -320,13 +552,41 @@ export component ChatBotWindow inherits Window {
                 if !root.timed: Field {
                     label: @tr("What viewers type");
                     text <=> root.name;
-                    placeholder: "!discord";
+                    placeholder: root.wish ? "!game" : "!discord";
+                    edited => {
+                        root.changed-form();
+                    }
+                }
+                if !root.timed: VerticalLayout {
+                    spacing: 2px;
+                    Label {
+                        text: @tr("What it does");
+                    }
+                    Choice {
+                        opened(top, height) => {
+                            form.reveal(top, height);
+                        }
+                        label: @tr("What it does");
+                        options: [@tr("Answers"), @tr("Collects wishes")];
+                        current: root.wish ? 1 : 0;
+                        chosen(place) => {
+                            root.wish = place == 1;
+                            root.changed-form();
+                        }
+                    }
+                    if root.wish: Hint {
+                        text: @tr("What viewers write after it goes to the Wishes panel, for example a game: {} Elden Ring. The chat doesn't repeat it.", root.name == "" ? "!game" : root.name);
+                    }
+                }
+                if !root.timed && root.wish: Field {
+                    label: @tr("Wishes one viewer can have waiting");
+                    text <=> root.each;
                     edited => {
                         root.changed-form();
                     }
                 }
                 Field {
-                    label: root.timed ? @tr("Message") : @tr("What the bot answers");
+                    label: root.timed ? @tr("Message") : root.wish ? @tr("What the bot answers (can stay empty)") : @tr("What the bot answers");
                     text <=> root.text;
                     edited => {
                         root.changed-form();
