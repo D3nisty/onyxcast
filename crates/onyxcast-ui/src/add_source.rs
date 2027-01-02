@@ -97,7 +97,11 @@ fn guide(kind: SourceKind) -> Guide {
             ),
             [
                 tr!("Add it, then choose the window under Window."),
-                tr!("Keep the app open; minimised windows show nothing."),
+                if MAC {
+                    tr!("Keep the app open; minimised windows show nothing.")
+                } else {
+                    tr!("Keep the app open. You can minimise it.")
+                },
                 if MAC {
                     tr!(
                         "If it stays black, allow Onyxcast to record the screen in System Settings."

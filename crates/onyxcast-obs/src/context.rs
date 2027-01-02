@@ -629,6 +629,9 @@ impl Drop for Context {
             sys::obs_enum_scenes(Some(remove_source), ptr::null_mut());
             sys::obs_enum_sources(Some(remove_source), ptr::null_mut());
             while sys::obs_wait_for_destroy_queue() {}
+            // No source is left that shows one.
+            #[cfg(windows)]
+            crate::parked::finish();
             shut_down();
         }
         *generation = 0;

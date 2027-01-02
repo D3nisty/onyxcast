@@ -1309,14 +1309,17 @@ A command of the chat bot can collect wishes, e.g. `!game Elden Ring` or `!map �
 - **Limits:** 3 wishes of one viewer wait per command (can be changed), 500 in all, 100 characters each. A wish always counts; only the bot's answer waits for the command's cooldown. The answer can stay empty.
 - **Kept** in `wishes.toml`, as such a list often lasts for several streams; part of a backup.
 
-### 5.67 A minimised window keeps its picture
+### 5.67 A minimised window goes on
 
-Windows draws nothing for a minimised window, and libobs' Window Capture then is 0×0 and shows nothing: the League client, minimised for a moment, leaves a hole in the scene. A live picture of a minimised window isn't possible; a window only *behind* others is captured as usual.
+Windows draws nothing for a minimised window, and libobs' Window Capture then is 0×0 and shows nothing: the League client, minimised for a moment, leaves a hole in the scene. A window only *behind* others is captured as usual. A first version kept the last picture, but a picture that stands still, with the mouse in it, looks broken.
 
-- **The last picture stays** while the window is minimised, and the live one is back with the window. On by default, for every Window Capture, also old ones. It is at most a quarter of a second old.
-- **Off** in the source's right-click menu (**Keep the picture when minimised**): then it vanishes as in OBS, for people who minimise a window to hide it. The choice belongs to the source, in every scene (private setting `onyxcast_vanishes_minimised`), and can be undone. OBS ignores it.
-- **A closed window** vanishes as before, and so does one that was minimised before it was ever shown: there is no picture to keep.
-- **How:** a filter of the app's own (`onyxcast_held_picture`, `onyxcast-obs/src/held.rs`), the first to run, so the user's filters work on the kept picture too. It isn't listed and isn't saved. While there is a live picture it passes it on untouched and copies it four times a second on the graphics card. Which window it is comes from the source (`get_hooked`: class and title); whether it is minimised only asks Windows, nothing touches the other program.
+- **It stays live.** A window that is minimised while a source shows it is opened again at once, where it was, but quite see-through, nothing for the mouse, behind all others and without the focus. Captures don't care how see-through a window is. For the user it looks minimised: it is in the taskbar, and choosing it there (or with Alt+Tab) brings it back. On by default, for every Window Capture, also old ones, and also if the window was minimised before Onyxcast started.
+- **Off** in the source's right-click menu (**Show it while minimised too**): then it vanishes as in OBS, for people who minimise a window to hide it. The choice belongs to the source, in every scene (private setting `onyxcast_vanishes_minimised`), and can be undone. OBS ignores it.
+- **Minimised for real again** as soon as no source shows it any more, also in other scenes, and when Onyxcast ends. How it looked is noted on the window itself (two window properties), so after a crash the next start puts it right.
+- **Why not past the edge of the screen:** tried first. Windows doesn't let a window paint of which nothing can be seen, so the picture stood still there too.
+- **The last picture is the fallback:** for the moment until the window is open again, for programs that don't let their windows be changed (running as administrator), and for games that fill a monitor, which are left alone. It is at most a quarter of a second old, and the mouse stays in it.
+- **A closed window** vanishes as before.
+- **How:** a filter of the app's own (`onyxcast_held_picture`, `onyxcast-obs/src/held.rs`), the first to run, so the user's filters work on it too. It isn't listed and isn't saved. It passes the live picture on untouched and copies it four times a second on the graphics card. If there is none and the window is minimised, it asks `parked.rs`, whose thread looks at the parked windows every 30 ms and only runs while there are any. It only sets how a window looks and its state, as every window manager does; nothing is read from the other program or put into it.
 - **Windows only.** Not for Game Capture, which goes on showing a game's last frame by itself.
 
 ## 6. Performance rules for the UI

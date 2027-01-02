@@ -316,8 +316,8 @@ pub(crate) struct SourceFacts<'a> {
     pub(crate) isolated: bool,
     /// Which pictures it is in; `None` if it can't be in one only.
     pub(crate) shown_in: Option<ShownIn>,
-    /// Its last picture stays while the window is minimised; `None` if it
-    /// captures no window.
+    /// It goes on while its window is minimised; `None` if it captures no
+    /// window.
     pub(crate) keeps_picture: Option<bool>,
     pub(crate) look: ItemLook,
     /// `None` if it isn't a video or a camera.
@@ -593,7 +593,7 @@ fn editing_entries(source: SourceFacts<'_>) -> Vec<Entry> {
     if let Some(keeps) = source.keeps_picture {
         entries.push(
             Entry::new(
-                tr!("Keep the picture when minimised"),
+                tr!("Show it while minimised too"),
                 icon::SCREENSHOT,
                 Action::PictureKept(id, !keeps),
             )
@@ -1210,8 +1210,8 @@ pub(crate) struct Menus {
     looks: RefCell<Vec<DrawnSource>>,
 }
 
-/// A source, its look, its interlacing and whether its picture stays while
-/// its window is minimised, as [`SourceFacts`] has them.
+/// A source, its look, its interlacing and whether it goes on while its
+/// window is minimised, as [`SourceFacts`] has them.
 type DrawnSource = (ItemId, ItemLook, Option<Interlacing>, Option<bool>);
 
 /// The submenu window, beside the menu: a second [`ContextMenu`], owned by
@@ -2665,8 +2665,8 @@ mod tests {
     }
 
     #[test]
-    fn a_minimised_window_may_keep_its_picture() {
-        let label = "Keep the picture when minimised";
+    fn a_window_may_go_on_while_minimised() {
+        let label = "Show it while minimised too";
         let entries = source_entries(source(0, 1, false), false);
         assert!(!entries.iter().any(|e| e.label == label));
         let window = SourceFacts {

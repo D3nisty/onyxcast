@@ -76,7 +76,7 @@ pub fn open_windows() -> Vec<AppWindow> {
 }
 
 /// Every top-level window.
-fn all_windows() -> Vec<HWND> {
+pub(crate) fn all_windows() -> Vec<HWND> {
     unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> i32 {
         // SAFETY: `all_windows` passes its list, which outlives the call.
         let list = unsafe { &mut *(list as *mut Vec<HWND>) };
@@ -90,11 +90,12 @@ fn all_windows() -> Vec<HWND> {
     handles
 }
 
-/// The windows of other programs with this class and title, or only this
-/// class if the title changed.
-pub(crate) fn windows_called(class: &str, title: &str) -> Vec<isize> {
+/// The windows of this program with this class and title, or only this class
+/// if the title changed. Not of this app itself.
+pub(crate) fn windows_called(class: &str, title: &str, program: &str) -> Vec<isize> {
     let same: Vec<HWND> = (all_windows().into_iter())
-        .filter(|&w| process_of(w).is_some() && class_of(w) == class)
+        .filter(|&w| class_of(w) == class)
+        .filter(|&w| process_of(w).is_some_and(|p| program_of(p).eq_ignore_ascii_case(program)))
         .collect();
     let titled: Vec<isize> = (same.iter().filter(|&&w| title_of(w) == title))
         .map(|&w| w as isize)
@@ -111,6 +112,14 @@ pub(crate) fn is_minimised(window: isize) -> Option<bool> {
     let window = window as HWND;
     // SAFETY: plain queries; a handle that is gone gives 0.
     unsafe { (IsWindow(window) != 0).then(|| IsIconic(window) != 0) }
+}
+
+/// Which of these windows is minimised, if it is only one: a window of its
+/// own in the taskbar.
+pub(crate) fn minimised_one(windows: &[isize]) -> Option<isize> {
+    let mut minimised = (windows.iter().copied())
+        .filter(|&w| is_minimised(w) == Some(true) && is_app_window(w as HWND));
+    minimised.next().filter(|_| minimised.next().is_none())
 }
 
 /// The name of a window's class.

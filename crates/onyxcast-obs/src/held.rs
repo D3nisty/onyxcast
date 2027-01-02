@@ -1,14 +1,18 @@
-//! Keeps the last picture of a captured window while the window is
-//! minimised (`docs/concept.md` §5.67).
+//! Goes on showing a captured window while the window is minimised
+//! (`docs/concept.md` §5.67).
 //!
 //! Windows draws nothing for a minimised window, and libobs' window capture
 //! then says it is 0×0 and draws nothing either: the source vanishes from
 //! the picture until the window is back. A filter of the app's own, the
-//! first one to run so that the user's filters work as always, takes a
-//! copy of the picture a few times a second. While the window is minimised
-//! it has the copy's size and draws it. In between it passes the source's
-//! own picture on untouched. A window that is closed or hidden by its
-//! program goes as before.
+//! first one to run so that the user's filters work as always, has such a
+//! window opened again out of sight (`parked.rs`), and the capture goes on
+//! live.
+//!
+//! Until that is done, and for windows that can't be opened so, it also
+//! takes a copy of the picture a few times a second. While there is no
+//! picture of the minimised window it has the copy's size and draws it. In
+//! between it passes the source's own picture on untouched. A window that
+//! is closed or hidden by its program goes as before.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -134,12 +138,14 @@ impl Context {
         // SAFETY: libobs is running (`self` lives); info is valid for the
         // call and libobs copies it; the id is leaked.
         unsafe { sys::obs_register_source_s(&info, std::mem::size_of::<sys::obs_source_info>()) };
+        #[cfg(windows)]
+        parked::recover();
     }
 }
 
 impl Source {
-    /// Keeps the last picture while the captured window is minimised; only
-    /// for window captures. Cheap if nothing changes.
+    /// Goes on showing the captured window while it is minimised; only for
+    /// window captures. Cheap if nothing changes.
     pub fn set_holding(&self, holding: bool) {
         match (self.held_filter(), holding) {
             (Some(filter), false) => self.remove_filter(&filter),
@@ -191,7 +197,9 @@ impl Source {
 // --- The window ------------------------------------------------------------------
 
 #[cfg(windows)]
-use crate::front::{is_minimised, windows_called};
+use crate::front::{is_minimised, minimised_one, windows_called};
+#[cfg(windows)]
+use crate::parked;
 
 /// Only Windows has the window capture this is for.
 #[cfg(not(windows))]
@@ -200,8 +208,44 @@ fn is_minimised(_window: isize) -> Option<bool> {
 }
 
 #[cfg(not(windows))]
-fn windows_called(_class: &str, _title: &str) -> Vec<isize> {
+fn windows_called(_class: &str, _title: &str, _program: &str) -> Vec<isize> {
     Vec::new()
+}
+
+#[cfg(not(windows))]
+fn minimised_one(_windows: &[isize]) -> Option<isize> {
+    None
+}
+
+#[cfg(not(windows))]
+mod parked {
+    pub fn ask(_by: usize, _window: isize) {}
+    pub fn release(_by: usize, _but: &[isize]) {}
+}
+
+/// What names a window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Name {
+    title: String,
+    class: String,
+    program: String,
+}
+
+impl Name {
+    /// From a window capture's setting; `None` if none is chosen.
+    fn from_setting(window: &str) -> Option<Name> {
+        let mut parts = (window.split(':')).map(|p| p.replace("#3A", ":").replace("#22", "#"));
+        let name = Name {
+            title: parts.next()?,
+            class: parts.next()?,
+            program: parts.next()?,
+        };
+        (!name.class.is_empty()).then_some(name)
+    }
+
+    fn windows(&self) -> Vec<isize> {
+        windows_called(&self.class, &self.title, &self.program)
+    }
 }
 
 /// What `capture` is set to capture.
@@ -219,11 +263,11 @@ unsafe fn setting(capture: *mut sys::obs_source_t) -> String {
     }
 }
 
-/// The class and the title of the window `capture` shows.
+/// The window `capture` shows.
 ///
 /// # Safety
 /// `capture` is live.
-unsafe fn captured(capture: *mut sys::obs_source_t) -> Option<(String, String)> {
+unsafe fn captured(capture: *mut sys::obs_source_t) -> Option<Name> {
     let mut cd = sys::calldata_t {
         stack: std::ptr::null_mut(),
         size: 0,
@@ -241,11 +285,15 @@ unsafe fn captured(capture: *mut sys::obs_source_t) -> Option<(String, String)> 
             sys::calldata_get_string(&raw const cd, name.as_ptr(), &raw mut text);
             owned_str(text)
         };
-        let found = called.then(|| (text(c"class"), text(c"title")));
+        let found = called.then(|| Name {
+            title: text(c"title"),
+            class: text(c"class"),
+            program: text(c"executable"),
+        });
         if !cd.fixed && !cd.stack.is_null() {
             sys::bfree(cd.stack.cast());
         }
-        found.filter(|(class, _)| !class.is_empty())
+        found.filter(|name| !name.class.is_empty())
     }
 }
 
@@ -273,8 +321,43 @@ impl Held {
                 return Now::Live(live);
             }
             let of = setting(parent);
+            self.keep_going(&of);
             lock(&self.state).now(live, || of, is_minimised)
         }
+    }
+
+    /// There is no picture of the window the source is set to capture: if
+    /// that is because it is minimised, it is opened out of sight.
+    fn keep_going(&self, of: &str) {
+        let now = Instant::now();
+        // It may have been minimised before there was ever a picture.
+        if lock(&self.state).is_lost(of, now, is_minimised) {
+            let name = Name::from_setting(of);
+            self.found(of, name, now);
+        }
+        let window = minimised_one(&lock(&self.state).windows);
+        if let Some(window) = window {
+            parked::ask(self.id(), window);
+        }
+    }
+
+    /// The source is set to capture `of`, and that is the window `name`.
+    fn found(&self, of: &str, name: Option<Name>, now: Instant) {
+        let windows = name.map(|name| name.windows()).unwrap_or_default();
+        parked::release(self.id(), &windows);
+        let mut state = lock(&self.state);
+        if state.of != of {
+            // The copy is of another window.
+            state.size = (0, 0);
+            state.of = of.to_owned();
+        }
+        state.windows = windows;
+        state.looked = Some(now);
+    }
+
+    /// What `parked` knows it by.
+    fn id(&self) -> usize {
+        self.own as usize
     }
 
     /// Copies the source's picture if the last copy is old.
@@ -300,22 +383,13 @@ impl Held {
             let parent = sys::obs_filter_get_parent(self.own);
             (parent, setting(parent))
         };
-        let lost = {
-            let mut state = lock(&self.state);
-            state.size = if taken.is_some() { size } else { (0, 0) };
-            state.taken = Some(now);
-            state.is_lost(&of, now, is_minimised)
-        };
-        if lost {
+        if lock(&self.state).is_lost(&of, now, is_minimised) {
             // SAFETY: as above.
-            let windows = unsafe { captured(parent) }
-                .map(|(class, title)| windows_called(&class, &title))
-                .unwrap_or_default();
-            let mut state = lock(&self.state);
-            state.windows = windows;
-            state.of = of;
-            state.looked = Some(now);
+            self.found(&of, unsafe { captured(parent) }, now);
         }
+        let mut state = lock(&self.state);
+        state.size = if taken.is_some() { size } else { (0, 0) };
+        state.taken = Some(now);
     }
 }
 
@@ -327,7 +401,7 @@ unsafe fn held<'a>(data: *mut c_void) -> &'a Held {
 }
 
 unsafe extern "C" fn filter_name(_: *mut c_void) -> *const c_char {
-    const NAME: &CStr = c"Last picture of a minimised window";
+    const NAME: &CStr = c"Minimised window";
     NAME.as_ptr()
 }
 
@@ -348,6 +422,7 @@ unsafe extern "C" fn destroy(data: *mut c_void) {
     // texture goes inside the graphics context.
     unsafe {
         let held = Box::from_raw(data.cast::<Held>());
+        parked::release(held.id(), &[]);
         sys::obs_enter_graphics();
         lock(&held.picture).free();
         sys::obs_leave_graphics();
@@ -455,6 +530,21 @@ mod tests {
         assert!(kept.is_due((80, 60), at + EVERY));
         assert!(kept.is_due((81, 60), at));
         assert!(State::default().is_due((80, 60), at));
+    }
+
+    #[test]
+    fn knows_the_window_from_the_setting() {
+        let name = |title: &str, class: &str, program: &str| Name {
+            title: title.into(),
+            class: class.into(),
+            program: program.into(),
+        };
+        assert_eq!(
+            Name::from_setting("Part 2#3A #22C:Chrome_WidgetWin_1:app.exe"),
+            Some(name("Part 2: #C", "Chrome_WidgetWin_1", "app.exe"))
+        );
+        assert_eq!(Name::from_setting(""), None);
+        assert_eq!(Name::from_setting("::"), None);
     }
 
     #[test]

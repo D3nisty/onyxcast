@@ -75,6 +75,8 @@ mod move_transition;
 mod multitrack;
 mod multiview;
 mod objects;
+#[cfg(windows)]
+mod parked;
 mod pc_report;
 #[cfg_attr(target_os = "macos", path = "mac/picture_loads.rs")]
 mod picture_loads;

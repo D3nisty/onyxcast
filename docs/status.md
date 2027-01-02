@@ -93,7 +93,7 @@ After that, what comes next is up to the owner.
 
 Small things known:
 
-- [x] A captured window vanished from the picture while it was minimised. Its last picture stays now (§5.67); off in the source's right-click menu
+- [x] A captured window vanished from the picture while it was minimised. It goes on live now, as if it were only behind others (§5.67); off in the source's right-click menu
 - [x] Showing an empty scene flashed what was last painted under the preview (its "Starting libobs…") for one frame. Whatever a hidden preview uncovers is now filled with the theme's colour first
 - [x] A window that is shown again or grows was see-through for one frame where nothing was painted yet, e.g. a white patch in Properties. It is filled with the theme's colour first
 - [x] Tooltips were cut off where the preview or another native view begins. The view gets a hole where the tooltip is (§3.3); not on the Mac yet
